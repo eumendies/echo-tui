@@ -599,6 +599,8 @@ function isTranscriptExtension(value: unknown): boolean {
       return typeof value.reasoningContent === 'string';
     case 'anthropic_thinking':
       return isAnthropicThinkingBlock(value.block);
+    case 'gemini_thinking':
+      return Array.isArray(value.parts) && value.parts.every(isGeminiThinkingEntry);
     case 'unknown':
       return isNonEmptyString(value.name) && isRecord(value.payload);
     default:
@@ -616,6 +618,18 @@ function isAnthropicThinkingBlock(value: unknown): boolean {
   }
 
   return value.type === 'redacted_thinking' && typeof value.data === 'string';
+}
+
+/** 校验 Gemini 签名条目：只做类型检查，缺字段表示该块没有对应事实。 */
+function isGeminiThinkingEntry(value: unknown): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  return (value.text === undefined || typeof value.text === 'string') &&
+    (value.thought === undefined || typeof value.thought === 'boolean') &&
+    (value.thoughtSignature === undefined || typeof value.thoughtSignature === 'string') &&
+    (value.toolCallId === undefined || typeof value.toolCallId === 'string');
 }
 
 function isChangeCheckpoint(value: unknown): value is ChangeCheckpoint {

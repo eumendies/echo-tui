@@ -340,7 +340,7 @@ export function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
-export type AgentType = 'openai' | 'openai-chat' | 'anthropic' | 'codex' | 'fake';
+export type AgentType = 'openai' | 'openai-chat' | 'anthropic' | 'gemini' | 'codex' | 'fake';
 
 export const REASONING_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -414,6 +414,11 @@ export type OpenAiChatAgentDependencies = {
 export type AnthropicAgentDependencies = {
   AnthropicClient?: new (options: {apiKey: string; baseURL?: string; defaultHeaders?: Record<string, string>; maxRetries?: number}) => unknown;
   createClient?: (config: LlmConfig) => unknown;
+};
+
+// Gemini 没有官方 CommonJS SDK：默认由内置 fetch + SSE 解析实现，测试通过 createClient 注入替代实现。
+export type GeminiAgentDependencies = {
+  createClient?: (config: LlmConfig) => unknown; // 注入测试或自定义流式 client；缺省使用内置 fetch 实现。
 };
 
 export type SystemPromptSourceKind = 'builtin' | 'global' | 'project';

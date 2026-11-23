@@ -57,6 +57,7 @@ const OPENAI_PRESET = 'openai-responses-api';
 const CODEX_OAUTH_PRESET = 'openai-codex-oauth';
 const OPENAI_CHAT_PRESET = 'openai-chat-compatible-api';
 const ANTHROPIC_PRESET = 'anthropic-compatible-api';
+const GEMINI_PRESET = 'gemini-compatible-api';
 const XIAOMI_MIMO_TOKEN_PLAN_PRESET = 'xiaomi-mimo-token-plan';
 const FAKE_PRESET = 'fake-agent';
 
@@ -999,6 +1000,67 @@ test('readLlmConfig keeps Chat and Anthropic effort while ignoring OpenAI-only r
   assert.equal(anthropicConfig.agentType, 'anthropic');
   assert.equal(anthropicConfig.reasoningEffort, 'high');
   assert.equal(anthropicConfig.reasoningSummary, undefined);
+});
+
+test('readLlmConfig resolves gemini provider effort and the built-in gemini-4-argon window', () => {
+  const config = readLlmConfig({
+    configPath: '/tmp/echo-config.json',
+    readFile: readConfigFrom(JSON.stringify({
+      llm: {
+        selectedModel: 'gemini',
+        providers: {
+          gemini: {
+            preset: GEMINI_PRESET,
+            apiKey: 'gemini-api-key',
+            baseURL: 'https://generativelanguage.googleapis.com/v1beta'
+          }
+        },
+        models: [
+          { id: 'gemini', provider: 'gemini', model: 'gemini-4-argon', reasoning: { effort: 'high', summary: 'auto' } }
+        ]
+      }
+    }))
+  });
+
+  assert.deepEqual(config, {
+    apiKey: 'gemini-api-key',
+    agentType: 'gemini',
+    baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-4-argon',
+    reasoningEffort: 'high',
+    contextWindow: undefined,
+    tools: DEFAULT_TOOLS
+  });
+  // profile 未配置 contextWindow 时按内置模型表回退，而不是默认窗口。
+  assert.equal(resolveContextWindow({model: config.model}), 1_048_576);
+});
+
+test('readLlmConfig resolves the OpenCode Go gemini preset session header and endpoint', () => {
+  const config = readLlmConfig({
+    configPath: '/tmp/echo-config.json',
+    readFile: readConfigFrom(JSON.stringify({
+      llm: {
+        selectedModel: 'argon',
+        providers: {
+          argon: { preset: 'opencode-go-gemini', apiKey: 'oc-key', baseURL: 'https://ignored.example/v1' }
+        },
+        models: [
+          { id: 'argon', provider: 'argon', model: 'gemini-4-argon' }
+        ]
+      }
+    }))
+  });
+
+  assert.deepEqual(config, {
+    apiKey: 'oc-key',
+    agentType: 'gemini',
+    baseURL: 'https://opencode.ai/inference/go/google/v1beta',
+    headers: {'User-Agent': 'echo-tui/1.0'},
+    sessionHeader: 'x-opencode-session',
+    model: 'gemini-4-argon',
+    contextWindow: undefined,
+    tools: DEFAULT_TOOLS
+  });
 });
 
 test('readLlmConfig uses provider-backed first profile when selectedModel is omitted or stale', () => {
