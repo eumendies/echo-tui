@@ -2,12 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
+  BUILTIN_MODEL_CONTEXT_WINDOWS,
   DEFAULT_BASH_TOOL_MAX_OUTPUT_BYTES,
   DEFAULT_BASH_TOOL_TIMEOUT_MS,
   DEFAULT_CONTEXT_WINDOW,
   LlmConfigError,
   resolveContextWindow
 } = require('../../src/config/llm-config');
+const {listProviderPresets} = require('../../src/config/provider-presets');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 
 function withContext(options, read) {
@@ -158,6 +160,31 @@ test('resolveContextWindow matches built-in model names exactly and case-insensi
   assert.equal(resolveContextWindow({ model: 'MiniMax-M2.5' }), 1_000_000);
   assert.equal(resolveContextWindow({ model: 'mimo-v2.5' }), 1_048_576);
   assert.equal(resolveContextWindow({ model: 'doubao-seed-2-0-pro-260215' }), 256_000);
+  // 2026 下半年新增旗舰与本地/网关标识。
+  assert.equal(resolveContextWindow({ model: 'gpt-6.2-astra' }), 1_050_000);
+  assert.equal(resolveContextWindow({ model: 'gpt-6.1-terra' }), 1_050_000);
+  assert.equal(resolveContextWindow({ model: 'claude-fable-5-2' }), 1_000_000);
+  assert.equal(resolveContextWindow({ model: 'claude-fable-5-1' }), 1_000_000);
+  assert.equal(resolveContextWindow({ model: 'gemini-4-hydrogen' }), 1_048_576);
+  assert.equal(resolveContextWindow({ model: 'gemini-3.8-flash' }), 1_048_576);
+  // 大小写不敏感同样适用于新增条目。
+  assert.equal(resolveContextWindow({ model: 'Kimi-K3.1-Pro' }), 1_048_576);
+  assert.equal(resolveContextWindow({ model: 'grok-4.6' }), 500_000);
+  assert.equal(resolveContextWindow({ model: 'omen-alpha' }), 500_000);
+  assert.equal(resolveContextWindow({ model: 'llama3.1:8b' }), 131_072);
+  assert.equal(resolveContextWindow({ model: 'qwen2.5-coder:7b' }), 32_768);
+  // 与官方口径冲突的旧值已修正。
+  assert.equal(resolveContextWindow({ model: 'glm-5.3' }), 1_048_576);
+  assert.equal(resolveContextWindow({ model: 'qwen3.8-max' }), 1_000_000);
+});
+
+test('every preset suggested model resolves through the built-in window table', () => {
+  const missing = listProviderPresets().flatMap((preset) => (preset.suggestedModels || [])
+    .filter((model) => !Object.hasOwn(BUILTIN_MODEL_CONTEXT_WINDOWS, model.toLowerCase()))
+    .map((model) => `${preset.id}:${model}`));
+
+  // 建议模型缺窗口会静默回退默认窗口：大窗口模型被过早压缩，小窗口本地模型直接超限报错。
+  assert.deepEqual(missing, []);
 });
 
 test('resolveContextWindow no longer uses broad family substring matches', () => {
