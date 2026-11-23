@@ -5,6 +5,7 @@ import {createToolResultStore} from '../tools/tool-result-offloading';
 import {createAnthropicAgent} from './anthropic/agent';
 import {createCodexAgent} from './codex/agent';
 import {createFakeAgent} from './fake/agent';
+import {createGeminiAgent} from './gemini/agent';
 import {createOpenAiChatAgent} from './openai-chat/agent';
 import {createOpenAiAgent} from './openai-responses/agent';
 
@@ -53,6 +54,8 @@ function createConfiguredAgent(config: LlmConfig, registry?: ToolRegistry): Prov
       return createOpenAiChatAgent(config, registry);
     case 'anthropic':
       return createAnthropicAgent(config, registry);
+    case 'gemini':
+      return createGeminiAgent(config, registry);
     case 'codex':
       return createCodexAgent(config, registry);
   }

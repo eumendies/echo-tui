@@ -146,3 +146,69 @@ test('prepareAgent does not fabricate a session header when session header or se
 
   assert.equal(withoutHeader.config.headers, undefined);
 });
+
+test('prepareAgent wires the gemini adapter to the built-in fetch SSE client', async (t) => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({options, url});
+    return new Response(
+      'data: {"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":7}}\n\n',
+      {headers: {'content-type': 'text/event-stream'}, status: 200}
+    );
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const prepared = agentSetupModule.prepareAgent({
+    config: {
+      ...TEST_CONFIG,
+      agentType: 'gemini',
+      apiKey: 'gemini-api-key',
+      baseURL: 'https://gemini.example/v1beta',
+      headers: {'User-Agent': 'echo-tui/1.0'},
+      model: 'models/gemini-4-argon'
+    },
+    cwd: '/tmp/echo-agent-setup'
+  });
+  const result = await prepared.agent.runTurn([{role: 'user', text: 'hello'}]);
+
+  assert.equal(prepared.config.agentType, 'gemini');
+  assert.equal(result.draft, 'hi');
+  assert.equal(result.usageInputTokens, 7);
+  assert.equal(requests[0].url, 'https://gemini.example/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse');
+  assert.equal(requests[0].options.headers['x-goog-api-key'], 'gemini-api-key');
+  assert.equal(requests[0].options.headers['User-Agent'], 'echo-tui/1.0');
+  assert.equal(JSON.parse(requests[0].options.body).contents[0].role, 'user');
+});
+
+test('gemini adapter redacts credentials echoed in HTTP error bodies', async (t) => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({error: {message: 'api_key=gemini-api-key rejected; header=hidden-header-value'}}),
+    {headers: {'content-type': 'application/json'}, status: 400}
+  );
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const prepared = agentSetupModule.prepareAgent({
+    config: {
+      ...TEST_CONFIG,
+      agentType: 'gemini',
+      apiKey: 'gemini-api-key',
+      baseURL: 'https://gemini.example/v1beta',
+      headers: {'x-source': 'hidden-header-value'},
+      model: 'gemini-4-argon'
+    },
+    cwd: '/tmp/echo-agent-setup'
+  });
+
+  await assert.rejects(
+    () => prepared.agent.runTurn([{role: 'user', text: 'hello'}]),
+    (error) => {
+      assert.match(error.message, /HTTP 400/u);
+      assert.doesNotMatch(error.message, /gemini-api-key/u);
+      assert.doesNotMatch(error.message, /hidden-header-value/u);
+      assert.match(error.message, /<redacted>/u);
+      return true;
+    }
+  );
+});

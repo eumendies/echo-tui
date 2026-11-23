@@ -16,6 +16,14 @@ function createProvider(overrides = {}) {
   };
 }
 
+function createJsonResponse(status, payload) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(payload)
+  };
+}
+
 test('listProviderModels lists OpenAI-compatible models with baseURL and headers', async () => {
   let clientOptions;
   class FakeOpenAIClient {
@@ -99,6 +107,77 @@ test('listProviderModels lists Anthropic-compatible models', async () => {
   assert.deepEqual(result, {ok: true, models: [{id: 'claude-sonnet-4'}]});
   assert.equal(clientOptions.apiKey, 'anthropic-key');
   assert.deepEqual(listParams, {limit: 100});
+});
+
+test('listProviderModels enumerates Gemini models and strips the models prefix', async () => {
+  let requestedUrl;
+  let requestedHeaders;
+  const result = await listProviderModels(createProvider({
+    preset: 'gemini-compatible-api',
+    apiKey: 'gemini-key',
+    baseURL: 'https://generativelanguage.example/v1beta',
+    headers: {'x-source': 'echo-tui'}
+  }), {
+    fetch: async (url, options) => {
+      requestedUrl = url;
+      requestedHeaders = options.headers;
+      return createJsonResponse(200, {
+        models: [
+          {name: 'models/gemini-3.1-pro-preview', supportedGenerationMethods: ['generateContent']},
+          {name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent']},
+          {name: 'models/gemini-3.5-flash'},
+          {name: 'models/gemini-3.1-pro-preview', supportedGenerationMethods: ['generateContent']}
+        ]
+      });
+    }
+  });
+
+  // 支持 embedContent 的模型必须被过滤；未声明能力的模型保留；重复项只保留一次。
+  assert.deepEqual(result, {ok: true, models: [{id: 'gemini-3.1-pro-preview'}, {id: 'gemini-3.5-flash'}]});
+  assert.equal(requestedUrl, 'https://generativelanguage.example/v1beta/models');
+  assert.equal(requestedHeaders['x-goog-api-key'], 'gemini-key');
+  assert.equal(requestedHeaders['x-source'], 'echo-tui');
+});
+
+test('listProviderModels uses the OpenCode Go catalog for the gemini preset', async () => {
+  let requestedUrl;
+  const result = await listProviderModels(createProvider({
+    preset: 'opencode-go-gemini',
+    apiKey: 'oc-key',
+    baseURL: 'https://ignored.example/v1',
+    headers: undefined
+  }), {
+    fetch: async (url) => {
+      requestedUrl = url;
+      return createJsonResponse(200, {
+        data: [
+          {id: 'gemini-4-argon', api: {'generate-content': {}}},
+          {id: 'claude-sonnet-4', api: {messages: {}}}
+        ]
+      });
+    }
+  });
+
+  assert.deepEqual(result, {ok: true, models: [{id: 'gemini-4-argon'}]});
+  assert.equal(requestedUrl, 'https://opencode.ai/inference/go/v1/models');
+});
+
+test('listProviderModels redacts Gemini secrets in failures', async () => {
+  const result = await listProviderModels(createProvider({
+    preset: 'gemini-compatible-api',
+    apiKey: 'gemini-secret-key'
+  }), {
+    fetch: async () => ({
+      ok: false,
+      status: 401,
+      text: async () => JSON.stringify({error: {message: 'api_key=gemini-secret-key rejected'}})
+    })
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'error');
+  assert.doesNotMatch(result.error, /gemini-secret-key/);
+  assert.match(result.error, /<redacted>/);
 });
 
 test('listProviderModels lists Codex OAuth models with bearer token and account header', async () => {
@@ -266,6 +345,13 @@ test('resolveProviderConnection allows Codex OAuth without API key', () => {
 
   assert.equal('ok' in connection, false);
   assert.equal(connection.listKind, 'codex');
+});
+
+test('resolveProviderConnection exposes Gemini model listing metadata', () => {
+  const connection = resolveProviderConnection(createProvider({preset: 'gemini-compatible-api', apiKey: 'gemini-key'}));
+
+  assert.equal('ok' in connection, false);
+  assert.equal(connection.listKind, 'gemini');
 });
 
 test('resolveProviderConnection injects one-shot session header for OpenCode Go', () => {

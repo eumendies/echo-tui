@@ -5,6 +5,7 @@ import OpenAI from 'openai';
 
 import {redactSensitiveText} from '../agent/agent-errors';
 import {CODEX_OAUTH_MODELS_URL, resolveCodexOAuthCredential} from './codex-oauth';
+import {isOpencodeGoBaseUrl} from './opencode-usage';
 import {getProviderPreset, providerRequiresApiKey} from './provider-presets';
 import type {AgentType, CodexOAuthCredential, CodexOAuthRuntimeConfig} from '../types/agent';
 import type {CommandConfigListModelsResult, ConfigProviderDraft, ConfigRemoteModel} from '../types/command';
@@ -30,7 +31,7 @@ type ProviderModelListDependencies = {
   resolveCodexOAuthCredential?: (config: CodexOAuthRuntimeConfig) => Promise<CodexOAuthCredential>;
 };
 
-type ProviderModelListKind = 'openai' | 'anthropic' | 'codex';
+type ProviderModelListKind = 'openai' | 'anthropic' | 'gemini' | 'codex';
 
 type ProviderConnection = {
   apiKey: string;
@@ -44,11 +45,15 @@ const MODEL_LIST_KIND_BY_AGENT_TYPE: Partial<Record<AgentType, ProviderModelList
   'openai': 'openai',
   'openai-chat': 'openai',
   'anthropic': 'anthropic',
+  'gemini': 'gemini',
   'codex': 'codex'
 };
 
 const MODEL_LIST_MAX_RETRIES = 3;
 const MODEL_LIST_LIMIT = 100;
+const GEMINI_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+// OpenCode Go 的 Gemini 网关没有 /v1beta/models 目录，统一模型目录位于契约化的 inference 路径。
+const OPENCODE_GO_GEMINI_MODELS_URL = 'https://opencode.ai/inference/go/v1/models';
 
 function resolveProviderConnection(provider: ConfigProviderDraft): CommandConfigListModelsResult | ProviderConnection {
   const preset = getProviderPreset(provider.preset);
@@ -99,12 +104,7 @@ async function listProviderModels(provider: ConfigProviderDraft, dependencies: P
   }
 
   try {
-    const response = connection.listKind === 'codex'
-      ? await listCodexModels(connection, dependencies.fetch || fetch, dependencies.resolveCodexOAuthCredential || resolveCodexOAuthCredential)
-      : connection.listKind === 'openai'
-        ? await listOpenAiModels(connection, dependencies.OpenAIClient || OpenAI)
-        : await listAnthropicModels(connection, dependencies.AnthropicClient || Anthropic);
-    const models = connection.listKind === 'codex' ? extractCodexModels(response) : extractModels(response);
+    const models = await loadProviderModels(connection, dependencies);
 
     return {
       ok: true,
@@ -117,6 +117,22 @@ async function listProviderModels(provider: ConfigProviderDraft, dependencies: P
       reason: 'error',
       error: redactProviderModelListError(error, provider)
     };
+  }
+}
+
+/**
+ * 按 provider 协议选择厂商 models 接口，并把响应归一化为模型 id 列表。
+ */
+async function loadProviderModels(connection: ProviderConnection, dependencies: ProviderModelListDependencies): Promise<ConfigRemoteModel[]> {
+  switch (connection.listKind) {
+    case 'codex':
+      return extractCodexModels(await listCodexModels(connection, dependencies.fetch || fetch, dependencies.resolveCodexOAuthCredential || resolveCodexOAuthCredential));
+    case 'gemini':
+      return extractGeminiModels(await listGeminiModels(connection, dependencies.fetch || fetch));
+    case 'anthropic':
+      return extractModels(await listAnthropicModels(connection, dependencies.AnthropicClient || Anthropic));
+    case 'openai':
+      return extractModels(await listOpenAiModels(connection, dependencies.OpenAIClient || OpenAI));
   }
 }
 
@@ -169,6 +185,37 @@ async function listCodexModels(connection: ProviderConnection, requestFetch: typ
   return text ? JSON.parse(text) : {};
 }
 
+/**
+ * 调用 Gemini models 目录：标准端点用 `x-goog-api-key` 鉴权，
+ * OpenCode Go 网关（面向 @ai-sdk/google 设计）同样接受该 header。
+ */
+async function listGeminiModels(connection: ProviderConnection, requestFetch: typeof fetch): Promise<unknown> {
+  const response = await requestFetch(resolveGeminiModelsUrl(connection.baseURL), {
+    method: 'GET',
+    headers: {
+      ...(connection.headers || {}),
+      ...(connection.apiKey ? {'x-goog-api-key': connection.apiKey} : {})
+    }
+  });
+  const text = await response.text();
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} ${text}`);
+  }
+
+  return text ? JSON.parse(text) : {};
+}
+
+/** OpenCode Go 网关使用统一模型目录；其余 baseURL 走标准 `<baseURL>/models`。 */
+function resolveGeminiModelsUrl(baseURL: string | undefined): string {
+  if (isOpencodeGoBaseUrl(baseURL)) {
+    return OPENCODE_GO_GEMINI_MODELS_URL;
+  }
+
+  const base = (baseURL || GEMINI_DEFAULT_BASE_URL).replace(/\/+$/u, '');
+  return base.endsWith('/models') ? base : `${base}/models`;
+}
+
 function extractModels(response: unknown): ConfigRemoteModel[] {
   const entries = Array.isArray(response)
     ? response
@@ -190,6 +237,81 @@ function extractModels(response: unknown): ConfigRemoteModel[] {
   }
 
   return models;
+}
+
+/**
+ * 归一化 Gemini 模型目录：标准端点返回 `{models:[{name, supportedGenerationMethods}]}`，
+ * OpenCode Go 返回统一目录（`api['generate-content']` 表示支持 Gemini 生成）。
+ * 模型名的 `models/` 前缀必须剥离，避免请求 URL 出现双层前缀。
+ */
+function extractGeminiModels(response: unknown): ConfigRemoteModel[] {
+  const entries = isRecord(response) && Array.isArray(response.models)
+    ? response.models
+    : isRecord(response) && Array.isArray(response.data)
+      ? response.data
+      : Array.isArray(response)
+        ? response
+        : [];
+  const seen = new Set<string>();
+  const models: ConfigRemoteModel[] = [];
+
+  for (const entry of entries) {
+    if (!supportsGeminiGeneration(entry)) {
+      continue;
+    }
+
+    const id = readGeminiModelId(entry);
+
+    if (!id || seen.has(id)) {
+      continue;
+    }
+
+    seen.add(id);
+    models.push({id});
+  }
+
+  return models;
+}
+
+/** 目录未声明能力时保留模型；声明了则要求支持 Gemini 生成。 */
+function supportsGeminiGeneration(entry: unknown): boolean {
+  if (!isRecord(entry)) {
+    return true;
+  }
+
+  if (Array.isArray(entry.supportedGenerationMethods)) {
+    return entry.supportedGenerationMethods.includes('generateContent');
+  }
+
+  if (isRecord(entry.api)) {
+    return Boolean(entry.api['generate-content']);
+  }
+
+  return true;
+}
+
+function readGeminiModelId(entry: unknown): string | undefined {
+  if (typeof entry === 'string') {
+    return stripGeminiModelPrefix(entry);
+  }
+
+  if (!isRecord(entry)) {
+    return undefined;
+  }
+
+  const id = typeof entry.id === 'string'
+    ? entry.id
+    : typeof entry.name === 'string'
+      ? entry.name
+      : typeof entry.model === 'string'
+        ? entry.model
+        : undefined;
+
+  return id === undefined ? undefined : stripGeminiModelPrefix(id);
+}
+
+function stripGeminiModelPrefix(id: string): string | undefined {
+  return id.trim().replace(/^(?:models\/)+/u, '').trim() || undefined;
 }
 
 function readModelId(entry: unknown): string | undefined {

@@ -6,6 +6,7 @@ import type {SkillSourceKind} from './skill';
 export const OPENAI_REASONING_EXTENSION_KIND = 'openai_reasoning';
 export const OPENAI_CHAT_REASONING_EXTENSION_KIND = 'openai_chat_reasoning';
 export const ANTHROPIC_THINKING_EXTENSION_KIND = 'anthropic_thinking';
+export const GEMINI_THINKING_EXTENSION_KIND = 'gemini_thinking';
 
 export type KnownTranscriptRole = 'user' | 'assistant' | 'system' | 'error' | 'compaction_notice' | 'local_notice' | 'reasoning_summary' | 'shell' | 'tool_call' | 'tool_result' | 'subagent';
 
@@ -239,6 +240,19 @@ export type ShellTranscriptRecord = TranscriptRecordBase & {
   truncated?: boolean;
 };
 
+/**
+ * Gemini 原生响应 part 的签名事实。
+ *
+ * Gemini 3/4 推理模型要求把 `thoughtSignature` 原样回传到与响应时相同的 part 上，
+ * 因此按 part 出现顺序逐条保存，而不是只存一段拼接后的思考文本。
+ */
+export type GeminiThinkingEntry = {
+  text?: string; // 思考或空文本块的原文；仅携带签名的块省略。
+  thought?: boolean; // true 表示该 part 来自 `thought: true` 思考块。
+  thoughtSignature?: string; // 服务端签名，多轮续传必须原样回传。
+  toolCallId?: string; // 存在时表示该签名属于对应 functionCall part，而不是独立文本 part。
+};
+
 export type TranscriptExtension =
   | {
       kind: typeof OPENAI_REASONING_EXTENSION_KIND;
@@ -257,6 +271,10 @@ export type TranscriptExtension =
       block:
         | {type: 'thinking'; thinking: string; signature: string}
         | {type: 'redacted_thinking'; data: string};
+    }
+  | {
+      kind: typeof GEMINI_THINKING_EXTENSION_KIND;
+      parts: GeminiThinkingEntry[]; // 按响应 part 顺序排列的思考/签名事实。
     }
   | {
       kind: 'unknown';

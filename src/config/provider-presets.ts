@@ -75,6 +75,14 @@ const DEFAULT_PROVIDER_PRESETS: ProviderPreset[] = [
     suggestedModels: ['claude-sonnet-4', 'claude-opus-4']
   },
   {
+    id: 'gemini-compatible-api',
+    label: 'Gemini Compatible API',
+    description: 'Google Gemini generateContent API 或兼容 Gemini 协议的服务。',
+    agentType: 'gemini',
+    baseURLMode: 'optional',
+    suggestedModels: ['gemini-3.1-pro-preview', 'gemini-3.5-flash']
+  },
+  {
     id: 'xiaomi-api',
     label: 'Xiaomi API',
     description: '小米 API 服务。',
@@ -219,6 +227,18 @@ const DEFAULT_PROVIDER_PRESETS: ProviderPreset[] = [
     headers: {'User-Agent': 'echo-tui/1.0'},
     sessionHeader: 'x-opencode-session',
     suggestedModels: ['minimax-m3', 'qwen3.8-max', 'qwen3.7-plus']
+  },
+  {
+    id: 'opencode-go-gemini',
+    label: 'OpenCode Go (Gemini)',
+    description: 'OpenCode Go 订阅，Gemini generateContent 协议模型。',
+    agentType: 'gemini',
+    baseURLMode: 'fixed',
+    // 适配器以 baseURL + /models/<model>:streamGenerateContent 拼接端点，v1beta 必须由 baseURL 自带。
+    baseURL: 'https://opencode.ai/inference/go/google/v1beta',
+    headers: {'User-Agent': 'echo-tui/1.0'},
+    sessionHeader: 'x-opencode-session',
+    suggestedModels: ['gemini-4-argon']
   }
 ];
 

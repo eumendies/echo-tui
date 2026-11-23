@@ -30,11 +30,11 @@
 - **THEN** 配置中心 SHALL 保持打开并将当前模型草稿标记为已保存
 
 ### Requirement: Provider preset catalog
-系统 SHALL 提供 provider preset catalog，将用户可见 provider 类型映射为后台运行时协议配置。配置面板 SHALL 让用户选择 provider preset，不得要求或展示 `agentType` 字段。catalog SHALL 至少包含 OpenAI Responses API、OpenAI Chat Compatible API、Anthropic Compatible API 和 Xiaomi Mimo Token Plan preset；后续预定义 provider SHALL 能通过新增 preset 元数据复用已有 agent adapter。
+系统 SHALL 提供 provider preset catalog，将用户可见 provider 类型映射为后台运行时协议配置。配置面板 SHALL 让用户选择 provider preset，不得要求或展示 `agentType` 字段。catalog SHALL 至少包含 OpenAI Responses API、OpenAI Chat Compatible API、Anthropic Compatible API、Gemini Compatible API、Xiaomi Mimo Token Plan 以及 OpenCode Go 系列（含 `opencode-go`、`opencode-go-responses`、`opencode-go-anthropic`、`opencode-go-gemini`）preset；后续预定义 provider SHALL 能通过新增 preset 元数据复用已有 agent adapter。
 
-#### Scenario: 首版 provider 类型
+#### Scenario: 首版与扩展 provider 类型
 - **WHEN** 用户新增 provider 并打开 provider 类型选择
-- **THEN** 配置面板 SHALL 提供 OpenAI Responses API、OpenAI Chat Compatible API、Anthropic Compatible API 和 Xiaomi Mimo Token Plan 选项
+- **THEN** 配置面板 SHALL 提供 OpenAI Responses API、OpenAI Chat Compatible API、Anthropic Compatible API、Gemini Compatible API、OpenCode Go 系列和 Xiaomi Mimo Token Plan 等选项
 - **THEN** 每个选项 SHALL 显示用户可理解的名称和说明，而不是显示 `agentType`
 
 #### Scenario: 后台解析 agent type
@@ -43,7 +43,7 @@
 - **THEN** 用户输入或配置面板 SHALL NOT 直接提供 `agentType`
 
 #### Scenario: 预定义 provider 使用固定协议参数
-- **WHEN** catalog 中存在 Xiaomi Mimo Token Plan 这类预定义 provider preset，且该 preset 定义固定 `baseURL`、headers 或 `agentType: "openai-chat"`
+- **WHEN** catalog 中存在 Xiaomi Mimo Token Plan 或 `opencode-go-gemini` 这类预定义 provider preset，且该 preset 定义固定 `baseURL`、headers、`sessionHeader` 或对应 `agentType`
 - **THEN** 配置面板 SHALL 只要求用户填写该 preset 需要的用户字段，例如 API key 和模型
 - **THEN** 保存和运行时解析 SHALL 使用 catalog 中的固定协议参数
 
@@ -102,6 +102,12 @@
 - **AND** fixed Base URL preset SHALL 使用 preset catalog 中的固定 Base URL，而不是用户草稿中的 Base URL
 - **AND** 系统 SHALL 合并 preset headers 和现有 provider profile 中隐藏保留的字符串 headers
 
+#### Scenario: Gemini 与 OpenCode Go Gemini 模型枚举
+- **WHEN** 用户在 `gemini-compatible-api` provider 详情页激活 `list models`
+- **THEN** 系统 SHALL 调用 `<baseURL>/models`（缺省 `https://generativelanguage.googleapis.com/v1beta/models`），剥离模型名的 `models/` 前缀并在存在 `supportedGenerationMethods` 时过滤出支持 `generateContent` 的模型
+- **WHEN** 用户在 `opencode-go-gemini` provider 详情页激活 `list models`
+- **THEN** 系统 SHALL 调用 `https://opencode.ai/inference/go/v1/models` 并筛选支持 `generate-content` 的 Gemini 模型（如 `gemini-4-argon`）
+
 #### Scenario: 模型枚举加载状态
 - **WHEN** 用户激活 `list models` 且请求尚未完成
 - **THEN** 配置面板 SHALL 显示模型枚举 loading 状态
@@ -117,18 +123,6 @@
 - **THEN** 配置面板 SHALL 显示脱敏后的错误信息
 - **AND** 错误信息 SHALL NOT 包含 API key、Bearer token、Authorization header、x-api-key 或隐藏 headers 的值
 - **AND** 系统 SHALL 保留当前 provider 草稿并允许用户继续编辑或手动添加模型
-
-#### Scenario: 模型枚举不重复添加模型
-- **WHEN** 远端模型列表中的某个模型 id 已存在于当前 provider 草稿
-- **AND** 用户选择该模型 id
-- **THEN** 系统 SHALL NOT 重复添加同名模型
-- **AND** 系统 SHALL 返回 provider 详情页并聚焦已有模型行
-
-#### Scenario: 模型枚举不影响未保存配置
-- **WHEN** 用户完成一次模型枚举并选择模型
-- **AND** 用户随后按 Esc 取消 `/config`
-- **THEN** 系统 SHALL 关闭 command session
-- **AND** 系统 SHALL NOT 修改 `~/.echo/config.json`
 
 ### Requirement: 配置持久化
 `/config` 命令 SHALL 读取和写入 `~/.echo/config.json`。保存时 SHALL 写入 `llm.providers`、`llm.models` 和 `llm.selectedModel` 的 provider-backed preset 配置结构，并 SHALL 完整处理 provider `headers` 和模型 `contextWindow`。对于 UI 不展示的 `reasoning` 对象，系统 SHALL 在模型仍存在时隐藏保留其原始有效配置。系统 SHALL 保留 root 上与 LLM 配置面板无关的配置节点，写入 SHALL 使用临时文件加 rename 的原子写入方式。
@@ -344,3 +338,4 @@
 - **THEN** 系统 SHALL 关闭 command session
 - **THEN** 系统 SHALL NOT 修改 `~/.echo/config.json`
 - **THEN** 系统 SHALL NOT 写入任何 Codex OAuth credential
+

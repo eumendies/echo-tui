@@ -98,6 +98,7 @@ const BUILTIN_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   'gemini-3.1-flash-lite-preview': 1_048_576,
   'gemini-3.1-flash-lite': 1_048_576,
   'gemini-3.5-flash': 1_048_576,
+  'gemini-4-argon': 1_048_576,
   'deepseek-chat': 131_072,
   'deepseek-reasoner': 131_072,
   'deepseek-r1': 65_536,
@@ -489,7 +490,13 @@ function parseModelProfile(rawProfile: ConfigSource, index: number, provider: st
   }
 
   const providerProfile = providers.get(provider)!;
-  const reasoningEffort = providerProfile.agentType === 'openai' || providerProfile.agentType === 'openai-chat' || providerProfile.agentType === 'anthropic' || providerProfile.agentType === 'codex'
+  // reasoning.summary 仍只属于 OpenAI Responses；effort 是所有支持思考档位的协议共有的。
+  const supportsReasoningEffort = providerProfile.agentType === 'openai' ||
+    providerProfile.agentType === 'openai-chat' ||
+    providerProfile.agentType === 'anthropic' ||
+    providerProfile.agentType === 'gemini' ||
+    providerProfile.agentType === 'codex';
+  const reasoningEffort = supportsReasoningEffort
     ? readOptionalReasoningEffort(rawProfile, id)
     : undefined;
   const reasoningSummary = providerProfile.agentType === 'openai'
