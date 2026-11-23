@@ -98,7 +98,7 @@ TBD - created by archiving change add-status-codex-usage. Update Purpose after a
 - **AND** surface MAY 裁剪路径、memory 摘要或重置时间，但 MUST 保留两个可用窗口的标签、进度和百分比
 
 ### Requirement: 查询 OpenCode Go 订阅用量
-当活动 provider 的 baseURL 命中 OpenCode Go 服务(hostname 为 `opencode.ai` 且路径以 `/zen/go/` 开头，覆盖 `opencode-go`、`opencode-go-responses`、`opencode-go-anthropic` 三个预设)时，系统 SHALL 使用活动 config 的 API key 以 Bearer 方式查询 `GET https://opencode.ai/zen/go/v1/usage`，并 SHALL 把响应归一化为 5 小时、每周、每月三个配额窗口的窗口名、状态、百分比与重置时间。查询与解析过程 MUST NOT 在错误信息中暴露 API key 或原始敏感响应。baseURL 未命中时系统 SHALL NOT 发起该请求。
+当活动 provider 的 baseURL 命中 OpenCode Go 服务(hostname 为 `opencode.ai` 且路径以 `/zen/go/` 或 `/inference/go/` 开头，覆盖 `opencode-go`、`opencode-go-responses`、`opencode-go-anthropic`、`opencode-go-gemini` 四个预设)时，系统 SHALL 使用活动 config 的 API key 以 Bearer 方式查询 `GET https://opencode.ai/zen/go/v1/usage`，并 SHALL 把响应归一化为 5 小时、每周、每月三个配额窗口的窗口名、状态、百分比与重置时间。查询与解析过程 MUST NOT 在错误信息中暴露 API key 或原始敏感响应。baseURL 未命中时系统 SHALL NOT 发起该请求。
 
 #### Scenario: 成功查询三个配额窗口
 - **WHEN** 活动 provider baseURL 命中 OpenCode Go 且 usage endpoint 返回有效数据
@@ -239,3 +239,4 @@ Todo 页面 SHALL 展示打开或刷新 status 时当前 session 的完整 `Todo
 - **THEN** 系统 SHALL 将标签列收敛到适合可用内容宽度的安全范围
 - **AND** value SHALL 继续使用既有安全裁剪规则
 - **AND** 每一行 SHALL NOT 写满终端末列或触发额外自动换行
+

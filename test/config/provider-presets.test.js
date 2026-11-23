@@ -47,3 +47,24 @@ test('openai codex preset declares the session affinity header used by ChatGPT c
   assert.equal(preset.agentType, 'codex');
   assert.equal(preset.sessionHeader, 'session-id');
 });
+
+test('gemini compatible preset targets the native generateContent protocol', () => {
+  const preset = getProviderPreset('gemini-compatible-api');
+
+  assert.equal(preset.agentType, 'gemini');
+  assert.equal(preset.baseURLMode, 'optional');
+  assert.equal(preset.baseURL, undefined);
+  assert.deepEqual(preset.suggestedModels, ['gemini-3.1-pro-preview', 'gemini-3.5-flash']);
+});
+
+test('opencode go gemini preset pins the inference v1beta endpoint and session header', () => {
+  const preset = getProviderPreset('opencode-go-gemini');
+
+  assert.equal(preset.agentType, 'gemini');
+  assert.equal(preset.baseURLMode, 'fixed');
+  assert.equal(preset.baseURL, 'https://opencode.ai/inference/go/google/v1beta');
+  assert.equal(preset.sessionHeader, 'x-opencode-session');
+  assert.deepEqual(preset.headers, {'User-Agent': 'echo-tui/1.0'});
+  assert.deepEqual(preset.suggestedModels, ['gemini-4-argon']);
+  assert.ok(listProviderPresets().some((candidate) => candidate.id === 'opencode-go-gemini'));
+});

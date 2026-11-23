@@ -2,12 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
+  BUILTIN_MODEL_CONTEXT_WINDOWS,
   DEFAULT_BASH_TOOL_MAX_OUTPUT_BYTES,
   DEFAULT_BASH_TOOL_TIMEOUT_MS,
   DEFAULT_CONTEXT_WINDOW,
   LlmConfigError,
   resolveContextWindow
 } = require('../../src/config/llm-config');
+const {listProviderPresets} = require('../../src/config/provider-presets');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 
 function withContext(options, read) {
@@ -57,6 +59,7 @@ const OPENAI_PRESET = 'openai-responses-api';
 const CODEX_OAUTH_PRESET = 'openai-codex-oauth';
 const OPENAI_CHAT_PRESET = 'openai-chat-compatible-api';
 const ANTHROPIC_PRESET = 'anthropic-compatible-api';
+const GEMINI_PRESET = 'gemini-compatible-api';
 const XIAOMI_MIMO_TOKEN_PLAN_PRESET = 'xiaomi-mimo-token-plan';
 const FAKE_PRESET = 'fake-agent';
 
@@ -157,6 +160,31 @@ test('resolveContextWindow matches built-in model names exactly and case-insensi
   assert.equal(resolveContextWindow({ model: 'MiniMax-M2.5' }), 1_000_000);
   assert.equal(resolveContextWindow({ model: 'mimo-v2.5' }), 1_048_576);
   assert.equal(resolveContextWindow({ model: 'doubao-seed-2-0-pro-260215' }), 256_000);
+  // 2026 下半年新增旗舰与本地/网关标识。
+  assert.equal(resolveContextWindow({ model: 'gpt-6.2-astra' }), 1_050_000);
+  assert.equal(resolveContextWindow({ model: 'gpt-6.1-terra' }), 1_050_000);
+  assert.equal(resolveContextWindow({ model: 'claude-fable-5-2' }), 1_000_000);
+  assert.equal(resolveContextWindow({ model: 'claude-fable-5-1' }), 1_000_000);
+  assert.equal(resolveContextWindow({ model: 'gemini-4-hydrogen' }), 1_048_576);
+  assert.equal(resolveContextWindow({ model: 'gemini-3.8-flash' }), 1_048_576);
+  // 大小写不敏感同样适用于新增条目。
+  assert.equal(resolveContextWindow({ model: 'Kimi-K3.1-Pro' }), 1_048_576);
+  assert.equal(resolveContextWindow({ model: 'grok-4.6' }), 500_000);
+  assert.equal(resolveContextWindow({ model: 'omen-alpha' }), 500_000);
+  assert.equal(resolveContextWindow({ model: 'llama3.1:8b' }), 131_072);
+  assert.equal(resolveContextWindow({ model: 'qwen2.5-coder:7b' }), 32_768);
+  // 与官方口径冲突的旧值已修正。
+  assert.equal(resolveContextWindow({ model: 'glm-5.3' }), 1_048_576);
+  assert.equal(resolveContextWindow({ model: 'qwen3.8-max' }), 1_000_000);
+});
+
+test('every preset suggested model resolves through the built-in window table', () => {
+  const missing = listProviderPresets().flatMap((preset) => (preset.suggestedModels || [])
+    .filter((model) => !Object.hasOwn(BUILTIN_MODEL_CONTEXT_WINDOWS, model.toLowerCase()))
+    .map((model) => `${preset.id}:${model}`));
+
+  // 建议模型缺窗口会静默回退默认窗口：大窗口模型被过早压缩，小窗口本地模型直接超限报错。
+  assert.deepEqual(missing, []);
 });
 
 test('resolveContextWindow no longer uses broad family substring matches', () => {
@@ -999,6 +1027,67 @@ test('readLlmConfig keeps Chat and Anthropic effort while ignoring OpenAI-only r
   assert.equal(anthropicConfig.agentType, 'anthropic');
   assert.equal(anthropicConfig.reasoningEffort, 'high');
   assert.equal(anthropicConfig.reasoningSummary, undefined);
+});
+
+test('readLlmConfig resolves gemini provider effort and the built-in gemini-4-argon window', () => {
+  const config = readLlmConfig({
+    configPath: '/tmp/echo-config.json',
+    readFile: readConfigFrom(JSON.stringify({
+      llm: {
+        selectedModel: 'gemini',
+        providers: {
+          gemini: {
+            preset: GEMINI_PRESET,
+            apiKey: 'gemini-api-key',
+            baseURL: 'https://generativelanguage.googleapis.com/v1beta'
+          }
+        },
+        models: [
+          { id: 'gemini', provider: 'gemini', model: 'gemini-4-argon', reasoning: { effort: 'high', summary: 'auto' } }
+        ]
+      }
+    }))
+  });
+
+  assert.deepEqual(config, {
+    apiKey: 'gemini-api-key',
+    agentType: 'gemini',
+    baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-4-argon',
+    reasoningEffort: 'high',
+    contextWindow: undefined,
+    tools: DEFAULT_TOOLS
+  });
+  // profile 未配置 contextWindow 时按内置模型表回退，而不是默认窗口。
+  assert.equal(resolveContextWindow({model: config.model}), 1_048_576);
+});
+
+test('readLlmConfig resolves the OpenCode Go gemini preset session header and endpoint', () => {
+  const config = readLlmConfig({
+    configPath: '/tmp/echo-config.json',
+    readFile: readConfigFrom(JSON.stringify({
+      llm: {
+        selectedModel: 'argon',
+        providers: {
+          argon: { preset: 'opencode-go-gemini', apiKey: 'oc-key', baseURL: 'https://ignored.example/v1' }
+        },
+        models: [
+          { id: 'argon', provider: 'argon', model: 'gemini-4-argon' }
+        ]
+      }
+    }))
+  });
+
+  assert.deepEqual(config, {
+    apiKey: 'oc-key',
+    agentType: 'gemini',
+    baseURL: 'https://opencode.ai/inference/go/google/v1beta',
+    headers: {'User-Agent': 'echo-tui/1.0'},
+    sessionHeader: 'x-opencode-session',
+    model: 'gemini-4-argon',
+    contextWindow: undefined,
+    tools: DEFAULT_TOOLS
+  });
 });
 
 test('readLlmConfig uses provider-backed first profile when selectedModel is omitted or stale', () => {

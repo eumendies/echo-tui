@@ -134,6 +134,8 @@ function estimateRecordContextTokens(record: TranscriptRecord, category: Context
         return estimateTextTokens(record.extension.reasoningContent);
       case 'anthropic_thinking':
         return estimateJsonTokens(record.extension.block);
+      case 'gemini_thinking':
+        return estimateJsonTokens(record.extension.parts);
       case 'unknown':
         return 0;
     }

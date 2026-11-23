@@ -140,6 +140,29 @@ test('queryOpencodeUsage passes through the normalized usage on opencode-go base
   });
 });
 
+test('queryOpencodeUsage also covers the gemini inference base url', async (t) => {
+  const originalFetch = globalThis.fetch;
+  let requestedUrl;
+  globalThis.fetch = async (url) => {
+    requestedUrl = url;
+    return createOkResponse(USAGE_PAYLOAD);
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const ports = createPorts({
+    agentType: 'gemini',
+    apiKey: 'oc-secret',
+    baseURL: 'https://opencode.ai/inference/go/google/v1beta'
+  });
+  const result = await ports.status.queryOpencodeUsage();
+
+  assert.equal(result.status, 'available');
+  // 用量接口始终走 zen 路径，与 gemini 网关前缀无关。
+  assert.equal(requestedUrl, 'https://opencode.ai/zen/go/v1/usage');
+});
+
 test('queryOpencodeUsage degrades fetch failures to a redacted unavailable state', async (t) => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => {

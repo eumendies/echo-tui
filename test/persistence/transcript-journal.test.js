@@ -125,6 +125,48 @@ test('an invalid boundary reset replays as a single non-reversible checkpoint', 
   assert.equal(loaded.session.changeHistory[0].status, 'invalid');
 });
 
+test('journal replay restores gemini_thinking extension records', () => {
+  const record = {
+    role: 'extension',
+    text: '',
+    extension: {
+      kind: 'gemini_thinking',
+      parts: [
+        {text: 'inspect first', thought: true, thoughtSignature: 'sig-thought'},
+        {thoughtSignature: 'sig-empty'},
+        {thoughtSignature: 'sig-tool', toolCallId: 'call_1'}
+      ]
+    }
+  };
+
+  const loaded = replayTranscriptJournal(`${createJournalLines([createAppendRecordsOperation([record])]).join('\n')}\n`);
+
+  assert.deepEqual(loaded.session.records, [record]);
+  assert.equal(loaded.requiresRepair, false);
+});
+
+test('journal replay rejects corrupt gemini_thinking parts in the middle of a journal', () => {
+  const malformed = [
+    'not-an-array',
+    [{text: 1}],
+    [{thought: 'yes'}],
+    [{thoughtSignature: 1}],
+    [{toolCallId: 1}],
+    [42]
+  ];
+
+  for (const parts of malformed) {
+    const broken = {role: 'extension', text: '', extension: {kind: 'gemini_thinking', parts}};
+    const journal = createJournalLines([
+      createAppendRecordsOperation([broken]),
+      createAppendRecordsOperation([{role: 'user', text: 'later'}])
+    ]).join('\n');
+
+    // 损坏记录出现在中间行时属于不可恢复损坏，不能按中断写入的尾行忽略。
+    assert.equal(replayTranscriptJournal(`${journal}\n`), null, JSON.stringify(parts));
+  }
+});
+
 test('popping an empty change history is unrecoverable even on the final line', () => {
   const journal = createJournalLines([
     createAppendRecordsOperation([{role: 'user', text: 'only'}]),

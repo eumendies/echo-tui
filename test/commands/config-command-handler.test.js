@@ -437,6 +437,46 @@ test('config command state clears models when selected preset has no suggestions
   assert.match(driver.getState().error, /至少需要一个模型/);
 });
 
+test('config command state selects the Gemini preset and keeps the optional base URL', () => {
+  const driver = createStateDriver();
+
+  openForm(driver);
+  openForm(driver);
+  const preset = selectPresetByLabel(driver, 'Gemini Compatible API');
+
+  assert.equal(preset.agentType, 'gemini');
+  assert.equal(driver.getState().draft.providers[0].preset, 'gemini-compatible-api');
+  assert.equal(driver.getState().draft.providers[0].label, preset.label);
+  assert.deepEqual(driver.getState().draft.providers[0].models.map((model) => model.model), preset.suggestedModels);
+  // optional Base URL 模式保留用户已填写的网关地址，切换 preset 不得清空。
+  assert.equal(driver.getState().draft.providers[0].baseURL, 'https://chat.example/v1');
+
+  const saveResult = submitFormSave(driver);
+
+  assert.equal(saveResult.kind, 'save');
+  assert.equal(saveResult.draft.providers[0].preset, 'gemini-compatible-api');
+});
+
+test('config command state pins the OpenCode Go Gemini endpoint through the preset', () => {
+  const driver = createStateDriver();
+
+  openForm(driver);
+  openForm(driver);
+  const preset = selectPresetByLabel(driver, 'OpenCode Go (Gemini)');
+
+  assert.equal(driver.getState().draft.providers[0].preset, 'opencode-go-gemini');
+  assert.equal(driver.getState().draft.providers[0].label, preset.label);
+  // fixed 模式不把 preset 固定端点写进草稿，保存后由运行时按 preset 解析。
+  assert.equal(driver.getState().draft.providers[0].baseURL, undefined);
+  assert.deepEqual(driver.getState().draft.providers[0].models.map((model) => model.model), ['gemini-4-argon']);
+
+  const saveResult = submitFormSave(driver);
+
+  assert.equal(saveResult.kind, 'save');
+  assert.equal(saveResult.draft.providers[0].preset, 'opencode-go-gemini');
+  assert.equal(saveResult.draft.providers[0].baseURL, undefined);
+});
+
 test('config command state returns validation error instead of saving invalid draft', () => {
   const driver = createStateDriver({
     providers: [{id: 'bad', label: 'Bad', preset: 'openai-responses-api', apiKey: '', models: []}],
