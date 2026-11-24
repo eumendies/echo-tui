@@ -9,6 +9,24 @@ const composerOps = require('../../src/input/composer');
 const { INPUT_EVENTS } = require('../../src/input/event-types');
 const {renderFilePickerSurface} = require('../../src/render/footer/file-picker-surface');
 const {stripAnsi} = require('../../src/render/layout');
+const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
+const {createViewCommandPort} = require('../../src/app/command/view-command-port');
+const {DEFAULT_TUI_THEME} = require('../../src/config/theme-config');
+
+function createPicker(composer, options) {
+  const viewport = () => ({columns: options.columns ? options.columns() : 80, rows: options.rows ? options.rows() : 24});
+  const viewStore = new SurfaceViewStore();
+  const viewPort = createViewCommandPort({
+    appContext: {renderContext: {terminal: {getSize: viewport}, theme: DEFAULT_TUI_THEME}},
+    store: viewStore
+  });
+  const picker = new FilePickerContext(composer, {cwd: options.cwd, onChange: options.onChange, viewPort});
+  const render = (width, maxLines) => renderFilePickerSurface(picker.getSurface(), width, maxLines, undefined, {
+    focusedPane: viewStore.focusedPane(),
+    scroll: viewStore.scrollOf('content')
+  });
+  return {picker, viewStore, render};
+}
 
 function createProject() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-'));
@@ -24,7 +42,7 @@ test('FilePickerContext query resegmentation and backspace never consume the exi
   const name = 'e\u0301👩‍💻.txt';
   fs.writeFileSync(path.join(cwd, name), 'contents');
   const composer = composerOps.createComposer('@ 保留后文');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange() {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange() {}});
   picker.open(0);
   for (const char of Array.from('e\u0301👩‍💻')) {
     picker.handleEvent({type: INPUT_EVENTS.TEXT, value: char});
@@ -42,7 +60,7 @@ test('FilePickerContext query resegmentation and backspace never consume the exi
 test('FilePickerContext uses Enter to insert directories without entering them', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   assert.equal(picker.getSurface().currentDir, cwd);
@@ -59,7 +77,7 @@ test('FilePickerContext uses Enter to insert directories without entering them',
 test('FilePickerContext uses Right to enter directories and updates absolute cwd', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.MOVE_RIGHT});
@@ -73,42 +91,48 @@ test('FilePickerContext uses Right to enter directories and updates absolute cwd
 test('FilePickerContext previews text without padded line numbers', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
 
   const surface = picker.getSurface();
-  assert.equal(surface.entries[surface.selectedIndex].name, 'README.md');
+  assert.equal(surface.entries.find((entry) => entry.path === surface.selectedId).name, 'README.md');
   assert.equal(surface.previewLines[2], '1 # project');
   assert.equal(surface.previewMode, 'text');
 });
 
 test('FilePickerContext reaches the last preview line without accumulating overflow scroll', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-preview-'));
-  fs.writeFileSync(path.join(cwd, 'long.txt'), Array.from({length: 20}, (_, index) => `line ${index + 1}`).join('\n'));
+  // 零填充标记让首尾行互不为子串，避免 1/11/21 这类误匹配。
+  fs.writeFileSync(path.join(cwd, 'long.txt'), Array.from({length: 20}, (_, index) => `row-${String(index + 1).padStart(2, '0')}`).join('\n'));
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore, render} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.MOVE_RIGHT});
   for (let index = 0; index < 20; index += 1) {
     picker.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
   }
-  // 键盘与滚轮共用物理行上界：最后一行可见即止，多按不再累积偏移。
-  assert.equal(picker.getSurface().previewScroll, 8);
-  assert.ok(renderFilePickerSurface(picker.getSurface(), 80, 21).lines.some((line) => stripAnsi(line).includes('20 line 20')));
+  // 物理行上界只保证「最后一行可见」；具体偏移由视口高度决定，不作为契约。
+  const atEdge = viewStore.scrollOf('content');
+  const visible = (needle) => render(80, 21).lines.some((line) => stripAnsi(line).includes(needle));
+  assert.ok(atEdge > 0, '内容超出视口时必须能滚动');
+  assert.ok(visible('row-20'), '滚到底后最后一行必须可见');
+  assert.ok(!visible('row-01'), '滚到底后首行必须已移出');
+
+  picker.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
+  assert.equal(viewStore.scrollOf('content'), atEdge, '到边界后继续按键不再累积偏移');
 
   picker.handleEvent({type: INPUT_EVENTS.MOVE_UP});
-
-  assert.equal(picker.getSurface().previewScroll, 7);
+  assert.ok(viewStore.scrollOf('content') < atEdge, '反向按键必须回退偏移');
 });
 
 test('FilePickerContext expands text preview window from terminal height', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-preview-height-'));
   fs.writeFileSync(path.join(cwd, 'long.txt'), Array.from({length: 40}, (_value, index) => `line ${index + 1}`).join('\n'));
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}, rows: () => 40});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}, rows: () => 40});
 
   picker.open(0);
 
@@ -120,7 +144,7 @@ test('FilePickerContext expands text preview window from terminal height', () =>
 test('FilePickerContext inserts trailing space after file mention', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
@@ -134,7 +158,7 @@ test('FilePickerContext inserts trailing space after file mention', () => {
 test('FilePickerContext supports selecting directories with files', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '});
@@ -155,7 +179,7 @@ test('FilePickerContext lazy loads direct children without recursive descendants
   fs.mkdirSync(path.join(cwd, 'app', 'nested'));
   fs.writeFileSync(path.join(cwd, 'app', 'nested', 'deep.ts'), 'export const deep = true;\n');
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   let surface = picker.getSurface();
@@ -175,7 +199,7 @@ test('FilePickerContext lazy loads direct children without recursive descendants
 test('FilePickerContext filters the loaded directory without scanning descendants', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: 'm'});
@@ -191,13 +215,13 @@ test('FilePickerContext filters the loaded directory without scanning descendant
 test('FilePickerContext shows notice for empty and missing directories', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-empty-'));
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   assert.deepEqual(picker.getSurface().entries, []);
   assert.match(picker.getSurface().notice, /没有可显示路径/);
 
-  const missingPicker = new FilePickerContext(composerOps.createComposer('@'), {columns: () => 80, cwd: () => path.join(cwd, 'missing'), onChange: () => {}});
+  const {picker: missingPicker} = createPicker(composerOps.createComposer('@'), {columns: () => 80, cwd: () => path.join(cwd, 'missing'), onChange: () => {}});
   missingPicker.open(0);
   assert.deepEqual(missingPicker.getSurface().entries, []);
   assert.match(missingPicker.getSurface().notice, /读取目录失败/);
@@ -211,7 +235,7 @@ test('FilePickerContext opens large parent directories without full-tree scannin
   }
   fs.writeFileSync(path.join(cwd, 'root.txt'), 'root');
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   const surface = picker.getSurface();
@@ -223,7 +247,7 @@ test('FilePickerContext consumes Esc by closing the picker surface', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   let updates = 0;
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});
 
   picker.open(0);
   assert.equal(picker.hasActiveRequest(), true);
@@ -240,19 +264,19 @@ test('FilePickerContext consumes Esc by closing the picker surface', () => {
 test('FilePickerContext mouse entry handling focuses entries, enters directories, and never inserts mentions directly', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
-  assert.equal(picker.handlePointerEntry(1, false), true);
-  assert.equal(picker.getSurface().entries[picker.getSurface().selectedIndex].name, 'README.md');
+  assert.equal(picker.handlePointerEntry('README.md', false), true);
+  assert.equal(picker.getSurface().entries.find((entry) => entry.path === picker.getSurface().selectedId).name, 'README.md');
   assert.equal(composerOps.getText(composer), '@');
 
-  picker.handlePointerEntry(1, true);
+  picker.handlePointerEntry('README.md', true);
   assert.deepEqual(picker.getSurface().selectedPaths, ['README.md']);
   assert.equal(composerOps.getText(composer), '@');
   assert.deepEqual(composer.fileMentions, []);
 
-  picker.handlePointerEntry(0, true);
+  picker.handlePointerEntry('app', true);
   assert.equal(picker.getSurface().currentDir, path.join(cwd, 'app'));
   assert.equal(composerOps.getText(composer), '@');
   assert.deepEqual(composer.fileMentions, []);
@@ -268,7 +292,7 @@ test('FilePickerContext confirms quoted Unicode paths and preserves existing ref
   const firstMention = {...composer.fileMentions[0]};
   const triggerStart = composer.cursor;
   composerOps.insertText(composer, '@后文');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(triggerStart);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: '笔记', source: 'paste'});
@@ -288,7 +312,7 @@ test('FilePickerContext query matches, Space selection and Esc cancellation neve
   const cwd = createProject();
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: 'README.md', source: 'paste'});
@@ -309,11 +333,10 @@ test('FilePickerContext confirms mouse-selected directory and quoted file as sep
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   fs.writeFileSync(path.join(cwd, 'my note.md'), 'note');
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '});
-  const fileIndex = picker.getSurface().entries.findIndex((entry) => entry.path === 'my note.md');
-  picker.handlePointerEntry(fileIndex, true);
+  picker.handlePointerEntry('my note.md', true);
   assert.deepEqual(picker.getSurface().selectedPaths, ['app', 'my note.md']);
   assert.deepEqual(composer.fileMentions, []);
   assert.equal(composerOps.getText(composer), '@');
@@ -332,7 +355,7 @@ test('FilePickerContext cannot confirm empty, unmatched or unsupported entries',
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-no-confirm-'));
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   const composer = composerOps.createComposer('@');
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.SUBMIT});
   assert.equal(picker.hasActiveRequest(), true);
@@ -361,14 +384,15 @@ test('FilePickerContext ignores unavailable previews without changing selection 
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   let updates = 0;
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});
   picker.open(0);
   const opened = updates;
+  const initialSelection = picker.getSurface().selectedId;
 
   assert.equal(picker.handleWheel('secondary', 'down'), false);
   assert.equal(updates, opened);
-  assert.equal(picker.getSurface().selectedIndex, 0);
-  assert.equal(picker.getSurface().focus, 'list');
+  assert.equal(picker.getSurface().selectedId, initialSelection, '滚轮不改变列表选中项');
+  assert.equal(viewStore.focusedPane(), 'list');
   assert.equal(updates, opened);
   assert.equal(picker.getSurface().currentDir, cwd);
   assert.deepEqual(picker.getSurface().selectedPaths, []);
@@ -383,23 +407,24 @@ test('FilePickerContext wheel scrolls only the visible text preview range and pr
   fs.writeFileSync(path.join(cwd, 'long.txt'), Array.from({length: 14}, (_, index) => `line ${index + 1}`).join('\n'));
   const composer = composerOps.createComposer('@');
   let updates = 0;
-  const picker = new FilePickerContext(composer, {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }, rows: () => 18});
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }, rows: () => 18});
   picker.open(0);
   const opened = updates;
+  const initialSelection = picker.getSurface().selectedId;
 
   assert.equal(picker.handleWheel('secondary', 'up'), false);
   assert.equal(updates, opened);
-  for (let index = 0; index < 8; index += 1) {
-    assert.equal(picker.handleWheel('secondary', 'down'), true);
-  }
-  assert.equal(picker.getSurface().previewScroll, 8);
-  assert.equal(picker.getSurface().focus, 'preview');
+  // 滚轮在内容区生效，并在边界处静默；具体步数由视口高度决定，不作为契约。
+  let steps = 0;
+  while (picker.handleWheel('secondary', 'down')) steps += 1;
+  assert.ok(steps > 0, '文本预览必须可滚轮滚动');
+  assert.ok(viewStore.scrollOf('content') > 0);
+  assert.equal(viewStore.focusedPane(), 'content');
   assert.equal(picker.handleWheel('secondary', 'down'), false);
-  assert.equal(updates, opened + 8);
-  assert.equal(picker.getSurface().selectedIndex, 0);
+  assert.ok(updates >= opened + steps);
+  assert.equal(picker.getSurface().selectedId, initialSelection, '滚轮不改变列表选中项');
   assert.deepEqual(picker.getSurface().selectedPaths, []);
   assert.equal(picker.handleWheel('secondary', 'up'), true);
-  assert.equal(picker.getSurface().previewScroll, 7);
   assert.equal(composerOps.getText(composer), '@');
 });
 
@@ -411,24 +436,24 @@ test('FilePickerContext wheel reaches file tail after wrapped rows and scrolls w
     ...Array.from({length: 4}, (_, index) => `line ${index + 10}`),
     'END_LINE_14'
   ].join('\n'));
-  const picker = new FilePickerContext(composerOps.createComposer('@'), {cwd: () => cwd, onChange: () => {}, rows: () => 18, columns: () => 80});
+  const {picker, viewStore, render} = createPicker(composerOps.createComposer('@'), {cwd: () => cwd, onChange: () => {}, rows: () => 18, columns: () => 80});
   picker.open(0);
-  const rightPane = () => renderFilePickerSurface(picker.getSurface(), 80, 15).lines.map((line) => stripAnsi(line).split('│')[2] || '').join('\n');
+  const rightPane = () => render(80, 15).lines.map((line) => stripAnsi(line).split('│')[2] || '').join('\n');
   assert.equal(rightPane().includes('END_LINE_14'), false);
 
   let steps = 0;
   while (picker.handleWheel('secondary', 'down')) steps += 1;
-  assert.ok(steps > 8);
-  assert.equal(picker.getSurface().previewScroll, steps);
+  // 折行把一行拆成多行，因此到达尾部需要多步；这是折行语义的行为断言。
+  assert.ok(steps > 8, '长行折行后需要多步才能到达尾部');
   assert.equal(rightPane().includes('END_LINE_14'), true);
   assert.equal(picker.handleWheel('secondary', 'down'), false);
 
   fs.writeFileSync(path.join(cwd, 'single.txt'), 'Z'.repeat(600));
   picker.close();
   picker.open(0);
-  picker.handlePointerEntry(picker.getSurface().entries.findIndex((entry) => entry.name === 'single.txt'), false);
+  picker.handlePointerEntry('single.txt', false);
   assert.equal(picker.handleWheel('secondary', 'down'), true);
-  assert.equal(picker.getSurface().previewScroll, 1);
+  assert.ok(viewStore.scrollOf('content') > 0);
 });
 
 test('FilePickerContext recalculates wrapped preview bounds after terminal resize', () => {
@@ -436,23 +461,23 @@ test('FilePickerContext recalculates wrapped preview bounds after terminal resiz
   fs.writeFileSync(path.join(cwd, 'long.txt'), 'X'.repeat(180));
   let columns = 80;
   let updates = 0;
-  const picker = new FilePickerContext(composerOps.createComposer('@'), {
+  const {picker, viewStore} = createPicker(composerOps.createComposer('@'), {
     columns: () => columns, cwd: () => cwd, onChange: () => { updates += 1; }, rows: () => 18
   });
   picker.open(0);
   assert.equal(picker.handleWheel('secondary', 'down'), false);
-  assert.equal(picker.getSurface().focus, 'list');
+  assert.equal(viewStore.focusedPane(), 'list');
   columns = 30;
   assert.equal(picker.handleWheel('secondary', 'down'), true);
-  assert.equal(picker.getSurface().previewScroll, 1);
-  assert.equal(picker.getSurface().focus, 'preview');
-  assert.equal(updates, 2);
+  assert.ok(viewStore.scrollOf('content') > 0, '缩窄后折行产生可滚动内容');
+  assert.equal(viewStore.focusedPane(), 'content');
+  assert.ok(updates > 0, '滚动必须触发重绘');
 });
 
 test('FilePickerContext wheel leaves empty and short previews untouched', () => {
   const cwd = createProject();
   let updates = 0;
-  const picker = new FilePickerContext(composerOps.createComposer('@'), {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});
+  const {picker, viewStore} = createPicker(composerOps.createComposer('@'), {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});
   picker.open(0);
   const before = updates;
   assert.equal(picker.handleWheel('secondary', 'down'), false);

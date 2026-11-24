@@ -5,7 +5,6 @@
 export type {
   AgentsCommandDraft,
   AgentsCommandMode,
-  AgentsCommandRow,
   AgentsCommandSection,
   AgentsCommandStats,
   AgentsCommandSummary,
@@ -13,7 +12,6 @@ export type {
   AgentsCommandSurface,
   AgentsCommandTab,
   AgentsCommandTabInfo,
-  AgentsCommandTone,
   CommandAgentBuiltinInfo,
   CommandAgentBuiltinPolicy,
   CommandAgentSkillInfo,
@@ -57,6 +55,20 @@ export type {
   StatusLineConfigRowId,
   StatusLineConfigState
 } from './status-line-surface';
+
+export {
+  DEFAULT_SURFACE_VIEW
+} from './view';
+
+export type {
+  CommandViewPort,
+  SurfaceContentView,
+  SurfacePane,
+  SurfaceScrollDomain,
+  SurfaceScrollMetrics,
+  SurfaceViewSnapshot,
+  SurfaceViewport
+} from './view';
 
 export type {
   ClipboardWriteResult,
@@ -102,8 +114,6 @@ export type {
   HooksCommandSurface,
   HooksCommandSurfaceTest,
   MemoryCatalogForm,
-  MemoryCommandRow,
-  MemoryCommandRowKind,
   MemoryCommandSection,
   MemoryCommandSurface,
   MemoryCommandSurfaceMode,
@@ -117,8 +127,6 @@ export type {
   CommandMcpPromptInfo,
   CommandMcpServerFacts,
   CommandMcpServerInfo,
-  McpCommandRow,
-  McpCommandRowTone,
   McpCommandSurface,
   McpInventorySection,
   McpSurfaceView
@@ -155,6 +163,7 @@ export type {
   ResumeCommandSurface,
   ResumeCommandSurfacePreviewRecord,
   ResumeCommandSurfaceSession,
+  ResumeBrowserAction,
   ScaleCommandSurface,
   SelectCommandSurface,
   SlashCommandDescriptor
@@ -172,3 +181,18 @@ export type {
   MatchableCommandHandler,
   ResolveSlashCommand
 } from './runtime';
+
+export type {SurfaceEntityId} from './selection';
+export {moveFocusId, resolveFocusId, resolveSelectionId, resolveSelectionIndex, selectionIdAt} from './selection';
+
+export type {
+  SurfaceAction,
+  SurfaceBadge,
+  SurfaceContent,
+  SurfaceFact,
+  SurfaceFocusEntry,
+  SurfaceItem,
+  SurfaceStatus,
+  SurfaceToggle
+} from './item';
+export {surfaceFocusIds} from './item';

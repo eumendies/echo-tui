@@ -394,7 +394,6 @@ test('createAppRenderer replays a response-time command surface while appending 
       kind: 'info',
       title: '/status',
       lines: ['当前状态'],
-      dismissHint: 'Esc 关闭'
     },
     pending: {kind: 'streaming', text: 'background draft'},
     working: {elapsedMs: 900},

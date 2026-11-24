@@ -58,8 +58,7 @@ function createModeUsageSurface(): InfoCommandSurface {
   return {
     kind: 'info',
     title: '/mode',
-    lines: MODE_USAGE_LINES,
-    dismissHint: 'Esc 关闭'
+    lines: MODE_USAGE_LINES
   };
 }
 
@@ -79,8 +78,7 @@ function createModeSelectSurface(data: ModeCommandData): SelectCommandSurface {
       label: option.label,
       description: option.description
     })),
-    selectedIndex: data.selectedIndex,
-    dismissHint: 'Enter 选择 · Up/Down 移动 · Esc 取消'
+    selectedIndex: data.selectedIndex
   };
 }
 

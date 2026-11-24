@@ -20,6 +20,7 @@ type RenderConfigPanelOptions = {
 };
 
 type RenderConfigSurfaceOptions = {
+  contentScroll?: number; // 系统提示词阅读态的内容偏移；其他视图忽略。
   maxLines?: number; // footer 可用行预算，不含终端安全留白。
   theme?: TuiTheme; // 当前主题；不在渲染期间读盘。
 };
@@ -38,7 +39,7 @@ function renderConfigSurface(commandSurface: ConfigCommandSurface, width: number
 
   if (commandSurface.view === 'systemPrompt') {
     return constrainLayoutTail(
-      renderSystemPromptSurface(commandSurface.state, commandSurface.tabs, commandSurface.activeTab, width, {maxLines: options.maxLines, theme: options.theme}),
+      renderSystemPromptSurface(commandSurface.state, commandSurface.tabs, commandSurface.activeTab, width, {maxLines: options.maxLines, theme: options.theme, scroll: options.contentScroll}),
       options.maxLines
     );
   }

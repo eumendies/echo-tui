@@ -1707,12 +1707,12 @@ slash suggestion 列表 SHALL 在 footer 高度预算内渲染。当候选数量
 - **WHEN** footer 当前 command surface kind 为 checkbox
 - **THEN** renderer SHALL 显示 surface title
 - **THEN** renderer SHALL 为每个 option 显示 `[x]` 或 `[ ]` 状态标记
-- **THEN** renderer SHALL 高亮当前 selectedIndex 对应的行
-- **THEN** renderer SHALL 显示 surface 自身的 dismissHint 或等价操作提示
+- **THEN** renderer SHALL 高亮当前选中项
+- **THEN** renderer SHALL 显示该 surface 的操作提示
 
 #### Scenario: checkbox surface 使用 Space 切换
 - **WHEN** checkbox command session 处于活跃状态且用户按 Space
-- **THEN** 系统 SHALL 切换当前 selectedIndex 对应 option 的 checked 状态
+- **THEN** 系统 SHALL 切换当前选中 option 的 checked 状态
 - **THEN** 系统 SHALL 保持 command session 活跃并重绘 footer
 
 #### Scenario: checkbox surface 使用 Enter 确认
@@ -1727,7 +1727,7 @@ slash suggestion 列表 SHALL 在 footer 高度预算内渲染。当候选数量
 
 #### Scenario: command surfaces 保留自身提示
 - **WHEN** footer 当前显示 checkbox command surface
-- **THEN** 该 surface SHALL 使用自身的 `dismissHint` 或等价 surface 内提示
+- **THEN** 该 surface SHALL 由 renderer 生成并显示该 surface 内的操作提示
 - **THEN** 全局 composer status line SHALL NOT 覆盖该 surface 的交互提示
 
 ### Requirement: skills command surface
@@ -2267,3 +2267,4 @@ reasoning streaming preview SHALL 跟随当前 assistant turn 生命周期清理
 - **THEN** 系统 SHALL 从全部当前有效 transcript 中按历史预算选择完整块后缀；不限时投影全部可见内容
 - **THEN** 系统 SHALL NOT 显示压缩历史提示
 - **THEN** 若有限预算省略了可见历史，系统 SHALL 仅显示预算省略提示，不将其描述为压缩历史
+

@@ -22,6 +22,7 @@ import type {CommandMcpInventoryItem, CommandMcpPromptInfo, CommandMcpServerFact
 import type {CommandEffortInfoResult, CommandModelInfoResult, CommandSkillInfo} from './model-skills-surface';
 import type {CommandCodexUsageResult, CommandDeepseekBalanceResult, CommandOpencodeUsageResult, CommandStatusSnapshot} from './status-surface';
 import type {CopyableMessageRecord, SlashCommandDescriptor} from './surface';
+import type {CommandViewPort} from './view';
 
 export type ClipboardWriteResult =
   | {ok: true}
@@ -268,7 +269,6 @@ export type CommandHostApp = {
   };
   status: {
     createSnapshot(): CommandStatusSnapshot;
-    getViewport(): {maxLines: number; width: number}; // 当前 footer 可供 status 详情正文使用的终端视口。
     queryDeepseekBalance(): Promise<CommandDeepseekBalanceResult>;
     queryCodexUsage(): Promise<CommandCodexUsageResult>;
     queryOpencodeUsage(): Promise<CommandOpencodeUsageResult>;
@@ -276,11 +276,9 @@ export type CommandHostApp = {
   usage: {
     listDailyUsage(options?: UsageQueryOptions): UsageDailyAggregate[];
     listModelUsage(options?: UsageQueryOptions): UsageModelAggregate[];
-    getViewport(): {maxLines: number; width: number};
   };
   diff: {
     getSource(): DiffSourceResult;
-    getViewport(): {maxLines: number; width: number};
   };
   undo: {
     getSummary(): UndoSummary;
@@ -298,4 +296,5 @@ export type CommandHostApp = {
     renderResizeRecovery(): void;
     exit(): void;
   };
+  view: CommandViewPort;
 };

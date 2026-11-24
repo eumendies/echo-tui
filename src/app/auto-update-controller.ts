@@ -106,7 +106,7 @@ class AutoUpdateController {
         {label: '忽略此版本', description: `不再提示 v${latestVersion}；出现更高版本时恢复提示`}
       ],
       focusedIndex: request.selectedIndex,
-      dismissHint: '↑/↓ 移动 · Enter 确认 · Esc 稍后提醒'
+      keymap: 'snooze'
     };
   }
 

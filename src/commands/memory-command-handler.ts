@@ -1,5 +1,6 @@
 import {INPUT_EVENTS} from '../input/event-types';
 import * as composer from '../input/composer';
+import {moveFocusId, resolveFocusId, surfaceFocusIds} from '../types/command';
 
 import type {ComposerState} from '../types/composer';
 import type {
@@ -7,12 +8,12 @@ import type {
   CommandHost,
   CommandSession,
   MemoryCatalogForm,
-  MemoryCommandRow,
   MemoryCommandSection,
   MemoryCommandSurface,
   MemoryCommandSurfaceMode,
   MemoryItemCounts
 } from '../types/command';
+import type {SurfaceContent, SurfaceFocusEntry} from '../types/command';
 import type {InputEvent} from '../types/input';
 import type {AgentMemoryCatalog, AgentMemoryItem, AgentMemoryScope, UserMemory} from '../types/memory';
 
@@ -38,7 +39,7 @@ type MemoryData = {
   itemCounts: MemoryItemCounts; // 一级类型菜单的条目统计。
   cache: MemoryCache; // 跨层级复用的读取快照。
   selectedCatalog?: AgentMemoryCatalog; // catalog 详情层对应的 catalog。
-  selectedIndex: number; // 当前层级 rows 中的焦点索引。
+  selectedId: string; // 当前层级 rows 中的焦点行 id；行集合刷新后不复用位置。
   focusId?: string; // 进入详情或编辑前的行 id，返回父层时据此恢复焦点。
   detailEntryId?: string; // 详情层对应的条目 id。
   mode: MemoryCommandSurfaceMode; // 行列表、编辑或删除确认。
@@ -49,15 +50,10 @@ type MemoryData = {
   editingId?: string; // 编辑已有条目时的稳定 id；新建时缺省。
   editReturnSection?: MemoryCommandSection; // 保存或取消编辑后返回的层级。
   deleteTarget?: MemoryDeleteTarget; // 确认层要删除的对象。
-  deleteIndex?: number; // 确认层焦点索引：0 目标摘要、1 取消、2 删除。
   deleteReturnSection?: MemoryCommandSection; // 取消删除后返回的层级。
-  deleteReturnIndex?: number; // 对象在父列表中的原索引，删除后用于收敛焦点。
+  deleteReturnId?: string; // 删除成功后要落到的邻居行 id；目标行本身会被删除。
   error?: string; // 最近一次校验或持久化失败的中文说明。
 };
-
-const CATALOG_DETAIL_HEADER_ROWS = 3;
-const DELETE_ROW_COUNT = 3;
-const DELETE_CANCEL_INDEX = 1;
 
 function cloneCatalog(value: AgentMemoryCatalog): AgentMemoryCatalog {
   return {...value, scope: {...value.scope}};
@@ -76,118 +72,127 @@ function previewMemory(content: string): string {
   return content.replace(/\s+/g, ' ').trim();
 }
 
-function clampIndex(value: number, length: number): number {
-  if (length <= 0) {
-    return 0;
-  }
+/** 当前实体的启停开关行；id 固定，切换语义按 section 分派。 */
+const TOGGLE_ID = 'toggle:enabled';
 
-  return Math.min(Math.max(Number.isInteger(value) ? value : 0, 0), length - 1);
+/** 可聚焦项 id 本身即领域身份。 */
+
+/** 从 `entry:` 前缀取出领域对象 id；其他前缀返回 undefined。 */
+function entryIdOf(rowId: string): string | undefined {
+  return rowId.startsWith('entry:') ? rowId.slice('entry:'.length) : undefined;
 }
 
-/** 从稳定行 id 取出对象 id；前缀不匹配时返回 undefined。 */
-function rowEntryId(row: MemoryCommandRow): string | undefined {
-  return row.id.startsWith('entry:') ? row.id.slice('entry:'.length) : undefined;
+function emptyContent(): SurfaceContent {
+  return {entries: []};
 }
 
-function createToggleRow(enabled: boolean): MemoryCommandRow {
+/** 条目里的启停开关；与动作分开，因为它承载的是状态而不是命令。 */
+function toggleEntry(enabled: boolean): SurfaceFocusEntry {
+  return {kind: 'toggle', entry: {id: TOGGLE_ID, label: '启用', status: enabled ? 'enabled' : 'disabled'}};
+}
+
+/** 只读事实行。 */
+function factEntry(id: string, label: string, value: string): SurfaceFocusEntry {
+  return {kind: 'fact', entry: {id, label, value}};
+}
+
+/** 动作行。 */
+function actionEntry(id: string, title: string, tone?: 'danger'): SurfaceFocusEntry {
+  return {kind: 'action', entry: {id, title, ...(tone ? {tone} : {})}};
+}
+
+/** user memory 与 agent item 的条目投影只有内容预览与启停态差异，共用一份构造。 */
+function memoryItemOf(id: string, content: string, enabled: boolean): SurfaceFocusEntry {
   return {
-    id: 'toggle:enabled',
-    kind: 'toggle',
-    label: '启用',
-    dot: enabled ? 'on' : 'off',
-    value: enabled ? '已启用' : '已停用'
-  };
-}
-
-function createEntryRow(id: string, label: string, enabled: boolean, value?: string): MemoryCommandRow {
-  return {
-    id: `entry:${id}`,
-    kind: 'entry',
-    label,
-    dot: enabled ? 'on' : 'off',
-    ...(value ? {value} : {})
+    kind: 'item',
+    entry: {id: `entry:${id}`, title: previewMemory(content), status: enabled ? 'enabled' : 'disabled'}
   };
 }
 
 /** 一级菜单统计全部条目，包含 disabled。 */
-function rowsForTypes(data: MemoryData): MemoryCommandRow[] {
+function contentForTypes(data: MemoryData): SurfaceContent {
   const counts = data.itemCounts;
-  return [
-    {id: 'type:user', kind: 'entry', label: 'User memories', value: `${counts.user} items`},
-    {id: 'type:global', kind: 'entry', label: 'Agent memories · global', value: `${counts.global} items`},
-    {id: 'type:project', kind: 'entry', label: 'Agent memories · project', value: `${counts.project} items`}
-  ];
+  return {entries: [
+    {kind: 'item', entry: {id: 'type:user', title: 'User memories', detail: `${counts.user} items`}},
+    {kind: 'item', entry: {id: 'type:global', title: 'Agent memories · global', detail: `${counts.global} items`}},
+    {kind: 'item', entry: {id: 'type:project', title: 'Agent memories · project', detail: `${counts.project} items`}}
+  ]};
 }
 
-/** 新增动作行固定在末尾，使条目行下标与数据数组下标一致。 */
-function rowsForUserList(data: MemoryData): MemoryCommandRow[] {
-  return [
-    ...data.memories.map((memory) => createEntryRow(memory.id, previewMemory(memory.content), memory.enabled)),
-    {id: 'action:add-user', kind: 'action', label: '+ 新增 memory'}
-  ];
+/** 新增动作固定在末尾，与「条目在前、动作在后」的展开顺序一致。 */
+function contentForUserList(data: MemoryData): SurfaceContent {
+  return {entries: [
+    ...data.memories.map((memory) => memoryItemOf(memory.id, memory.content, memory.enabled)),
+    actionEntry('action:add-user', '+ 新增 memory')
+  ]};
 }
 
-function rowsForUserDetail(data: MemoryData): MemoryCommandRow[] {
+function contentForUserDetail(data: MemoryData): SurfaceContent {
   const memory = data.memories.find((item) => item.id === data.detailEntryId);
 
   if (!memory) {
-    return [];
+    return emptyContent();
   }
 
-  return [
-    createToggleRow(memory.enabled),
-    {id: 'action:edit-user', kind: 'action', label: '编辑内容'},
-    {id: 'action:delete-user', kind: 'action', label: '删除 memory', tone: 'danger'}
-  ];
+  return {entries: [
+    toggleEntry(memory.enabled),
+    actionEntry('action:edit-user', '编辑内容'),
+    actionEntry('action:delete-user', '删除 memory', 'danger')
+  ]};
 }
 
-function rowsForCatalogList(data: MemoryData): MemoryCommandRow[] {
-  return [
-    ...data.catalogs.map((catalog) => createEntryRow(catalog.id, catalog.name, catalog.enabled, catalog.description)),
-    {id: 'action:add-catalog', kind: 'action', label: '+ 新建 catalog'}
-  ];
+function contentForCatalogList(data: MemoryData): SurfaceContent {
+  return {entries: [
+    ...data.catalogs.map((catalog) => ({kind: 'item' as const, entry: {
+      id: `entry:${catalog.id}`,
+      title: catalog.name,
+      detail: catalog.description,
+      status: catalog.enabled ? 'enabled' as const : 'disabled' as const
+    }})),
+    actionEntry('action:add-catalog', '+ 新建 catalog')
+  ]};
 }
 
 /** catalog 详情同时承载元信息、item 列表与 catalog 自身的动作。 */
-function rowsForCatalogDetail(data: MemoryData): MemoryCommandRow[] {
+function contentForCatalogDetail(data: MemoryData): SurfaceContent {
   const catalog = data.selectedCatalog;
 
   if (!catalog) {
-    return [];
+    return emptyContent();
   }
 
-  return [
-    {id: 'field:name', kind: 'field', label: '名称', value: catalog.name},
-    {id: 'field:description', kind: 'field', label: '描述', value: catalog.description},
-    createToggleRow(catalog.enabled),
-    ...data.agentItems.map((item) => createEntryRow(item.id, previewMemory(item.content), item.enabled)),
-    {id: 'action:add-item', kind: 'action', label: '+ 新增 item'},
-    {id: 'action:edit-catalog', kind: 'action', label: '编辑 catalog'},
-    {id: 'action:delete-catalog', kind: 'action', label: '删除 catalog', tone: 'danger'}
-  ];
+  return {entries: [
+    factEntry('field:name', '名称', catalog.name),
+    factEntry('field:description', '描述', catalog.description),
+    toggleEntry(catalog.enabled),
+    ...data.agentItems.map((item) => memoryItemOf(item.id, item.content, item.enabled)),
+    actionEntry('action:add-item', '+ 新增 item'),
+    actionEntry('action:edit-catalog', '编辑 catalog'),
+    actionEntry('action:delete-catalog', '删除 catalog', 'danger')
+  ]};
 }
 
-function rowsForItemDetail(data: MemoryData): MemoryCommandRow[] {
+function contentForItemDetail(data: MemoryData): SurfaceContent {
   const item = data.agentItems.find((candidate) => candidate.id === data.detailEntryId);
 
   if (!item) {
-    return [];
+    return emptyContent();
   }
 
-  return [
-    createToggleRow(item.enabled),
-    {id: 'action:edit-item', kind: 'action', label: '编辑内容'},
-    {id: 'action:delete-item', kind: 'action', label: '删除 item', tone: 'danger'}
-  ];
+  return {entries: [
+    toggleEntry(item.enabled),
+    actionEntry('action:edit-item', '编辑内容'),
+    actionEntry('action:delete-item', '删除 item', 'danger')
+  ]};
 }
 
-/** 确认层同时提供目标摘要与默认取消的两个选项行。 */
-function rowsForDeleteConfirm(data: MemoryData): MemoryCommandRow[] {
-  return [
-    {id: 'field:delete-target', kind: 'field', label: '目标', value: createDeleteSummary(data)},
-    {id: 'option:cancel', kind: 'option', label: '取消'},
-    {id: 'option:delete', kind: 'option', label: '删除', tone: 'danger'}
-  ];
+/** 确认层同时提供目标摘要与默认取消的两个选项。 */
+function contentForDeleteConfirm(data: MemoryData): SurfaceContent {
+  return {entries: [
+    factEntry('field:delete-target', '目标', createDeleteSummary(data)),
+    actionEntry('option:cancel', '取消'),
+    actionEntry('option:delete', '删除', 'danger')
+  ]};
 }
 
 function createDeleteSummary(data: MemoryData): string {
@@ -209,17 +214,17 @@ function createDeleteSummary(data: MemoryData): string {
   return catalog ? `${catalog.name} — ${catalog.description}` : '';
 }
 
-function getRows(data: MemoryData): MemoryCommandRow[] {
-  if (data.section === 'types') return rowsForTypes(data);
-  if (data.section === 'user-list') return rowsForUserList(data);
-  if (data.section === 'user-detail') return rowsForUserDetail(data);
-  if (data.section === 'catalog-list') return rowsForCatalogList(data);
-  if (data.section === 'catalog-detail') return rowsForCatalogDetail(data);
-  return rowsForItemDetail(data);
+function getContent(data: MemoryData): SurfaceContent {
+  if (data.section === 'types') return contentForTypes(data);
+  if (data.section === 'user-list') return contentForUserList(data);
+  if (data.section === 'user-detail') return contentForUserDetail(data);
+  if (data.section === 'catalog-list') return contentForCatalogList(data);
+  if (data.section === 'catalog-detail') return contentForCatalogDetail(data);
+  return contentForItemDetail(data);
 }
 
-function getSurfaceRows(data: MemoryData): MemoryCommandRow[] {
-  return data.mode === 'deleteConfirm' ? rowsForDeleteConfirm(data) : getRows(data);
+function getSurfaceContent(data: MemoryData): SurfaceContent {
+  return data.mode === 'deleteConfirm' ? contentForDeleteConfirm(data) : getContent(data);
 }
 
 /** 详情正文只在行列表模式投影，编辑与确认层不叠加正文。 */
@@ -240,10 +245,6 @@ function getDetailContent(data: MemoryData): string | undefined {
 }
 
 function createMemorySurface(data: MemoryData): MemoryCommandSurface {
-  const rows = getSurfaceRows(data);
-  const selectedIndex = data.mode === 'deleteConfirm'
-    ? clampIndex(data.deleteIndex ?? DELETE_CANCEL_INDEX, DELETE_ROW_COUNT)
-    : clampIndex(data.selectedIndex, rows.length);
   const detailContent = getDetailContent(data);
 
   return {
@@ -252,14 +253,12 @@ function createMemorySurface(data: MemoryData): MemoryCommandSurface {
     mode: data.mode,
     section: data.section,
     scope: data.scope,
-    rows: rows.map((row) => ({...row})),
-    selectedIndex,
+    content: getSurfaceContent(data),
+    selectedId: data.selectedId,
     ...(detailContent !== undefined ? {detailContent} : {}),
-    itemCounts: {...data.itemCounts},
     ...(data.catalogDrafts ? {catalogForm: createCatalogForm(data)} : {}),
     ...(data.draft ? {editText: composer.getText(data.draft), editCursor: data.draft.cursor} : {}),
-    ...(data.error ? {error: data.error} : {}),
-    dismissHint: createDismissHint(data)
+    ...(data.error ? {error: data.error} : {})
   };
 }
 
@@ -293,39 +292,11 @@ function createCatalogForm(data: MemoryData): MemoryCatalogForm {
   };
 }
 
-/** 提示只描述导航与确认按键，不再暴露字母动作键。 */
-function createDismissHint(data: MemoryData): string {
-  if (data.mode === 'edit') {
-    if (data.catalogDrafts) {
-      return '↑/↓ 切换字段 · Enter 保存 · Ctrl+J 换行 · Esc 取消';
-    }
-
-    return '编辑 memory · Enter 保存 · Ctrl+J 换行 · Esc 取消';
-  }
-
-  if (data.mode === 'deleteConfirm') {
-    return '↑/↓ 选择 · Enter 确认 · Esc 取消';
-  }
-
-  if (data.section === 'types') {
-    return '↑/↓ 选择 · Enter 打开 · Esc 关闭';
-  }
-
-  if (data.section === 'user-detail' || data.section === 'item-detail') {
-    return '↑/↓ 选择 · Enter/Space 激活 · Esc 返回';
-  }
-
-  return '↑/↓ 选择 · Enter 打开 · Space 启停 · Esc 返回';
-}
-
 /** 复制 session 数据并钳制焦点，避免删除或刷新后索引越界。 */
 function normalizeData(data: MemoryData): MemoryData {
-  const rows = getRows(data);
-
   return {
     ...data,
-    selectedIndex: clampIndex(data.selectedIndex, rows.length),
-    deleteIndex: clampIndex(data.deleteIndex ?? DELETE_CANCEL_INDEX, DELETE_ROW_COUNT),
+    selectedId: resolveFocusId(getSurfaceContent(data), data.selectedId),
     memories: data.memories.map((item) => ({...item})),
     catalogs: data.catalogs.map(cloneCatalog),
     agentItems: data.agentItems.map((item) => ({...item})),
@@ -344,7 +315,7 @@ function createTypeData(): MemoryData {
     agentItems: [],
     itemCounts: {user: 0, global: 0, project: 0},
     cache: {memories: [], catalogs: [], itemsByCatalogId: {}},
-    selectedIndex: 0,
+    selectedId: '',
     mode: 'list'
   };
 }
@@ -462,17 +433,19 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       section: data.deleteReturnSection || data.section,
       mode: 'list',
       deleteTarget: undefined,
-      deleteIndex: undefined,
+
       deleteReturnSection: undefined,
-      deleteReturnIndex: undefined,
+      deleteReturnId: undefined,
       error: undefined
     }, data.focusId);
   }
 
   private handleDeleteConfirm(data: MemoryData, event: InputEvent, host: CommandHost): void {
+    const content = contentForDeleteConfirm(data);
+
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
       const offset = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
-      this.update(host, {...data, deleteIndex: clampIndex((data.deleteIndex ?? DELETE_CANCEL_INDEX) + offset, DELETE_ROW_COUNT)});
+      this.update(host, {...data, selectedId: moveFocusId(content, data.selectedId, offset)});
       return;
     }
 
@@ -480,36 +453,35 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       return;
     }
 
-    const rows = rowsForDeleteConfirm(data);
-    const row = rows[clampIndex(data.deleteIndex ?? DELETE_CANCEL_INDEX, rows.length)];
+    const rowId = resolveFocusId(content, data.selectedId);
 
-    if (row?.id === 'option:delete') {
+    if (rowId === 'option:delete') {
       this.confirmDelete(data, host);
       return;
     }
 
-    if (row?.id === 'option:cancel') {
+    if (rowId === 'option:cancel') {
       this.cancelDelete(data, host);
     }
   }
 
   private handleRows(data: MemoryData, event: InputEvent, host: CommandHost): void {
-    const rows = getRows(data);
+    const content = getContent(data);
 
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
       const offset = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
-      this.update(host, {...data, selectedIndex: data.selectedIndex + offset, error: undefined});
+      this.update(host, {...data, selectedId: moveFocusId(content, data.selectedId, offset), error: undefined});
       return;
     }
 
-    const row = rows[clampIndex(data.selectedIndex, rows.length)];
+    const rowId = resolveFocusId(content, data.selectedId);
 
-    if (!row) {
+    if (!rowId) {
       return;
     }
 
     if (event.type === INPUT_EVENTS.TEXT && event.value === ' ') {
-      this.toggleRow(data, row, host);
+      this.toggleRow(data, rowId, host);
       return;
     }
 
@@ -517,28 +489,28 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       return;
     }
 
-    this.activateRow(data, row, host);
+    this.activateRow(data, rowId, host);
   }
 
   /** Enter 语义完全由行角色决定，避免同层出现查看与编辑两种隐含行为。 */
-  private activateRow(data: MemoryData, row: MemoryCommandRow, host: CommandHost): void {
+  private activateRow(data: MemoryData, rowId: string, host: CommandHost): void {
     if (data.section === 'types') {
-      this.openType(data, row.id, host);
+      this.openType(data, rowId, host);
       return;
     }
 
-    if (row.kind === 'toggle') {
-      this.toggleRow(data, row, host);
+    if (rowId === TOGGLE_ID) {
+      this.toggleRow(data, rowId, host);
       return;
     }
 
-    if (row.kind === 'entry') {
-      this.openEntry(data, row, host);
+    if (entryIdOf(rowId)) {
+      this.openEntry(data, rowId, host);
       return;
     }
 
-    if (row.kind === 'action') {
-      this.runAction(data, row, host);
+    if (rowId.startsWith('action:')) {
+      this.runAction(data, rowId, host);
     }
   }
 
@@ -551,7 +523,7 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
         memories: data.cache.memories,
         catalogs: [],
         agentItems: [],
-        selectedIndex: 0,
+        selectedId: '',
         focusId: undefined,
         error: undefined
       });
@@ -566,14 +538,14 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       memories: [],
       catalogs: data.cache.catalogs.filter((catalog) => catalog.scope.kind === scope),
       agentItems: [],
-      selectedIndex: 0,
+      selectedId: '',
       focusId: undefined,
       error: undefined
     });
   }
 
-  private openEntry(data: MemoryData, row: MemoryCommandRow, host: CommandHost): void {
-    const entryId = rowEntryId(row);
+  private openEntry(data: MemoryData, rowId: string, host: CommandHost): void {
+    const entryId = entryIdOf(rowId);
 
     if (!entryId) {
       return;
@@ -584,15 +556,15 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
         ...data,
         section: 'user-detail',
         detailEntryId: entryId,
-        focusId: row.id,
-        selectedIndex: 0,
+        focusId: rowId,
+        selectedId: '',
         error: undefined
       });
       return;
     }
 
     if (data.section === 'catalog-list') {
-      this.openCatalogDetail(data, entryId, row.id, host);
+      this.openCatalogDetail(data, entryId, rowId, host);
       return;
     }
 
@@ -601,8 +573,8 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
         ...data,
         section: 'item-detail',
         detailEntryId: entryId,
-        focusId: row.id,
-        selectedIndex: 0,
+        focusId: rowId,
+        selectedId: '',
         error: undefined
       });
     }
@@ -625,7 +597,7 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       section: 'catalog-detail',
       selectedCatalog: catalog,
       agentItems: result.ok ? result.memories : [],
-      selectedIndex: 0,
+      selectedId: '',
       focusId,
       ...(result.ok
         ? {cache: {...data.cache, itemsByCatalogId: {...data.cache.itemsByCatalogId, [catalog.id]: result.memories}}, error: undefined}
@@ -633,63 +605,63 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
     });
   }
 
-  private runAction(data: MemoryData, row: MemoryCommandRow, host: CommandHost): void {
-    if (row.id === 'action:add-user') {
-      this.beginEdit(data, {target: 'user', returnSection: 'user-list', focusId: row.id}, host);
+  private runAction(data: MemoryData, rowId: string, host: CommandHost): void {
+    if (rowId === 'action:add-user') {
+      this.beginEdit(data, {target: 'user', returnSection: 'user-list', focusId: rowId}, host);
       return;
     }
 
-    if (row.id === 'action:edit-user') {
+    if (rowId === 'action:edit-user') {
       const memory = data.memories.find((item) => item.id === data.detailEntryId);
       this.beginEdit(data, {
         target: 'user',
         editingId: memory?.id,
         text: memory?.content,
         returnSection: 'user-detail',
-        focusId: row.id
+        focusId: rowId
       }, host);
       return;
     }
 
-    if (row.id === 'action:add-item') {
-      this.beginEdit(data, {target: 'item-new', returnSection: 'catalog-detail', focusId: row.id}, host);
+    if (rowId === 'action:add-item') {
+      this.beginEdit(data, {target: 'item-new', returnSection: 'catalog-detail', focusId: rowId}, host);
       return;
     }
 
-    if (row.id === 'action:edit-item') {
+    if (rowId === 'action:edit-item') {
       const item = data.agentItems.find((candidate) => candidate.id === data.detailEntryId);
       this.beginEdit(data, {
         target: 'item-edit',
         editingId: item?.id,
         text: item?.content,
         returnSection: 'item-detail',
-        focusId: row.id
+        focusId: rowId
       }, host);
       return;
     }
 
-    if (row.id === 'action:add-catalog') {
+    if (rowId === 'action:add-catalog') {
       this.beginEdit(data, {
         target: 'catalog-new',
         catalogDrafts: [composer.createComposer(), composer.createComposer(), composer.createComposer()],
         returnSection: 'catalog-list',
-        focusId: row.id
+        focusId: rowId
       }, host);
       return;
     }
 
-    if (row.id === 'action:edit-catalog' && data.selectedCatalog) {
+    if (rowId === 'action:edit-catalog' && data.selectedCatalog) {
       this.beginEdit(data, {
         target: 'catalog-edit',
         editingId: data.selectedCatalog.id,
         catalogDrafts: [composer.createComposer(data.selectedCatalog.name), composer.createComposer(data.selectedCatalog.description)],
         returnSection: 'catalog-detail',
-        focusId: row.id
+        focusId: rowId
       }, host);
       return;
     }
 
-    this.beginDelete(data, row.id, row.id, host);
+    this.beginDelete(data, rowId, rowId, host);
   }
 
   private beginEdit(data: MemoryData, options: {
@@ -715,8 +687,8 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
   }
 
   /** Space 与 toggle 行的 Enter 共用同一入口；只对启停语义的行生效。 */
-  private toggleRow(data: MemoryData, row: MemoryCommandRow, host: CommandHost): void {
-    if (row.kind === 'toggle') {
+  private toggleRow(data: MemoryData, rowId: string, host: CommandHost): void {
+    if (rowId === TOGGLE_ID) {
       if (data.section === 'user-detail' && data.detailEntryId) {
         this.toggleUserMemory(data, data.detailEntryId, host);
         return;
@@ -734,11 +706,7 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       return;
     }
 
-    if (row.kind !== 'entry') {
-      return;
-    }
-
-    const entryId = rowEntryId(row);
+    const entryId = entryIdOf(rowId);
 
     if (!entryId) {
       return;
@@ -858,7 +826,7 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       section,
       mode: 'list',
       detailEntryId: editingId ? data.detailEntryId : undefined,
-      selectedIndex: 0,
+      selectedId: '',
       draft: undefined,
       catalogDrafts: undefined,
       formIndex: undefined,
@@ -898,7 +866,7 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       section: data.editReturnSection || 'catalog-detail',
       mode: 'list',
       detailEntryId: editingId ? data.detailEntryId : undefined,
-      selectedIndex: 0,
+      selectedId: '',
       draft: undefined,
       catalogDrafts: undefined,
       formIndex: undefined,
@@ -920,9 +888,9 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       ...data,
       mode: 'deleteConfirm',
       deleteTarget: target,
-      deleteIndex: DELETE_CANCEL_INDEX,
+      selectedId: 'option:cancel',
       deleteReturnSection: data.section,
-      deleteReturnIndex: this.resolveDeleteIndex(data, target),
+      deleteReturnId: this.resolveDeleteNeighborId(data, target),
       focusId,
       error: undefined
     });
@@ -944,10 +912,19 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
     return undefined;
   }
 
-  private resolveDeleteIndex(data: MemoryData, target: MemoryDeleteTarget): number {
-    if (target.kind === 'user') return data.memories.findIndex((item) => item.id === target.id);
-    if (target.kind === 'item') return data.agentItems.findIndex((item) => item.id === target.id);
-    return data.catalogs.findIndex((item) => item.id === target.id);
+  /**
+   * 删除成功后要落到的邻居行 id：优先下一条，末尾时取上一条。
+   * 目标行本身会被删除，因此不能把它的 id 当作删除后的焦点。
+   */
+  private resolveDeleteNeighborId(data: MemoryData, target: MemoryDeleteTarget): string {
+    const ids = target.kind === 'user'
+      ? data.memories.map((item) => `entry:${item.id}`)
+      : target.kind === 'item'
+        ? data.agentItems.map((item) => `entry:${item.id}`)
+        : data.catalogs.map((item) => `entry:${item.id}`);
+    const index = ids.indexOf(`entry:${target.id}`);
+
+    return ids[index + 1] ?? ids[index - 1] ?? '';
   }
 
   private confirmDelete(data: MemoryData, host: CommandHost): void {
@@ -986,11 +963,11 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       memories: result.memories,
       cache: {...data.cache, memories: result.memories},
       detailEntryId: undefined,
-      selectedIndex: data.deleteReturnIndex ?? 0,
+      selectedId: data.deleteReturnId ?? '',
       deleteTarget: undefined,
-      deleteIndex: undefined,
+
       deleteReturnSection: undefined,
-      deleteReturnIndex: undefined,
+      deleteReturnId: undefined,
       error: undefined
     });
   }
@@ -1012,7 +989,7 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
 
     this.refreshCatalogs({...data, detailEntryId: undefined, selectedCatalog: undefined, agentItems: []}, host, {
       section: 'catalog-list',
-      selectedIndex: data.deleteReturnIndex ?? 0
+      focusRowId: data.deleteReturnId
     });
   }
 
@@ -1031,14 +1008,12 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
     if (result.removedCatalog) {
       this.refreshCatalogs({...data, detailEntryId: undefined, selectedCatalog: undefined, agentItems: []}, host, {
         section: 'catalog-list',
-        selectedIndex: data.deleteReturnIndex ?? 0
+        focusRowId: data.deleteReturnId
       });
       return;
     }
 
     const memories = result.memories || [];
-    const nextIndex = Math.min(Math.max(0, data.deleteReturnIndex ?? 0), Math.max(0, memories.length - 1));
-
     this.update(host, {
       ...data,
       section: 'catalog-detail',
@@ -1046,11 +1021,11 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       agentItems: memories,
       cache: {...data.cache, itemsByCatalogId: {...data.cache.itemsByCatalogId, [data.selectedCatalog.id]: memories}},
       detailEntryId: undefined,
-      selectedIndex: CATALOG_DETAIL_HEADER_ROWS + nextIndex,
+      selectedId: data.deleteReturnId ?? '',
       deleteTarget: undefined,
-      deleteIndex: undefined,
+
       deleteReturnSection: undefined,
-      deleteReturnIndex: undefined,
+      deleteReturnId: undefined,
       error: undefined
     });
   }
@@ -1124,7 +1099,7 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
   }
 
   /** catalog 写入后重新读取索引，确保 rename、删除和 scope 筛选使用持久化后的事实。 */
-  private refreshCatalogs(data: MemoryData, host: CommandHost, options: {selectedId?: string; section?: MemoryCommandSection; selectedIndex?: number} = {}): void {
+  private refreshCatalogs(data: MemoryData, host: CommandHost, options: {focusRowId?: string; section?: MemoryCommandSection; selectedId?: string} = {}): void {
     const result = host.memory.listAgentCatalogs();
 
     if (!result.ok) {
@@ -1138,7 +1113,7 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
     const section = options.section || 'catalog-list';
     const selected = options.selectedId ? catalogs.find((catalog) => catalog.id === options.selectedId) : undefined;
     const detail = section === 'catalog-detail';
-    const focusId = !detail && selected ? `entry:${selected.id}` : undefined;
+    const focusId = options.focusRowId ?? (!detail && selected ? `entry:${selected.id}` : undefined);
 
     this.update(host, {
       ...data,
@@ -1147,7 +1122,7 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       cache: {...data.cache, catalogs: result.catalogs, itemsByCatalogId},
       selectedCatalog: detail ? selected : undefined,
       agentItems: detail && selected ? itemsByCatalogId[selected.id] || [] : [],
-      selectedIndex: options.selectedIndex ?? 0,
+      selectedId: options.focusRowId ?? '',
       mode: 'list',
       detailEntryId: undefined,
       draft: undefined,
@@ -1157,9 +1132,9 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       editingId: undefined,
       editReturnSection: undefined,
       deleteTarget: undefined,
-      deleteIndex: undefined,
+
       deleteReturnSection: undefined,
-      deleteReturnIndex: undefined,
+      deleteReturnId: undefined,
       error: undefined
     }, focusId);
   }
@@ -1169,10 +1144,8 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
     const next = normalizeData(data);
 
     if (focusId) {
-      const index = getRows(next).findIndex((row) => row.id === focusId);
-
-      if (index >= 0) {
-        next.selectedIndex = index;
+      if (surfaceFocusIds(getSurfaceContent(next)).includes(focusId)) {
+        next.selectedId = focusId;
       }
     }
 

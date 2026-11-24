@@ -2,6 +2,7 @@ import * as ansi from '../../terminal/ansi';
 import { displayWidth, safeRenderWidth } from '../layout';
 import { activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme } from '../colors';
 import { clampPlainText, padVisibleText } from './text';
+import { surfaceHint } from './surface-hints';
 import type { CommandSkillSurfaceInfo, SkillsCommandActiveField, SkillsCommandSurface } from '../../types/command';
 import type { FooterLayout } from '../../types/render';
 
@@ -24,7 +25,7 @@ export function renderSkillsSurface(commandSurface: SkillsCommandSurface, width:
     renderLine('', contentWidth, theme),
     ...renderSkillContent(commandSurface, selectedIndex, contentWidth, theme),
     renderLine('', contentWidth, theme),
-    renderLine(ansi.dim(clampPlainText(commandSurface.dismissHint, contentWidth)), contentWidth, theme),
+    renderLine(ansi.dim(clampPlainText(surfaceHint(commandSurface), contentWidth)), contentWidth, theme),
     renderBottom(boxWidth, theme)
   ];
 

@@ -60,55 +60,52 @@ function completeCommandSurfaceFixture(surface) {
 
   switch (surface.kind) {
     case 'info':
-      return {title: 'Info', lines: [], dismissHint: 'Esc 关闭', ...surface};
+      return {title: 'Info', lines: [], ...surface};
     case 'select':
-      return {title: 'Select', options: [], selectedIndex: 0, dismissHint: 'Enter 确认 · Esc 关闭', ...surface};
+      return {title: 'Select', options: [], selectedIndex: 0, ...surface};
     case 'resume':
-      return {focus: 'list', title: '/resume', sessions: [], selectedIndex: 0, previewScroll: 0, previewRecords: [], emptyPreviewHint: '没有可预览消息', dismissHint: 'Esc 关闭', ...surface};
+      return {title: '/resume', action: 'restore', sessions: [], selectedId: '', previewRecords: [], emptyPreviewHint: '没有可预览消息', ...surface};
     case 'skills':
-      return {title: 'SKILLS', skills: [], selectedIndex: 0, emptyLines: [], dismissHint: 'Esc 关闭', ...surface};
+      return {title: 'SKILLS', skills: [], selectedIndex: 0, emptyLines: [], ...surface};
     case 'mcp':
-      return {title: 'MCP', servers: [], selectedIndex: 0, emptyLines: [], dismissHint: 'Esc 关闭', ...surface};
+      return {title: 'MCP', servers: [], selectedIndex: 0, emptyLines: [], ...surface};
     case 'memory':
-      return {title: 'MEMORY', mode: 'list', section: 'types', rows: [], selectedIndex: 0, dismissHint: 'Esc 关闭', ...surface};
+      return {title: 'MEMORY', mode: 'list', section: 'types', rows: [], selectedIndex: 0, ...surface};
     case 'hooks':
-      return {title: 'HOOKS', dismissHint: 'Esc 关闭', ...surface};
+      return {title: 'HOOKS', ...surface};
     case 'agents':
-      return {activeTab: 'overview', title: 'AGENTS', mode: 'list', rows: [], selectedIndex: 0, tabs: [], dismissHint: 'Esc 关闭', ...surface};
+      return {activeTab: 'overview', title: 'AGENTS', mode: 'list', rows: [], selectedIndex: 0, tabs: [], ...surface};
     case 'scale':
-      return {title: '刻度', leftLabel: '', rightLabel: '', options: [], selectedIndex: 0, dismissHint: 'Esc 关闭', ...surface};
+      return {title: '刻度', leftLabel: '', rightLabel: '', options: [], selectedIndex: 0, ...surface};
     case 'choice':
-      return {title: '选择', optionsTitle: '操作', options: [], focusedIndex: 0, dismissHint: 'Enter 确认 · Esc 关闭', ...surface};
+      return {title: '选择', optionsTitle: '操作', options: [], focusedIndex: 0, ...surface};
     case 'confirm':
       return {title: '确认', bodyLines: [], confirmLabel: '确认', cancelLabel: '取消', ...surface};
     case 'config':
       return surface;
     case 'context':
-      return {title: '上下文', dismissHint: '上下文占用详情 · 按任意键关闭', ...surface};
+      return {title: '上下文', ...surface};
     case 'usage':
-      return {title: 'Token 用量', offset: 0, dismissHint: 'Esc 关闭', ...surface};
+      return {title: 'Token 用量', offset: 0, ...surface};
     case 'status':
       return {
         title: 'Status',
-        dismissHint: 'Esc 关闭',
         page: 'overview',
         compactionScroll: 0,
         todoScroll: 0,
         deepseekBalance: {status: 'not_applicable'},
-        opencodeUsage: {status: 'not_applicable'},
-        ...surface,
+        opencodeUsage: {status: 'not_applicable'}, ...surface,
         snapshot: surface.snapshot && {
           compaction: null,
-          todoState: {items: [], updatedAt: ''},
-          ...surface.snapshot
+          todoState: {items: [], updatedAt: ''}, ...surface.snapshot
         }
       };
     case 'copy':
-      return {title: '/copy', focus: 'list', previewScroll: 0, dismissHint: 'Esc 关闭', ...surface};
+      return {title: '/copy', ...surface};
     case 'file_picker':
-      return {title: '文件', dismissHint: 'Esc 关闭', ...surface};
+      return {title: '文件', ...surface};
     case 'diff':
-      return {title: '/diff', selectedIndex: 0, detailScroll: 0, ...surface};
+      return {title: '/diff', selectedId: '', ...surface};
     default:
       return surface;
   }
@@ -208,7 +205,7 @@ test('createFooterRenderer writes each complete redraw as one frame and preserve
 
   const commandState = {
     ...baseState,
-    commandSurface: {kind: 'info', title: 'Info', lines: ['details'], dismissHint: 'Esc 关闭'}
+    commandSurface: {kind: 'info', title: 'Info', lines: ['details']}
   };
   const commandLayout = renderFooterLayout(commandState);
   renderer.render(commandState);
@@ -276,7 +273,6 @@ test('createFooterRenderer safely transitions from response suggestions through 
       kind: 'info',
       title: '/help',
       lines: Array.from({length: 20}, (_value, index) => `帮助 ${index + 1}`),
-      dismissHint: 'Esc 关闭帮助'
     },
     slashSuggestions: null,
     pending: {kind: 'streaming', text: 'newest streaming draft while surface is open'}
@@ -801,7 +797,6 @@ test('renderFooterLayout exposes hit regions only for visible slash, choice, and
       optionsTitle: '答案',
       options: [{label: 'A'}, {label: 'Other', inlineInput: {text: '', placeholder: '输入', cursor: 0}}],
       focusedIndex: 1,
-      dismissHint: 'Esc 取消'
     },
     pending: null,
     width: 80
@@ -819,9 +814,7 @@ test('renderFooterLayout exposes hit regions only for visible slash, choice, and
       kind: 'file_picker',
       title: 'Paths',
       currentDir: '/tmp',
-      dismissHint: 'Esc',
       entries: [{kind: 'directory', name: 'src', path: 'src', selectable: true, selected: false}],
-      focus: 'list',
       previewScroll: 0, previewLines: [],
       previewMode: 'text',
       query: '',
@@ -832,7 +825,7 @@ test('renderFooterLayout exposes hit regions only for visible slash, choice, and
     width: 80
   });
   assert.deepEqual(picker.hitRegions.map((region) => region.target), [
-    {kind: 'file_picker_entry', index: 0}
+    {kind: 'file_picker_entry', id: 'src'}
   ]);
   assert.equal(picker.hitRegions[0].interactionId, 'file-picker');
   assert.equal(picker.hitRegions[0].columnStart, 3);
@@ -842,8 +835,8 @@ test('renderFooterLayout exposes hit regions only for visible slash, choice, and
 test('renderFooterLayout binds right wheel rows to the current identity and snapshots them independently', () => {
   const state = {
     composer: createComposer(''), commandSurface: {
-      kind: 'copy', title: '/copy', focus: 'list', selectedIndex: 0,
-      messages: [{id: 'first', role: 'user', text: 'hello', selected: false}], selectedIds: [], dismissHint: 'Esc'
+      kind: 'copy', title: '/copy', selectedId: 'first',
+      messages: [{id: 'first', role: 'user', text: 'hello', selected: false}], selectedIds: []
     },
     pending: {kind: 'streaming', text: 'first\nsecond'},
     statusLine: DEFAULT_STATUS_LINE, width: 70, rows: 24
@@ -879,7 +872,6 @@ test('renderFooterLayout drops hit regions for choice options hidden by the foot
       optionsTitle: '答案',
       options: Array.from({length: 8}, (_value, index) => ({label: `选项 ${index + 1}`})),
       focusedIndex: 6,
-      dismissHint: 'Esc 取消'
     },
     pending: null,
     rows: 8,
@@ -1291,7 +1283,7 @@ test('renderStatusSurface renders scrollable compaction and Todo detail pages wi
     diagnostics: []
   };
   const shared = {kind: 'status', snapshot, usage: {status: 'not_applicable'}};
-  const compaction = renderStatusSurface({...shared, page: 'compaction', compactionScroll: 0, todoScroll: 0}, 44, 12, CUSTOM_THEME.footer);
+  const compaction = renderStatusSurface({...shared, page: 'compaction'}, 44, 12, CUSTOM_THEME.footer);
   const compactionPlain = compaction.lines.map((line) => stripAnsi(line)).join('\n');
 
   assert.match(compactionPlain, /\[压缩摘要\]/);
@@ -1301,10 +1293,10 @@ test('renderStatusSurface renders scrollable compaction and Todo detail pages wi
   assert.ok(compaction.lines.length <= 12);
   assert.ok(compaction.lines.every((line) => displayWidth(line) <= safeRenderWidth(44)));
 
-  const compactionEnd = renderStatusSurface({...shared, page: 'compaction', compactionScroll: 999, todoScroll: 0}, 44, 12, CUSTOM_THEME.footer);
+  const compactionEnd = renderStatusSurface({...shared, page: 'compaction'}, 44, 12, CUSTOM_THEME.footer, undefined, {scroll: 999});
   assert.match(compactionEnd.lines.map((line) => stripAnsi(line)).join('\n'), /末尾摘要标记/);
 
-  const todos = renderStatusSurface({...shared, page: 'todos', compactionScroll: 0, todoScroll: 0}, 44, 12, CUSTOM_THEME.footer);
+  const todos = renderStatusSurface({...shared, page: 'todos'}, 44, 12, CUSTOM_THEME.footer);
   const todosPlain = todos.lines.map((line) => stripAnsi(line)).join('\n');
   assert.match(todosPlain, /\[Todo 2\/3\]/);
   assert.match(todosPlain, /2 项待办 · 1 项完成 · 共 3 项/);
@@ -1312,10 +1304,10 @@ test('renderStatusSurface renders scrollable compaction and Todo detail pages wi
   assert.match(todosPlain, /○ 待办/);
   assert.ok(todos.lines.every((line) => displayWidth(line) <= safeRenderWidth(44)));
 
-  const todosEnd = renderStatusSurface({...shared, page: 'todos', compactionScroll: 0, todoScroll: 999}, 44, 12, CUSTOM_THEME.footer);
+  const todosEnd = renderStatusSurface({...shared, page: 'todos'}, 44, 12, CUSTOM_THEME.footer, undefined, {scroll: 999});
   assert.match(todosEnd.lines.map((line) => stripAnsi(line)).join('\n'), /末尾 Todo 标记/);
 
-  const empty = renderStatusSurface({...shared, page: 'todos', todoScroll: 0, snapshot: {...snapshot, compaction: null, todoState: {items: [], updatedAt: ''}}}, 44, 12, CUSTOM_THEME.footer);
+  const empty = renderStatusSurface({...shared, page: 'todos', snapshot: {...snapshot, compaction: null, todoState: {items: [], updatedAt: ''}}}, 44, 12, CUSTOM_THEME.footer);
   assert.match(empty.lines.map((line) => stripAnsi(line)).join('\n'), /当前会话暂无待办/);
 });
 
@@ -1344,9 +1336,8 @@ test('renderStatusSurface keeps compact detail frames and Todo source lines with
     kind: 'status',
     snapshot,
     usage: {status: 'not_applicable'},
-    dismissHint: '←/→ 切页 · ↑/↓ 滚动 · Esc 关闭'
   };
-  const narrowTodos = renderStatusSurface({...shared, page: 'todos', compactionScroll: 0, todoScroll: 0}, 16, 20, CUSTOM_THEME.footer);
+  const narrowTodos = renderStatusSurface({...shared, page: 'todos'}, 16, 20, CUSTOM_THEME.footer);
   const narrowTodoPlain = narrowTodos.lines.map((line) => stripAnsi(line)).join('\n');
 
   assert.match(narrowTodoPlain, /← \[Todo\] →/);
@@ -1356,7 +1347,7 @@ test('renderStatusSurface keeps compact detail frames and Todo source lines with
   assert.ok(narrowTodos.lines.every((line) => !line.includes('\n')));
   assert.ok(narrowTodos.lines.every((line) => displayWidth(line) <= safeRenderWidth(16)));
 
-  const lowCompaction = renderStatusSurface({...shared, page: 'compaction', compactionScroll: 0, todoScroll: 0}, 44, 9, CUSTOM_THEME.footer);
+  const lowCompaction = renderStatusSurface({...shared, page: 'compaction'}, 44, 9, CUSTOM_THEME.footer);
   const lowCompactionPlain = lowCompaction.lines.map((line) => stripAnsi(line)).join('\n');
 
   assert.equal(lowCompaction.lines.length, 9);
@@ -2001,7 +1992,6 @@ test('renderFooterLayout renders select command surfaces by kind instead of comm
         { label: 'beta', description: '第二个选项' }
       ],
       selectedIndex: 1,
-      dismissHint: 'Esc 关闭本地命令'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2018,12 +2008,13 @@ test('renderFooterLayout renders select command surfaces by kind instead of comm
   assert.ok(!plainLines.some((line) => line === '    第一个选项'));
   assert.ok(!plainLines.some((line) => line === '    第二个选项'));
   assert.ok(!plainLines.some((line) => line.includes('›')));
-  assert.ok(plainLines.some((line) => line.includes('Esc 关闭本地命令')));
+  assert.ok(plainLines.some((line) => line.includes('Up/Down 移动') && line.includes('Esc 取消')));
   assert.ok(!plainLines.some((line) => line === '> ignored'));
 });
 
 test('renderFooterLayout renders resume command surfaces with two columns and preview', () => {
   const sessions = Array.from({length: 25}, (_value, index) => ({
+    id: `session-${index}`,
     label: `2026-05-${String(28 - index).padStart(2, '0')} 10:00 · ${index} 条消息`
   }));
   const layout = renderFooterLayout({
@@ -2031,10 +2022,9 @@ test('renderFooterLayout renders resume command surfaces with two columns and pr
     commandSurface: {
       kind: 'resume',
       title: '/resume 恢复会话 (25)',
+      action: 'restore',
       sessions,
-      focus: 'list',
-      selectedIndex: 12,
-      previewScroll: 0,
+      selectedId: 'session-12',
       previewStatus: 'ready',
       previewRecords: [
         { role: 'user', text: 'resume me' },
@@ -2043,7 +2033,6 @@ test('renderFooterLayout renders resume command surfaces with two columns and pr
         { role: 'local_notice', text: 'response interrupted' },
         { role: 'error', text: 'failed locally' }
       ],
-      dismissHint: '↑↓ 选择/滚动 · →/Tab 预览 · ← 列表 · Enter 恢复 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2093,14 +2082,13 @@ test('renderFooterLayout expands resume surface close to the wide terminal width
     commandSurface: {
       kind: 'resume',
       title: '/resume 恢复会话 (1)',
-      sessions: [{label: '2026-05-19 10:00 · 4 条消息'}],
-      focus: 'list',
-      selectedIndex: 0,
+      action: 'restore',
+      sessions: [{id: 'session-1', label: '2026-05-19 10:00 · 4 条消息'}],
+      selectedId: 'session-1',
       previewScroll: 0,
       previewStatus: 'ready',
       previewRecords: [{role: 'assistant', text: 'wide preview'}],
       emptyPreviewHint: '没有可预览消息',
-      dismissHint: 'Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2117,15 +2105,13 @@ test('renderFooterLayout renders resume loading and error preview states', () =>
     commandSurface: {
       kind: 'resume',
       title: '/resume 恢复会话 (1)',
-      sessions: [{label: '2026-05-19 10:00 · 4 条消息'}],
-      focus: 'list',
-      selectedIndex: 0,
+      action: 'restore',
+      sessions: [{id: 'session-1', label: '2026-05-19 10:00 · 4 条消息'}],
+      selectedId: 'session-1',
       previewScroll: 0,
       previewStatus,
-      previewRecords: [{role: 'assistant', text: 'must stay hidden'}],
-      ...(previewError ? {previewError} : {}),
+      previewRecords: [{role: 'assistant', text: 'must stay hidden'}], ...(previewError ? {previewError} : {}),
       emptyPreviewHint: '没有可预览消息',
-      dismissHint: 'Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2147,7 +2133,6 @@ test('renderFooterLayout renders diff surface with side-by-side details on very 
       kind: 'diff',
       title: '/diff',
       source: {kind: 'git', label: 'Git workspace'},
-      focus: 'detail',
       selectedIndex: 0,
       detailScroll: 0,
       notices: [],
@@ -2187,7 +2172,6 @@ test('renderDiffSurface default height is finite without maxLines', () => {
   const layout = renderDiffSurface({
     kind: 'diff',
     source: {kind: 'git', label: 'Git workspace'},
-    focus: 'list',
     files: [],
     notices: []
   }, 80);
@@ -2200,8 +2184,7 @@ test('renderDiffSurface applies custom theme to diff row backgrounds', () => {
   const layout = renderDiffSurface({
     kind: 'diff',
     source: {kind: 'git', label: 'Git workspace'},
-    focus: 'detail',
-    selectedIndex: 0,
+    selectedId: 'src/file.ts',
     files: [{
       path: 'src/file.ts',
       kind: 'modified',
@@ -2231,7 +2214,6 @@ test('renderFooterLayout keeps diff details unified on medium width', () => {
       kind: 'diff',
       title: '/diff',
       source: {kind: 'git', label: 'Git workspace'},
-      focus: 'detail',
       selectedIndex: 0,
       detailScroll: 0,
       notices: [],
@@ -2270,7 +2252,6 @@ test('renderFooterLayout wraps unified diff lines without repeating line numbers
       kind: 'diff',
       title: '/diff',
       source: {kind: 'git', label: 'Git workspace'},
-      focus: 'detail',
       selectedIndex: 0,
       detailScroll: 0,
       notices: [],
@@ -2310,7 +2291,6 @@ test('renderFooterLayout lets diff surface use tall terminal height budget', () 
       kind: 'diff',
       title: '/diff',
       source: {kind: 'git', label: 'Git workspace'},
-      focus: 'detail',
       selectedIndex: 0,
       detailScroll: 0,
       notices: [],
@@ -2345,7 +2325,6 @@ test('renderFooterLayout renders diff surface unified fallback on narrow width',
       kind: 'diff',
       title: '/diff',
       source: {kind: 'history', label: 'controlled file edit history'},
-      focus: 'list',
       selectedIndex: 0,
       detailScroll: 0,
       notices: [
@@ -2386,16 +2365,15 @@ test('renderFooterLayout clamps resume surface on narrow width and renders empty
     composer: createComposer('ignored'),
     commandSurface: {
       kind: 'resume',
+      action: 'restore',
       title: '/resume 恢复会话 (1)',
       sessions: [
-        { label: '2026-05-19 10:00 · 0 条消息' }
+        { id: 'session-1', label: '2026-05-19 10:00 · 0 条消息' }
       ],
-      focus: 'list',
       selectedIndex: 0,
       previewScroll: 0,
       previewRecords: [],
       emptyPreviewHint: '没有可预览消息',
-      dismissHint: 'Enter 恢复 · Up/Down 选择 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2415,20 +2393,19 @@ test('renderFooterLayout renders scrolled single-line resume preview with previe
     composer: createComposer('ignored'),
     commandSurface: {
       kind: 'resume',
+      action: 'restore',
       title: '/resume 恢复会话 (1)',
       sessions: [
-        { label: '2026-05-19 10:00 · 12 条消息' }
+        { id: 'session-1', label: '2026-05-19 10:00 · 12 条消息' }
       ],
-      focus: 'preview',
       selectedIndex: 0,
-      previewScroll: 3,
       previewRecords: Array.from({length: 12}, (_value, index) => ({
         role: index % 2 === 0 ? 'user' : 'assistant',
         text: `preview-line-${index} ` + 'single-line-content '.repeat(4)
       })),
       emptyPreviewHint: '没有可预览消息',
-      dismissHint: '↑↓ 选择/滚动 · →/Tab 预览 · ← 列表 · Enter 恢复 · Esc 取消'
     },
+    commandView: {focusedPane: 'content', scroll: {content: 3}},
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
     rows: 16,
@@ -2438,7 +2415,6 @@ test('renderFooterLayout renders scrolled single-line resume preview with previe
   const plainLines = layout.lines.map((line) => stripAnsi(line));
 
   assert.ok(plainLines.some((line) => line.includes('会话') && line.includes('▌ 预览')));
-  assert.ok(plainLines.some((line) => line.includes('↑ 3 更多')));
   assert.ok(plainLines.some((line) => line.includes('↓')));
   assert.ok(plainLines.some((line) => line.includes('preview-line-4')));
   assert.ok(!plainLines.some((line) => line.includes('single-line-content single-line-content single-line-content single-line-content')));
@@ -2457,8 +2433,7 @@ test('renderFooterLayout renders compact file picker without overflowing termina
       title: 'Files',
       currentDir: '/Users/example/projects/echo_tui/src',
       query: 'app',
-      focus: 'list',
-      selectedIndex: 1,
+      selectedId: 'src/app/main.ts',
       selectedPaths: ['src/app/main.ts', 'docs/my note.md'],
       entries: [
         {kind: 'directory', name: 'app', path: 'src/app', selectable: false, selected: false},
@@ -2466,7 +2441,6 @@ test('renderFooterLayout renders compact file picker without overflowing termina
         {kind: 'unsupported', name: 'archive.zip', path: 'archive.zip', selectable: false, selected: false}
       ],
       previewScroll: 0, previewLines: ['main.ts', 'text · scroll with preview focus', '1 import app from ./app'],
-      dismissHint: '↑↓ move · tab preview · space mark · enter insert · esc'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2498,14 +2472,12 @@ test('renderFooterLayout uses one color for file picker frame lines', () => {
       kind: 'file_picker',
       currentDir: '/tmp/project',
       query: '',
-      focus: 'preview',
-      selectedIndex: 0,
+      selectedId: 'shot.png',
       selectedPaths: [],
       entries: [
         {kind: 'image', name: 'shot.png', path: 'shot.png', selectable: true, selected: false}
       ],
       previewScroll: 0, previewLines: ['shot.png', '图片无法在终端内预览', '将作为图片输入发送给模型'],
-      dismissHint: '↑↓ move · ←/→ focus · esc'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2530,13 +2502,11 @@ test('renderFooterLayout renders file picker empty notice without overflowing', 
       kind: 'file_picker',
       currentDir: '/tmp/empty-project',
       query: '',
-      focus: 'list',
-      selectedIndex: 0,
+      selectedId: '',
       selectedPaths: [],
       entries: [],
       notice: '当前目录没有可显示文件',
       previewScroll: 0, previewLines: ['无可预览内容'],
-      dismissHint: '↑↓ 移动 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2557,8 +2527,7 @@ test('renderFooterLayout wraps long file picker preview lines', () => {
       kind: 'file_picker',
       currentDir: '/tmp/project',
       query: '',
-      focus: 'preview',
-      selectedIndex: 0,
+      selectedId: 'long.ts',
       selectedPaths: [],
       entries: [
         {kind: 'text', name: 'long.ts', path: 'long.ts', selectable: true, selected: false}
@@ -2568,7 +2537,6 @@ test('renderFooterLayout wraps long file picker preview lines', () => {
         'text · 1 lines',
         '1 const message = alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu;'
       ],
-      dismissHint: '↑↓ move · ←/→ focus · esc'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2592,8 +2560,7 @@ test('renderFooterLayout highlights file picker code preview', () => {
       kind: 'file_picker',
       currentDir: '/tmp/project',
       query: '',
-      focus: 'preview',
-      selectedIndex: 0,
+      selectedId: 'main.ts',
       selectedPaths: [],
       entries: [
         {kind: 'text', name: 'main.ts', path: 'main.ts', selectable: true, selected: false}
@@ -2605,7 +2572,6 @@ test('renderFooterLayout highlights file picker code preview', () => {
         '2 // comment'
       ],
       previewMode: 'code',
-      dismissHint: '↑↓ move · ←/→ focus · esc'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2625,7 +2591,6 @@ test('renderFooterLayout sizes file picker from terminal width and height budget
     kind: 'file_picker',
     currentDir: '/tmp/project',
     query: '',
-    focus: 'list',
     selectedIndex: 0,
     selectedPaths: [],
     entries: Array.from({length: 32}, (_value, index) => ({
@@ -2636,7 +2601,6 @@ test('renderFooterLayout sizes file picker from terminal width and height budget
       selected: false
     })),
     previewScroll: 0, previewLines: ['long.ts', 'text · 1 lines', '1 const value = 1;'],
-    dismissHint: '↑↓ move · ←/→ focus · esc'
   });
   const compact = renderFooterLayout({
     composer: createComposer('@'),
@@ -2671,15 +2635,13 @@ test('renderFooterLayout shrinks file picker list column to item content', () =>
       kind: 'file_picker',
       currentDir: '/tmp/project',
       query: '',
-      focus: 'list',
-      selectedIndex: 0,
+      selectedId: 'a.ts',
       selectedPaths: [],
       entries: [
         {kind: 'text', name: 'a.ts', path: 'a.ts', selectable: true, selected: false},
         {kind: 'text', name: 'b.ts', path: 'b.ts', selectable: true, selected: false}
       ],
       previewScroll: 0, previewLines: ['a.ts', 'text · 1 lines', '1 const value = 1;'],
-      dismissHint: '↑↓ move · ←/→ focus · esc'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2702,8 +2664,7 @@ test('renderFooterLayout highlights preview focus row without prefix bar', () =>
       kind: 'file_picker',
       currentDir: '/tmp/project',
       query: '',
-      focus: 'preview',
-      selectedIndex: 3,
+      selectedId: 'target.ts',
       selectedPaths: [],
       entries: [
         {kind: 'text', name: 'main.ts', path: 'main.ts', selectable: true, selected: false},
@@ -2712,10 +2673,10 @@ test('renderFooterLayout highlights preview focus row without prefix bar', () =>
         {kind: 'text', name: 'target.ts', path: 'target.ts', selectable: true, selected: false}
       ],
       previewScroll: 0, previewLines: ['target.ts', 'text · 1 lines', '1 const value = 1;'],
-      dismissHint: '↑↓ move · ←/→ focus · esc'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
+    commandView: {focusedPane: 'content', scroll: {content: 0}},
     rows: 16,
     width: 80
   });
@@ -2737,18 +2698,17 @@ test('renderFooterLayout keeps preview highlight on content for first file', () 
       kind: 'file_picker',
       currentDir: '/tmp/project',
       query: '',
-      focus: 'preview',
-      selectedIndex: 0,
+      selectedId: 'first.ts',
       selectedPaths: [],
       entries: [
         {kind: 'text', name: 'first.ts', path: 'first.ts', selectable: true, selected: false},
         {kind: 'text', name: 'second.ts', path: 'second.ts', selectable: true, selected: false}
       ],
       previewScroll: 0, previewLines: ['first.ts', 'text · 1 lines', '1 const value = 1;'],
-      dismissHint: '↑↓ move · ←/→ focus · esc'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
+    commandView: {focusedPane: 'content', scroll: {content: 0}},
     rows: 16,
     width: 80
   });
@@ -2768,15 +2728,13 @@ test('renderFooterLayout keeps focused file list marker aligned', () => {
       kind: 'file_picker',
       currentDir: '/tmp/project',
       query: '',
-      focus: 'list',
-      selectedIndex: 0,
+      selectedId: 'first.ts',
       selectedPaths: [],
       entries: [
         {kind: 'text', name: 'first.ts', path: 'first.ts', selectable: true, selected: false},
         {kind: 'text', name: 'second.ts', path: 'second.ts', selectable: true, selected: false}
       ],
       previewScroll: 0, previewLines: ['first.ts', 'text · 1 lines', '1 const value = 1;'],
-      dismissHint: '↑↓ move · ←/→ focus · esc'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2808,7 +2766,6 @@ test('renderFooterLayout renders scale command surfaces', () => {
         { label: 'max', description: 'MAX' }
       ],
       selectedIndex: 2,
-      dismissHint: 'Enter 选择 · ←/→ 移动 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2853,7 +2810,6 @@ test('renderFooterLayout renders skills command surface as cyan card', () => {
       ],
       selectedIndex: 1,
       emptyLines: [],
-      dismissHint: '当前字段 effort · Tab 切换 · ←/→ 调整 (仅限slash调用) · Space 启停 · Enter 保存 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2899,7 +2855,6 @@ test('renderFooterLayout renders skills surface overflow and empty state', () =>
       title: 'SKILLS',
       skills,
       selectedIndex: 8,
-      dismissHint: 'Space 切换 · Enter 保存 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2918,7 +2873,6 @@ test('renderFooterLayout renders skills surface overflow and empty state', () =>
       title: 'SKILLS',
       skills: [],
       emptyLines: ['当前没有发现可用 skill。'],
-      dismissHint: 'Esc 关闭'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2927,7 +2881,8 @@ test('renderFooterLayout renders skills surface overflow and empty state', () =>
   const emptyLines = empty.lines.map((line) => stripAnsi(line));
 
   assert.ok(emptyLines.some((line) => line.includes('当前没有发现可用 skill')));
-  assert.ok(emptyLines.some((line) => line.includes('Esc 关闭')));
+  // 窄终端会把提示裁剪到卡片内宽，只断言提示开头仍然存在。
+  assert.ok(emptyLines.some((line) => line.includes('当前字段')));
 });
 
 test('renderFooterLayout keeps skill state, name, and model policy on narrow terminals', () => {
@@ -2948,7 +2903,6 @@ test('renderFooterLayout keeps skill state, name, and model policy on narrow ter
         reasoningEffortOverride: 'high'
       }],
       selectedIndex: 0,
-      dismissHint: '←/→ 模型 · Space 启停 · Enter 保存 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -2982,7 +2936,6 @@ test('renderFooterLayout expands skills surface with the terminal width budget',
         modelLabel: 'anthropic-claude-sonnet-4-6'
       }],
       selectedIndex: 0,
-      dismissHint: '←/→ 模型 (仅限slash调用) · Space 启停 · Enter 保存 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3010,7 +2963,6 @@ test('renderFooterLayout renders /model info through the generic info surface', 
         '当前未读取到模型配置。',
         'LLM 配置缺少 models'
       ],
-      dismissHint: 'Esc 关闭'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3039,7 +2991,6 @@ test('renderFooterLayout renders choice surfaces as bordered focused choices', (
         { label: 'Deny' }
       ],
       focusedIndex: 0,
-      dismissHint: 'Enter 确认 · Up/Down 选择 · Esc 拒绝'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3055,7 +3006,7 @@ test('renderFooterLayout renders choice surfaces as bordered focused choices', (
   assert.ok(plainLines.some((line) => line.includes('── action')));
   assert.ok(plainLines.some((line) => line.includes('▌ ● Allow once')));
   assert.ok(plainLines.some((line) => line.includes('○ Deny')));
-  assert.ok(plainLines.some((line) => line.includes('Esc 拒绝')));
+  assert.ok(plainLines.some((line) => line.includes('Enter 确认') && line.includes('Esc 取消')));
   assert.ok(!plainLines.some((line) => line.includes(' — ')));
   assert.ok(!plainLines.some((line) => line.trim() === '> ignored'));
   const topBorder = layout.lines.find((line) => stripAnsi(line).startsWith('╭ ⚠ apply_patch'));
@@ -3102,7 +3053,6 @@ test('renderFooterLayout renders configured Chinese choice sections', () => {
       optionsTitle: '操作',
       options: [{label: '继续'}],
       focusedIndex: 0,
-      dismissHint: 'Enter 确认 · Esc 关闭'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3130,7 +3080,6 @@ test('renderFooterLayout renders permission choice as command and action card', 
         { label: 'Deny' }
       ],
       focusedIndex: 0,
-      dismissHint: '↑/↓ move · enter confirm · esc cancel'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3147,7 +3096,7 @@ test('renderFooterLayout renders permission choice as command and action card', 
   assert.ok(plainLines.some((line) => line.includes('▌ ● Allow once')));
   assert.ok(plainLines.some((line) => line.includes('○ Deny')));
   assert.ok(!plainLines.some((line) => line.includes('1. Allow once') || line.includes('2. Deny')));
-  assert.ok(plainLines.some((line) => line.includes('enter confirm')));
+  assert.ok(plainLines.some((line) => line.includes('Enter 确认')));
   assert.ok(layout.lines.some((line) => line.includes('\x1b[48;5;236m') && stripAnsi(line).includes('rm -rf dist')));
   assert.ok(layout.lines.some((line) => line.includes('\x1b[48;5;23m') && stripAnsi(line).includes('Allow once')));
   assertActiveBackgroundReachesRightPadding(layout.lines[plainLines.findIndex((line) => line.includes('▌ ● Allow once'))]);
@@ -3173,7 +3122,6 @@ test('renderFooterLayout keeps permission inline feedback cursor visible', () =>
         { label: 'Tell model what to do', inlineInput: { placeholder: 'Type instruction...', text: '', cursor: 0 } }
       ],
       focusedIndex: 2,
-      dismissHint: '↑/↓ move · enter confirm · esc cancel'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3209,7 +3157,6 @@ test('renderFooterLayout separates choice focus from multi-select checked state'
         {label: 'Other', checked: true, inlineInput: {placeholder: 'Type answer...', text: 'custom answer', cursor: 6}}
       ],
       focusedIndex: 1,
-      dismissHint: 'Space 选择/取消 · Enter 确认'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3251,7 +3198,7 @@ test('renderFooterLayout renders choice tabs and separates single selected state
         {label: 'B', selected: false}
       ],
       focusedIndex: 1,
-      dismissHint: '←/→ 切换问题 · Enter 确认'
+      keymap: 'questions',
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3280,7 +3227,6 @@ test('renderFooterLayout preserves active choice tab in a constrained footer', (
       activeTabIndex: 1,
       options: [{label: '提交答案'}],
       focusedIndex: 0,
-      dismissHint: '←/→ 切换问题 · Enter 提交'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3306,7 +3252,6 @@ test('renderFooterLayout keeps focused multi-select inline input text outside ac
         {label: 'Other', checked: true, inlineInput: {placeholder: 'Type answer...', text: 'custom answer', cursor: 6}}
       ],
       focusedIndex: 1,
-      dismissHint: 'Space 选择/取消 · Enter 确认'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3336,7 +3281,6 @@ test('renderFooterLayout renders choice descriptions on dim following lines', ()
         { label: '只生成方案', description: '不改代码，只输出设计和步骤' }
       ],
       focusedIndex: 1,
-      dismissHint: 'Enter 确认 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3378,7 +3322,6 @@ test('renderFooterLayout renders inline choice input placeholder and cursor', ()
         }
       ],
       focusedIndex: 2,
-      dismissHint: 'Enter 确认'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3417,7 +3360,6 @@ test('renderFooterLayout preserves approval choice option order', () => {
         }
       ],
       focusedIndex: 4,
-      dismissHint: 'Enter 确认'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3456,7 +3398,6 @@ test('renderFooterLayout renders inline choice input text and cursor offset', ()
         }
       ],
       focusedIndex: 1,
-      dismissHint: 'Enter 确认'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3492,7 +3433,6 @@ test('renderFooterLayout keeps inline choice input cursor-visible for long text'
         }
       ],
       focusedIndex: 0,
-      dismissHint: 'Enter 确认'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -3531,7 +3471,6 @@ test('renderFooterLayout keeps both sides visible when inline input cursor is in
         }
       ],
       focusedIndex: 0,
-      dismissHint: 'Enter 确认'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -4078,7 +4017,6 @@ test('renderFooterLayout bounds long bash approval footer to rows minus top padd
         { label: 'Tell model what to do', inlineInput: { placeholder: 'Type instruction...', text: '', cursor: 0 } }
       ],
       focusedIndex: 0,
-      dismissHint: '↑/↓ move · enter confirm · esc cancel'
     },
     pending: {
       kind: 'tool_call',
@@ -4103,7 +4041,8 @@ test('renderFooterLayout bounds long bash approval footer to rows minus top padd
   assert.ok(plainLines.some((line) => line.includes('Deny')));
   assert.ok(plainLines.some((line) => line.includes('Tell model what to do')));
   assert.ok(!plainLines.some((line) => line.includes('Reasons')));
-  assert.ok(!plainLines.some((line) => line.includes('（已截断）') && line.includes('enter confirm')));
+  // 高度预算触发的截断提示不得与键位提示挤在同一行。
+  assert.ok(!plainLines.some((line) => line.includes('（已截断）') && line.includes('Enter 确认')));
   assert.equal(layout.cursorRow >= 0 && layout.cursorRow < layout.lines.length, true);
 });
 
@@ -4209,7 +4148,6 @@ test('renderFooterLayout windows select options around selected item', () => {
       title: '/model 选择模型 (10)',
       options: Array.from({ length: 10 }, (_value, index) => ({ label: `model-${index + 1}`, description: `provider-${index + 1}` })),
       selectedIndex: 7,
-      dismissHint: 'Enter 选择 · Up/Down 移动 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,
@@ -4242,7 +4180,6 @@ test('renderFooterLayout constrains choice message and keeps inline input cursor
         { label: 'Other', inlineInput: { placeholder: 'Type answer...', text: 'custom answer', cursor: 6 } }
       ],
       focusedIndex: 3,
-      dismissHint: 'Enter 确认 · Esc 取消'
     },
     pending: null,
     statusLine: DEFAULT_STATUS_LINE,

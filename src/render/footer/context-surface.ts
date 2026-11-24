@@ -2,6 +2,7 @@ import * as ansi from '../../terminal/ansi';
 import {displayWidth, safeRenderWidth, splitGraphemes} from '../layout';
 import {colorText, tokenText, type FooterTheme} from '../colors';
 import {clampPlainText, padVisibleText} from './text';
+import {surfaceHint} from './surface-hints';
 
 import type {ContextUsage, ContextUsageSegment, ContextUsageSegmentCategory} from '../../types/agent';
 import type {ContextUsageCommandSurface} from '../../types/command';
@@ -58,7 +59,7 @@ function renderContextSurface(surface: ContextUsageCommandSurface, width: number
     ...overviewLines,
     ...renderedBreakdownRows,
     dividerLine(cardWidth, theme),
-    rowLine(cardWidth, ansi.dim(clampPlainText(surface.dismissHint, contentWidth)), theme),
+    rowLine(cardWidth, ansi.dim(clampPlainText(surfaceHint(surface), contentWidth)), theme),
     bottomLine(cardWidth, theme)
   ];
   const lines = selectVisibleContextLines({
@@ -67,7 +68,7 @@ function renderContextSurface(surface: ContextUsageCommandSurface, width: number
     renderedBreakdownRows,
     breakdownRows,
     divider: dividerLine(cardWidth, theme),
-    dismiss: rowLine(cardWidth, ansi.dim(clampPlainText(surface.dismissHint, contentWidth)), theme),
+    dismiss: rowLine(cardWidth, ansi.dim(clampPlainText(surfaceHint(surface), contentWidth)), theme),
     maxLines,
     bottom: bottomLine(cardWidth, theme)
   });

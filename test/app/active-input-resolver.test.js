@@ -13,14 +13,14 @@ test('ActiveInputResolver returns the first active consumer and restores the nex
       isActive: () => questionActive,
       handleEvent: () => true,
       isModal: true,
-      getSurface: () => ({kind: 'info', title: 'question', lines: [], dismissHint: 'Esc'})
+      getSurface: () => ({kind: 'info', title: 'question', lines: []})
     },
     {
       id: 'approval',
       isActive: () => approvalActive,
       handleEvent: () => true,
       isModal: true,
-      getSurface: () => ({kind: 'info', title: 'approval', lines: [], dismissHint: 'Esc'})
+      getSurface: () => ({kind: 'info', title: 'approval', lines: []})
     }
   ]);
 
@@ -69,7 +69,7 @@ test('ActiveInputResolver keeps a pointer-capable consumer disabled until its cu
 
   assert.equal(resolver.getPointerConsumer(), null);
   enabled = true;
-  resolver.getPointerConsumer().handlePointer({kind: 'command_diff_file', index: 3}, false);
+  resolver.getPointerConsumer().handlePointer({kind: 'command_diff_file', id: 'file-3.ts'}, false);
   assert.deepEqual(calls, ['command_diff_file:false']);
 });
 
@@ -115,13 +115,13 @@ test('createActiveInputRouting keeps modal priority and exposes modal pointer se
     render() {},
     subagentView: {handleEvent: () => false, isActive: () => false},
     toolApproval: {
-      getSurface: () => ({kind: 'info', title: 'approval', lines: [], dismissHint: 'Esc'}),
+      getSurface: () => ({kind: 'info', title: 'approval', lines: []}),
       handleEvent: () => true,
       handlePointerOption: () => false,
       hasActiveRequest: () => true
     },
     userQuestion: {
-      getSurface: () => ({kind: 'info', title: 'question', lines: [], dismissHint: 'Esc'}),
+      getSurface: () => ({kind: 'info', title: 'question', lines: []}),
       handleEvent: () => true,
       handlePointerOption(index, activate) { calls.push(`option:${index}:${activate}`); return true; },
       handlePointerTab: () => false,

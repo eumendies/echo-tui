@@ -13,8 +13,7 @@ function subagentRecord(event, overrides = {}) {
     agentName: 'explorer',
     parentToolCallId: 'outer-1',
     runId: 'run-1',
-    event,
-    ...overrides
+    event, ...overrides
   };
 }
 
@@ -354,7 +353,7 @@ test('SubagentViewController exposes the run index below the composer in createR
   assert.match(lines[2], /▸ 2\. explorer · 新任务 · tool · grep · 1\.5s/u);
 
   // 命令 surface 浮层激活时，索引与状态行一起隐藏
-  const suppressed = controller.createRenderState({...base, commandSurface: {kind: 'info', title: 't', lines: [], dismissHint: 'esc'}});
+  const suppressed = controller.createRenderState({...base, commandSurface: {kind: 'info', title: 't', lines: []}});
   assert.equal(suppressed.viewIndexLines, undefined);
 });
 

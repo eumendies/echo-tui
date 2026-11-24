@@ -288,7 +288,7 @@ class ToolApprovalContext {
         } : {})
       })),
       focusedIndex: request.selectedIndex,
-      dismissHint: '鼠标悬停/点击 · ↑/↓ move · enter confirm · esc cancel'
+      keymap: 'confirm'
     };
   }
 

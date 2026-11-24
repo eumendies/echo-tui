@@ -35,6 +35,39 @@ const {
   resolveSlashCommand
 } = require('../../src/commands/resolve-slash-command');
 const { INPUT_EVENTS } = require('../../src/input/event-types');
+const {DEFAULT_TUI_THEME} = require('../../src/config/theme-config');
+const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
+const {createViewCommandPort} = require('../../src/app/command/view-command-port');
+const {renderCommandSurface} = require('../../src/render/footer/command-surfaces');
+const {stripAnsi} = require('../../src/render/layout');
+
+/**
+ * 把 command surface 渲染成纯文本，用于断言用户实际看到的底部提示与面板文案。
+ * 断言只针对关键词是否出现，不固定宽度、列数与具体排版。
+ */
+function renderSurfaceText(surface, width = 100) {
+  return stripAnsi(renderCommandSurface(surface, width, {maxLines: 24, theme: DEFAULT_TUI_THEME}).lines.join('\n'));
+}
+
+/**
+ * 用真实视图端口装配测试 host，只替换终端尺寸来源。
+ * 这样滚动上界、焦点切换与重置语义都走生产实现，测试不复制一份逻辑。
+ */
+function createFixtureViewPort(options = {}) {
+  const viewport = options.viewport || {columns: 100, rows: 18};
+  const store = new SurfaceViewStore();
+  const port = createViewCommandPort({
+    appContext: {
+      renderContext: {
+        terminal: {getSize: () => ({...viewport})},
+        theme: DEFAULT_TUI_THEME
+      }
+    },
+    store
+  });
+
+  return {port, store};
+}
 
 function createSessionSummarys(count) {
   return Array.from({ length: count }, (_value, index) => ({
@@ -49,6 +82,16 @@ function createSessionSummarys(count) {
 }
 
 function createFakeHost(options = {}) {
+  // 测试历史上按 domain 传 {width, maxLines}；视图端口统一后换算回终端尺寸。
+  const domainViewport = options.viewport
+    || options.usageViewport
+    || options.statusViewport
+    || options.diffViewport;
+  const viewFixture = createFixtureViewPort({
+    viewport: options.viewport || (domainViewport
+      ? {columns: domainViewport.width, rows: domainViewport.maxLines + 3}
+      : {columns: options.columns || 100, rows: options.rows || 18})
+  });
   const calls = {
     btwOpens: [],
     btwEvents: [],
@@ -518,10 +561,11 @@ function createFakeHost(options = {}) {
         calls.resizeRecoveries += 1;
       },
       exit() {}
-    }
+    },
+    view: viewFixture.port
   };
 
-  return { calls, host };
+  return { calls, host, view: viewFixture.store };
 }
 
 function createDefaultHandlersForTest() {
@@ -667,15 +711,15 @@ test('statusCommandHandler navigates session details and refreshes only the loca
 
   handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_END}, harness.host);
   session = harness.host.session.getActive();
-  assert.ok(session.surface.compactionScroll > 0);
-  const compactionScroll = session.surface.compactionScroll;
+  assert.ok(harness.view.scrollOf('compaction') > 0);
+  const compactionScroll = harness.view.scrollOf('compaction');
 
   handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, harness.host);
   session = harness.host.session.getActive();
   assert.equal(session.surface.page, 'todos');
   handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, harness.host);
   session = harness.host.session.getActive();
-  assert.ok(session.surface.todoScroll > 0);
+  assert.ok(harness.view.scrollOf('todos') > 0);
 
   snapshot.todoState.items.push({id: 'todo-4', text: '刷新后出现的待办', status: 'open'});
   handler.handleEvent(session, {type: INPUT_EVENTS.TEXT, value: 'r'}, harness.host);
@@ -690,7 +734,7 @@ test('statusCommandHandler navigates session details and refreshes only the loca
   handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_LEFT}, harness.host);
   session = harness.host.session.getActive();
   assert.equal(session.surface.page, 'compaction');
-  assert.equal(session.surface.compactionScroll, compactionScroll);
+  assert.equal(harness.view.scrollOf('compaction'), compactionScroll);
 });
 
 test('statusCommandHandler loads Codex usage and isolates late results', async () => {
@@ -905,12 +949,12 @@ test('copyCommandHandler opens copy surface, toggles selection, and copies forma
 
   let session = startCommand(copyCommandHandler, '/copy', host.host);
   assert.equal(session.surface.kind, 'copy');
-  assert.equal(session.surface.selectedIndex, 1);
+  assert.equal(session.surface.selectedId, 'message-1');
   assert.deepEqual(session.surface.selectedIds, ['message-1']);
 
   copyCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, host.host);
   session = host.host.session.getActive();
-  assert.equal(session.surface.selectedIndex, 2);
+  assert.equal(session.surface.selectedId, 'message-2');
 
   copyCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TEXT, value: ' '}, host.host);
   session = host.host.session.getActive();
@@ -991,36 +1035,36 @@ test('copyCommandHandler switches focus and scrolls preview pane', () => {
   const host = createFakeHost({
     copyableRecords: [
       {id: 'message-0', role: 'user', text: 'question'},
-      {id: 'message-1', role: 'assistant', text: ['line 1', 'line 2', 'line 3', 'line 4'].join('\n')},
+      {id: 'message-1', role: 'assistant', text: Array.from({length: 24}, (_value, index) => `line ${index + 1}`).join('\n')},
       {id: 'message-2', role: 'user', text: 'next question'}
     ]
   });
 
   let session = startCommand(copyCommandHandler, '/copy', host.host);
-  assert.equal(session.surface.focus, 'list');
-  assert.equal(session.surface.previewScroll, 0);
+  assert.equal(host.view.focusedPane(), 'list');
+  assert.equal(host.view.scrollOf('content'), 0);
 
   copyCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, host.host);
   session = host.host.session.getActive();
-  assert.equal(session.surface.focus, 'preview');
+  assert.equal(host.view.focusedPane(), 'content');
 
   copyCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, host.host);
   session = host.host.session.getActive();
-  assert.equal(session.surface.selectedIndex, 1);
-  assert.equal(session.surface.previewScroll, 1);
+  assert.equal(session.surface.selectedId, 'message-1');
+  assert.equal(host.view.scrollOf('content'), 1);
 
   copyCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_UP}, host.host);
   session = host.host.session.getActive();
-  assert.equal(session.surface.previewScroll, 0);
+  assert.equal(host.view.scrollOf('content'), 0);
 
   copyCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_LEFT}, host.host);
   session = host.host.session.getActive();
-  assert.equal(session.surface.focus, 'list');
+  assert.equal(host.view.focusedPane(), 'list');
 
   copyCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, host.host);
   session = host.host.session.getActive();
-  assert.equal(session.surface.selectedIndex, 2);
-  assert.equal(session.surface.previewScroll, 0);
+  assert.equal(session.surface.selectedId, 'message-2');
+  assert.equal(host.view.scrollOf('content'), 0);
 });
 
 test('usageCommandHandler opens empty state without submitting transcript', () => {
@@ -1378,7 +1422,9 @@ for (const ok of [true, false]) {
     assert.equal(host.session.getActive().data.mode, 'executing');
     assert.equal(host.session.getActive().surface.title, '/undo 正在回退');
     assert.deepEqual(host.session.getActive().surface.lines, []);
-    assert.equal(host.session.getActive().surface.dismissHint, '请稍候');
+    const pendingText = renderSurfaceText(host.session.getActive().surface);
+    assert.match(pendingText, /请稍候/u);
+    assert.doesNotMatch(pendingText, /Esc/u, '不可取消的执行中面板不得提示退出键');
     finish(ok ? {ok: true, checkpoint: {id: 'partial'}} : {ok: false, reason: 'conflict', message: 'file changed'});
     await pending;
     assert.equal(calls.undoExecutes, 1);
@@ -1491,41 +1537,43 @@ test('diffCommandHandler opens diff surface, handles focus and scroll, and close
   let session = startCommand(diffCommandHandler, '/diff', selectable.host);
   assert.equal(session.surface.kind, 'diff');
   assert.equal(session.surface.source.kind, 'history');
-  assert.equal(session.data.selectedIndex, 0);
+  assert.equal(session.data.selectedId, 'a.txt');
 
   diffCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.selectedIndex, 1);
-  assert.equal(session.data.detailScroll, 0);
+  assert.equal(session.data.selectedId, 'b.txt');
+  assert.equal(selectable.view.scrollOf('content'), 0);
 
   diffCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.focus, 'detail');
+  assert.equal(selectable.view.focusedPane(), 'content');
 
   diffCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.selectedIndex, 1);
-  assert.equal(session.data.detailScroll, 1);
+  assert.equal(session.data.selectedId, 'b.txt');
+  assert.equal(selectable.view.scrollOf('content'), 1);
 
   for (let index = 0; index < 5; index += 1) {
     diffCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, selectable.host);
     session = selectable.host.session.getActive();
   }
-  assert.equal(session.data.detailScroll, 6);
+  // 偏移在 detail window 上界被钳制；连续滚动只累加到边界。
+  const atEdge = selectable.view.scrollOf('content');
+  assert.ok(atEdge > 1);
 
   for (let index = 0; index < 5; index += 1) {
     diffCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, selectable.host);
     session = selectable.host.session.getActive();
   }
-  assert.equal(session.data.detailScroll, 7);
+  assert.equal(selectable.view.scrollOf('content'), atEdge);
 
   diffCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_UP}, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.detailScroll, 6);
+  assert.equal(selectable.view.scrollOf('content'), atEdge - 1);
 
   diffCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_LEFT}, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.focus, 'list');
+  assert.equal(selectable.view.focusedPane(), 'list');
 
   diffCommandHandler.handleEvent(session, {type: INPUT_EVENTS.SUBMIT}, selectable.host);
   assert.equal(selectable.calls.sessionCloses, 1);
@@ -2234,7 +2282,7 @@ test('helpCommandHandler opens and closes help session through host', () => {
   assert.ok(session.surface.lines.some((line) => line.includes('Shift+Tab 工具授权')));
   assert.ok(session.surface.lines.some((line) => line.includes('/init')));
   assert.ok(session.surface.lines.some((line) => line.includes('/review')));
-  assert.equal(session.surface.dismissHint, 'Esc 关闭帮助');
+  assert.match(renderSurfaceText(session.surface), /Esc 关闭/u);
 
   helpCommandHandler.handleEvent(session, { type: INPUT_EVENTS.ESCAPE }, host);
   assert.equal(calls.sessionCloses, 1);
@@ -2375,7 +2423,7 @@ test('modelCommandHandler opens info session for config errors', () => {
   assert.equal(session.surface.title, '/model');
   assert.ok(session.surface.lines.some((line) => line.includes('当前未读取到模型配置。')));
   assert.ok(session.surface.lines.some((line) => line.includes('LLM 配置缺少 models')));
-  assert.equal(session.surface.dismissHint, 'Esc 关闭');
+  assert.match(renderSurfaceText(session.surface), /Esc 关闭/u);
   assert.equal(session.data, null);
 });
 
@@ -2394,6 +2442,7 @@ test('modelCommandHandler shows selectable models, confirms, cancels, and report
 
   assert.equal(session.surface.kind, 'select');
   assert.equal(session.surface.title, '/model 选择模型 (2)');
+  // /model 的候选在一次 session 内稳定且无分组，继续用下标表达选中项。
   assert.equal(session.surface.selectedIndex, 1);
   assert.deepEqual(session.surface.options, [
     { label: 'gpt-fast', description: 'openai' },
@@ -2547,7 +2596,7 @@ test('effortCommandHandler opens info session for config errors', () => {
   assert.equal(session.surface.title, '/effort');
   assert.ok(session.surface.lines.some((line) => line.includes('当前未读取到推理等级配置。')));
   assert.ok(session.surface.lines.some((line) => line.includes('LLM 配置缺少 models')));
-  assert.equal(session.surface.dismissHint, 'Esc 关闭');
+  assert.match(renderSurfaceText(session.surface), /Esc 关闭/u);
   assert.equal(session.data, null);
 });
 
@@ -2570,7 +2619,7 @@ test('effortCommandHandler shows selectable efforts, confirms, cancels, and repo
   assert.deepEqual(session.surface.options.map((option) => option.label), ['none', 'low', 'medium', 'high', 'xhigh', 'max']);
   assert.deepEqual(session.surface.options.map((option) => option.description), ['NONE', 'LOW', 'MED', 'HIGH', 'XHIGH', 'MAX']);
 
-  assert.equal(session.surface.dismissHint, 'Enter 选择 · ←/→ 移动 · Esc 取消');
+  assert.match(renderSurfaceText(session.surface), /Enter 选择 · ←\/→ 移动/u);
 
   effortCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_RIGHT }, host);
   assert.equal(calls.sessionUpdates[0].surface.selectedIndex, 3);
@@ -2676,7 +2725,7 @@ test('contextCommandHandler opens context surface or unavailable info and closes
   assert.equal(session.commandName, 'context');
   assert.equal(session.surface.kind, 'context');
   assert.equal(session.surface.usage.usedTokens, 1200);
-  assert.equal(session.surface.dismissHint, '上下文占用详情 · 按任意键关闭');
+  assert.match(renderSurfaceText(session.surface), /按任意键关闭/u);
 
   contextCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TEXT, value: 'x'}, withUsage.host);
   assert.equal(withUsage.calls.sessionCloses, 1);
@@ -2718,7 +2767,7 @@ test('skillsCommandHandler opens skills surface, toggles drafts, saves, and canc
     ['code-review', undefined, '当前模型', undefined],
     ['unit-test', 'current-profile', 'current-profile', 'high']
   ]);
-  assert.match(session.surface.dismissHint, /当前字段 模型 · Tab 切换 · ←\/→ 调整/);
+  assert.match(renderSurfaceText(session.surface), /当前字段 模型 · Tab 切换 · ←\/→ 调整/u);
 
   skillsCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   assert.equal(host.session.getActive().data.skills[0].modelProfileId, 'fast-profile');
@@ -2735,7 +2784,7 @@ test('skillsCommandHandler opens skills surface, toggles drafts, saves, and canc
   assert.equal(host.session.getActive().data.skills[1].modelProfileId, undefined);
   skillsCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.TAB}, host);
   assert.equal(host.session.getActive().data.activeField, 'effort');
-  assert.match(host.session.getActive().surface.dismissHint, /当前字段 effort/);
+  assert.match(renderSurfaceText(host.session.getActive().surface), /当前字段 effort/u);
   skillsCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   assert.equal(host.session.getActive().data.skills[1].reasoningEffortOverride, 'xhigh');
   assert.equal(host.session.getActive().data.skills[1].modelProfileId, undefined);
@@ -2801,11 +2850,22 @@ test('skillsCommandHandler opens empty skills surface', () => {
   assert.ok(session.surface.emptyLines.some((line) => line.includes('当前没有发现可用 skill')));
 });
 
+/** /mcp surface 的条目 id 序列；按内容协议取值，不直接读渲染层结构。 */
+function mcpEntryIds(surface) {
+  return surface.content.entries.map((focus) => focus.entry.id);
+}
+
+/** 条目的主文本：事实与开关用 label，条目与动作用 title。 */
+function mcpEntryText(focus) {
+  return focus.entry.title ?? focus.entry.label;
+}
+
 test('mcpCommandHandler opens the MCP panel, toggles drafts, edits fields, and saves through the port', async () => {
   const mcpCommandHandler = new McpCommandHandler();
   const mcpDraft = {
     enabled: true,
     servers: [{
+      id: 'server-1',
       name: 'docs',
       originalName: 'docs',
       editable: true,
@@ -2832,7 +2892,10 @@ test('mcpCommandHandler opens the MCP panel, toggles drafts, edits fields, and s
 
   assert.equal(session.surface.kind, 'mcp');
   assert.equal(session.surface.view, 'overview');
-  assert.deepEqual(session.surface.rows.map((row) => row.id), ['global', 'server:0', 'addServer', 'save']);
+  // 条目 id 携带草稿内稳定身份（server:<id>），断言语义类别与文案而不是 id 字面量。
+  assert.deepEqual(session.surface.content.entries.map((focus) => focus.kind), ['toggle', 'item', 'action', 'action']);
+  assert.deepEqual(session.surface.content.entries.map(mcpEntryText), ['MCP', 'docs', '+ 新增 server', '保存并重载']);
+  assert.match(mcpEntryIds(session.surface)[1], /^server:server-\d+$/u);
   assert.equal(session.surface.dirty, false);
 
   // 切 enabled 与进入 server 视图都只改草稿。
@@ -2844,20 +2907,22 @@ test('mcpCommandHandler opens the MCP panel, toggles drafts, edits fields, and s
 
   mcpCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
   assert.equal(host.session.getActive().surface.view, 'server');
+  // server 视图的条目顺序是领域语义：启停开关位于名称之后、transport 之前，不能按类别重排。
+  assert.deepEqual(mcpEntryIds(host.session.getActive().surface).slice(0, 3), ['name', 'enabled', 'transport']);
 
   // 编辑 url:首次输入替换原值,提交后写回草稿。
-  const urlIndex = host.session.getActive().surface.rows.findIndex((row) => row.id === 'url');
+  const urlIndex = mcpEntryIds(host.session.getActive().surface).indexOf('url');
   for (let step = 0; step < urlIndex; step += 1) {
     mcpCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
   }
   mcpCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
-  assert.equal(host.session.getActive().surface.rows[urlIndex].input.text, 'https://example.invalid/mcp');
+  assert.equal(host.session.getActive().surface.editText, 'https://example.invalid/mcp');
   mcpCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.TEXT, value: 'https://new.invalid/mcp'}, host);
   mcpCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
   assert.equal(host.session.getActive().data.draft.servers[0].url, 'https://new.invalid/mcp');
 
   // 从 server 视图走到保存行:保存后面板保持打开、脏标记清零并给出反馈。
-  const saveIndex = host.session.getActive().surface.rows.findIndex((row) => row.id === 'save');
+  const saveIndex = mcpEntryIds(host.session.getActive().surface).indexOf('save');
   for (let step = 0; step < saveIndex; step += 1) {
     mcpCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
   }
@@ -2872,7 +2937,7 @@ test('mcpCommandHandler opens the MCP panel, toggles drafts, edits fields, and s
   // 草稿校验失败时不调用端口,并把问题投影到 error 视图。
   const invalid = createFakeHost({mcpDraft: {enabled: true, servers: [{...mcpDraft.servers[0], url: undefined}]}});
   const invalidSession = startCommand(mcpCommandHandler, '/mcp', invalid.host);
-  const invalidSaveIndex = invalidSession.surface.rows.findIndex((row) => row.id === 'save');
+  const invalidSaveIndex = mcpEntryIds(invalidSession.surface).indexOf('save');
   for (let step = 0; step < invalidSaveIndex; step += 1) {
     mcpCommandHandler.handleEvent(invalid.host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, invalid.host);
   }
@@ -2880,7 +2945,7 @@ test('mcpCommandHandler opens the MCP panel, toggles drafts, edits fields, and s
 
   assert.equal(invalid.calls.savedMcpDrafts.length, 0);
   assert.equal(invalid.host.session.getActive().surface.view, 'error');
-  assert.ok(invalid.host.session.getActive().surface.rows.some((row) => /缺少 url/.test(row.value || '')));
+  assert.ok(invalid.host.session.getActive().surface.content.entries.some((focus) => /缺少 url/.test(focus.entry.value || '')));
 
   // 有未保存改动时 Esc 先进入丢弃确认,取消后回到原视图。
   const dirty = createFakeHost({mcpServers, mcpDraft});
@@ -2900,6 +2965,7 @@ test('mcpCommandHandler returns from the server view to the overview even when t
   const mcpDraft = {
     enabled: true,
     servers: [{
+      id: 'server-1',
       name: 'docs',
       originalName: 'docs',
       editable: true,
@@ -2925,7 +2991,7 @@ test('mcpCommandHandler returns from the server view to the overview even when t
 
   // 制造未保存改动后按 Esc:只回上一层,不弹丢弃确认。
   // 编辑页首行是名称字段,先移到启用行再切换。
-  const enabledIndex = host.session.getActive().surface.rows.findIndex((row) => row.id === 'enabled');
+  const enabledIndex = mcpEntryIds(host.session.getActive().surface).indexOf('enabled');
   for (let step = 0; step < enabledIndex; step += 1) {
     mcpCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
   }
@@ -2952,12 +3018,12 @@ test('mcpCommandHandler creates a new server and edits its name in the detail vi
   const created = host.session.getActive();
   assert.equal(created.surface.view, 'server');
   assert.equal(created.data.draft.servers[0].name, 'new-server');
-  assert.equal(created.surface.rows[0].id, 'name');
+  assert.equal(mcpEntryIds(created.surface)[0], 'name');
   assert.equal(calls.savedMcpDrafts.length, 0);
 
   // 首行即名称字段:回车进入编辑,改名写回草稿。
   mcpCommandHandler.handleEvent(created, {type: INPUT_EVENTS.SUBMIT}, host);
-  assert.equal(host.session.getActive().surface.rows[0].input.text, 'new-server');
+  assert.equal(host.session.getActive().surface.editText, 'new-server');
   mcpCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.TEXT, value: 'docs'}, host);
   mcpCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
   assert.equal(host.session.getActive().data.draft.servers[0].name, 'docs');
@@ -2981,7 +3047,7 @@ test('mcpCommandHandler opens empty MCP panel with the add-server entry', () => 
 
   assert.equal(session.surface.kind, 'mcp');
   assert.equal(session.surface.view, 'overview');
-  assert.deepEqual(session.surface.rows.map((row) => row.id), ['global', 'addServer', 'save']);
+  assert.deepEqual(mcpEntryIds(session.surface), ['global', 'addServer', 'save']);
   assert.ok(session.surface.emptyLines.some((line) => line.includes('当前没有配置 MCP server')));
   assert.equal(session.surface.dirty, false);
 });
@@ -3103,6 +3169,46 @@ test('hooksCommandHandler opens, edits, saves, and cancels draft state', () => {
   hooksCommandHandler.handleEvent(cancel.host.session.getActive(), {type: INPUT_EVENTS.ESCAPE}, cancel.host);
   assert.equal(cancel.calls.sessionCloses, 1);
   assert.equal(cancel.calls.savedHookDrafts.length, 0);
+});
+
+test('hooksCommandHandler scrolls the folded command body with horizontal keys', () => {
+  // 命令折行后没有横向窗口，左右键改为纵向滚动正文；Home/End 仍不参与，避免与焦点行冲突。
+  const hooksCommandHandler = new HooksCommandHandler();
+  const {calls, host, view} = createFakeHost();
+  // 命令必须长到在当前视口里放不下，否则没有可滚动内容，这条断言会退化。
+  const command = ['node', ...Array.from({length: 200}, (_, index) => `--flag-${index}`)].join(' ');
+  host.hooks.readDraft = () => ({
+    events: [{event: 'assistant_turn_start', entries: [{command, enabled: true, timeoutMs: 1000}]}],
+    diagnostics: []
+  });
+  let session = startCommand(hooksCommandHandler, '/hooks', host);
+  hooksCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  hooksCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  session = host.session.getActive();
+
+  assert.equal(session.surface.mode, 'entryDetail');
+  assert.equal(session.surface.detailIndex, 0);
+  assert.ok(view.scrollOf('content') === 0, '进入详情时正文偏移应归零');
+
+  hooksCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, host);
+  assert.equal(view.scrollOf('content'), 1, '→ 应让正文下移一行');
+  assert.equal(host.session.getActive().surface.detailIndex, 0, '滚动正文不得移动焦点行');
+  const rendered = calls.renders;
+
+  hooksCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
+  assert.equal(view.scrollOf('content'), 0, '← 应让正文回到开头');
+
+  // 滚动只改视图态，必须显式请求重绘；否则画面停在旧偏移上（W1 的回归点）。
+  assert.ok(calls.renders > rendered, '滚动后必须触发重绘');
+
+  // Home/End 不参与正文滚动，焦点行也不动。
+  const before = structuredClone(host.session.getActive().surface);
+  for (const type of [INPUT_EVENTS.MOVE_HOME, INPUT_EVENTS.MOVE_END]) {
+    hooksCommandHandler.handleEvent(host.session.getActive(), {type}, host);
+  }
+
+  assert.deepEqual(host.session.getActive().surface, before);
+  assert.equal(view.scrollOf('content'), 0);
 });
 
 test('hooksCommandHandler edits command text at the movable cursor', () => {
@@ -3286,9 +3392,10 @@ test('resumeCommandHandler opens empty state, selectable sessions, moves, confir
   const session = startCommand(resumeCommandHandler, '/resume', selectable.host);
   assert.equal(session.surface.kind, 'resume');
   assert.equal(session.surface.sessions.length, 7);
-  assert.equal(session.surface.focus, 'list');
-  assert.equal(session.surface.previewScroll, 0);
-  assert.equal(session.data.selectedIndex, 0);
+  assert.equal(selectable.view.focusedPane(), 'list');
+  assert.equal(selectable.view.scrollOf('content'), 0);
+  // 候选按更新时间倒序，初始选中第一条。
+  assert.equal(session.data.selectedId, sessions[0].sessionId);
   assert.match(session.surface.title, /\(7\)$/);
   // 左栏只展示标题，把宽度让给会话辨识；时间与消息数移到右栏标题。
   assert.equal(session.surface.sessions[0].label, sessions[0].title);
@@ -3304,9 +3411,9 @@ test('resumeCommandHandler opens empty state, selectable sessions, moves, confir
     activeSession = selectable.host.session.getActive();
   }
 
-  assert.equal(activeSession.data.selectedIndex, 5);
-  assert.equal(activeSession.data.previewScroll, 0);
-  assert.equal(activeSession.surface.selectedIndex, 5);
+  assert.equal(activeSession.data.selectedId, sessions[5].sessionId);
+  assert.equal(selectable.view.scrollOf('content'), 0);
+  assert.equal(activeSession.surface.selectedId, sessions[5].sessionId);
   assert.equal(activeSession.surface.previewStatus, 'loading');
   await new Promise((resolve) => setTimeout(resolve, 140));
   activeSession = selectable.host.session.getActive();
@@ -3362,15 +3469,15 @@ test('pointer-enabled command handlers preserve their command-specific selection
     ]
   });
   session = startCommand(copyHandler, '/copy', copy.host);
-  copyHandler.handlePointer(session, {kind: 'command_copy_message', index: 0}, false, copy.host);
-  assert.equal(copy.host.session.getActive().data.focus, 'list');
-  assert.equal(copy.host.session.getActive().data.selectedIndex, 0);
+  copyHandler.handlePointer(session, {kind: 'command_copy_message', id: 'message-0'}, false, copy.host);
+  assert.equal(copy.view.focusedPane(), 'list');
+  assert.equal(copy.host.session.getActive().data.selectedId, 'message-0');
   assert.deepEqual(copy.host.session.getActive().data.selectedIds, ['message-1']);
-  copyHandler.handlePointer(copy.host.session.getActive(), {kind: 'command_copy_message', index: 0}, true, copy.host);
+  copyHandler.handlePointer(copy.host.session.getActive(), {kind: 'command_copy_message', id: 'message-0'}, true, copy.host);
   assert.deepEqual(copy.host.session.getActive().data.selectedIds, ['message-1', 'message-0']);
   assert.deepEqual(copy.calls.clipboardWrites, []);
   const copyUpdateCount = copy.calls.sessionUpdates.length;
-  copyHandler.handlePointer(copy.host.session.getActive(), {kind: 'command_copy_message', index: 9}, true, copy.host);
+  copyHandler.handlePointer(copy.host.session.getActive(), {kind: 'command_copy_message', id: 'message-9'}, true, copy.host);
   assert.equal(copy.calls.sessionUpdates.length, copyUpdateCount);
 
   const diffHandler = new DiffCommandHandler();
@@ -3387,20 +3494,20 @@ test('pointer-enabled command handlers preserve their command-specific selection
   });
   session = startCommand(diffHandler, '/diff', diff.host);
   diffHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, diff.host);
-  diffHandler.handlePointer(diff.host.session.getActive(), {kind: 'command_diff_file', index: 1}, true, diff.host);
-  assert.equal(diff.host.session.getActive().data.focus, 'list');
-  assert.equal(diff.host.session.getActive().data.selectedIndex, 1);
-  assert.equal(diff.host.session.getActive().data.detailScroll, 0);
+  diffHandler.handlePointer(diff.host.session.getActive(), {kind: 'command_diff_file', id: 'b.ts'}, true, diff.host);
+  assert.equal(diff.view.focusedPane(), 'list');
+  assert.equal(diff.host.session.getActive().data.selectedId, 'b.ts');
+  assert.equal(diff.view.scrollOf('content'), 0);
   assert.equal(diff.calls.sessionCloses, 0);
 
   const resumeHandler = new ResumeCommandHandler();
   const resumeSessions = createSessionSummarys(2);
   const resume = createFakeHost({sessions: resumeSessions});
   session = startCommand(resumeHandler, '/resume', resume.host);
-  resumeHandler.handlePointer(session, {kind: 'command_resume_session', index: 1}, false, resume.host);
-  assert.equal(resume.host.session.getActive().data.selectedIndex, 1);
+  resumeHandler.handlePointer(session, {kind: 'command_resume_session', id: resumeSessions[1].sessionId}, false, resume.host);
+  assert.equal(resume.host.session.getActive().data.selectedId, resumeSessions[1].sessionId);
   assert.deepEqual(resume.calls.loadedSessionIds, []);
-  resumeHandler.handlePointer(resume.host.session.getActive(), {kind: 'command_resume_session', index: 1}, true, resume.host);
+  resumeHandler.handlePointer(resume.host.session.getActive(), {kind: 'command_resume_session', id: resumeSessions[1].sessionId}, true, resume.host);
   assert.deepEqual(resume.calls.loadedSessionIds, [resumeSessions[1].sessionId]);
   assert.equal(resume.host.session.getActive(), null);
 });
@@ -3425,23 +3532,25 @@ test('copy wheel scrolls only wrapped right preview from list focus without togg
   const handler = new CopyCommandHandler();
   let session = startCommand(handler, '/copy', copy.host);
   const selectedIds = session.data.selectedIds;
-  const initialIndex = session.data.selectedIndex;
-  assert.equal(session.data.focus, 'list');
+  const initialSelectedId = session.data.selectedId;
+  assert.equal(copy.view.focusedPane(), 'list');
   assert.equal(copy.calls.sessionUpdates.length, 0);
   handler.handleWheel(session, 'secondary', 'down', copy.host);
   session = copy.host.session.getActive();
-  assert.equal(session.data.previewScroll, 1);
-  assert.equal(session.data.focus, 'preview');
+  assert.ok(copy.view.scrollOf('content') > 0, '滚轮必须滚动预览');
+  assert.equal(copy.view.focusedPane(), 'content');
   for (let i = 0; i < 30; i += 1) handler.handleWheel(copy.host.session.getActive(), 'secondary', 'down', copy.host);
   session = copy.host.session.getActive();
-  assert.equal(session.data.previewScroll, 9);
+  // 上界由视口高度决定，不作为契约；只断言「到边界后继续滚不再变化」。
+  const copyAtEdge = copy.view.scrollOf('content');
+  assert.ok(copyAtEdge > 1);
   const updates = copy.calls.sessionUpdates.length;
   handler.handleWheel(session, 'secondary', 'down', copy.host);
   session = copy.host.session.getActive();
   assert.equal(copy.calls.sessionUpdates.length, updates);
-  assert.equal(session.data.focus, 'preview');
-  assert.equal(session.data.selectedIndex, initialIndex);
-  assert.equal(session.data.previewScroll, 9);
+  assert.equal(copy.view.focusedPane(), 'content');
+  assert.equal(session.data.selectedId, initialSelectedId);
+  assert.equal(copy.view.scrollOf('content'), copyAtEdge, '到边界后偏移不再累积');
   assert.deepEqual(session.data.selectedIds, selectedIds);
   assert.deepEqual(copy.calls.clipboardWrites, []);
   handler.handleWheel(session, 'secondary', 'down', copy.host);
@@ -3457,14 +3566,15 @@ test('copy wheel scrolls only wrapped right preview from list focus without togg
 
 test('copy wheel counts wrapped preview rows rather than source newline count', () => {
   const copy = createFakeHost({statusViewport: {width: 50, maxLines: 9}, copyableRecords: [
-    {id: 'wrapped', role: 'assistant', text: 'w'.repeat(130)}
+    {id: 'wrapped', role: 'assistant', text: 'w'.repeat(600)}
   ]});
   const handler = new CopyCommandHandler();
   let session = startCommand(handler, '/copy', copy.host);
   handler.handleWheel(session, 'secondary', 'down', copy.host);
   session = copy.host.session.getActive();
-  assert.equal(session.data.previewScroll, 1);
-  assert.equal(copy.calls.sessionUpdates.length, 1);
+  assert.equal(copy.view.scrollOf('content'), 1);
+  // 滚动不再写 command session；只由视图层持有，渲染由 host.ui.render 触发。
+  assert.equal(copy.view.focusedPane(), 'content');
 });
 
 test('resume wheel scrolls preview from list focus, ignores left list and does not reload it', async () => {
@@ -3481,15 +3591,16 @@ test('resume wheel scrolls preview from list focus, ignores left list and does n
   session = resume.host.session.getActive();
   for (let i = 0; i < 8; i += 1) handler.handleWheel(resume.host.session.getActive(), 'secondary', 'down', resume.host);
   session = resume.host.session.getActive();
-  assert.equal(session.data.focus, 'preview');
-  assert.equal(session.data.previewScroll, 5);
+  assert.equal(resume.view.focusedPane(), 'content');
+  const resumeAtEdge = resume.view.scrollOf('content');
+  assert.ok(resumeAtEdge > 0);
   const updates = resume.calls.sessionUpdates.length;
   handler.handleWheel(session, 'secondary', 'down', resume.host);
   assert.equal(resume.calls.sessionUpdates.length, updates);
   session = resume.host.session.getActive();
-  assert.equal(session.data.focus, 'preview');
-  assert.equal(session.data.selectedIndex, 0);
-  assert.equal(session.data.previewScroll, 5);
+  assert.equal(resume.view.focusedPane(), 'content');
+  assert.equal(session.data.selectedId, sessions[0].sessionId);
+  assert.equal(resume.view.scrollOf('content'), resumeAtEdge, '到边界后偏移不再累积');
   assert.equal(session.surface.previewStatus, 'ready');
   assert.deepEqual(resume.calls.loadedSessionIds, []);
   assert.equal(resume.calls.sessionUpdates.length, updates);
@@ -3508,19 +3619,19 @@ test('resume hover returns from scrolled preview to list and click still resumes
 
   handler.handleWheel(resume.host.session.getActive(), 'secondary', 'down', resume.host);
   let session = resume.host.session.getActive();
-  assert.equal(session.data.focus, 'preview');
-  assert.equal(session.data.previewScroll, 1);
+  assert.equal(resume.view.focusedPane(), 'content');
+  assert.equal(resume.view.scrollOf('content'), 1);
   const previewLoads = resume.calls.resumePreviewLoads.length;
-  handler.handlePointer(session, {kind: 'command_resume_session', index: 0}, false, resume.host);
+  handler.handlePointer(session, {kind: 'command_resume_session', id: sessions[0].sessionId}, false, resume.host);
   session = resume.host.session.getActive();
-  assert.equal(session.data.focus, 'list');
-  assert.equal(session.data.previewScroll, 0);
+  assert.equal(resume.view.focusedPane(), 'list');
+  assert.equal(resume.view.scrollOf('content'), 0);
   assert.equal(resume.calls.resumePreviewLoads.length, previewLoads);
   assert.deepEqual(resume.calls.loadedSessionIds, []);
 
   handler.handleWheel(session, 'secondary', 'down', resume.host);
   session = resume.host.session.getActive();
-  handler.handlePointer(session, {kind: 'command_resume_session', index: 1}, true, resume.host);
+  handler.handlePointer(session, {kind: 'command_resume_session', id: sessions[1].sessionId}, true, resume.host);
   assert.deepEqual(resume.calls.loadedSessionIds, [sessions[1].sessionId]);
   assert.equal(resume.host.session.getActive(), null);
 });
@@ -3537,18 +3648,18 @@ test('diff wheel uses current file detail scroll limit and leaves boundary focus
   handler.handleWheel(session, 'secondary', 'down', diff.host);
   assert.equal(diff.calls.sessionUpdates.length, 0);
   session = diff.host.session.getActive();
-  assert.equal(session.data.selectedIndex, 0);
+  assert.equal(session.data.selectedId, 'short.ts');
   const updates = diff.calls.sessionUpdates.length;
-  handler.handlePointer(session, {kind: 'command_diff_file', index: 1}, false, diff.host);
+  handler.handlePointer(session, {kind: 'command_diff_file', id: 'long.ts'}, false, diff.host);
   session = diff.host.session.getActive();
-  assert.equal(session.data.selectedIndex, 1);
+  assert.equal(session.data.selectedId, 'long.ts');
   const afterHover = diff.calls.sessionUpdates.length;
   assert.equal(diff.calls.sessionUpdates.length, afterHover);
   handler.handleWheel(session, 'secondary', 'down', diff.host);
   session = diff.host.session.getActive();
-  assert.equal(session.data.focus, 'detail');
-  assert.equal(session.data.detailScroll, 1);
-  assert.equal(session.data.selectedIndex, 1);
+  assert.equal(diff.view.focusedPane(), 'content');
+  assert.equal(diff.view.scrollOf('content'), 1);
+  assert.equal(session.data.selectedId, 'long.ts');
   assert.equal(diff.calls.sessionCloses, 0);
 });
 
@@ -3560,17 +3671,22 @@ test('diff wheel uses visible scroll after viewport shrink and never redraws at 
   }});
   const handler = new DiffCommandHandler();
   let session = startCommand(handler, '/diff', diff.host);
-  diff.host.session.update({data: {...session.data, detailScroll: 999}, surface: {...session.surface, detailScroll: 999}});
+  // 直接注入过期偏移，模拟缩屏前的历史状态；偏移由视图层持有。
+  diff.view.setScroll('content', 999);
   session = diff.host.session.getActive();
   const updates = diff.calls.sessionUpdates.length;
+  const renders = diff.calls.renders;
   handler.handleWheel(session, 'secondary', 'down', diff.host);
   assert.equal(diff.calls.sessionUpdates.length, updates);
-  assert.equal(diff.host.session.getActive().data.focus, 'list');
+  assert.equal(diff.calls.renders, renders);
+  assert.equal(diff.view.focusedPane(), 'list');
   handler.handleWheel(session, 'secondary', 'up', diff.host);
   session = diff.host.session.getActive();
-  assert.equal(diff.calls.sessionUpdates.length, updates + 1);
-  assert.equal(session.data.focus, 'detail');
-  assert.ok(session.data.detailScroll < 999);
+  // 滚动只经视图层与重绘生效，不再写 command session。
+  assert.equal(diff.calls.sessionUpdates.length, updates);
+  assert.equal(diff.calls.renders, renders + 1);
+  assert.equal(diff.view.focusedPane(), 'content');
+  assert.ok(diff.view.scrollOf('content') < 999);
 });
 
 test('resumeCommandHandler deletes a selected historical session only after confirmation and refreshes storage candidates', async () => {
@@ -3599,8 +3715,8 @@ test('resumeCommandHandler deletes a selected historical session only after conf
   assert.equal(selectable.calls.resumeSessionSummaryLists, 3);
   assert.equal(session.surface.kind, 'resume');
   assert.equal(session.surface.sessions.length, 1);
-  assert.equal(session.surface.focus, 'list');
-  assert.equal(session.data.selectedIndex, 0);
+  assert.equal(selectable.view.focusedPane(), 'list');
+  assert.equal(session.data.selectedId, 'session-1');
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(session.data.sessions.map((item) => item.sessionId), ['session-1']);
 });
@@ -3630,14 +3746,14 @@ test('resumeCommandHandler restores preview focus and scroll after cancelling de
 
   session = selectable.host.session.getActive();
   assert.equal(session.surface.kind, 'resume');
-  assert.equal(session.data.focus, 'preview');
-  assert.equal(session.surface.focus, 'preview');
-  assert.equal(session.data.previewScroll, 3);
-  assert.equal(session.surface.previewScroll, 3);
+  assert.equal(selectable.view.focusedPane(), 'content');
+  // 取消删除必须保留阅读位置；具体行数由按键次数与视口决定，不作为契约。
+  const restoredScroll = selectable.view.scrollOf('content');
+  assert.ok(restoredScroll > 0, '取消删除后必须保留预览阅读位置');
   assert.equal(session.surface.previewStatus, 'loading');
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(selectable.host.session.getActive().surface.previewStatus, 'ready');
-  assert.equal(selectable.host.session.getActive().surface.previewScroll, 3);
+  assert.equal(selectable.view.scrollOf('content'), restoredScroll, '预览重新加载后仍保留阅读位置');
 });
 
 test('resumeCommandHandler protects the current session and handles empty or failed deletion states', () => {
@@ -3718,41 +3834,44 @@ test('resumeCommandHandler switches focus and scrolls preview without moving ses
 
   resumeCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_RIGHT }, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.focus, 'preview');
-  assert.equal(session.surface.focus, 'preview');
-  assert.equal(session.data.selectedIndex, 0);
+  assert.equal(selectable.view.focusedPane(), 'content');
+  const readingSelection = session.data.selectedId;
 
   resumeCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_DOWN }, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.previewScroll, 1);
-  assert.equal(session.data.selectedIndex, 0);
+  assert.equal(selectable.view.scrollOf('content'), 1);
+  assert.equal(session.data.selectedId, readingSelection, '内容焦点下方向键只滚动，不移动选中项');
 
   resumeCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_UP }, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.previewScroll, 0);
-  assert.equal(session.data.selectedIndex, 0);
+  assert.equal(selectable.view.scrollOf('content'), 0);
+  assert.equal(session.data.selectedId, readingSelection);
 
   resumeCommandHandler.handleEvent(session, { type: INPUT_EVENTS.TAB }, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.focus, 'preview');
+  assert.equal(selectable.view.focusedPane(), 'content');
   for (let step = 0; step < 20; step += 1) {
     resumeCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_DOWN }, selectable.host);
     session = selectable.host.session.getActive();
   }
-  assert.equal(session.data.previewScroll, 20);
+  // 连续滚动被内容上界钳制，额外滚动不再产生偏移。
+  const atEdge = selectable.view.scrollOf('content');
+  assert.ok(atEdge > 0);
+  resumeCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_DOWN }, selectable.host);
+  assert.equal(selectable.view.scrollOf('content'), atEdge);
 
   resumeCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_UP }, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.previewScroll, 19);
+  assert.equal(selectable.view.scrollOf('content'), atEdge - 1);
 
   resumeCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_LEFT }, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.focus, 'list');
+  assert.equal(selectable.view.focusedPane(), 'list');
 
   resumeCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_DOWN }, selectable.host);
   session = selectable.host.session.getActive();
-  assert.equal(session.data.selectedIndex, 1);
-  assert.equal(session.data.previewScroll, 0);
+  assert.notEqual(session.data.selectedId, readingSelection, '回到列表焦点后方向键移动选中项');
+  assert.equal(selectable.view.scrollOf('content'), 0);
   resumeCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, selectable.host);
 });
 

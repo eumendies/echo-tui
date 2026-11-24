@@ -142,7 +142,8 @@ test('UserQuestionContext blocks custom answers beyond the UTF-8 limit and retur
 
   const surface = context.getSurface();
   assert.equal(surface.options.at(-1).inlineInput.text, answer);
-  assert.match(surface.dismissHint, /最多/u);
+  // 超限原因属于领域校验状态，不再塞进键位提示；断言 context 明确记录了截断理由。
+  assert.match(surface.validationMessage, /最多/u);
 
   context.handleEvent({type: INPUT_EVENTS.SUBMIT});
   const result = await pending;

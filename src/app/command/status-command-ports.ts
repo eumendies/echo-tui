@@ -6,7 +6,6 @@ import {isOpencodeGoBaseUrl, queryOpencodeUsage as fetchOpencodeUsage} from '../
 import {listEffectiveAgentMemoryCatalogs} from '../../memory/agent-memory-store';
 import {readUserMemories} from '../../memory/memory-store';
 import {resolveEffectiveSandbox} from '../../sandbox/provider';
-import {createCommandViewport} from './command-viewport';
 import {cloneTodoState} from '../state/transcript-context';
 
 import type {CodexUsage} from '../../config/codex-oauth';
@@ -50,9 +49,6 @@ function createStatusCommandPorts(options: StatusCommandPortOptions): Pick<Comma
     status: {
       createSnapshot() {
         return createStatusSnapshot(appContext, userConfigContext);
-      },
-      getViewport() {
-        return createCommandViewport(appContext);
       },
       async queryDeepseekBalance() {
         const config = appContext.modelContext.createActiveLlmConfig();
@@ -113,9 +109,6 @@ function createStatusCommandPorts(options: StatusCommandPortOptions): Pick<Comma
       listModelUsage(query) {
         return usageStore.listModelUsage(query);
       },
-      getViewport() {
-        return createCommandViewport(appContext);
-      }
     }
   };
 }

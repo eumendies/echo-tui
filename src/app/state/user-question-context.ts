@@ -153,9 +153,8 @@ class UserQuestionContext {
       ],
       focusedIndex: draft.focusedOptionIndex,
       ...(multiSelect ? {selectionMode: 'multiple' as const} : {}),
-      dismissHint: request.validationMessage
-        ? `${this.createQuestionDismissHint(request, multiSelect)} · ${request.validationMessage}`
-        : this.createQuestionDismissHint(request, multiSelect)
+      keymap: 'questions',
+      ...(request.validationMessage ? {validationMessage: request.validationMessage} : {})
     };
   }
 
@@ -308,7 +307,7 @@ class UserQuestionContext {
       optionsTitle: '操作',
       options: [{label: completed ? '提交答案' : `还有 ${missingIndexes.length} 个问题未选择`}],
       focusedIndex: 0,
-      dismissHint: '←/→ 切换问题 · Enter 提交 · Esc 取消'
+      keymap: 'submit'
     };
   }
 
@@ -330,22 +329,6 @@ class UserQuestionContext {
       ...questionTabs,
       {label: '提交', status: missingIndexes.length === 0 ? 'ready' : 'blocked'}
     ];
-  }
-
-  /**
-   * 根据当前焦点生成提示，明确 Other 中左右键属于文本编辑而非 tab 导航。
-   */
-  private createQuestionDismissHint(request: ActiveUserQuestionRequest, multiSelect: boolean): string {
-    if (this.isOtherFocused()) {
-      return multiSelect
-        ? '←/→ 移动光标 · Up/Down 离开 Other · Enter 确认 · Esc 取消'
-        : '←/→ 移动光标 · Up/Down 离开 Other · Enter 确认 · Esc 取消';
-    }
-
-    const tabHint = this.hasTabs(request) ? '←/→ 切换问题 · ' : '';
-    return multiSelect
-      ? `鼠标悬停/点击 · ${tabHint}Space 选择/取消 · Enter 确认 · Up/Down 移动 · Esc 取消`
-      : `鼠标悬停/点击 · ${tabHint}Enter 确认 · Up/Down 选择 · Esc 取消`;
   }
 
   /**

@@ -1,14 +1,15 @@
 import {INPUT_EVENTS} from '../input/event-types';
-import {calculateResumePreviewMaxScroll} from '../render/footer/resume-surface';
 import {
   createLoadingSessionPreviewState,
   createSessionBrowserSurface,
   formatSessionUpdatedAt,
   navigateSessionBrowser,
-  normalizeSessionBrowserData
+  normalizeSessionBrowserData,
+  sessionIdOf
 } from './session/session-browser';
 import {SessionBrowserPreviewController} from './session/session-browser-preview-controller';
 
+import {resolveSelectionIndex, selectionIdAt} from '../types/command';
 import type {CommandHandler, CommandHost, CommandSession, ConfirmCommandSurface, InfoCommandSurface, ResumeCommandSurface} from '../types/command';
 import type {InputEvent, MouseWheelDirection} from '../types/input';
 import type {FooterMouseTarget, FooterWheelPane} from '../types/render';
@@ -33,17 +34,13 @@ function normalizeResumeData(data: Partial<ResumeData> | null | undefined): Resu
   };
 }
 
-function createSessionItem(session: TranscriptSessionSummary): {label: string} {
-  // 左栏只放标题，把宽度全部让给它；时间与消息数由右栏标题展示。
-  return {label: session.title};
-}
-
 function createResumeSurfaceFromData(data: ResumeData): ResumeCommandSurface {
   return createSessionBrowserSurface(data, {
+    action: 'restore',
     title: `/resume 恢复会话 (${data.sessions.length})`,
-    createSessionItem,
-    emptyPreviewHint: '没有可预览消息',
-    dismissHint: '↑↓ 选择/滚动 · →/Tab 预览 · ← 列表 · Enter 恢复 · d 删除 · Esc 取消'
+    // 左栏只放标题，把宽度全部让给它；时间与消息数由右栏标题展示。
+    createSessionItem: (session) => session.title,
+    emptyPreviewHint: '没有可预览消息'
   });
 }
 
@@ -75,8 +72,7 @@ function createEmptyResumeSurface(): InfoCommandSurface {
     lines: [
       '当前目录没有可恢复会话。',
       '发送普通消息后，transcript 会保存到 ~/.echo/echo_tui/。'
-    ],
-    dismissHint: 'Esc 关闭'
+    ]
   };
 }
 
@@ -86,7 +82,7 @@ async function confirmResumeSelection(session: CommandSession<ResumeData>, host:
 }
 
 async function confirmResumeData(data: ResumeData, host: CommandHost): Promise<void> {
-  const selectedSession = data.sessions[data.selectedIndex];
+  const selectedSession = data.sessions[resolveSelectionIndex(data.sessions, sessionIdOf, data.selectedId)];
 
   if (!selectedSession) {
     return;
@@ -109,14 +105,13 @@ function listResumeSessions(host: CommandHost): TranscriptSessionSummary[] {
   }));
 }
 
-/** 在刷新后的候选中保留相邻选择，并为新的当前项创建按需预览状态。 */
-function createResumeData(sessions: TranscriptSessionSummary[], selectedIndex = 0, notice?: string): ResumeData {
+/** 在刷新后的候选中保留领域选中标识，并为新的当前项创建按需预览状态。 */
+function createResumeData(sessions: TranscriptSessionSummary[], selectedId?: string, notice?: string): ResumeData {
   const normalized = normalizeSessionBrowserData<TranscriptSessionSummary>({
-    focus: 'list',
-    selectedIndex,
+    selectedId,
     sessions
   });
-  const selected = normalized.sessions[normalized.selectedIndex];
+  const selected = normalized.sessions[resolveSelectionIndex(normalized.sessions, sessionIdOf, normalized.selectedId)];
 
   return {
     ...normalized,
@@ -185,17 +180,35 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
       return;
     }
 
+    // 内容焦点下方向键只滚动右栏，不移动左侧选中项。
+    if ((event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN)
+      && host.view.focusedPane() === 'content') {
+      if (host.view.scrollContent(session.surface, event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1)) {
+        host.ui.render();
+      }
+      return;
+    }
+
     const navigation = navigateSessionBrowser(current, event);
 
     if (navigation.handled) {
+      if (navigation.focusPane && host.view.focusPane(navigation.focusPane)) {
+        host.ui.render();
+        return;
+      }
+
       if (navigation.changed) {
-        const selectionChanged = navigation.data.selectedIndex !== current.selectedIndex;
+        const selectionChanged = navigation.data.selectedId !== current.selectedId;
         const next = {...navigation.data};
         delete next.notice;
+        if (selectionChanged) {
+          host.view.resetContentScroll(session.surface);
+        }
         host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
         if (selectionChanged) {
           this.schedulePreview(next, host, 120);
         }
+        return;
       }
       return;
     }
@@ -219,21 +232,22 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
     }
 
     const current = normalizeResumeData(session.data);
-    const selected = Number.isInteger(target.index) ? current.sessions[target.index] : undefined;
+    // 命中标识来自当前 surface，若列表已刷新则可能失效；失效时不动选择。
+    const selected = current.sessions.find((candidate) => candidate.sessionId === target.id);
     if (!selected || current.deleteTarget) {
       return;
     }
 
     const {notice: _notice, ...withoutNotice} = current;
-    const selectionChanged = current.selectedIndex !== target.index;
+    const selectionChanged = current.selectedId !== target.id;
     const next = normalizeResumeData({
       ...withoutNotice,
-      focus: 'list',
-      previewScroll: 0,
-      selectedIndex: target.index,
+      selectedId: target.id,
       ...(selectionChanged ? {previewState: createLoadingSessionPreviewState(selected.sessionId)} : {})
     });
-    if (current.focus !== 'list' || selectionChanged || current.notice || current.previewScroll !== 0) {
+    const focusChanged = host.view.focusPane('list');
+    const scrollChanged = host.view.resetContentScroll(session.surface);
+    if (focusChanged || scrollChanged || selectionChanged || current.notice) {
       host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
       if (selectionChanged) {
         this.schedulePreview(next, host, 120);
@@ -256,14 +270,9 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
       return;
     }
     const step = direction === 'up' ? -1 : 1;
-    const {width, maxLines} = host.status.getViewport();
-    // 键盘历史路径可能留下超出视口的偏移；按可见边界静默，不重绘也不改焦点。
-    const maxScroll = calculateResumePreviewMaxScroll(createResumeSurfaceFromData(current), width, maxLines);
-    const visibleScroll = Math.min(current.previewScroll, maxScroll);
-    const previewScroll = Math.min(Math.max(0, visibleScroll + step), maxScroll);
-    if (previewScroll !== visibleScroll) {
-      const next = {...current, focus: 'preview' as const, previewScroll};
-      host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
+    if (host.view.scrollContent(session.surface, step)) {
+      host.view.focusPane('content');
+      host.ui.render();
     }
   }
 
@@ -282,7 +291,7 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
 
   /** 开始删除前冻结目标并使预览请求失效；当前 session 仅展示保护提示。 */
   private beginDelete(data: ResumeData, host: CommandHost): void {
-    const selected = data.sessions[data.selectedIndex];
+    const selected = data.sessions[resolveSelectionIndex(data.sessions, sessionIdOf, data.selectedId)];
     if (!selected) {
       return;
     }
@@ -309,11 +318,10 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
     if (event.type === INPUT_EVENTS.ESCAPE) {
       this.previewController.invalidate();
       const sessions = listResumeSessions(host);
-      const originalIndex = sessions.findIndex((session) => session.sessionId === data.deleteTarget?.sessionId);
-      const restored = createResumeData(sessions, originalIndex >= 0 ? originalIndex : data.selectedIndex);
-      const next = originalIndex >= 0
-        ? {...restored, focus: data.focus, previewScroll: data.previewScroll}
-        : restored;
+      // 取消删除时回到被冻结的目标；目标已消失则由归一化回落到首个候选。
+      const restored = createResumeData(sessions, data.deleteTarget?.sessionId ?? data.selectedId);
+      // 取消删除不改视图态：焦点区域与预览偏移仍由视图层保留。
+      const next = restored;
       host.session.update({
         data: next,
         surface: next.sessions.length > 0 ? createResumeSurfaceFromData(next) : createEmptyResumeSurface()
@@ -328,6 +336,8 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
       return;
     }
 
+    // 先记下被删项的位置，删除后把焦点交给同一位置的下一个候选，而不是依赖下标延续。
+    const deletedIndex = resolveSelectionIndex(data.sessions, sessionIdOf, data.deleteTarget.sessionId);
     const result = host.transcript.deleteSession(data.deleteTarget.sessionId);
     if (!result.ok) {
       const next: ResumeData = {...data, deleteError: createDeleteFailureMessage(result)};
@@ -336,7 +346,8 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
     }
 
     this.previewController.invalidate();
-    const next = createResumeData(listResumeSessions(host), data.selectedIndex);
+    const sessions = listResumeSessions(host);
+    const next = createResumeData(sessions, selectionIdAt(sessions, sessionIdOf, deletedIndex));
     host.session.update({
       data: next,
       surface: next.sessions.length > 0 ? createResumeSurfaceFromData(next) : createEmptyResumeSurface()

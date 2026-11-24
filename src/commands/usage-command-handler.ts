@@ -1,5 +1,4 @@
 import {INPUT_EVENTS} from '../input/event-types';
-import {calculateUsageNavigation} from '../render/footer/usage-surface';
 
 import type {CommandHandler, CommandHost, CommandSession, InfoCommandSurface, UsageCommandSurface} from '../types/command';
 import type {InputEvent} from '../types/input';
@@ -20,8 +19,7 @@ function createUsageUnavailableSurface(): InfoCommandSurface {
     title: '/usage',
     lines: [
       '暂无 token usage 记录；完成一次带 usage 的模型请求后再查看。'
-    ],
-    dismissHint: 'Esc 关闭'
+    ]
   };
 }
 
@@ -36,10 +34,7 @@ function createUsageSurface(data: UsageCommandData): UsageCommandSurface {
     dailyUsage: data.dailyUsage,
     modelUsage: dayModels ? data.dayModels : [],
     selectedIndex: clampIndex(data.selectedDayIndex, data.dailyUsage.length),
-    offset: dayModels ? data.dayModelsOffset : data.dailyOffset,
-    dismissHint: dayModels
-      ? 'Esc/Backspace 返回日期 · q 关闭'
-      : 'Enter 查看模型 · Esc/q 关闭'
+    offset: dayModels ? data.dayModelsOffset : data.dailyOffset
   };
 }
 
@@ -60,8 +55,8 @@ function createUsageCommandData(dailyUsage: UsageDailyAggregate[], host: Command
 }
 
 function resolveNavigation(data: UsageCommandData, host: CommandHost): {maxOffset: number; windowSize: number} {
-  const viewport = host.usage.getViewport();
-  return calculateUsageNavigation(createUsageSurface(data), viewport.width, viewport.maxLines);
+  const metrics = host.view.pageMetrics(createUsageSurface(data));
+  return {maxOffset: metrics.maxOffset, windowSize: metrics.pageSize};
 }
 
 function clampIndex(index: number, length: number): number {

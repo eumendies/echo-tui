@@ -31,7 +31,7 @@ function capture(kind, options) {
     const layout = renderFooterLayout(options);
     const frame = {
       kind, interactionId: options.footerInteractionId || null, surfaceKind: 'copy',
-      selectedIndex: surface.selectedIndex, focus: surface.focus, previewScroll: surface.previewScroll,
+      selectedId: surface.selectedId, focus: options.commandView?.focusedPane === 'content' ? 'preview' : (options.commandView?.focusedPane || null), previewScroll: options.commandView?.scroll?.content || 0,
       selectedIds: surface.selectedIds, hitRegions: layout.hitRegions || [], wheelRegions: layout.wheelRegions || [], cursorRow: layout.cursorRow,
       cursorColumn: layout.cursorColumn
     };
@@ -166,7 +166,7 @@ async function calibrate() {
   const rightFocus = frames.at(-1).focus;
   const listRegion = frames.at(-1).hitRegions[0];
   await app.handleChunk(`\x1b[<65;${listRegion.columnStart};${listRegion.rowStart + 1}M`);
-  const selectedAfterListWheel = frames.at(-1).selectedIndex;
+  const selectedAfterListWheel = frames.at(-1).selectedId;
   const focusAfterListWheel = frames.at(-1).focus;
   const scrollAfterListWheel = frames.at(-1).previewScroll;
   const selectedIdsAfterWheel = frames.at(-1).selectedIds;
@@ -220,7 +220,7 @@ async function calibrate() {
     requestsBeforeResize,
     trackingAfterClose: terminal.mouse.includes(false),
     copyWheel: {
-      initialCopy: {focus: initialCopy.focus, selectedIndex: initialCopy.selectedIndex, previewScroll: initialCopy.previewScroll},
+      initialCopy: {focus: initialCopy.focus, selectedId: initialCopy.selectedId, previewScroll: initialCopy.previewScroll},
       requestsBeforeCopyCpr, requestsAfterCopyCpr, beforeCprScroll, afterStaleCopyCprScroll, rightScroll, rightFocus, selectedAfterListWheel, focusAfterListWheel, scrollAfterListWheel,
       selectedIdsAfterWheel, ownerIgnored, disabledScrollBefore, disabledScrollAfter, reenabledScroll,
       requestsBeforeCopyResize, requestsAfterCopyStaleCpr, beforeFreshCprScroll, afterStaleWheel, afterFreshWheel

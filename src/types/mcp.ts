@@ -53,6 +53,7 @@ export type McpSecretEntryDraft = {
 };
 
 export type McpServerEditDraft = {
+  id: string; // 面板内的稳定身份；由草稿构建时分配，不写入配置文件。
   name: string; // 草稿中的 server 名（新增或重命名后的名称）。
   originalName?: string; // 现有 server 的原名；缺省表示本次新增。
   editable: boolean; // 配置能否解析；false 表示面板只展示诊断，保存时该节点原样保留。

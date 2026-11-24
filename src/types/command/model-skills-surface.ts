@@ -10,7 +10,6 @@ export type SkillsCommandSurface = {
   skills: CommandSkillSurfaceInfo[];
   selectedIndex: number;
   emptyLines: string[];
-  dismissHint: string;
 };
 
 export type CommandSkillInfo = {

@@ -489,7 +489,6 @@ const EMPTY_SYSTEM_PROMPT_STATE: SystemPromptConfigState = {
   mode: 'menu',
   pendingOverwrites: false,
   project: {exists: false, filePath: '', lines: 0},
-  readScroll: 0,
   selectedIndex: 0,
   sourceKind: 'builtin',
   target: 'project'

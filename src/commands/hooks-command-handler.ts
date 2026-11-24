@@ -15,7 +15,6 @@ import type {LifecycleHookConfigDiagnostic, LifecycleHookConfigDraft, LifecycleH
 import type {InputEvent} from '../types/input';
 
 type HooksManageData = {
-  commandScroll: number;
   draft: LifecycleHookConfigDraft;
   editBuffer?: string;
   editCursor?: number;
@@ -29,11 +28,9 @@ type HooksManageData = {
 };
 
 const HOOKS_DETAIL_ROW_COUNT = 6;
-const HOOKS_COMMAND_SCROLL_STEP = 4;
 
 function createHooksManageData(draft: LifecycleHookConfigDraft): HooksManageData {
   return normalizeHooksManageData({
-    commandScroll: 0,
     draft,
     detailIndex: 0,
     entryIndex: 0,
@@ -58,14 +55,12 @@ function createHooksSurface(data: HooksManageData): HooksCommandSurface {
     eventIndex: data.eventIndex,
     entries: eventDraft.entries.map((entry) => ({...entry})),
     entryIndex: data.entryIndex,
-    commandScroll: data.commandScroll,
     editBuffer: data.editBuffer,
     editCursor: data.editCursor,
     editTarget: data.editTarget,
     detailIndex: data.detailIndex,
     error: data.error,
-    test: data.test ? cloneTestState(data.test) : undefined,
-    dismissHint: createHooksDismissHint(data)
+    test: data.test ? cloneTestState(data.test) : undefined
   };
 }
 
@@ -96,12 +91,12 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
 
     if (event.type === INPUT_EVENTS.ESCAPE) {
       if (data.editTarget) {
-        this.updateSession(host, {...data, commandScroll: 0, editBuffer: undefined, editCursor: undefined, editTarget: undefined, error: undefined});
+        this.updateSession(host, {...data, editBuffer: undefined, editCursor: undefined, editTarget: undefined, error: undefined});
         return undefined;
       }
 
       if (data.mode === 'entryDetail') {
-        this.updateSession(host, {...data, commandScroll: 0, detailIndex: 0, error: undefined, mode: 'entries', test: undefined});
+        this.updateSession(host, {...data, detailIndex: 0, error: undefined, mode: 'entries', test: undefined});
         return undefined;
       }
 
@@ -120,7 +115,7 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
     }
 
     if (data.mode === 'entryDetail') {
-      return this.handleEntryDetailEvent(data, event, host);
+      return this.handleEntryDetailEvent(data, session, event, host);
     }
 
     return this.handleEntriesEvent(data, event, host);
@@ -129,12 +124,12 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
   private handleEventsEvent(data: HooksManageData, event: InputEvent, host: CommandHost): void {
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
       const direction = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
-      this.updateSession(host, {...data, commandScroll: 0, eventIndex: data.eventIndex + direction, entryIndex: 0, error: undefined, test: undefined});
+      this.updateSession(host, {...data, eventIndex: data.eventIndex + direction, entryIndex: 0, error: undefined, test: undefined});
       return;
     }
 
     if (event.type === INPUT_EVENTS.SUBMIT) {
-      this.updateSession(host, {...data, commandScroll: 0, entryIndex: 0, error: undefined, mode: 'entries', test: undefined});
+      this.updateSession(host, {...data, entryIndex: 0, error: undefined, mode: 'entries', test: undefined});
       return;
     }
 
@@ -147,7 +142,7 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
 
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
       const direction = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
-      this.updateSession(host, {...data, commandScroll: 0, entryIndex: data.entryIndex + direction, error: undefined});
+      this.updateSession(host, {...data, entryIndex: data.entryIndex + direction, error: undefined});
       return undefined;
     }
 
@@ -163,7 +158,9 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
       }
 
       if (entries.length > 0 && activeRow.kind === 'entry') {
-        this.updateSession(host, {...data, commandScroll: 0, detailIndex: 0, entryIndex: activeRow.entryIndex, error: undefined, mode: 'entryDetail', test: undefined});
+        // 换条目不复用上一条命令的阅读位置。
+        host.view.resetContentScroll(createHooksSurface({...data, detailIndex: 0, entryIndex: activeRow.entryIndex, mode: 'entryDetail'}));
+        this.updateSession(host, {...data, detailIndex: 0, entryIndex: activeRow.entryIndex, error: undefined, mode: 'entryDetail', test: undefined});
       }
       return undefined;
     }
@@ -193,7 +190,7 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
     return undefined;
   }
 
-  private handleEntryDetailEvent(data: HooksManageData, event: InputEvent, host: CommandHost): void | Promise<void> {
+  private handleEntryDetailEvent(data: HooksManageData, session: CommandSession<HooksManageData>, event: InputEvent, host: CommandHost): void | Promise<void> {
     if (!getActiveEntry(data)) {
       this.updateSession(host, {...data, detailIndex: 0, mode: 'entries'});
       return undefined;
@@ -205,8 +202,13 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
       return undefined;
     }
 
-    if (data.detailIndex === 0 && isCommandScrollEvent(event)) {
-      this.handleCommandScrollEvent(data, event, host);
+    if ((event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT)
+      && data.detailIndex === 0
+      && !data.editTarget) {
+      // 命令正文折行后不再有横向查看，左右键改为纵向滚动正文；焦点行不动，滚动位置不动焦点。
+      if (host.view.scrollContent(session.surface, event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1)) {
+        host.ui.render();
+      }
       return undefined;
     }
 
@@ -267,24 +269,6 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
     return undefined;
   }
 
-  private handleCommandScrollEvent(data: HooksManageData, event: InputEvent, host: CommandHost): void {
-    const command = getActiveEntry(data)?.command || '';
-    const commandLength = Array.from(command).length;
-
-    if (event.type === INPUT_EVENTS.MOVE_HOME) {
-      this.updateSession(host, {...data, commandScroll: 0, error: undefined});
-      return;
-    }
-
-    if (event.type === INPUT_EVENTS.MOVE_END) {
-      this.updateSession(host, {...data, commandScroll: Math.max(0, commandLength - 1), error: undefined});
-      return;
-    }
-
-    const direction = event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1;
-    this.updateSession(host, {...data, commandScroll: data.commandScroll + direction * HOOKS_COMMAND_SCROLL_STEP, error: undefined});
-  }
-
   private handleEditEvent(data: HooksManageData, event: InputEvent, host: CommandHost): void {
     if (event.type === INPUT_EVENTS.SUBMIT) {
       this.commitFieldEdit(data, host);
@@ -308,7 +292,6 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
     entries.push({command: '', enabled: true, timeoutMs: DEFAULT_HOOK_TIMEOUT_MS});
     this.updateSession(host, {
       ...data,
-      commandScroll: 0,
       draft,
       editBuffer: '',
       editCursor: 0,
@@ -329,7 +312,7 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
     }
 
     const editBuffer = target === 'timeoutMs' ? String(entry.timeoutMs) : entry.command;
-    this.updateSession(host, {...data, commandScroll: target === 'command' ? 0 : data.commandScroll, editBuffer, editCursor: splitGraphemes(editBuffer).length, editTarget: target, detailIndex: target === 'timeoutMs' ? 1 : 0, error: undefined, mode: 'entryDetail'});
+    this.updateSession(host, {...data, editBuffer, editCursor: splitGraphemes(editBuffer).length, editTarget: target, detailIndex: target === 'timeoutMs' ? 1 : 0, error: undefined, mode: 'entryDetail'});
   }
 
   private commitFieldEdit(data: HooksManageData, host: CommandHost): void {
@@ -355,7 +338,6 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
     const validation = validateLifecycleHookCommand(entry.command);
     this.updateSession(host, {
       ...data,
-      commandScroll: 0,
       draft,
       editBuffer: validation.ok ? undefined : command,
       editCursor: validation.ok ? undefined : data.editCursor,
@@ -384,7 +366,6 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
 
     this.updateSession(host, {
       ...data,
-      commandScroll: 0,
       draft,
       editBuffer: undefined,
       editCursor: undefined,
@@ -418,7 +399,6 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
     entries.splice(clampIndex(data.entryIndex, entries.length), 1);
     this.updateSession(host, {
       ...data,
-      commandScroll: 0,
       draft,
       detailIndex: 0,
       editBuffer: undefined,
@@ -490,30 +470,6 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
   }
 }
 
-function createHooksDismissHint(data: HooksManageData): string {
-  if (data.mode === 'events') {
-    return '↑/↓ 选择事件 · Enter 查看 Hook · Esc 取消';
-  }
-
-  if (data.editTarget === 'command') {
-    return '编辑命令 · ←/→ 移动光标 · Enter 确认 · Esc 返回';
-  }
-
-  if (data.editTarget === 'timeoutMs') {
-    return '编辑超时时间 · Enter 确认 · Esc 返回';
-  }
-
-  if (data.mode === 'entryDetail') {
-    if (!data.editTarget && data.detailIndex === 0) {
-      return '↑/↓ 移动 · ←/→ 查看命令 · Enter 编辑 · Esc 返回';
-    }
-
-    return '↑/↓ 移动 · Enter 编辑/执行/保存 · Esc 返回';
-  }
-
-  return '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 取消';
-}
-
 function applyInlineEdit(text: string, cursor: number | undefined, event: InputEvent): {cursor: number; text: string} | null {
   const composer = createComposer(text);
   composer.cursor = Math.min(Math.max(0, Number.isInteger(cursor) ? Number(cursor) : composer.chars.length), composer.chars.length);
@@ -534,7 +490,6 @@ function normalizeHooksManageData(source: HooksManageData): HooksManageData {
     ? clampIndex(source.entryIndex, entries.length + 2)
     : clampIndex(source.entryIndex, entries.length);
   const editTarget = mode === 'entryDetail' ? source.editTarget : undefined;
-  const commandScroll = mode === 'entryDetail' && !editTarget ? Math.max(0, Math.floor(source.commandScroll || 0)) : 0;
   const editBuffer = editTarget ? source.editBuffer || '' : undefined;
   const editLength = splitGraphemes(editBuffer || '').length;
   const editCursor = editTarget
@@ -543,7 +498,6 @@ function normalizeHooksManageData(source: HooksManageData): HooksManageData {
 
   return {
     ...source,
-    commandScroll,
     draft,
     detailIndex: clampIndex(source.detailIndex, HOOKS_DETAIL_ROW_COUNT),
     eventIndex,
@@ -603,10 +557,6 @@ function getActiveEntriesRow(data: HooksManageData): {kind: 'entry'; entryIndex:
   }
 
   return rowIndex === entries.length ? {kind: 'add'} : {kind: 'save'};
-}
-
-function isCommandScrollEvent(event: InputEvent): boolean {
-  return event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT || event.type === INPUT_EVENTS.MOVE_HOME || event.type === INPUT_EVENTS.MOVE_END;
 }
 
 function getDraftEntry(draft: LifecycleHookConfigDraft, eventIndex: number, entryIndex: number): LifecycleHookDraftEntry | undefined {

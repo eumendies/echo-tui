@@ -3,7 +3,9 @@ import {sanitizeTerminalText} from '../../terminal/control-chars';
 import {displayWidth, safeRenderWidth, wrapText} from '../layout';
 import {activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme} from '../colors';
 import {clampPlainText, padVisibleText} from './text';
-import {clampIndex, createSelectedWindowRows} from './window';
+import {createSelectedWindowRows} from './window';
+import {surfaceHint} from './surface-hints';
+import {resolveSelectionIndex} from '../../types/command';
 
 import type {TasksCommandSurface} from '../../types/command';
 import type {BackgroundTaskView} from '../../types/background-task';
@@ -11,7 +13,6 @@ import type {FooterLayout} from '../../types/render';
 
 const TASKS_SURFACE_MAX_WIDTH = 110;
 const TASKS_LIST_MAX_VISIBLE = 8;
-const TASKS_LOG_MAX_LINES = 12;
 const TASKS_COMMAND_MAX_LINES = 8;
 // 与 /agents 同口径:正文够宽时切左右主从,否则退回单栏。
 const TASKS_WIDE_CONTENT_MIN_WIDTH = 87;
@@ -19,6 +20,11 @@ const TASKS_SUMMARY_COMMAND_LINES = 3;
 const TASKS_SUMMARY_LOG_LINES = 4;
 // 每行固定 2 列前缀(焦点条位 + 空格):切换焦点时内容列不会左右跳动。
 const TASKS_ROW_PREFIX_WIDTH = 2;
+
+/** 后台任务的领域身份是 taskId；渲染层据此把选中标识投影为可见下标。 */
+function taskIdOf(task: BackgroundTaskView): string {
+  return task.reference.taskId;
+}
 
 /**
  * 渲染后台任务面板；renderer 只投影命令会话快照，不读取管理器、不探测进程。
@@ -36,7 +42,7 @@ function renderTasksSurface(surface: TasksCommandSurface, width: number, theme: 
     ...body,
     ...(surface.error ? [line(tokenText(theme, 'danger', clampPlainText(toSingleLine(surface.error), contentWidth)), contentWidth, theme)] : []),
     line('', contentWidth, theme),
-    line(ansi.dim(clampPlainText(surface.dismissHint, contentWidth)), contentWidth, theme),
+    line(ansi.dim(clampPlainText(surfaceHint(surface), contentWidth)), contentWidth, theme),
     bottomLine(boxWidth, theme)
   ];
 
@@ -52,7 +58,7 @@ function renderList(surface: TasksCommandSurface, contentWidth: number, theme: F
     return renderWideList(surface, contentWidth, theme);
   }
 
-  const selectedIndex = clampIndex(surface.selectedIndex, surface.tasks.length);
+  const selectedIndex = resolveSelectionIndex(surface.tasks, taskIdOf, surface.selectedId);
   const rows = createSelectedWindowRows(surface.tasks, selectedIndex, TASKS_LIST_MAX_VISIBLE);
 
   return rows.map((row) => {
@@ -76,7 +82,7 @@ function renderList(surface: TasksCommandSurface, contentWidth: number, theme: F
  * 两栏按同一高度合并,切换选中项时右侧信息位置保持稳定。
  */
 function renderWideList(surface: TasksCommandSurface, contentWidth: number, theme: FooterTheme): string[] {
-  const selectedIndex = clampIndex(surface.selectedIndex, surface.tasks.length);
+  const selectedIndex = resolveSelectionIndex(surface.tasks, taskIdOf, surface.selectedId);
   const divider = ansi.dim(' │ ');
   const dividerWidth = displayWidth(divider);
   const leftWidth = Math.min(40, Math.max(26, Math.floor((contentWidth - dividerWidth) * 0.38)));
@@ -174,7 +180,7 @@ function formatTaskGlyph(task: BackgroundTaskView, theme: FooterTheme): string {
 }
 
 function renderDetail(surface: TasksCommandSurface, contentWidth: number, theme: FooterTheme): string[] {
-  const task = surface.tasks[clampIndex(surface.selectedIndex, Math.max(1, surface.tasks.length))];
+  const task = surface.tasks[resolveSelectionIndex(surface.tasks, taskIdOf, surface.selectedId)];
 
   if (!task) {
     return [line(ansi.dim('任务已不在当前快照中，按 r 刷新。'), contentWidth, theme)];
@@ -323,6 +329,5 @@ function line(content: string, contentWidth: number, theme: FooterTheme): string
 }
 
 export {
-  TASKS_LOG_MAX_LINES,
   renderTasksSurface
 };

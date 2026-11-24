@@ -140,14 +140,17 @@ test('createApp routes raw SGR wheel reports only to the right /copy preview', (
     }));
     const wheel = result.copyWheel;
 
-    assert.deepEqual(wheel.initialCopy, {focus: 'list', selectedIndex: 0, previewScroll: 0});
+    // 初始选中项是最近一条消息，具体 id 由 transcript 生成，不作为契约。
+    assert.equal(wheel.initialCopy.focus, 'list');
+    assert.equal(wheel.initialCopy.previewScroll, 0);
+    assert.match(wheel.initialCopy.selectedId, /^message-\d+$/u);
     assert.ok(wheel.requestsBeforeCopyCpr > result.requestsAfterStaleCpr);
     assert.equal(wheel.beforeCprScroll, 0);
     assert.equal(wheel.requestsAfterCopyCpr, wheel.requestsBeforeCopyCpr + 1);
     assert.equal(wheel.afterStaleCopyCprScroll, 0);
     assert.equal(wheel.rightScroll, 1);
     assert.equal(wheel.rightFocus, 'preview');
-    assert.equal(wheel.selectedAfterListWheel, 0);
+    assert.equal(wheel.selectedAfterListWheel, wheel.initialCopy.selectedId, '左栏滚轮不改变列表选中项');
     assert.equal(wheel.focusAfterListWheel, 'preview');
     assert.equal(wheel.scrollAfterListWheel, wheel.rightScroll);
     assert.equal(wheel.afterFreshWheel > wheel.afterStaleWheel, true);

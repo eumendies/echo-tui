@@ -3,7 +3,9 @@ import { displayWidth, safeRenderWidth, stripAnsi } from '../layout';
 import { activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme } from '../colors';
 import { clampPlainText, padVisibleText } from './text';
 import { createSelectedWindowRows } from './window';
-import type { ResumeCommandSurface, ResumeCommandSurfacePreviewRecord, ResumeCommandSurfaceSession } from '../../types/command';
+import { surfaceHint } from './surface-hints';
+import { resolveSelectionIndex } from '../../types/command';
+import type { ResumeCommandSurface, ResumeCommandSurfacePreviewRecord, ResumeCommandSurfaceSession, SurfaceContentView } from '../../types/command';
 import type { FooterHitRegion, FooterLayout } from '../../types/render';
 
 type PreviewRowsOptions = {
@@ -32,12 +34,12 @@ const WIDE_BOX_HORIZONTAL_MARGIN = 4;
 /**
  * 渲染 /resume 历史恢复面板；左侧是渲染层投影的候选窗口，右侧是当前选中项的多行预览。
  */
-export function renderResumeSurface(commandSurface: ResumeCommandSurface, width: number, maxLines: number | undefined = Number.POSITIVE_INFINITY, theme: FooterTheme = resolveFooterTheme(undefined)): FooterLayout {
+export function renderResumeSurface(commandSurface: ResumeCommandSurface, width: number, maxLines: number | undefined = Number.POSITIVE_INFINITY, theme: FooterTheme = resolveFooterTheme(undefined), view: SurfaceContentView = {focusedPane: 'list', scroll: 0}): FooterLayout {
   const safeWidth = safeRenderWidth(width);
   const boxWidth = calculateBoxWidth(safeWidth);
   const {bodyHeight, leftWidth, rightWidth} = createResumePanelMetrics(commandSurface, safeWidth, maxLines);
-  const sessions = commandSurface.sessions;
-  const selectedIndex = clampIndex(commandSurface.selectedIndex, sessions.length);
+  // 渲染层把领域选中标识投影为可见下标；标识失效时回落到首个候选。
+  const selectedIndex = resolveSelectionIndex(commandSurface.sessions, (session) => session.id, commandSurface.selectedId);
   const sessionRows = createSessionListRows(commandSurface, selectedIndex, bodyHeight);
   const previewStatus = commandSurface.previewStatus || 'ready';
   const previewHint = previewStatus === 'loading'
@@ -48,10 +50,10 @@ export function renderResumeSurface(commandSurface: ResumeCommandSurface, width:
   const previewRows = createPreviewRows(
     previewStatus === 'ready' ? commandSurface.previewRecords : [],
     previewHint,
-    {width: rightWidth, height: bodyHeight, scroll: commandSurface.previewScroll},
+    {width: rightWidth, height: bodyHeight, scroll: view.scroll},
     theme
   );
-  const focus = commandSurface.focus === 'preview' ? 'preview' : 'list';
+  const focus = view.focusedPane === 'list' ? 'list' : 'preview';
   const leftPrefix = `${tokenText(theme, 'frame', '│')} `;
   const previewHeader = commandSurface.selectedMeta ? `预览 · ${commandSurface.selectedMeta}` : '预览';
   const lines = [
@@ -91,12 +93,12 @@ export function renderResumeSurface(commandSurface: ResumeCommandSurface, width:
     lines.push(renderFullLine(tokenText(theme, 'warning', clampPlainText(commandSurface.notice, boxWidth - 4)), boxWidth, theme));
   }
 
-  lines.push(renderFullLine(ansi.dim(clampPlainText(commandSurface.dismissHint, boxWidth - 4)), boxWidth, theme));
+  lines.push(renderFullLine(ansi.dim(clampPlainText(surfaceHint(commandSurface), boxWidth - 4)), boxWidth, theme));
   lines.push(renderBoxBottom(boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
   const hitRegions: FooterHitRegion[] = sessionRows.flatMap((row, visualIndex) => row.kind === 'session' ? [{
     owner: 'resume' as const,
-    target: {kind: 'command_resume_session' as const, index: row.index},
+    target: {kind: 'command_resume_session' as const, id: row.session.id},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
     columnStart: leftColumnStart,
@@ -189,14 +191,6 @@ export function calculateResumePreviewMaxScroll(commandSurface: ResumeCommandSur
 /**
  * 修正选中索引，renderer 只投影当前快照，不改变 command data。
  */
-function clampIndex(index: number | undefined, itemCount: number): number {
-  if (itemCount <= 0) {
-    return 0;
-  }
-
-  return Math.min(Math.max(Number.isInteger(index) ? Number(index) : 0, 0), itemCount - 1);
-}
-
 /**
  * 渲染恢复面板标题。
  */

@@ -4,7 +4,7 @@
 定义 `/mcp` 多视图配置面板的外部行为：总览/server 编辑/集合子视图/只读清单/确认/错误的视图树与导航、server 字段与集合的草稿编辑与校验、环境变量与请求头的密钥掩码与"未改动"语义、显式保存的字段级写回与重载、以及运行事实与清单的只读浏览边界。
 ## Requirements
 ### Requirement: /mcp 面板的视图树与导航
-`/mcp` command session SHALL 使用单一 surface kind 上的 `view` 判别联合承载多级视图：`overview`（一级总览，进入入口）、`server`（单个 server 的编辑与事实视图）、`entries` 与 `entryDetail`（集合字段子视图）、`inventory`（只读清单）、`discardConfirm`、`deleteConfirm` 与 `error`。视图切换 SHALL 只修改 command session 的草稿与视图状态，SHALL NOT 直接写盘或触发 MCP 重连。每一层的行集合 SHALL 由 handler 与 renderer 共用的纯函数投影，避免动态焦点错位。
+`/mcp` command session SHALL 使用单一 surface kind 上的 `view` 判别联合承载多级视图：`overview`（一级总览，进入入口）、`server`（单个 server 的编辑与事实视图）、`entries` 与 `entryDetail`（集合字段子视图）、`inventory`（只读清单）、`discardConfirm`、`deleteConfirm` 与 `error`。视图切换 SHALL 只修改 command session 的草稿与视图状态，SHALL NOT 直接写盘或触发 MCP 重连。每一层 SHALL 以领域条目集合与领域动作集合表达，由 handler 与 renderer 共用同一份投影；当前选中项 SHALL 以领域标识表达，SHALL NOT 使用条目在集合中的位置表达，以避免动态焦点错位。
 
 #### Scenario: 打开面板进入总览
 - **WHEN** 用户提交 `/mcp`
@@ -12,7 +12,7 @@
 - **THEN** composer SHALL 被清空且 footer 显示面板而不是普通输入区
 
 #### Scenario: 进入与返回 server 视图
-- **WHEN** 总览中选中一个 server 行并按 Enter
+- **WHEN** 总览中选中一个 server 项并按 Enter
 - **THEN** 面板 SHALL 切换到该 server 的 `server` 视图
 - **THEN** 在 server 视图按 Esc SHALL 返回总览且不写盘
 
@@ -20,6 +20,11 @@
 - **WHEN** server 视图中选中 Tools、Resources 或 Prompts 入口并按 Enter
 - **THEN** 面板 SHALL 切换到对应 `inventory` 视图
 - **THEN** 在 inventory 按 Esc SHALL 返回该 server 视图
+
+#### Scenario: 视图内条目集合刷新后焦点不错位
+- **WHEN** 当前视图的条目集合因新增、删除 server 或条目、或重新读取配置而刷新
+- **THEN** 焦点 SHALL 继续指向同一实体，或在该实体消失时回落到已定义边界
+- **THEN** 系统 SHALL NOT 因条目位置变化把焦点移到相邻实体
 
 ### Requirement: server 编辑表单与草稿校验
 server 视图 SHALL 允许编辑 `enabled`、`transport`、`url`、`command`、`args`、`cwd`、`env`、`headers` 与 `timeoutMs`（`url` 与 `command` 按 transport 互斥呈现），并 SHALL 支持新增 server 与删除 server（删除需确认）。面板 SHALL 支持草稿级校验：名称为空或重复、stdio 缺少 `command`、http 缺少 `url`、`timeoutMs` 超出既有合法区间时，保存 SHALL 被拒绝并把问题逐条呈现，草稿 SHALL 保留。编辑场景 SHALL NOT 沿用运行时的静默名称归一（非法名称必须可见）。

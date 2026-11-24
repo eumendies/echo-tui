@@ -161,7 +161,7 @@ for (const kind of ['streaming', 'reasoning_streaming', 'shell_output']) {
     assert.ok(h.writes.at(-1).endsWith(ansi.cursorUp(footer.lines.length - 1 - footer.cursorRow)
       + ansi.carriageReturn() + ansi.cursorForward(footer.cursorColumn) + (footer.showCursor ? ansi.showCursor() : '')));
 
-    const commandSurface = {kind: 'info', title: 'Active command', lines: ['SURFACE_STAYS_OPEN'], dismissHint: 'Esc close'};
+    const commandSurface = {kind: 'info', title: 'Active command', lines: ['SURFACE_STAYS_OPEN']};
     h.recover(records, {...next, commandSurface});
     assert.match(h.latest(), /SURFACE_STAYS_OPEN/u);
     const beforeFinal = h.writes.length;

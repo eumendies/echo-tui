@@ -27,6 +27,7 @@ function saveMcpConfigEditDraft(draft, options = {}) {
 
 function createServerEditDraft(overrides = {}) {
   return {
+    id: 'server-1',
     name: 'docs',
     originalName: 'docs',
     editable: true,

@@ -1,5 +1,5 @@
 import type { ComposerState } from './composer';
-import type { CommandSurface, CommandSurfaceOption } from './command';
+import type { CommandSurface, CommandSurfaceOption, SurfaceViewSnapshot } from './command';
 import type { CompactionState, TranscriptRecord } from './transcript';
 import type { TuiTheme } from '../config/theme-config';
 import type { ContextUsage, ReasoningEffort } from './agent';
@@ -178,6 +178,7 @@ export type RenderState = {
   conversationReference?: ConversationReferenceRenderState | null; // composer 上方展示的瞬时历史会话引用卡片。
   pendingMessage?: PendingMessageRenderState | null; // composer 上方展示的单条 transient 待发送消息。
   commandSurface: CommandSurface | null;
+  commandView?: SurfaceViewSnapshot; // 当前 command session 的视图态；普通输入态省略。
   slashSuggestions?: SlashSuggestionState | null;
   viewIndexLines?: string[]; // subagent 会话窗口输入区下方的 run 索引块；命令 surface 浮层激活时保持为空。
   pending: PendingState | null;
@@ -205,7 +206,7 @@ export type FooterMouseTarget =
     }
   | {
       kind: 'file_picker_entry'; // file picker 左栏中当前可见的路径 entry。
-      index: number; // entry 在当前过滤后列表中的绝对索引。
+      id: string; // entry 的绝对路径；过滤或换目录后不复用位置。
     }
   | {
       kind: 'command_select_option'; // command select surface 中当前可见的 option。
@@ -213,15 +214,15 @@ export type FooterMouseTarget =
     }
   | {
       kind: 'command_resume_session'; // /resume 左栏中当前可见的会话。
-      index: number; // 会话在当前 command session 完整候选集合中的绝对索引。
+      id: string; // 会话 id；刷新候选后不复用位置。
     }
   | {
       kind: 'command_copy_message'; // /copy 左栏中当前可见的可复制消息。
-      index: number; // 消息在当前 command session 完整候选集合中的绝对索引。
+      id: string; // 消息 id；重新读取历史后不复用位置。
     }
   | {
       kind: 'command_diff_file'; // /diff 左栏中当前可见的文件。
-      index: number; // 文件在当前 command session 完整候选集合中的绝对索引。
+      id: string; // 文件的 path；重新读取 diff 后不复用位置。
     };
 
 export type FooterHitRegion = {

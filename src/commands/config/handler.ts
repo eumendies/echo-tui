@@ -1,7 +1,6 @@
 import {isAbsolute} from 'node:path';
 
 import {BUILT_IN_SYSTEM_PROMPT} from '../../agent/context/system-prompt';
-import {projectSystemPromptRead} from '../../render/footer/system-prompt-surface';
 import {INPUT_EVENTS} from '../../input/event-types';
 import * as composer from '../../input/composer';
 import {HISTORY_RENDER_LINE_LIMIT_OPTIONS} from '../../config/app-settings-config';
@@ -362,7 +361,8 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
     }
 
     if (row.id === 'view') {
-      this.update({...data, systemPrompt: {...next, mode: 'read', readScroll: 0}}, host);
+      this.update({...data, systemPrompt: {...next, mode: 'read'}}, host);
+      host.view.resetContentScroll(createConfigSurface({...data, systemPrompt: {...next, mode: 'read'}}));
       return;
     }
 
@@ -398,47 +398,29 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
     }, host);
   }
 
-  /** 阅读态只移动滚动偏移；不写盘、不改草稿。 */
+  /** 阅读态只通过受控视图端口移动内容偏移；不写盘、不改草稿。 */
   private handleSystemPromptRead(data: ConfigCommandData, state: SystemPromptConfigState, event: InputEvent, host: CommandHost): void {
     if (event.type === INPUT_EVENTS.ESCAPE) {
-      this.update({...data, systemPrompt: {...structuredClone(state), mode: 'menu', readScroll: 0}}, host);
+      // 退出阅读态时归还偏移，下次进入仍从首行开始。
+      host.view.resetContentScroll(createConfigSurface(data));
+      this.update({...data, systemPrompt: {...structuredClone(state), mode: 'menu'}}, host);
       return;
     }
 
-    const viewport = host.status.getViewport();
-    // 折行后一屏覆盖的逻辑行数取决于终端宽度，滚动上限必须与 renderer 共用同一次投影。
-    const projection = projectSystemPromptRead({
-      columns: viewport.width,
-      content: state.baseContent,
-      maxLines: viewport.maxLines,
-      offset: state.readScroll
-    });
-    const page = Math.max(1, projection.viewport);
-    const delta = event.type === INPUT_EVENTS.MOVE_UP
-      ? -1
-      : event.type === INPUT_EVENTS.MOVE_DOWN
-        ? 1
-        : event.type === INPUT_EVENTS.PAGE_UP
-          ? -page
-          : event.type === INPUT_EVENTS.PAGE_DOWN
-            ? page
-            : 0;
+    const surface = createConfigSurface(data);
+    const changed = event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN
+      ? host.view.scrollContent(surface, event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1)
+      : event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+        ? host.view.scrollContentByPage(surface, event.type === INPUT_EVENTS.PAGE_UP ? -1 : 1)
+        : event.type === INPUT_EVENTS.MOVE_HOME
+          ? host.view.scrollContentToEdge(surface, 'start')
+          : event.type === INPUT_EVENTS.MOVE_END
+            ? host.view.scrollContentToEdge(surface, 'end')
+            : false;
 
-    if (delta === 0) {
-      return;
+    if (changed) {
+      host.ui.render();
     }
-
-    const next = projectSystemPromptRead({
-      columns: viewport.width,
-      content: state.baseContent,
-      maxLines: viewport.maxLines,
-      offset: state.readScroll + delta
-    });
-
-    this.update({
-      ...data,
-      systemPrompt: {...state, readScroll: next.start}
-    }, host);
   }
 
   /** 编辑态使用多行 composer；Enter 只进入确认，不直接写盘。 */

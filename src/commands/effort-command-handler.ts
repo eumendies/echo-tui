@@ -55,8 +55,7 @@ function createEffortQuerySurface(data: EffortCommandInfo, argument: string): In
       `无法匹配推理等级：${argument}`,
       `可用级别：${data.efforts.join(' · ')}`,
       `当前：${data.currentModelLabel} · ${currentEffort}`
-    ],
-    dismissHint: 'Esc 关闭'
+    ]
   };
 }
 
@@ -70,8 +69,7 @@ export function createEffortSurface(effortCommandInfo: EffortCommandInfoResult):
   return {
     kind: 'info',
     title: '/effort',
-    lines,
-    dismissHint: 'Esc 关闭'
+    lines
   };
 }
 
@@ -82,8 +80,7 @@ export function createEffortScaleSurface(data: EffortCommandInfo): ScaleCommandS
     leftLabel: 'fast',
     rightLabel: 'deep',
     options: data.efforts.map((effort) => ({ label: effort, description: EFFORT_DISPLAY_LABELS[effort] })),
-    selectedIndex: data.selectedIndex,
-    dismissHint: 'Enter 选择 · ←/→ 移动 · Esc 取消'
+    selectedIndex: data.selectedIndex
   };
 }
 
@@ -94,8 +91,7 @@ function createEffortErrorSurface(error: string | undefined): InfoCommandSurface
     lines: [
       '无法保存当前推理等级。',
       error || `请检查 ${EFFORT_CONFIG_PATH_HINT} 是否可写。`
-    ],
-    dismissHint: 'Esc 关闭'
+    ]
   };
 }
 

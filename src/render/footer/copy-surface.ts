@@ -4,9 +4,11 @@ import {displayWidth, safeRenderWidth, stripAnsi} from '../layout';
 import {activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme} from '../colors';
 import {clampPlainText, padVisibleText} from './text';
 import {createSelectedWindowRows, normalizeLineLimit} from './window';
+import {resolveSelectionIndex} from '../../types/command';
 import {renderStyledLine} from '../markdown/styled-line';
+import {surfaceHint} from './surface-hints';
 
-import type {CopyCommandSurface, CopySurfaceMessage} from '../../types/command';
+import type {CopyCommandSurface, CopySurfaceMessage, SurfaceContentView} from '../../types/command';
 import type {FooterHitRegion, FooterLayout} from '../../types/render';
 
 const BODY_OUTER_DECORATION_WIDTH = 7;
@@ -24,16 +26,19 @@ function renderCopySurface(
   surface: CopyCommandSurface,
   width: number,
   maxLines = Number.POSITIVE_INFINITY,
-  tuiTheme: TuiTheme = DEFAULT_TUI_THEME
+  tuiTheme: TuiTheme = DEFAULT_TUI_THEME,
+  view: SurfaceContentView = {focusedPane: 'list', scroll: 0}
 ): FooterLayout {
   const theme = resolveFooterTheme(tuiTheme);
   const safeWidth = Math.max(1, safeRenderWidth(width));
   const boxWidth = calculateBoxWidth(safeWidth);
   const innerWidth = contentWidth(boxWidth);
   const {bodyHeight, leftWidth, rightWidth} = createCopyPanelMetrics(surface.messages, safeWidth, maxLines);
-  const rows = createSelectedWindowRows(surface.messages, surface.selectedIndex, bodyHeight);
-  const previewRows = createPreviewRows(surface.messages[surface.selectedIndex]?.text || '', bodyHeight, rightWidth, surface.previewScroll);
-  const focus = surface.focus === 'preview' ? 'preview' : 'list';
+  // 渲染层把领域选中标识投影为可见下标；标识失效时回落到首个候选。
+  const selectedIndex = resolveSelectionIndex(surface.messages, (message) => message.id, surface.selectedId);
+  const rows = createSelectedWindowRows(surface.messages, selectedIndex, bodyHeight);
+  const previewRows = createPreviewRows(surface.messages[selectedIndex]?.text || '', bodyHeight, rightWidth, view.scroll);
+  const focus = view.focusedPane === 'list' ? 'list' : 'preview';
   const bodyRows = rows.map((row) => row.kind === 'more'
     ? {entry: null, index: -1, more: `${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`}
     : {entry: row.item, index: row.index, more: ''});
@@ -49,14 +54,14 @@ function renderCopySurface(
     renderDivider(leftWidth, rightWidth, theme)
   ];
   const bodyStart = lines.length;
-  lines.push(...bodyRows.slice(0, bodyHeight).map((row, visualIndex) => renderBodyLine(surface, row.entry, row.index, row.more, previewRows[visualIndex] || '', leftWidth, rightWidth, focus, visualIndex === 0, theme, leftPrefix)));
+  lines.push(...bodyRows.slice(0, bodyHeight).map((row, visualIndex) => renderBodyLine(row.entry, row.entry !== null && row.entry.id === surface.selectedId, row.more, previewRows[visualIndex] || '', leftWidth, rightWidth, focus, visualIndex === 0, theme, leftPrefix)));
   lines.push(renderDivider(leftWidth, rightWidth, theme));
-  lines.push(renderLine(ansi.dim(clampPlainText(surface.notice || surface.dismissHint, innerWidth)), boxWidth, theme));
+  lines.push(renderLine(ansi.dim(clampPlainText(surface.notice || surfaceHint(surface), innerWidth)), boxWidth, theme));
   lines.push(renderBottom(boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
   const hitRegions: FooterHitRegion[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
     owner: 'copy' as const,
-    target: {kind: 'command_copy_message' as const, index: row.index},
+    target: {kind: 'command_copy_message' as const, id: row.entry.id},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
     columnStart: leftColumnStart,
@@ -81,7 +86,8 @@ function renderCopySurface(
  */
 function calculateCopyPreviewMaxScroll(surface: CopyCommandSurface, width: number, maxLines = Number.POSITIVE_INFINITY): number {
   const {bodyHeight, rightWidth} = createCopyPanelMetrics(surface.messages, Math.max(1, safeRenderWidth(width)), maxLines);
-  return Math.max(0, projectPreviewRows(surface.messages[surface.selectedIndex]?.text || '', rightWidth).length - bodyHeight);
+  const selectedIndex = resolveSelectionIndex(surface.messages, (message) => message.id, surface.selectedId);
+  return Math.max(0, projectPreviewRows(surface.messages[selectedIndex]?.text || '', rightWidth).length - bodyHeight);
 }
 
 function calculateBoxWidth(safeWidth: number): number {
@@ -165,8 +171,8 @@ function createPreviewRows(text: string, height: number, width: number, scroll: 
 }
 
 /** 绘制双栏主体，左栏前缀与命中列范围共用同一份布局值。 */
-function renderBodyLine(surface: CopyCommandSurface, entry: CopySurfaceMessage | null, index: number, more: string, preview: string, leftWidth: number, rightWidth: number, focus: 'list' | 'preview', previewActive: boolean, theme: FooterTheme, leftPrefix: string): string {
-  const active = index === surface.selectedIndex && entry !== null;
+function renderBodyLine(entry: CopySurfaceMessage | null, selected: boolean, more: string, preview: string, leftWidth: number, rightWidth: number, focus: 'list' | 'preview', previewActive: boolean, theme: FooterTheme, leftPrefix: string): string {
+  const active = selected && entry !== null;
   const left = more ? ansi.dim(more) : entry ? renderEntry(entry, active, Math.max(1, leftWidth - 4), theme) : '';
   const focusedLeft = active && focus === 'list'
     ? `${renderFocusBar(theme)}${activeBackground(theme, fitCell(` ${left}`, leftWidth - 1))}`

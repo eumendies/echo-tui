@@ -4,49 +4,86 @@ const {test} = require('node:test');
 const {renderAgentsSurface} = require('../../src/render/footer/agents-surface');
 const {displayWidth, stripAnsi} = require('../../src/render/layout');
 
+/** 按 id 取条目；缺失时立即失败，避免断言读到 undefined。 */
+function entryOf(surface, id) {
+  const found = surface.content.entries.find((focus) => focus.entry.id === id);
+  assert.ok(found, `entry missing: ${id}`);
+  return found.entry;
+}
+
+/** 条目的主文本：事实与开关用 label，条目与动作用 title。 */
+function textOf(surface, id) {
+  const entry = entryOf(surface, id);
+  return entry.title ?? entry.label;
+}
+
+/** 覆盖条目的启停标记：/agents 的启停是附加标记，不是独立字段。 */
+function setEnablement(surface, index, enabled) {
+  const entry = surface.content.entries[index].entry;
+  entry.badges = [
+    {kind: 'enablement', value: enabled === undefined ? 'unavailable' : enabled ? 'enabled' : 'disabled'},
+    ...(entry.badges || []).filter((badge) => badge.kind !== 'enablement')
+  ];
+}
+
 function createSurface(overrides = {}) {
   return {
     activeTab: 'overview',
-    dismissHint: 'Tab 切换 · Enter 打开 · Esc 关闭',
     kind: 'agents',
     mode: 'list',
-    rows: [
-      {
-        capability: 'readonly',
-        description: 'Inspect project files and return evidence.',
-        effort: 'low',
-        id: 'agent:builtin:explorer',
-        kind: 'agent',
-        label: 'explorer',
-        mcp: false,
-        model: 'fast-model',
-        sourceKind: 'builtin',
-        status: 'active',
-        toolCount: 7
-      },
-      {
-        capability: 'readonly',
-        description: 'Project security review.',
-        effort: 'high',
-        id: 'agent:project:security-reviewer',
-        kind: 'agent',
-        label: 'security-reviewer',
-        mcp: false,
-        model: 'reviewer',
-        sourceKind: 'project',
-        status: 'active',
-        toolCount: 3
-      },
-      {
-        description: 'A project definition with the same name takes precedence.',
-        id: 'agent:user:reviewer',
-        kind: 'agent',
-        label: 'reviewer',
-        sourceKind: 'user',
-        status: 'shadowed'
-      }
-    ],
-    selectedIndex: 0,
+    content: {entries: [
+        {
+          kind: 'item',
+          entry: {
+            id: 'agent:builtin:explorer',
+            title: 'explorer',
+            status: 'active',
+            badges: [
+              {
+                kind: 'source',
+                value: 'builtin'
+              },
+              {
+                kind: 'capability',
+                value: 'readonly'
+              }
+            ]
+          }
+        },
+        {
+          kind: 'item',
+          entry: {
+            id: 'agent:project:security-reviewer',
+            title: 'security-reviewer',
+            status: 'active',
+            badges: [
+              {
+                kind: 'source',
+                value: 'project'
+              },
+              {
+                kind: 'capability',
+                value: 'readonly'
+              }
+            ]
+          }
+        },
+        {
+          kind: 'item',
+          entry: {
+            id: 'agent:user:reviewer',
+            title: 'reviewer',
+            status: 'shadowed',
+            badges: [
+              {
+                kind: 'source',
+                value: 'user'
+              }
+            ]
+          }
+        }
+      ]},
+    selectedId: 'agent:builtin:explorer',
     stats: {agentCount: 3, issueCount: 0},
     summary: {
       description: 'Inspect project files and return evidence.',
@@ -68,8 +105,7 @@ function createSurface(overrides = {}) {
       {id: 'user', label: '用户'},
       {id: 'builtin', label: '内置'}
     ],
-    title: 'AGENTS · 总览',
-    ...overrides
+    title: 'AGENTS · 总览', ...overrides
   };
 }
 
@@ -93,17 +129,19 @@ test('renderAgentsSurface shows compact identities and a structured selected sum
 });
 
 test('renderAgentsSurface keeps the selected action and feedback visible under width and height limits', () => {
-  const rows = Array.from({length: 14}, (_value, index) => ({
-    id: `action:${index}`,
+  const entries = Array.from({length: 14}, (_value, index) => ({
     kind: 'action',
-    label: index === 13 ? '新建 Agent' : `动作 ${index + 1}`,
-    description: 'A very long action description that must be safely clamped inside a narrow terminal.'
+    entry: {
+      id: `action:${index}`,
+      title: index === 13 ? '新建 Agent' : `动作 ${index + 1}`,
+      detail: 'A very long action description that must be safely clamped inside a narrow terminal.'
+    }
   }));
   const layout = renderAgentsSurface(createSurface({
     activeTab: 'project',
     feedback: '✓ 已保存，将在下一次 assistant turn 生效',
-    rows,
-    selectedIndex: 13,
+    content: {entries},
+    selectedId: 'action:13',
     stats: {agentCount: 0, issueCount: 0},
     summary: {
       description: '在 project scope 创建规范化 Markdown 定义',
@@ -127,11 +165,33 @@ test('renderAgentsSurface keeps the selected action and feedback visible under w
 test('renderAgentsSurface shows the configured skill summary and marks stale skill rows', () => {
   const layout = renderAgentsSurface(createSurface({
     mode: 'skills',
-    rows: [
-      {id: 'skill:review-skill', kind: 'tool', label: 'review-skill', selected: true},
-      {id: 'skill:missing-skill', kind: 'tool', label: 'missing-skill', selected: true, status: 'stale', description: '已配置但当前 disabled 或缺失；保留以备再次启用'},
-      {id: 'skills:done', kind: 'action', label: '完成 Skills 选择'}
-    ],
+    content: {entries: [
+        {
+          kind: 'item',
+          entry: {
+            id: 'skill:review-skill',
+            title: 'review-skill',
+            selected: true
+          }
+        },
+        {
+          kind: 'item',
+          entry: {
+            id: 'skill:missing-skill',
+            title: 'missing-skill',
+            detail: '已配置但当前 disabled 或缺失；保留以备再次启用',
+            selected: true,
+            status: 'stale'
+          }
+        },
+        {
+          kind: 'action',
+          entry: {
+            id: 'skills:done',
+            title: '完成 Skills 选择'
+          }
+        }
+      ]},
     title: 'AGENTS · SKILLS'
   }), 100);
   const text = stripAnsi(layout.lines.join('\n'));
@@ -145,11 +205,25 @@ test('renderAgentsSurface shows the configured skill summary and marks stale ski
 test('renderAgentsSurface follows the file picker width and keeps complete built-in policy labels', () => {
   const layout = renderAgentsSurface(createSurface({
     mode: 'detail',
-    rows: [
-      {id: 'builtin:project', kind: 'action', label: '配置项目级策略', section: 'actions'},
-      {id: 'builtin:user', kind: 'action', label: '配置用户级策略', section: 'actions'}
-    ],
-    selectedIndex: 1,
+    content: {entries: [
+        {
+          group: 'actions',
+          kind: 'action',
+          entry: {
+            id: 'builtin:project',
+            title: '配置项目级策略'
+          }
+        },
+        {
+          group: 'actions',
+          kind: 'action',
+          entry: {
+            id: 'builtin:user',
+            title: '配置用户级策略'
+          }
+        }
+      ]},
+    selectedId: 'builtin:user',
     title: 'AGENTS · explorer'
   }), 160, 8);
   const text = stripAnsi(layout.lines.join('\n'));
@@ -164,11 +238,26 @@ test('renderAgentsSurface renders both confirmation choices with cancel selected
   const layout = renderAgentsSurface(createSurface({
     activeTab: 'project',
     mode: 'confirm',
-    rows: [
-      {description: '默认安全选项', id: 'confirm:cancel', kind: 'confirm', label: '取消'},
-      {description: '/repo/.echo/agents/reviewer.md；删除后用户级定义将在下一 turn 重新生效', id: 'confirm:execute', kind: 'confirm', label: '删除 reviewer', tone: 'danger'}
-    ],
-    selectedIndex: 0,
+    content: {entries: [
+        {
+          kind: 'action',
+          entry: {
+            id: 'confirm:cancel',
+            title: '取消',
+            detail: '默认安全选项'
+          }
+        },
+        {
+          kind: 'action',
+          entry: {
+            id: 'confirm:execute',
+            title: '删除 reviewer',
+            detail: '/repo/.echo/agents/reviewer.md；删除后用户级定义将在下一 turn 重新生效',
+            tone: 'danger'
+          }
+        }
+      ]},
+    selectedId: 'confirm:cancel',
     title: 'AGENTS · CONFIRM'
   }), 82, 7);
   const text = stripAnsi(layout.lines.join('\n'));
@@ -182,20 +271,21 @@ test('renderAgentsSurface renders both confirmation choices with cancel selected
 });
 
 test('renderAgentsSurface keeps every line inside the card across narrow widths', () => {
-  const rows = Array.from({length: 12}, (_value, index) => ({
-    id: `agent:project:agent-${index}`,
-    kind: 'agent',
-    label: `agent-${index}`,
-    sourceKind: 'project',
-    status: index === 5 ? 'invalid' : 'active',
-    capability: 'readonly'
+  const entries = Array.from({length: 12}, (_value, index) => ({
+    kind: 'item',
+    entry: {
+      id: `agent:project:agent-${index}`,
+      title: `agent-${index}`,
+      status: index === 5 ? 'invalid' : 'active',
+      badges: [{kind: 'source', value: 'project'}, {kind: 'capability', value: 'readonly'}]
+    }
   }));
 
   // 覆盖曾经溢出的顶栏统计窗口（13/14、23/24 列）以及列表更多提示所在的极窄宽度。
   for (let width = 7; width <= 160; width += 1) {
     const layout = renderAgentsSurface(createSurface({
-      rows,
-      selectedIndex: 5,
+      content: {entries},
+      selectedId: 'agent:project:agent-5',
       stats: {agentCount: 12, issueCount: 3},
       summary: {diagnostics: [], fields: [{label: '模型', value: 'fast-model'}], sourceKind: 'project', status: 'active', title: 'agent-5'}
     }), width, 10);
@@ -210,11 +300,26 @@ test('renderAgentsSurface keeps both confirmation choices visible when a message
     activeTab: 'project',
     feedback: '✓ 已保存，将在下一次 assistant turn 生效',
     mode: 'confirm',
-    rows: [
-      {description: '默认安全选项', id: 'confirm:cancel', kind: 'confirm', label: '取消'},
-      {description: '/repo/.echo/agents/reviewer.md', id: 'confirm:execute', kind: 'confirm', label: '删除 reviewer', tone: 'danger'}
-    ],
-    selectedIndex: 0,
+    content: {entries: [
+        {
+          kind: 'action',
+          entry: {
+            id: 'confirm:cancel',
+            title: '取消',
+            detail: '默认安全选项'
+          }
+        },
+        {
+          kind: 'action',
+          entry: {
+            id: 'confirm:execute',
+            title: '删除 reviewer',
+            detail: '/repo/.echo/agents/reviewer.md',
+            tone: 'danger'
+          }
+        }
+      ]},
+    selectedId: 'confirm:cancel',
     title: 'AGENTS · CONFIRM'
   };
   const layout = renderAgentsSurface(createSurface(surface), 80, 5);
@@ -235,12 +340,32 @@ test('renderAgentsSurface keeps both confirmation choices visible when a message
 test('renderAgentsSurface uses skills-style round markers for tool selection', () => {
   const layout = renderAgentsSurface(createSurface({
     mode: 'tools',
-    rows: [
-      {id: 'tool:read_files', kind: 'tool', label: 'read_files', selected: true},
-      {id: 'tool:grep', kind: 'tool', label: 'grep', selected: false},
-      {id: 'tools:done', kind: 'action', label: '完成工具选择'}
-    ],
-    selectedIndex: 0,
+    content: {entries: [
+        {
+          kind: 'item',
+          entry: {
+            id: 'tool:read_files',
+            title: 'read_files',
+            selected: true
+          }
+        },
+        {
+          kind: 'item',
+          entry: {
+            id: 'tool:grep',
+            title: 'grep',
+            selected: false
+          }
+        },
+        {
+          kind: 'action',
+          entry: {
+            id: 'tools:done',
+            title: '完成工具选择'
+          }
+        }
+      ]},
+    selectedId: 'tool:read_files',
     title: 'AGENTS · TOOLS'
   }), 80, 7);
   const text = stripAnsi(layout.lines.join('\n'));
@@ -259,12 +384,12 @@ test('renderAgentsSurface projects inline field editing with a real terminal cur
     editField: 'name',
     editText: value,
     mode: 'form',
-    rows: [
-      {description: value, id: 'name', kind: 'field', label: 'name', section: 'identity'},
-      {description: 'Review auth.', id: 'description', kind: 'field', label: 'description', section: 'identity'},
-      {id: 'save', kind: 'action', label: '创建 Agent…', section: 'actions'}
-    ],
-    selectedIndex: 0,
+    content: {entries: [
+      {group: 'identity', kind: 'fact', entry: {id: 'name', label: 'name', value}},
+      {group: 'identity', kind: 'fact', entry: {id: 'description', label: 'description', value: 'Review auth.'}},
+      {group: 'actions', kind: 'action', entry: {id: 'save', title: '创建 Agent…'}}
+    ]},
+    selectedId: 'name',
     title: 'AGENTS · CREATE · project'
   }), 48, 8);
   const plainLines = layout.lines.map(stripAnsi);
@@ -281,12 +406,38 @@ test('renderAgentsSurface projects inline field editing with a real terminal cur
 test('renderAgentsSurface right-aligns row details and only truncates when the split columns require it', () => {
   const wide = renderAgentsSurface(createSurface({
     mode: 'detail',
-    rows: [
-      {description: 'readonly', id: 'capability', kind: 'field', label: 'capability', readonly: true, section: 'capability'},
-      {description: '继承父模型', id: 'model', kind: 'field', label: 'model', readonly: true, section: 'policy'},
-      {description: '写入项目级配置', id: 'save', kind: 'action', label: '保存策略', section: 'actions'}
-    ],
-    selectedIndex: 0,
+    content: {entries: [
+        {
+          group: 'capability',
+          kind: 'fact',
+          entry: {
+            id: 'capability',
+            label: 'capability',
+            value: 'readonly',
+            readonly: true
+          }
+        },
+        {
+          group: 'policy',
+          kind: 'fact',
+          entry: {
+            id: 'model',
+            label: 'model',
+            value: '继承父模型',
+            readonly: true
+          }
+        },
+        {
+          group: 'actions',
+          kind: 'action',
+          entry: {
+            id: 'save',
+            title: '保存策略',
+            detail: '写入项目级配置'
+          }
+        }
+      ]},
+    selectedId: 'capability',
     title: 'AGENTS · explorer'
   }), 100, 10);
   const wideLines = wide.lines.map(stripAnsi);
@@ -297,14 +448,18 @@ test('renderAgentsSurface right-aligns row details and only truncates when the s
 
   const narrow = renderAgentsSurface(createSurface({
     mode: 'detail',
-    rows: [{
-      description: '这是需要在狭窄终端中安全截断的很长具体说明',
-      id: 'copy',
-      kind: 'action',
-      label: '复制为项目级自定义 Agent',
-      section: 'actions'
-    }],
-    selectedIndex: 0,
+    content: {entries: [
+        {
+          group: 'actions',
+          kind: 'action',
+          entry: {
+            id: 'copy',
+            title: '复制为项目级自定义 Agent',
+            detail: '这是需要在狭窄终端中安全截断的很长具体说明'
+          }
+        }
+      ]},
+    selectedId: 'copy',
     title: 'AGENTS · explorer'
   }), 40, 5);
   const narrowLine = narrow.lines.map(stripAnsi).find((line) => line.includes('复制为'));
@@ -322,8 +477,16 @@ test('renderAgentsSurface follows a multiline instructions cursor below an overf
     editCursor: cursor,
     editText: text,
     mode: 'instructions',
-    rows: [{id: 'instructions-done', kind: 'action', label: '完成 instructions 编辑'}],
-    selectedIndex: 0,
+    content: {entries: [
+        {
+          kind: 'action',
+          entry: {
+            id: 'instructions-done',
+            title: '完成 instructions 编辑'
+          }
+        }
+      ]},
+    selectedId: 'instructions-done',
     title: 'AGENTS · INSTRUCTIONS · EDIT'
   }), 44, 7);
   const plainLines = layout.lines.map(stripAnsi);
@@ -337,7 +500,7 @@ test('renderAgentsSurface follows a multiline instructions cursor below an overf
 });
 
 test('renderAgentsSurface renders an empty scope without exposing hidden shortcut keys', () => {
-  const layout = renderAgentsSurface(createSurface({rows: [], dismissHint: 'Enter 打开 · Esc 关闭'}), 70);
+  const layout = renderAgentsSurface(createSurface({content: {entries: []}}), 70);
   const text = stripAnsi(layout.lines.join('\n'));
 
   assert.match(text, /当前范围没有 Agent/);
@@ -346,14 +509,22 @@ test('renderAgentsSurface renders an empty scope without exposing hidden shortcu
 
 test('renderAgentsSurface neutralizes terminal control characters from physical Agent metadata', () => {
   const layout = renderAgentsSurface(createSurface({
-    rows: [{
-      description: 'invalid\u001b]2;owned\u0007diagnostic',
-      id: 'agent:project:unsafe',
-      kind: 'agent',
-      label: 'unsafe\u001b]2;owned\u0007name',
-      sourceKind: 'project',
-      status: 'invalid'
-    }],
+    content: {entries: [
+        {
+          kind: 'item',
+          entry: {
+            id: 'agent:project:unsafe',
+            title: 'unsafe]2;ownedname',
+            status: 'invalid',
+            badges: [
+              {
+                kind: 'source',
+                value: 'project'
+              }
+            ]
+          }
+        }
+      ]},
     stats: {agentCount: 1, issueCount: 1},
     summary: {
       diagnostics: ['invalid\u001b]2;owned\u0007diagnostic'],
@@ -376,16 +547,77 @@ test('renderAgentsSurface explains the effective built-in policy source inside 8
   const layout = renderAgentsSurface(createSurface({
     activeTab: 'builtin',
     mode: 'detail',
-    rows: [
-      {description: 'Inspect project files and return evidence.', id: 'builtin:description', kind: 'field', label: 'description', readonly: true, section: 'identity'},
-      {description: '项目级 override 生效 · /repo/.echo/agents.settings.json', id: 'builtin:policy', kind: 'field', label: 'policy', readonly: true, section: 'policy'},
-      {description: 'fast-model（项目级策略）', id: 'builtin:model', kind: 'field', label: 'model', readonly: true, section: 'policy'},
-      {description: 'high（项目级策略）', id: 'builtin:effort', kind: 'field', label: 'effort', readonly: true, section: 'policy'},
-      {description: '2 个（项目级策略）', id: 'builtin:skills', kind: 'field', label: 'skills', readonly: true, section: 'capability'},
-      {description: '当前生效', id: 'builtin:project', kind: 'action', label: '配置项目级策略', section: 'actions'},
-      {description: '未配置', id: 'builtin:user', kind: 'action', label: '配置用户级策略', section: 'actions'}
-    ],
-    selectedIndex: 1,
+    content: {entries: [
+        {
+          group: 'identity',
+          kind: 'fact',
+          entry: {
+            id: 'builtin:description',
+            label: 'description',
+            value: 'Inspect project files and return evidence.',
+            readonly: true
+          }
+        },
+        {
+          group: 'policy',
+          kind: 'fact',
+          entry: {
+            id: 'builtin:policy',
+            label: 'policy',
+            value: '项目级 override 生效 · /repo/.echo/agents.settings.json',
+            readonly: true
+          }
+        },
+        {
+          group: 'policy',
+          kind: 'fact',
+          entry: {
+            id: 'builtin:model',
+            label: 'model',
+            value: 'fast-model（项目级策略）',
+            readonly: true
+          }
+        },
+        {
+          group: 'policy',
+          kind: 'fact',
+          entry: {
+            id: 'builtin:effort',
+            label: 'effort',
+            value: 'high（项目级策略）',
+            readonly: true
+          }
+        },
+        {
+          group: 'capability',
+          kind: 'fact',
+          entry: {
+            id: 'builtin:skills',
+            label: 'skills',
+            value: '2 个（项目级策略）',
+            readonly: true
+          }
+        },
+        {
+          group: 'actions',
+          kind: 'action',
+          entry: {
+            id: 'builtin:project',
+            title: '配置项目级策略',
+            detail: '当前生效'
+          }
+        },
+        {
+          group: 'actions',
+          kind: 'action',
+          entry: {
+            id: 'builtin:user',
+            title: '配置用户级策略',
+            detail: '未配置'
+          }
+        }
+      ]},
+    selectedId: 'builtin:policy',
     title: 'AGENTS · explorer'
   }), 80, 16);
   const text = layout.lines.map(stripAnsi).join('\n');
@@ -420,7 +652,7 @@ test('renderAgentsSurface switches between stacked and split list layouts at sta
 
 test('renderAgentsSurface keeps the selected row and core summary under severe height limits', () => {
   const layout = renderAgentsSurface(createSurface({
-    selectedIndex: 2,
+    selectedId: 'agent:user:reviewer',
     summary: {
       description: 'A project definition with the same name takes precedence.',
       diagnostics: ['Project wins.'],
@@ -439,8 +671,23 @@ test('renderAgentsSurface keeps the selected row and core summary under severe h
 
 test('renderAgentsSurface displays unknown statuses without misreporting them as active', () => {
   const layout = renderAgentsSurface(createSurface({
-    rows: [{id: 'agent:project:future', kind: 'agent', label: 'future', sourceKind: 'project', status: 'future-state'}],
-    selectedIndex: 0,
+    content: {entries: [
+        {
+          kind: 'item',
+          entry: {
+            id: 'agent:project:future',
+            title: 'future',
+            status: 'future-state',
+            badges: [
+              {
+                kind: 'source',
+                value: 'project'
+              }
+            ]
+          }
+        }
+      ]},
+    selectedId: 'agent:project:future',
     stats: {agentCount: 1, issueCount: 0},
     summary: {diagnostics: [], fields: [], sourceKind: 'project', status: 'future-state', title: 'future'}
   }), 80, 9);
@@ -453,9 +700,9 @@ test('renderAgentsSurface displays unknown statuses without misreporting them as
 test('renderAgentsSurface separates definition selection from name enablement and candidate statistics', () => {
   const surface = createSurface();
   surface.stats = {agentCount: 3, enabledCount: 1, disabledCount: 2, issueCount: 0};
-  surface.rows[0].enablement = {enabled: false};
-  surface.rows[1].enablement = {enabled: true};
-  surface.rows[2].enablement = {enabled: false};
+  setEnablement(surface, 0, false);
+  setEnablement(surface, 1, true);
+  setEnablement(surface, 2, false);
   surface.notice = '委派工具已关闭（run_subagent）；启用候选不会开启主工具';
   const text = stripAnsi(renderAgentsSurface(surface, 160, 16).lines.join('\n'));
   assert.match(text, /1 启用候选 · 2 停用/);
@@ -469,7 +716,7 @@ test('renderAgentsSurface separates definition selection from name enablement an
 test('renderAgentsSurface does not report effective enabled counts under invalid settings and respects all line budgets', () => {
   const surface = createSurface({notice: '配置异常，委派不可用；有效值/来源不可用', error: '冲突：文件已被外部修改', feedback: '先前操作反馈'});
   surface.stats = {agentCount: 3, issueCount: 1, unavailable: true};
-  surface.rows = surface.rows.map((row) => ({...row, enablement: {enabled: undefined}}));
+  surface.content.entries.forEach((_focus, index) => setEnablement(surface, index, undefined));
   const text = stripAnsi(renderAgentsSurface(surface, 160, 16).lines.join('\n'));
   assert.match(text, /配置异常 · 委派不可用 · 1 异常/);
   assert.match(text, /生效 · 启停不可用/);
@@ -489,7 +736,7 @@ test('renderAgentsSurface does not report effective enabled counts under invalid
 function createEnablementData() {
   const draft = {capability: 'readonly', description: 'Review files', effort: 'inherit', instructions: 'Inspect safely', mcp: false, tools: ['read_files']};
   return {
-    activeTab: 'user', mode: 'detail', selected: {name: 'reviewer', sourceKind: 'user'}, selectedIndex: 4,
+    activeTab: 'user', mode: 'detail', selected: {name: 'reviewer', sourceKind: 'user'}, selectedId: 'enablement:toggle',
     enablement: {value: false, original: false, fingerprint: 'user-settings-fp'},
     snapshot: {
       builtins: [], models: [], skills: [], diagnostics: [], delegationToolEnabled: true,
@@ -511,22 +758,21 @@ test('renderAgentsSurface keeps the first-level global toggle and save/cancel ac
       data.snapshot.items = [{name: 'explorer', sourceKind: 'builtin', status: 'active', diagnostics: []}];
       data.snapshot.builtins = [{name: 'explorer', description: 'Explore safely', capability: 'readonly', effort: 'inherit', includeMcpTools: false, localToolNames: ['read_files'], policy: {fields: [], status: 'none'}}];
       data.snapshot.overrides[0].settings.enabled.explorer = false;
-      data.selectedIndex = 2;
+      data.selectedId = 'builtin:policy';
     }
     const initial = structuredClone(data);
     const surface = createAgentsSurface(data);
-    const toggles = surface.rows.filter((row) => row.id === 'enablement:toggle');
-    assert.deepEqual(toggles.map((row) => [row.label, row.selected]), [['全局启用', false]]);
+    const toggles = surface.content.entries.filter((focus) => focus.entry.id === 'enablement:toggle');
+    assert.deepEqual(toggles.map((focus) => [focus.entry.title, focus.entry.selected]), [['全局启用', false]]);
     for (const width of [24, 36, 60, 80, 100, 160]) {
       for (const budget of [1, 2, 4, 5, 6, 9, 12, 18]) {
         for (const id of ['enablement:toggle', 'enablement:save', 'enablement:cancel']) {
-          const selectedIndex = surface.rows.findIndex((row) => row.id === id);
-          const layout = renderAgentsSurface({...surface, selectedIndex}, width, budget);
+          const layout = renderAgentsSurface({...surface, selectedId: id}, width, budget);
           const text = stripAnsi(layout.lines.join('\n'));
           assert.ok(layout.lines.length <= budget, `width=${width}, budget=${budget}`);
           assert.equal(layout.showCursor, false);
           for (const line of layout.lines) assert.ok(displayWidth(line) <= width);
-          assert.match(text, new RegExp(surface.rows[selectedIndex].label));
+          assert.match(text, new RegExp(textOf(surface, id)));
           assert.equal(layout.lines.join('\n').includes('\u001b[?1049h'), false);
         }
       }
@@ -549,8 +795,8 @@ test('renderAgentsSurface renders malformed first-level toggle as unavailable, n
   data.enablement.value = undefined;
   data.enablement.original = undefined;
   const surface = createAgentsSurface(data);
-  assert.equal(surface.rows.find((row) => row.id === 'enablement:toggle').readonly, true);
-  assert.equal(surface.rows.find((row) => row.id === 'enablement:toggle').selected, undefined);
+  assert.equal(entryOf(surface, 'enablement:toggle').readonly, true);
+  assert.equal(entryOf(surface, 'enablement:toggle').selected, undefined);
   const text = stripAnsi(renderAgentsSurface(surface, 160, 30).lines.join('\n'));
   assert.match(text, /配置异常，委派不可用/);
   assert.match(text, /全局启用.*不可用.*只读/);
@@ -563,7 +809,7 @@ test('renderAgentsSurface marks unsaved drafts in hints without an effective ena
   data.enablement.original = true;
   data.snapshot.overrides[0].sourcePath = `/home/${'very-long-directory/'.repeat(10)}.echo/agents.settings.json`;
   const surface = createAgentsSurface(data);
-  surface.selectedIndex = surface.rows.findIndex((row) => row.id === 'enablement:toggle');
+  surface.selectedId = 'enablement:toggle';
   const text = stripAnsi(renderAgentsSurface(surface, 80, 6).lines.join('\n'));
   assert.match(text, /未保存/);
   assert.doesNotMatch(text, /有效启停/);
@@ -575,13 +821,13 @@ test('renderAgentsSurface keeps deletion confirmation to two actions with constr
   data.mode = 'confirm';
   data.customForm = undefined;
   data.confirm = {kind: 'delete', selectedIndex: 0, sourcePath: '/repo/.echo/agents/reviewer.md'};
-  data.selectedIndex = 0;
+  data.selectedId = '';
   data.selected.sourceKind = 'project';
   data.snapshot.items.push({name: 'reviewer', sourceKind: 'project', status: 'active', diagnostics: []});
   data.snapshot.items[0].draft = {};
   const surface = createAgentsSurface(data);
-  assert.deepEqual(surface.rows.map((row) => row.id), ['confirm:cancel', 'confirm:execute']);
-  assert.equal(surface.rows[1].description, '/repo/.echo/agents/reviewer.md；用户定义接替·停用');
+  assert.deepEqual(surface.content.entries.map((focus) => focus.entry.id), ['confirm:cancel', 'confirm:execute']);
+  assert.equal(entryOf(surface, 'confirm:execute').detail, '/repo/.echo/agents/reviewer.md；用户定义接替·停用');
   const text = stripAnsi(renderAgentsSurface(surface, 120, 16).lines.join('\n'));
   assert.match(text, /删除 reviewer.*停用/);
   assert.doesNotMatch(text, /目标路径|下一主运行|启停执行约束|名称启停偏好/);
@@ -609,5 +855,5 @@ test('renderAgentsSurface reports unknown delegation tool availability without d
   const text = stripAnsi(renderAgentsSurface(surface, 120, 12).lines.join('\n'));
   assert.match(text, /主工具配置异常，委派工具状态不可用/);
   assert.doesNotMatch(text, /委派工具已关闭/);
-  assert.notEqual(surface.rows.find((row) => row.id === 'enablement:toggle').readonly, true);
+  assert.notEqual(entryOf(surface, 'enablement:toggle').readonly, true);
 });

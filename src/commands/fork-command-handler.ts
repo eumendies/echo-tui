@@ -11,7 +11,7 @@ function createForkSurface(result: TranscriptForkResult): InfoCommandSurface {
       kind: 'info',
       title: '/fork 无法分叉',
       lines: ['当前会话为空，请先完成至少一轮对话。'],
-      dismissHint: 'Enter/Esc 关闭'
+      dismissal: 'enter-or-esc'
     };
   }
 
@@ -20,7 +20,7 @@ function createForkSurface(result: TranscriptForkResult): InfoCommandSurface {
       kind: 'info',
       title: '/fork 失败',
       lines: [result.error || '无法创建分叉会话。'],
-      dismissHint: 'Enter/Esc 关闭'
+      dismissal: 'enter-or-esc'
     };
   }
 
@@ -32,7 +32,7 @@ function createForkSurface(result: TranscriptForkResult): InfoCommandSurface {
       `源会话 ${result.sourceSessionId} 仍可通过 /resume 恢复。`,
       '后续对话将写入新会话。'
     ],
-    dismissHint: 'Enter/Esc 关闭'
+    dismissal: 'enter-or-esc'
   };
 }
 
@@ -42,7 +42,7 @@ function createForkPendingSurface(): InfoCommandSurface {
     kind: 'info',
     title: '/fork 准备分叉',
     lines: ['正在停止当前会话的后台任务…'],
-    dismissHint: '请稍候'
+    dismissal: 'pending'
   };
 }
 

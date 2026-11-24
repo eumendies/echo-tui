@@ -4,6 +4,42 @@ const {test} = require('node:test');
 const {AgentsCommandHandler} = require('../../src/commands/agents-command-handler');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {selectSubagentEnablement} = require('../../src/agent/subagent/settings');
+const {surfaceFocusIds} = require('../../src/types/command');
+
+/** 当前层级的条目 id 序列；id 即领域身份。 */
+function rowIds(surface) {
+  return surfaceFocusIds(surface.content);
+}
+
+/** 按 id 取条目；缺失时立即失败，避免断言读到 undefined。 */
+function rowOf(surface, id) {
+  const found = surface.content.entries.find((focus) => focus.entry.id === id);
+  assert.ok(found, `entry missing: ${id}`);
+  return found.entry;
+}
+
+/** 条目的次要文本：事实为 value，条目与动作为 detail。 */
+function detailOf(surface, id) {
+  const entry = rowOf(surface, id);
+  return entry.value ?? entry.detail;
+}
+
+/** 条目所属语义分区；渲染层据此插入分区标题。 */
+function groupOf(surface, id) {
+  return surface.content.entries.find((focus) => focus.entry.id === id)?.group;
+}
+
+/** 内容集合本身，用于按条件筛选条目的断言。 */
+function contentOf(surface) {
+  return surface.content;
+}
+
+/** 条目的启停标记：/agents 的启停是附加标记而不是独立字段。 */
+function enablementOf(surface, name) {
+  const found = surface.content.entries.find((focus) => (focus.entry.title ?? focus.entry.label) === name);
+  assert.ok(found, `entry missing: ${name}`);
+  return {value: found.entry.badges.find((badge) => badge.kind === 'enablement').value};
+}
 
 function draft(description) {
   return {capability: 'readonly', description, effort: 'inherit', instructions: '# Role\n\nInspect files.', mcp: false, tools: ['read_files', 'grep']};
@@ -128,14 +164,14 @@ test('/agents navigates scopes, exposes mixed action rows, and ignores hidden mu
     {label: 'Effort', value: '继承父 effort'},
     {label: '工具', value: '2 个'}
   ]);
-  assert.deepEqual(surface.rows.filter((row) => row.kind === 'agent').map((row) => row.label), ['explorer', 'worker', 'reviewer']);
-  assert.equal(surface.rows.find((row) => row.label.includes('broken')).kind, 'field');
+  assert.deepEqual(surface.content.entries.filter((focus) => focus.entry.id.startsWith('agent:')).map((focus) => focus.entry.title), ['explorer', 'worker', 'reviewer']);
+  assert.equal(surface.content.entries.find((focus) => focus.entry.title.includes('broken')).kind, 'item');
   for (const value of ['a', 'd', 'e']) send(handler, host, {type: INPUT_EVENTS.TEXT, value});
   assert.equal(host.session.getActive().surface.mode, 'list');
   send(handler, host, {type: INPUT_EVENTS.TAB});
   surface = host.session.getActive().surface;
   assert.equal(surface.activeTab, 'project');
-  assert.equal(surface.rows.at(-1).label, '新建 Agent');
+  assert.equal(surface.content.entries.at(-1).entry.title, '新建 Agent');
   down(handler, host, 2);
   surface = host.session.getActive().surface;
   assert.equal(surface.summary.title, '新建 Agent');
@@ -144,8 +180,8 @@ test('/agents navigates scopes, exposes mixed action rows, and ignores hidden mu
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   surface = host.session.getActive().surface;
   assert.equal(surface.mode, 'form');
-  assert.deepEqual(surface.rows.map((row) => row.id), ['name', 'description', 'model', 'effort', 'capability', 'tools', 'skills', 'mcp', 'instructions', 'save', 'cancel']);
-  assert.deepEqual(surface.rows.map((row) => row.section), ['identity', 'identity', 'policy', 'policy', 'capability', 'capability', 'capability', 'capability', 'capability', 'actions', 'actions']);
+  assert.deepEqual(rowIds(surface), ['name', 'description', 'model', 'effort', 'capability', 'tools', 'skills', 'mcp', 'instructions', 'save', 'cancel']);
+  assert.deepEqual(surface.content.entries.map((focus) => focus.group), ['identity', 'identity', 'policy', 'policy', 'capability', 'capability', 'capability', 'capability', 'capability', 'actions', 'actions']);
 });
 
 test('/agents summarizes an invalid physical item without duplicating diagnostics or inventing inherited policy', () => {
@@ -180,7 +216,8 @@ test('/agents create uses instructions composer and default-cancel confirmation 
   send(handler, host, {type: INPUT_EVENTS.ESCAPE});
   assert.equal(host.session.getActive().data.customForm.draft.instructions, '# Role\nInspect.');
   activateRow(handler, host, 'save');
-  assert.equal(host.session.getActive().surface.selectedIndex, 0);
+  // 保存进入二次确认，默认落在取消；继续按 Enter 等价于保留草稿。
+  assert.equal(host.session.getActive().surface.selectedId, 'confirm:cancel');
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.equal(host.session.getActive().data.customForm.draft.name, 'new-agent');
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
@@ -196,7 +233,7 @@ test('/agents keeps edit draft on conflict and limits invalid files to view/dele
   handler.start('/agents', host);
   send(handler, host, {type: INPUT_EVENTS.TAB});
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
-  assert.equal(host.session.getActive().surface.rows.some((row) => row.id.startsWith('custom:copy:')), false);
+  assert.equal(rowIds(host.session.getActive().surface).some((id) => id.startsWith('custom:copy:')), false);
   activateRow(handler, host, 'custom:edit');
   activateRow(handler, host, 'model');
   activateRow(handler, host, 'save');
@@ -207,7 +244,7 @@ test('/agents keeps edit draft on conflict and limits invalid files to view/dele
   send(handler, host, {type: INPUT_EVENTS.ESCAPE});
   down(handler, host, 1);
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
-  const labels = host.session.getActive().surface.rows.map((row) => row.label);
+  const labels = host.session.getActive().surface.content.entries.map((focus) => focus.entry.title ?? focus.entry.label);
   assert.equal(labels.includes('编辑配置'), false);
   assert.equal(labels.includes('删除 Agent'), true);
 });
@@ -223,22 +260,22 @@ test('/agents built-in safety fields are readonly and override removal requires 
   handler.start('/agents', host);
   send(handler, host, {type: INPUT_EVENTS.SHIFT_TAB});
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'builtin:description').readonly, true);
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'builtin:description').section, 'identity');
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'builtin:model').section, 'policy');
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'builtin:tools').section, 'capability');
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'builtin:project').section, 'actions');
-  assert.equal(host.session.getActive().surface.rows.some((row) => row.label === '编辑配置'), false);
-  assert.equal(host.session.getActive().surface.rows.some((row) => row.id.startsWith('builtin:copy:')), false);
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'builtin:policy').description, '项目级 override 生效 · /repo/.echo/agents.settings.json');
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'builtin:effort').description, 'high（项目级策略）');
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'builtin:project').description, '当前生效');
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'builtin:user').description, '未配置');
+  assert.equal(rowOf(host.session.getActive().surface, 'builtin:description').readonly, true);
+  assert.equal(groupOf(host.session.getActive().surface, 'builtin:description'), 'identity');
+  assert.equal(groupOf(host.session.getActive().surface, 'builtin:model'), 'policy');
+  assert.equal(groupOf(host.session.getActive().surface, 'builtin:tools'), 'capability');
+  assert.equal(groupOf(host.session.getActive().surface, 'builtin:project'), 'actions');
+  assert.equal(host.session.getActive().surface.content.entries.some((focus) => focus.entry.title === '编辑配置'), false);
+  assert.equal(rowIds(host.session.getActive().surface).some((id) => id.startsWith('builtin:copy:')), false);
+  assert.equal(detailOf(host.session.getActive().surface, 'builtin:policy'), '项目级 override 生效 · /repo/.echo/agents.settings.json');
+  assert.equal(detailOf(host.session.getActive().surface, 'builtin:effort'), 'high（项目级策略）');
+  assert.equal(detailOf(host.session.getActive().surface, 'builtin:project'), '当前生效');
+  assert.equal(detailOf(host.session.getActive().surface, 'builtin:user'), '未配置');
   activateRow(handler, host, 'builtin:project');
-  assert.deepEqual(host.session.getActive().surface.rows.map((row) => row.id), ['policy', 'model', 'effort', 'skills', 'save', 'remove', 'cancel']);
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'remove').tone, 'danger');
+  assert.deepEqual(rowIds(host.session.getActive().surface), ['policy', 'model', 'effort', 'skills', 'save', 'remove', 'cancel']);
+  assert.equal(rowOf(host.session.getActive().surface, 'remove').tone, 'danger');
   activateRow(handler, host, 'remove');
-  assert.equal(host.session.getActive().surface.selectedIndex, 0);
+  assert.equal(host.session.getActive().surface.selectedId, 'confirm:cancel');
   send(handler, host, {type: INPUT_EVENTS.MOVE_DOWN});
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.deepEqual(calls.removedOverrides, [{scope: 'project', name: 'explorer', fingerprint: 'settings-fp'}]);
@@ -263,8 +300,8 @@ test('/agents custom form manages the three-state skills policy through the mult
   assert.equal(surface.mode, 'skills');
   assert.equal(surface.title, 'AGENTS · SKILLS');
   // disabled 且未配置的名称不出现在多选层。
-  assert.deepEqual(surface.rows.map((row) => row.id), ['skills:all', 'skill:review-skill', 'skill:unit-test', 'skills:done']);
-  assert.equal(surface.rows[0].selected, true);
+  assert.deepEqual(rowIds(surface), ['skills:all', 'skill:review-skill', 'skill:unit-test', 'skills:done']);
+  assert.equal(rowOf(surface, 'skills:all').selected, true);
 
   // 关闭“全部 enabled Skills”后变为显式空 allowlist，再逐项选择两个 Skill。
   send(handler, host, {type: INPUT_EVENTS.MOVE_DOWN});
@@ -273,11 +310,11 @@ test('/agents custom form manages the three-state skills policy through the mult
   send(handler, host, {type: INPUT_EVENTS.MOVE_DOWN});
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   surface = host.session.getActive().surface;
-  assert.deepEqual(surface.rows[1].selected, true);
-  assert.deepEqual(surface.rows[2].selected, true);
+  assert.deepEqual(rowOf(surface, 'skill:review-skill').selected, true);
+  assert.deepEqual(rowOf(surface, 'skill:unit-test').selected, true);
   send(handler, host, {type: INPUT_EVENTS.ESCAPE});
   assert.deepEqual(host.session.getActive().data.customForm.draft.skillNames, ['review-skill', 'unit-test']);
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'skills').description, '2 个');
+  assert.equal(detailOf(host.session.getActive().surface, 'skills'), '2 个');
 
   // 在全部策略开启时按任意 Skill 行会直接切换为逐项 allowlist；再切回缺省恢复 undefined。
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
@@ -291,7 +328,7 @@ test('/agents custom form manages the three-state skills policy through the mult
   send(handler, host, {type: INPUT_EVENTS.ESCAPE});
   const draft = host.session.getActive().data.customForm.draft;
   assert.equal(draft.skillNames, undefined);
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'skills').description, '全部 enabled Skills');
+  assert.equal(detailOf(host.session.getActive().surface, 'skills'), '全部 enabled Skills');
 });
 
 test('/agents skills layer preserves and removes stale configured names without losing them silently', () => {
@@ -306,13 +343,13 @@ test('/agents skills layer preserves and removes stale configured names without 
   send(handler, host, {type: INPUT_EVENTS.TAB});
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   activateRow(handler, host, 'custom:edit');
-  assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'skills').description, '1 个；1 个不可用');
+  assert.equal(detailOf(host.session.getActive().surface, 'skills'), '1 个；1 个不可用');
   down(handler, host, 6);
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
-  const rows = host.session.getActive().surface.rows;
-  assert.deepEqual(rows.map((row) => row.id), ['skills:all', 'skill:review-skill', 'skill:missing-skill', 'skills:done']);
-  assert.equal(rows[2].status, 'stale');
-  assert.equal(rows[2].selected, true);
+  const surface = host.session.getActive().surface;
+  assert.deepEqual(rowIds(surface), ['skills:all', 'skill:review-skill', 'skill:missing-skill', 'skills:done']);
+  assert.equal(rowOf(surface, 'skill:missing-skill').status, 'stale');
+  assert.equal(rowOf(surface, 'skill:missing-skill').selected, true);
   down(handler, host, 2);
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.deepEqual(host.session.getActive().data.customForm.draft.skillNames, ['review-skill']);
@@ -328,7 +365,7 @@ test('/agents built-in policy form edits and persists the skills allowlist', () 
   down(handler, host, 3);
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.equal(host.session.getActive().surface.mode, 'skills');
-  assert.deepEqual(host.session.getActive().surface.rows.map((row) => row.id), ['skills:all', 'skills:done']);
+  assert.deepEqual(rowIds(host.session.getActive().surface), ['skills:all', 'skills:done']);
   // 空目录下显式空 allowlist 保存为空序列。
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   send(handler, host, {type: INPUT_EVENTS.ESCAPE});
@@ -345,7 +382,7 @@ test('/agents built-in policy form edits and persists the skills allowlist', () 
 });
 
 test('/agents built-in detail and policy form explain which scope is currently effective', () => {
-  const rowsOf = (host) => host.session.getActive().surface.rows;
+  const rowsOf = (host) => host.session.getActive().surface;
 
   // 未配置 override：详情页明确显示完整继承父策略。
   const noneHost = createHost();
@@ -353,11 +390,11 @@ test('/agents built-in detail and policy form explain which scope is currently e
   noneHandler.start('/agents', noneHost.host);
   send(noneHandler, noneHost.host, {type: INPUT_EVENTS.SHIFT_TAB});
   send(noneHandler, noneHost.host, {type: INPUT_EVENTS.SUBMIT});
-  assert.equal(rowsOf(noneHost.host).find((row) => row.id === 'builtin:policy').description, '未配置 override；完整继承父策略');
-  assert.equal(rowsOf(noneHost.host).find((row) => row.id === 'builtin:model').description, '继承父模型');
-  assert.equal(rowsOf(noneHost.host).find((row) => row.id === 'builtin:effort').description, 'inherit（继承父 effort）');
-  assert.equal(rowsOf(noneHost.host).find((row) => row.id === 'builtin:project').description, '未配置');
-  assert.equal(rowsOf(noneHost.host).find((row) => row.id === 'builtin:user').description, '未配置');
+  assert.equal(detailOf(rowsOf(noneHost.host), 'builtin:policy'), '未配置 override；完整继承父策略');
+  assert.equal(detailOf(rowsOf(noneHost.host), 'builtin:model'), '继承父模型');
+  assert.equal(detailOf(rowsOf(noneHost.host), 'builtin:effort'), 'inherit（继承父 effort）');
+  assert.equal(detailOf(rowsOf(noneHost.host), 'builtin:project'), '未配置');
+  assert.equal(detailOf(rowsOf(noneHost.host), 'builtin:user'), '未配置');
 
   // 项目级生效：标注来源、路径与字段来源，并说明用户级被整体覆盖。
   const appliedSnapshot = createSnapshot();
@@ -372,25 +409,25 @@ test('/agents built-in detail and policy form explain which scope is currently e
   appliedHandler.start('/agents', appliedHost.host);
   send(appliedHandler, appliedHost.host, {type: INPUT_EVENTS.SHIFT_TAB});
   send(appliedHandler, appliedHost.host, {type: INPUT_EVENTS.SUBMIT});
-  assert.equal(rowsOf(appliedHost.host).find((row) => row.id === 'builtin:policy').description, '项目级 override 生效 · /repo/.echo/agents.settings.json');
-  assert.equal(rowsOf(appliedHost.host).find((row) => row.id === 'builtin:model').description, 'fast（项目级策略）');
-  assert.equal(rowsOf(appliedHost.host).find((row) => row.id === 'builtin:effort').description, 'high（项目级策略）');
-  assert.equal(rowsOf(appliedHost.host).find((row) => row.id === 'builtin:skills').description, '1 个（项目级策略）');
-  assert.equal(rowsOf(appliedHost.host).find((row) => row.id === 'builtin:project').description, '当前生效');
-  assert.equal(rowsOf(appliedHost.host).find((row) => row.id === 'builtin:user').description, '已配置，被项目级策略整体覆盖');
+  assert.equal(detailOf(rowsOf(appliedHost.host), 'builtin:policy'), '项目级 override 生效 · /repo/.echo/agents.settings.json');
+  assert.equal(detailOf(rowsOf(appliedHost.host), 'builtin:model'), 'fast（项目级策略）');
+  assert.equal(detailOf(rowsOf(appliedHost.host), 'builtin:effort'), 'high（项目级策略）');
+  assert.equal(detailOf(rowsOf(appliedHost.host), 'builtin:skills'), '1 个（项目级策略）');
+  assert.equal(detailOf(rowsOf(appliedHost.host), 'builtin:project'), '当前生效');
+  assert.equal(detailOf(rowsOf(appliedHost.host), 'builtin:user'), '已配置，被项目级策略整体覆盖');
 
   // 用户级表单在项目级生效时提示保存后不会生效；项目级表单提示本 scope 生效。
   activateRow(appliedHandler, appliedHost.host, 'builtin:user');
   let form = appliedHost.host.session.getActive();
   assert.equal(form.data.builtinForm.scope, 'user');
-  assert.equal(form.surface.rows[0].id, 'policy');
-  assert.equal(form.surface.rows[0].readonly, true);
-  assert.equal(form.surface.rows[0].description, '项目级 override 生效；本 scope 保存后不会生效');
+  assert.equal(rowIds(form.surface)[0], 'policy');
+  assert.equal(rowOf(form.surface, 'policy').readonly, true);
+  assert.equal(detailOf(form.surface, 'policy'), '项目级 override 生效；本 scope 保存后不会生效');
   send(appliedHandler, appliedHost.host, {type: INPUT_EVENTS.ESCAPE});
   activateRow(appliedHandler, appliedHost.host, 'builtin:project');
   form = appliedHost.host.session.getActive();
   assert.equal(form.data.builtinForm.scope, 'project');
-  assert.equal(form.surface.rows[0].description, '本 scope 生效 · /repo/.echo/agents.settings.json');
+  assert.equal(detailOf(form.surface, 'policy'), '本 scope 生效 · /repo/.echo/agents.settings.json');
 
   // 已声明但整体失效：不得显示为当前策略。
   const ignoredSnapshot = createSnapshot();
@@ -403,11 +440,11 @@ test('/agents built-in detail and policy form explain which scope is currently e
   ignoredHandler.start('/agents', ignoredHost.host);
   send(ignoredHandler, ignoredHost.host, {type: INPUT_EVENTS.SHIFT_TAB});
   send(ignoredHandler, ignoredHost.host, {type: INPUT_EVENTS.SUBMIT});
-  assert.equal(rowsOf(ignoredHost.host).find((row) => row.id === 'builtin:policy').description, '项目级 override 已声明但整体失效（缺少模型 profile "gone"），当前完整继承父策略');
-  assert.equal(rowsOf(ignoredHost.host).find((row) => row.id === 'builtin:model').description, '继承父模型');
-  assert.equal(rowsOf(ignoredHost.host).find((row) => row.id === 'builtin:project').description, '已声明但缺少模型 profile，未生效');
+  assert.equal(detailOf(rowsOf(ignoredHost.host), 'builtin:policy'), '项目级 override 已声明但整体失效（缺少模型 profile "gone"），当前完整继承父策略');
+  assert.equal(detailOf(rowsOf(ignoredHost.host), 'builtin:model'), '继承父模型');
+  assert.equal(detailOf(rowsOf(ignoredHost.host), 'builtin:project'), '已声明但缺少模型 profile，未生效');
   activateRow(ignoredHandler, ignoredHost.host, 'builtin:project');
-  assert.equal(ignoredHost.host.session.getActive().surface.rows[0].description, '本 scope override 已声明但失效（缺少模型 profile "gone"）');
+  assert.equal(detailOf(ignoredHost.host.session.getActive().surface, 'policy'), '本 scope override 已声明但失效（缺少模型 profile "gone"）');
 
   // 无效 settings 是 fail-closed：不显示为生效策略，且表单拒绝静默覆盖。
   const blockedSnapshot = createSnapshot();
@@ -417,7 +454,7 @@ test('/agents built-in detail and policy form explain which scope is currently e
   blockedHandler.start('/agents', blockedHost.host);
   send(blockedHandler, blockedHost.host, {type: INPUT_EVENTS.SHIFT_TAB});
   send(blockedHandler, blockedHost.host, {type: INPUT_EVENTS.SUBMIT});
-  assert.equal(rowsOf(blockedHost.host).find((row) => row.id === 'builtin:policy').description, '项目级 settings 无效（Agents settings must contain valid JSON.），当前完整继承父策略');
+  assert.equal(detailOf(rowsOf(blockedHost.host), 'builtin:policy'), '项目级 settings 无效（Agents settings must contain valid JSON.），当前完整继承父策略');
   activateRow(blockedHandler, blockedHost.host, 'builtin:project');
   assert.equal(blockedHost.host.session.getActive().surface.mode, 'detail');
   assert.match(blockedHost.host.session.getActive().surface.error, /无法编辑无效 settings.*valid JSON/);
@@ -426,13 +463,18 @@ test('/agents built-in detail and policy form explain which scope is currently e
 });
 
 function activateRow(handler, host, id) {
-  const surface = host.session.getActive().surface;
-  const target = surface.rows.findIndex((row) => row.id === id);
-  assert.notEqual(target, -1, `Missing row ${id}`);
-  const distance = target - surface.selectedIndex;
-  for (let step = 0; step < Math.abs(distance); step += 1) {
-    send(handler, host, {type: distance < 0 ? INPUT_EVENTS.MOVE_UP : INPUT_EVENTS.MOVE_DOWN});
+  let surface = host.session.getActive().surface;
+  assert.ok(rowIds(surface).includes(id), `Missing row ${id}`);
+
+  // 上界按行数计算：选中标识异常时快速失败，而不是无限按键。
+  for (let step = 0; step <= rowIds(surface).length * 2 && surface.selectedId !== id; step += 1) {
+    const current = rowIds(surface).indexOf(surface.selectedId);
+    const target = rowIds(surface).indexOf(id);
+    send(handler, host, {type: current < target ? INPUT_EVENTS.MOVE_DOWN : INPUT_EVENTS.MOVE_UP});
+    surface = host.session.getActive().surface;
   }
+
+  assert.equal(surface.selectedId, id);
   return send(handler, host, {type: INPUT_EVENTS.SUBMIT});
 }
 
@@ -444,21 +486,24 @@ test('/agents first-level detail exposes only one global toggle and saves only e
     activateRow(handler, host, `agent:${name === 'reviewer' ? 'project' : 'builtin'}:${name}`);
     const surface = host.session.getActive().surface;
     assert.equal(surface.mode, 'detail');
-    assert.deepEqual(surface.rows.filter((row) => row.kind === 'tool').map((row) => [row.id, row.label, row.selected]), [['enablement:toggle', '全局启用', true]]);
-    assert.equal(surface.rows.some((row) => row.id === 'enablement:effective' || row.label === '有效启停'), false);
+    assert.deepEqual(
+      surface.content.entries.filter((focus) => focus.kind === 'item' && focus.entry.selected !== undefined).map((focus) => [focus.entry.id, focus.entry.title, focus.entry.selected]),
+      [['enablement:toggle', '全局启用', true]]
+    );
+    assert.equal(contentOf(surface).entries.some((focus) => focus.entry.id === 'enablement:effective' || (focus.entry.title ?? focus.entry.label) === '有效启停'), false);
     activateRow(handler, host, 'enablement:toggle');
     assert.deepEqual(calls.enablement, []);
-    assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'enablement:toggle').selected, false);
-    assert.match(host.session.getActive().surface.dismissHint, /未保存/);
+    assert.equal(rowOf(host.session.getActive().surface, 'enablement:toggle').selected, false);
+    assert.equal(host.session.getActive().surface.unsavedEnablement, true);
     activateRow(handler, host, 'enablement:save');
     assert.deepEqual(calls.enablement, [{name, value: false, fingerprint: null}]);
     assert.deepEqual(calls.overrides, []);
     assert.deepEqual(calls.updated, []);
     assert.equal(host.session.getActive().surface.mode, 'detail');
     assert.match(host.session.getActive().surface.feedback, /下一次 assistant turn/);
-    assert.doesNotMatch(host.session.getActive().surface.dismissHint, /未保存/);
+    assert.equal(host.session.getActive().surface.unsavedEnablement, false);
     send(handler, host, {type: INPUT_EVENTS.ESCAPE});
-    assert.equal(host.session.getActive().surface.rows.find((row) => row.label === name).enablement.enabled, false);
+    assert.equal(enablementOf(host.session.getActive().surface, name).value, 'disabled');
   }
 });
 
@@ -470,9 +515,9 @@ test('/agents policy and definition submenus never repeat the global toggle or d
     activateRow(handler, host, id === 'custom:edit' ? 'agent:project:reviewer' : 'agent:builtin:explorer');
     activateRow(handler, host, 'enablement:toggle');
     activateRow(handler, host, id);
-    assert.equal(host.session.getActive().surface.rows.some((row) => row.id.startsWith('enablement:')), false);
+    assert.equal(rowIds(host.session.getActive().surface).some((id) => id.startsWith('enablement:')), false);
     send(handler, host, {type: INPUT_EVENTS.ESCAPE});
-    assert.equal(host.session.getActive().surface.rows.find((row) => row.id === 'enablement:toggle').selected, false);
+    assert.equal(rowOf(host.session.getActive().surface, 'enablement:toggle').selected, false);
     assert.deepEqual(calls.enablement, []);
   }
 });
@@ -489,7 +534,7 @@ test('/agents project policy changes and errors do not hide the global switch', 
     handler.start('/agents', host);
     assert.equal(host.session.getActive().surface.stats.enabledCount, 3);
     activateRow(handler, host, 'agent:builtin:explorer');
-    const row = host.session.getActive().surface.rows.find((row) => row.id === 'enablement:toggle');
+    const row = rowOf(host.session.getActive().surface, 'enablement:toggle');
     assert.equal(row.selected, true);
     assert.notEqual(row.readonly, true);
     assert.doesNotMatch(host.session.getActive().surface.notice || '', /委派不可用/);
@@ -523,7 +568,7 @@ test('/agents create only creates a definition, with no enablement fields', () =
   handler.start('/agents', host);
   send(handler, host, {type: INPUT_EVENTS.TAB});
   activateRow(handler, host, 'create:project');
-  assert.equal(host.session.getActive().surface.rows.some((row) => row.id.startsWith('enablement:')), false);
+  assert.equal(rowIds(host.session.getActive().surface).some((id) => id.startsWith('enablement:')), false);
   activateRow(handler, host, 'name');
   send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'new-agent'});
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
@@ -577,7 +622,7 @@ test('/agents malformed global settings make the only toggle unavailable and rea
   const {calls, host} = createHost({snapshot});
   handler.start('/agents', host);
   activateRow(handler, host, 'agent:builtin:explorer');
-  const row = host.session.getActive().surface.rows.find((row) => row.id === 'enablement:toggle');
+  const row = rowOf(host.session.getActive().surface, 'enablement:toggle');
   assert.equal(row.readonly, true);
   assert.equal(row.selected, undefined);
   activateRow(handler, host, 'enablement:toggle');
@@ -593,12 +638,12 @@ test('/agents deletion confirmation has only cancel and delete and never writes 
   activateRow(handler, host, 'agent:project:reviewer');
   activateRow(handler, host, 'custom:delete');
   const surface = host.session.getActive().surface;
-  assert.deepEqual(surface.rows.map((row) => [row.id, row.kind]), [['confirm:cancel', 'confirm'], ['confirm:execute', 'confirm']]);
-  assert.equal(surface.selectedIndex, 0);
-  assert.equal(surface.rows[1].description, '/repo/.echo/agents/reviewer.md；用户定义接替·启用');
+  assert.deepEqual(contentOf(surface).entries.map((focus) => [focus.entry.id, focus.kind]), [['confirm:cancel', 'action'], ['confirm:execute', 'action']]);
+  assert.equal(surface.selectedId, 'confirm:cancel', '二次确认默认落在取消');
+  assert.equal(detailOf(surface, 'confirm:execute'), '/repo/.echo/agents/reviewer.md；用户定义接替·启用');
   for (let index = 0; index < 5; index += 1) {
     send(handler, host, {type: INPUT_EVENTS.MOVE_DOWN});
-    assert.equal(host.session.getActive().surface.selectedIndex, 1);
+    assert.equal(host.session.getActive().surface.selectedId, 'confirm:execute');
   }
   assert.deepEqual(calls.deleted, []);
   send(handler, host, {type: INPUT_EVENTS.MOVE_UP});

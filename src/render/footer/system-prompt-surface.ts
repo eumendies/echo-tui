@@ -29,6 +29,7 @@ type SystemPromptReadProjection = {
 type RenderSystemPromptOptions = {
   maxLines?: number; // footer 可用行预算，不含终端安全留白。
   theme?: TuiTheme; // 当前主题；渲染期间不读盘。
+  scroll?: number; // 阅读态的内容偏移；编辑态忽略。
 };
 
 /**
@@ -57,7 +58,7 @@ function renderSystemPromptSurface(state: SystemPromptConfigState, tabs: ConfigS
   const theme = resolveFooterTheme(options.theme);
 
   if (state.mode === 'read') {
-    return renderReadView(state, tabs, activeTab, columns, options.maxLines, theme);
+    return renderReadView(state, tabs, activeTab, columns, options.maxLines, theme, options.scroll || 0);
   }
 
   if (state.mode === 'edit') {
@@ -199,7 +200,7 @@ function projectSystemPromptRead(options: {columns: number; content: string; max
 /**
  * read 态：只投影基础文本与行号，不拼接动态段；长行折行后整段可见。
  */
-function renderReadView(state: SystemPromptConfigState, tabs: ConfigSurfaceTab[], activeTab: ConfigTabId, columns: number, maxLines: number | undefined, theme: FooterTheme): FooterLayout {
+function renderReadView(state: SystemPromptConfigState, tabs: ConfigSurfaceTab[], activeTab: ConfigTabId, columns: number, maxLines: number | undefined, theme: FooterTheme, scroll: number): FooterLayout {
   const width = boxWidth(columns);
   const header = [
     top(width, ' 系统提示词 ', 'accentStrong', theme, ansi.dim(`只读 · ${describeSystemPromptSourceKind(state.sourceKind)}`)),
@@ -207,7 +208,7 @@ function renderReadView(state: SystemPromptConfigState, tabs: ConfigSurfaceTab[]
     line(width, '', theme)
   ];
   const footer = [line(width, dimHint(width, '↑/↓ 逐行 · PgUp/PgDn 翻页 · Esc 返回'), theme), bottom(width, theme)];
-  const projection = projectSystemPromptRead({columns, content: state.baseContent, maxLines, offset: state.readScroll});
+  const projection = projectSystemPromptRead({columns, content: state.baseContent, maxLines, offset: scroll});
   const end = Math.min(projection.rows.length, projection.start + projection.viewport);
   const lines = [...header];
 

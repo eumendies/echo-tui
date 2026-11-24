@@ -35,7 +35,7 @@ test('slash, choice and select options retain click targets but never expose whe
   assert.ok(slash.hitRegions.length > 0);
 
   const choiceSurface = {
-    kind: 'choice', title: '选择', optionsTitle: '答案', dismissHint: 'Esc', focusedIndex: 1,
+    kind: 'choice', title: '选择', optionsTitle: '答案', focusedIndex: 1,
     options: [{label: 'A', description: 'detail'}, {label: 'Other', inlineInput: {text: '', cursor: 0, placeholder: '输入'}}, {label: 'C'}]
   };
   for (const maxLines of [100, 8]) {
@@ -44,23 +44,23 @@ test('slash, choice and select options retain click targets but never expose whe
     assert.ok(layout.hitRegions.some((hit) => hit.target.inlineInput));
   }
 
-  const select = {kind: 'select', title: '/model', selectedIndex: 8, dismissHint: 'Esc', options: Array.from({length: 15}, (_, index) => ({label: `model-${index}`}))};
+  const select = {kind: 'select', title: '/model', selectedIndex: 8, options: Array.from({length: 15}, (_, index) => ({label: `model-${index}`}))};
   for (const title of ['/model', '/mode']) {
     const layout = renderCommandSurface({...select, title}, 60, {maxLines: 7});
     assert.equal(layout.wheelRegions, undefined);
     assert.ok(layout.hitRegions.length > 0);
     assert.match(stripAnsi(layout.lines[1]), /更多/);
   }
-  const effort = renderCommandSurface({kind: 'scale', title: '/effort', options: [], selectedIndex: 0, dismissHint: 'Esc'}, 80, {maxLines: 10});
+  const effort = renderCommandSurface({kind: 'scale', title: '/effort', options: [], selectedIndex: 0}, 80, {maxLines: 10});
   assert.equal(effort.wheelRegions, undefined);
   assert.equal(effort.hitRegions, undefined);
 });
 
 test('four two-column surfaces project only the right preview body regardless of focus or click regions', () => {
-  const resumeSurface = {kind: 'resume', title: '/resume', focus: 'preview', sessions: [], selectedIndex: 0, previewScroll: 0, previewStatus: 'ready', previewRecords: [], emptyPreviewHint: '空', dismissHint: 'Esc'};
-  const copySurface = {kind: 'copy', title: '/copy', focus: 'preview', selectedIndex: 0, messages: [], selectedIds: [], dismissHint: 'Esc'};
-  const pickerSurface = {kind: 'file_picker', title: 'Paths', currentDir: '/tmp', selectedIndex: 0, entries: [], selectedPaths: [], previewScroll: 0, previewLines: [], previewMode: 'text', focus: 'preview', query: '', dismissHint: 'Esc'};
-  const diffSurface = {kind: 'diff', title: '/diff', source: {kind: 'git', label: 'Git'}, focus: 'detail', files: [], selectedIndex: 0, detailScroll: 0, notices: []};
+  const resumeSurface = {kind: 'resume', action: 'restore', title: '/resume', sessions: [], selectedId: '', previewStatus: 'ready', previewRecords: [], emptyPreviewHint: '空'};
+  const copySurface = {kind: 'copy', title: '/copy', selectedId: '', messages: [], selectedIds: []};
+  const pickerSurface = {kind: 'file_picker', title: 'Paths', currentDir: '/tmp', selectedId: '', entries: [], selectedPaths: [], previewLines: [], previewMode: 'text', query: ''};
+  const diffSurface = {kind: 'diff', title: '/diff', source: {kind: 'git', label: 'Git'}, files: [], selectedId: '', notices: []};
   for (const [layout, owner] of [
     [renderResumeSurface(resumeSurface, 80, 11), 'resume'],
     [renderCopySurface(copySurface, 80, 11), 'copy'],
@@ -88,13 +88,12 @@ test('four two-column surfaces project only the right preview body regardless of
 
 test('resume keeps left session hit regions after the preview takes focus', () => {
   const layout = renderResumeSurface({
-    kind: 'resume', title: '/resume', focus: 'preview', selectedIndex: 0, previewScroll: 2,
-    sessions: [{label: 'first'}, {label: 'second'}], previewStatus: 'ready', previewRecords: [], emptyPreviewHint: '空',
-    dismissHint: 'Esc'
+    kind: 'resume', action: 'restore', title: '/resume', selectedId: 'session-1',
+    sessions: [{id: 'session-1', label: 'first'}, {id: 'session-2', label: 'second'}], previewStatus: 'ready', previewRecords: [], emptyPreviewHint: '空',
   }, 80, 11);
   assert.deepEqual(layout.hitRegions.map((region) => region.target), [
-    {kind: 'command_resume_session', index: 0},
-    {kind: 'command_resume_session', index: 1}
+    {kind: 'command_resume_session', id: 'session-1'},
+    {kind: 'command_resume_session', id: 'session-2'}
   ]);
   assertPreviewRegion(layout, 'resume');
   assert.ok(layout.hitRegions.every((region) => region.columnEnd < layout.wheelRegions[0].columnStart));
@@ -102,16 +101,16 @@ test('resume keeps left session hit regions after the preview takes focus', () =
 
 test('query, notice and loading rows shift only the visible right preview body', () => {
   const picker = renderFilePickerSurface({
-    kind: 'file_picker', title: 'Paths', currentDir: '/tmp', selectedIndex: 0,
-    entries: [], selectedPaths: [], previewScroll: 0, previewLines: [], previewMode: 'text', focus: 'list',
-    query: 'filtered', notice: '无匹配', dismissHint: 'Esc'
+    kind: 'file_picker', title: 'Paths', currentDir: '/tmp', selectedId: '',
+    entries: [], selectedPaths: [], previewLines: [], previewMode: 'text',
+    query: 'filtered', notice: '无匹配'
   }, 80, 10);
   assert.deepEqual(picker.wheelRegions.map(({rowStart, rowEnd}) => [rowStart, rowEnd]), [[4, 6]]);
   assert.ok(picker.wheelRegions[0].rowEnd < picker.lines.length - 3);
 
   const resume = renderResumeSurface({
-    kind: 'resume', title: '/resume', focus: 'preview', sessions: [], selectedIndex: 0,
-    previewScroll: 0, previewStatus: 'loading', previewRecords: [], notice: '读取中', dismissHint: 'Esc'
+    kind: 'resume', action: 'restore', title: '/resume', sessions: [], selectedId: '',
+    previewStatus: 'loading', previewRecords: [], notice: '读取中'
   }, 80, 10);
   assert.deepEqual(resume.hitRegions, []);
   assert.deepEqual(resume.wheelRegions.map(({rowStart, rowEnd}) => [rowStart, rowEnd]), [[4, 6]]);
@@ -122,7 +121,7 @@ test('tail clipping intersects right preview wheel regions without expanding cli
   const layout = constrainLayoutTail({
     lines: Array.from({length: 9}, (_, index) => `line ${index}`), cursorRow: 8, cursorColumn: 0, showCursor: false,
     wheelRegions: [{owner: 'resume', pane: 'secondary', rowStart: 1, rowEnd: 6, columnStart: 16, columnEnd: 30}],
-    hitRegions: [{owner: 'resume', target: {kind: 'command_resume_session', index: 1}, rowStart: 1, rowEnd: 6, columnStart: 3, columnEnd: 12}]
+    hitRegions: [{owner: 'resume', target: {kind: 'command_resume_session', id: 'session-2'}, rowStart: 1, rowEnd: 6, columnStart: 3, columnEnd: 12}]
   }, 5);
   assert.deepEqual(layout.wheelRegions.map(({rowStart, rowEnd}) => [rowStart, rowEnd]), [[0, 2]]);
   assert.deepEqual(layout.hitRegions, []);

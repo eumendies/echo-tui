@@ -48,7 +48,6 @@ function createUsageSurface(overrides = {}) {
     modelUsage: [createModel(0), createModel(1), createModel(2)],
     selectedIndex: 2,
     offset: 0,
-    dismissHint: 'Esc/Backspace 返回日期 · q 关闭',
     ...overrides
   };
 }
@@ -59,7 +58,6 @@ test('renderUsageSurface renders the selected date and uses provider_id/model la
     title: 'Token 用量 · 按日期',
     modelUsage: [],
     selectedIndex: 1,
-    dismissHint: 'Enter 查看模型 · Esc/q 关闭'
   }), 100, 30, THEME);
   const detailLayout = renderUsageSurface(createUsageSurface(), 130, 30, THEME);
   const dailyText = stripAnsi(dailyLayout.lines.join('\n'));
@@ -102,7 +100,6 @@ test('renderUsageSurface keeps one complete daily navigation hint when dates are
     modelUsage: [],
     selectedIndex: 19,
     offset: 6,
-    dismissHint: 'Enter 查看模型 · Esc/q 关闭'
   }), 100, 30, THEME);
   const text = stripAnsi(layout.lines.join('\n'));
 
