@@ -6,8 +6,10 @@ import {clampPlainText, padVisibleText} from './text';
 import {createSelectedWindowRows, normalizeLineLimit} from './window';
 import {renderStyledLine} from '../markdown/styled-line';
 import {highlightCodeBlock} from '../markdown/syntax-highlight';
+import {surfaceHint} from './surface-hints';
+import {resolveSelectionIndex} from '../../types/command';
 
-import type {FilePickerCommandSurface, FilePickerSurfaceEntry} from '../../types/command';
+import type {FilePickerCommandSurface, FilePickerSurfaceEntry, SurfaceContentView, SurfacePane} from '../../types/command';
 import type {FooterHitRegion, FooterLayout} from '../../types/render';
 
 const BODY_OUTER_DECORATION_WIDTH = 7;
@@ -25,7 +27,8 @@ function renderFilePickerSurface(
   surface: FilePickerCommandSurface,
   width: number,
   maxLines = Number.POSITIVE_INFINITY,
-  tuiTheme: TuiTheme = DEFAULT_TUI_THEME
+  tuiTheme: TuiTheme = DEFAULT_TUI_THEME,
+  view: SurfaceContentView = {focusedPane: 'list', scroll: 0}
 ): FooterLayout {
   const theme = resolveFooterTheme(tuiTheme);
   const safeWidth = Math.max(1, safeRenderWidth(width));
@@ -36,8 +39,10 @@ function renderFilePickerSurface(
   const splitWidth = Math.max(2, boxWidth - BODY_OUTER_DECORATION_WIDTH);
   const leftWidth = calculateListWidth(surface.entries, splitWidth);
   const rightWidth = Math.max(1, splitWidth - leftWidth);
-  const rows = createSelectedWindowRows(surface.entries, surface.selectedIndex, bodyHeight);
-  const previewRows = createPreviewRows(surface.previewLines, bodyHeight, rightWidth, surface.previewMode, surface.previewScroll, tuiTheme, theme);
+  // 渲染层把领域选中标识投影为可见下标；过滤或换目录后标识失效则回落到首个候选。
+  const selectedIndex = resolveSelectionIndex(surface.entries, (entry) => entry.path, surface.selectedId);
+  const rows = createSelectedWindowRows(surface.entries, selectedIndex, bodyHeight);
+  const previewRows = createPreviewRows(surface.previewLines, bodyHeight, rightWidth, surface.previewMode, view.scroll, tuiTheme, theme);
   const previewFocusIndex = getPreviewFocusIndex(surface.previewLines, bodyHeight);
   const bodyRows = rows.map((row) => row.kind === 'more'
     ? {entry: null, index: -1, more: `${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`}
@@ -52,9 +57,9 @@ function renderFilePickerSurface(
     renderLine(renderPathLine(surface, innerWidth, theme), boxWidth, theme),
     ...(surface.query ? [renderLine(renderQueryLine(surface, innerWidth, theme), boxWidth, theme)] : []),
     renderDivider(leftWidth, rightWidth, theme),
-    ...bodyRows.slice(0, bodyHeight).map((row, visualIndex) => renderBodyLine(surface, row.entry, row.index, row.more, previewRows[visualIndex] || '', leftWidth, rightWidth, visualIndex === previewFocusIndex, theme)),
+    ...bodyRows.slice(0, bodyHeight).map((row, visualIndex) => renderBodyLine(surface, row.entry, row.more, previewRows[visualIndex] || '', leftWidth, rightWidth, visualIndex === previewFocusIndex, theme, view.focusedPane)),
     renderDivider(leftWidth, rightWidth, theme),
-    renderLine(ansi.dim(clampPlainText(surface.notice || surface.dismissHint, innerWidth)), boxWidth, theme),
+    renderLine(ansi.dim(clampPlainText(surface.notice || surfaceHint(surface), innerWidth)), boxWidth, theme),
     renderBottom(boxWidth, theme)
   ];
   const bodyStart = 3 + queryLineCount;
@@ -62,7 +67,7 @@ function renderFilePickerSurface(
     owner: 'file_picker' as const,
     target: {
       kind: 'file_picker_entry' as const,
-      index: row.index
+      id: row.entry.path
     },
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
@@ -241,13 +246,13 @@ function getPreviewFocusIndex(previewLines: string[], height: number): number {
   return Math.min(previewLines.length > 2 ? 3 : 0, Math.max(0, height - 1));
 }
 
-function renderBodyLine(surface: FilePickerCommandSurface, entry: FilePickerSurfaceEntry | null, index: number, more: string, preview: string, leftWidth: number, rightWidth: number, previewActive: boolean, theme: FooterTheme): string {
-  const active = index === surface.selectedIndex && entry !== null;
+function renderBodyLine(surface: FilePickerCommandSurface, entry: FilePickerSurfaceEntry | null, more: string, preview: string, leftWidth: number, rightWidth: number, previewActive: boolean, theme: FooterTheme, focusedPane: SurfacePane): string {
+  const active = entry !== null && entry.path === surface.selectedId;
   const left = more ? ansi.dim(more) : entry ? renderEntry(entry, active, theme) : '';
-  const focusedLeft = active && surface.focus === 'list'
+  const focusedLeft = active && focusedPane === 'list'
     ? `${renderFocusBar(theme)}${activeBackground(theme, fitCell(` ${left}`, leftWidth - 1))}`
     : fitCell(`  ${left}`, leftWidth);
-  const right = surface.focus === 'preview' && previewActive
+  const right = focusedPane !== 'list' && previewActive
     ? activeBackground(theme, fitCell(preview, rightWidth))
     : fitCell(preview, rightWidth);
 

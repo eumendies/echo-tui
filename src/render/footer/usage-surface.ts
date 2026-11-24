@@ -3,6 +3,7 @@ import {colorText, tokenText, type FooterTheme} from '../colors';
 import {displayWidth, safeRenderWidth, stripAnsi} from '../layout';
 import {clampPlainText, padVisibleText} from './text';
 import {constrainLayoutTail} from './window';
+import {surfaceHint, usageHintFor} from './surface-hints';
 
 import type {UsageCommandSurface} from '../../types/command';
 import type {FooterLayout} from '../../types/render';
@@ -67,7 +68,7 @@ function renderDailyUsageSurface(surface: UsageCommandSurface, width: number, ma
   }
 
   lines.push(dividerLine(cardWidth, theme));
-  lines.push(rowLine(cardWidth, dailyFooterLine(surface, maxOffset > 0, inner), theme));
+  lines.push(rowLine(cardWidth, usageFooterLine(surface, maxOffset > 0, inner), theme));
   lines.push(bottomLine(cardWidth, theme));
 
   return constrainLayoutTail({
@@ -161,7 +162,7 @@ function renderModelUsageSurface(surface: UsageCommandSurface, width: number, ma
   }
 
   lines.push(dividerLine(cardWidth, theme));
-  lines.push(rowLine(cardWidth, modelFooterLine(surface, maxOffset > 0, inner), theme));
+  lines.push(rowLine(cardWidth, usageFooterLine(surface, maxOffset > 0, inner), theme));
   lines.push(bottomLine(cardWidth, theme));
 
   return constrainLayoutTail({
@@ -182,7 +183,7 @@ function preferredModelUsageInner(models: UsageModelAggregate[], visibleModels: 
     preferredHeaderWidthFromTotals(sumTokenEntries(models)),
     preferredWindowSpanWidth(models.length, visibleModels.length, offset, '按总 token'),
     table,
-    displayWidth(pannable ? '↑/↓ 滚动 · PgUp/PgDn 翻页 · Home/End 跳转 · Esc/Backspace 返回日期 · q 关闭' : 'Esc/Backspace 返回日期 · q 关闭')
+    displayWidth(usageHintFor('dayModels', pannable))
   );
 }
 
@@ -196,7 +197,7 @@ function preferredUsageInner(days: UsageDailyAggregate[], visibleDays: UsageDail
     preferredHeaderWidthFromTotals(sumTokenEntries(days)),
     preferredWindowSpanWidth(days.length, visibleDays.length, offset, formatVisibleDayRange(visibleDays)),
     table,
-    displayWidth(pannable ? '↑/↓ 选择 · PgUp/PgDn 翻页 · Home/End 跳转 · Enter 查看模型 · Esc/q 关闭' : '↑/↓ 选择 · Enter 查看模型 · Esc/q 关闭')
+    displayWidth(usageHintFor('daily', pannable))
   );
 }
 
@@ -441,22 +442,10 @@ function trendBar(tokens: number, peak: number, width: number, theme: FooterThem
 }
 
 /**
- * 按日视图根据窗口是否可滚动拼接当前视图的键位提示，并裁剪到 footer 内宽。
+ * 渲染当前用量视图的键位提示；可翻页时由提示本身补上翻页与跳转键，过窄由调用方统一裁剪。
  */
-function dailyFooterLine(surface: UsageCommandSurface, pannable: boolean, inner: number): string {
-  const navigation = pannable
-    ? '↑/↓ 选择 · PgUp/PgDn 翻页 · Home/End 跳转 · '
-    : '↑/↓ 选择 · ';
-  const hint = ansi.dim(`${navigation}${surface.dismissHint}`);
-  return clampStyledLine(hint, inner);
-}
-
-/**
- * 渲染当日模型明细的滚动、返回和关闭提示；过窄时由调用方统一裁剪。
- */
-function modelFooterLine(surface: UsageCommandSurface, pannable: boolean, inner: number): string {
-  const navigation = pannable ? '↑/↓ 滚动 · PgUp/PgDn 翻页 · Home/End 跳转 · ' : '';
-  return clampStyledLine(ansi.dim(`${navigation}${surface.dismissHint}`), inner);
+function usageFooterLine(surface: UsageCommandSurface, pannable: boolean, inner: number): string {
+  return clampStyledLine(ansi.dim(surfaceHint(surface, {pannable})), inner);
 }
 
 /**

@@ -8,6 +8,7 @@ const {createCommandHost, createCopyableRecords} = require('../../src/app/comman
 const {ModelContext} = require('../../src/app/state/model-context');
 const {readBuiltinTheme} = require('../../src/config/theme-config');
 const {UserConfigContext} = require('../../src/config/user-config-context');
+const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
 
 function withTemporaryThemeConfig(content, callback) {
   const originalHomedir = os.homedir;
@@ -170,6 +171,7 @@ function createHostHarness(options = {}) {
     }
   });
   const host = createCommandHost({
+    viewStore: new SurfaceViewStore(),
     btw: {
       open() {},
       handleEvent() {},
@@ -242,7 +244,7 @@ test('createCommandHost composes the complete command protocol from domain ports
   assert.deepEqual(Object.keys(host).sort(), [
     'agents', 'assistant', 'background', 'btw', 'clipboard', 'config', 'context', 'diff', 'hooks',
     'mcp', 'memory', 'mode', 'model', 'reference', 'skills', 'status', 'theme', 'transcript', 'ui',
-    'undo', 'usage'
+    'undo', 'usage', 'view'
   ]);
   for (const method of ['listSessionSummaries', 'loadSessionPreview', 'cancelPreparation', 'prepare', 'prepareForSubmission']) {
     assert.equal(typeof host.reference[method], 'function', method);
@@ -472,6 +474,7 @@ test('CommandHost MCP save reloads once from the installed revision without anot
     const result = await host.mcp.saveConfigDraft({
       enabled: true,
       servers: [{
+        id: 'server-1',
         name: 'docs',
         originalName: 'docs',
         editable: true,

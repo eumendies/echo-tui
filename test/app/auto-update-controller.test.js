@@ -56,7 +56,8 @@ test('AutoUpdateController waits for the gate before presenting the choice surfa
   assert.match(surface.message, /发现新版本 v1\.4\.5（当前 v1\.2\.5）/);
   assert.deepEqual(surface.options.map((option) => option.label), ['立即更新', '稍后提醒', '忽略此版本']);
   assert.equal(surface.focusedIndex, 1);
-  assert.match(surface.dismissHint, /Esc 稍后提醒/);
+  // Esc 语义是「稍后提醒」而非关闭；键位文案由 render 生成，此处断言该交互形态。
+  assert.equal(surface.keymap, 'snooze');
   assert.equal(harness.calls.filter((call) => call === 'render').length, 1);
 });
 

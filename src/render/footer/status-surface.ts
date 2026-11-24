@@ -6,8 +6,9 @@ import {renderMarkdownLinesWithOptions} from '../markdown';
 import {renderStyledLine} from '../markdown/styled-line';
 import {clampPlainText, padVisibleText} from './text';
 import {constrainLayoutTail} from './window';
+import {surfaceHint} from './surface-hints';
 
-import type {CommandCodexUsageWindow, CommandDeepseekBalanceInfo, CommandOpencodeUsageWindow, CommandStatusSandboxState, StatusCommandPage, StatusCommandSurface} from '../../types/command';
+import type {CommandCodexUsageWindow, CommandDeepseekBalanceInfo, CommandOpencodeUsageWindow, CommandStatusSandboxState, StatusCommandPage, StatusCommandSurface, SurfaceContentView} from '../../types/command';
 import type {FooterLayout} from '../../types/render';
 
 const FILL = '█';
@@ -33,10 +34,10 @@ type DetailProjection = {
 /**
  * 渲染 `/status` 只读卡片；概览保留运行和账户状态，两个详情页以视觉行窗口展示 session 快照。
  */
-function renderStatusSurface(surface: StatusCommandSurface, width: number, maxLines: number | undefined, theme: FooterTheme, tuiTheme: TuiTheme = DEFAULT_TUI_THEME): FooterLayout {
+function renderStatusSurface(surface: StatusCommandSurface, width: number, maxLines: number | undefined, theme: FooterTheme, tuiTheme: TuiTheme = DEFAULT_TUI_THEME, view: SurfaceContentView = {focusedPane: 'content', scroll: 0}): FooterLayout {
   const page = surface.page;
   if (page === 'compaction' || page === 'todos') {
-    return renderDetailPage(surface, page, width, maxLines, theme, tuiTheme);
+    return renderDetailPage(surface, page, width, maxLines, theme, tuiTheme, view.scroll);
   }
 
   return renderOverviewPage(surface, width, maxLines, theme);
@@ -150,7 +151,7 @@ function renderOverviewPage(surface: StatusCommandSurface, width: number, maxLin
   }
 
   lines.push(dividerLine(cardWidth, theme));
-  lines.push(plainRow(cardWidth, surface.dismissHint, theme, 'muted'));
+  lines.push(plainRow(cardWidth, surfaceHint(surface), theme, 'muted'));
   lines.push(bottomLine(cardWidth, theme));
 
   return constrainLayoutTail({
@@ -183,10 +184,9 @@ function calculateOverviewLabelWidth(contentWidth: number): number {
 /**
  * 渲染压缩摘要或 Todo 详情页：页签和元信息固定，正文按视觉行偏移窗口化。
  */
-function renderDetailPage(surface: StatusCommandSurface, page: Exclude<StatusCommandPage, 'overview'>, width: number, maxLines: number | undefined, theme: FooterTheme, tuiTheme: TuiTheme): FooterLayout {
+function renderDetailPage(surface: StatusCommandSurface, page: Exclude<StatusCommandPage, 'overview'>, width: number, maxLines: number | undefined, theme: FooterTheme, tuiTheme: TuiTheme, requestedScroll: number): FooterLayout {
   const projection = createDetailProjection(surface, page, width, maxLines, theme, tuiTheme);
   const maxScroll = Math.max(0, projection.bodyLines.length - projection.bodyHeight);
-  const requestedScroll = page === 'compaction' ? surface.compactionScroll : surface.todoScroll;
   const scroll = clampScroll(requestedScroll, maxScroll);
   const visibleBody = projection.bodyLines.slice(scroll, scroll + projection.bodyHeight);
   const position = formatScrollPosition(scroll, visibleBody.length, projection.bodyLines.length);
@@ -245,7 +245,7 @@ function createDetailLayoutFrame(surface: StatusCommandSurface, page: Exclude<St
   const top = topLine(cardWidth, surface.title, theme);
   const tabs = tabsLine(cardWidth, page, surface.snapshot, theme);
   const divider = dividerLine(cardWidth, theme);
-  const dismiss = plainRow(cardWidth, surface.dismissHint, theme, 'muted');
+  const dismiss = plainRow(cardWidth, surfaceHint(surface), theme, 'muted');
   const bottom = bottomLine(cardWidth, theme);
 
   if (limit === null || limit >= fullMetaLines.length + 8) {

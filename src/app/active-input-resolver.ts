@@ -147,7 +147,7 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
       isModal: true,
       handlePointer(target, activate) {
         return target.kind === 'file_picker_entry'
-          ? options.filePicker.handlePointerEntry(target.index, activate)
+          ? options.filePicker.handlePointerEntry(target.id, activate)
           : false;
       },
       handleWheel: (pane, direction) => options.filePicker.handleWheel(pane, direction)

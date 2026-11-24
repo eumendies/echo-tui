@@ -1,23 +1,26 @@
 import {INPUT_EVENTS} from '../input/event-types';
-import {DEFAULT_MCP_TIMEOUT_MS} from '../config/mcp-config';
+import {DEFAULT_MCP_TIMEOUT_MS, nextDraftServerId} from '../config/mcp-config';
 import {
+  CONFIRM_ACCEPT_ID,
+  CONFIRM_CANCEL_ID,
   SAVE_ROW_ID,
   createDraftFingerprint,
+  createConfirmContent,
+  createEntriesContent,
+  createEntryDetailContent,
+  createErrorContent,
+  createInventoryContent,
+  createOverviewContent,
+  createServerContent,
   currentEntryDefinition,
   currentServer,
-  getConfirmRows,
-  getEntriesRows,
-  getEntryDetailRows,
-  getErrorRows,
-  getInventoryRows,
-  getOverviewRows,
-  getServerRows,
   isDirty,
   markSaved,
   validateDraft
 } from './mcp/state';
+import {moveFocusId, resolveFocusId, surfaceFocusIds} from '../types/command';
 
-import type {CommandHandler, CommandHost, CommandMcpServerFacts, CommandSession, McpCommandRow, McpCommandSurface} from '../types/command';
+import type {CommandHandler, CommandHost, CommandMcpServerFacts, CommandSession, McpCommandSurface, SurfaceContent, SurfaceFocusEntry} from '../types/command';
 import type {InputEvent} from '../types/input';
 import type {McpSecretEntryDraft, McpServerEditDraft} from '../types/mcp';
 import type {McpEditTarget, McpPanelData} from './mcp/state';
@@ -124,7 +127,7 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
         const name = buffer.trim();
 
         // 名称在草稿内必须唯一且非空;它与 originalName 分离,保存时按新名写回。
-        if (name === '' || committed.draft.servers.some((candidate, index) => index !== committed.serverIndex && candidate.name.trim() === name)) {
+        if (name === '' || committed.draft.servers.some((candidate) => candidate.id !== committed.serverId && candidate.name.trim() === name)) {
           this.update(host, {...committed, error: name === '' ? 'server 名不能为空' : `server 名已存在：${name}`});
           return;
         }
@@ -177,12 +180,12 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
   }
 
   private handleOverviewEvent(data: McpPanelData, event: InputEvent, host: CommandHost): void | Promise<void> {
-    const rows = getOverviewRows(data);
-    const row = rows[data.overviewIndex];
+    const content = createOverviewContent(data);
+    const rowId = resolveFocusId(content, data.overviewId);
 
     if (event.type === INPUT_EVENTS.ESCAPE) {
       if (isDirty(data)) {
-        this.update(host, {...data, view: 'discardConfirm', discardIndex: 0, returnView: 'overview'});
+        this.update(host, {...data, view: 'discardConfirm', discardId: CONFIRM_ACCEPT_ID, returnView: 'overview'});
         return;
       }
 
@@ -191,22 +194,28 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
     }
 
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
-      this.update(host, {...data, overviewIndex: clamp(data.overviewIndex + (event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1), rows.length)});
+      const direction = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
+      this.update(host, {...data, overviewId: moveFocusId(content, data.overviewId, direction)});
       return;
     }
 
-    if (!row) {
+    if (!rowId) {
       return;
     }
 
     if (event.type === INPUT_EVENTS.TEXT && event.value === ' ') {
-      if (row.id === 'global') {
+      if (rowId === 'global') {
         this.update(host, {...data, draft: {...data.draft, enabled: !data.draft.enabled}});
         return;
       }
 
-      if (row.kind === 'server') {
-        const server = data.draft.servers[data.overviewIndex - 1];
+      if (rowId.startsWith('server:')) {
+        const server = findServerByRowId(data, rowId);
+
+        if (!server) {
+          return;
+        }
+
         server.enabled = !server.enabled;
         this.update(host, {...data});
       }
@@ -218,14 +227,21 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
       return;
     }
 
-    if (row.kind === 'server') {
-      this.update(host, {...data, view: 'server', serverIndex: data.overviewIndex - 1, fieldIndex: 0, error: undefined});
+    if (rowId.startsWith('server:')) {
+      const server = findServerByRowId(data, rowId);
+
+      if (!server) {
+        return;
+      }
+
+      this.update(host, {...data, view: 'server', serverId: server.id, fieldId: '', error: undefined});
       return;
     }
 
-    if (row.id === 'addServer') {
+    if (rowId === 'addServer') {
       // 新增直接进入二级编辑页,名称作为该页第一个字段,由用户就地改名。
-      data.draft.servers.push({
+      const server: McpServerEditDraft = {
+        id: nextDraftServerId(data.draft.servers),
         name: createDraftServerName(data.draft),
         editable: true,
         enabled: true,
@@ -234,19 +250,20 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
         env: [],
         headers: [],
         timeoutMs: DEFAULT_MCP_TIMEOUT_MS
-      });
-      this.update(host, {...data, view: 'server', serverIndex: data.draft.servers.length - 1, fieldIndex: 0, error: undefined});
+      };
+      data.draft.servers.push(server);
+      this.update(host, {...data, view: 'server', serverId: server.id, fieldId: '', error: undefined});
       return;
     }
 
-    if (row.id === SAVE_ROW_ID) {
+    if (rowId === SAVE_ROW_ID) {
       return this.saveConfig(data, host);
     }
   }
 
   private handleServerEvent(data: McpPanelData, event: InputEvent, host: CommandHost): void | Promise<void> {
-    const rows = getServerRows(data);
-    const row = rows[data.fieldIndex];
+    const content = createServerContent(data);
+    const rowId = resolveFocusId(content, data.fieldId);
 
     if (event.type === INPUT_EVENTS.ESCAPE) {
       // server 视图的 Esc 只回上一层;丢弃确认只在总览真正退出面板时出现。
@@ -255,11 +272,12 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
     }
 
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
-      this.update(host, {...data, fieldIndex: clamp(data.fieldIndex + (event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1), rows.length)});
+      const direction = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
+      this.update(host, {...data, fieldId: moveFocusId(content, data.fieldId, direction)});
       return;
     }
 
-    if (!row) {
+    if (!rowId) {
       return;
     }
 
@@ -269,7 +287,7 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
       return;
     }
 
-    if (event.type === INPUT_EVENTS.TEXT && event.value === ' ' && row.id === 'enabled') {
+    if (event.type === INPUT_EVENTS.TEXT && event.value === ' ' && rowId === 'enabled') {
       server.enabled = !server.enabled;
       this.update(host, {...data});
       return;
@@ -279,22 +297,22 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
       return;
     }
 
-    if (row.id === 'transport') {
+    if (rowId === 'transport') {
       const currentIndex = TRANSITIONS.indexOf(server.transport);
       server.transport = TRANSITIONS[(currentIndex + 1) % TRANSITIONS.length];
-      this.update(host, {...data, fieldIndex: clamp(data.fieldIndex, getServerRows(data).length)});
+      this.update(host, {...data});
       return;
     }
 
-    if (FIELD_EDIT_TARGETS.has(row.id)) {
-      const currentValue = row.id === 'timeoutMs'
+    if (FIELD_EDIT_TARGETS.has(rowId)) {
+      const currentValue = rowId === 'timeoutMs'
         ? String(server.timeoutMs)
-        : row.id === 'name'
+        : rowId === 'name'
           ? server.name
-          : (server[row.id as 'url' | 'command' | 'cwd'] || '');
+          : (server[rowId as 'url' | 'command' | 'cwd'] || '');
       this.update(host, {
         ...data,
-        editTarget: {kind: 'field', field: row.id as 'url' | 'command' | 'cwd' | 'timeoutMs'},
+        editTarget: {kind: 'field', field: rowId as 'url' | 'command' | 'cwd' | 'timeoutMs'},
         editBuffer: currentValue,
         editReplacePending: true,
         error: undefined
@@ -302,17 +320,19 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
       return;
     }
 
-    if (row.id === 'args' || row.id === 'env' || row.id === 'headers') {
-      this.update(host, {...data, view: 'entries', entriesSection: row.id, entriesIndex: 0});
+    if (rowId === 'args' || rowId === 'env' || rowId === 'headers') {
+      this.update(host, {...data, view: 'entries', entriesSection: rowId, entriesIndex: 0});
       return;
     }
 
-    if (row.kind === 'inventory') {
-      if (row.disabled) {
+    if (rowId.startsWith('inventory:')) {
+      const focus = focusEntryOf(content, rowId);
+
+      if (focus?.kind === 'action' && focus.entry.disabled) {
         return;
       }
 
-      const section = row.id.replace('inventory:', '');
+      const section = rowId.replace('inventory:', '');
       this.update(host, {
         ...data,
         view: 'inventory',
@@ -323,19 +343,20 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
       return;
     }
 
-    if (row.id === 'deleteServer') {
-      this.update(host, {...data, view: 'deleteConfirm', deleteIndex: data.serverIndex, discardIndex: 0, returnView: 'server'});
+    if (rowId === 'deleteServer') {
+      this.update(host, {...data, view: 'deleteConfirm', deleteServerId: data.serverId, discardId: CONFIRM_ACCEPT_ID, returnView: 'server'});
       return;
     }
 
-    if (row.id === SAVE_ROW_ID) {
+    if (rowId === SAVE_ROW_ID) {
       return this.saveConfig(data, host);
     }
   }
 
   private handleEntriesEvent(data: McpPanelData, event: InputEvent, host: CommandHost): void {
-    const rows = getEntriesRows(data);
-    const row = rows[data.entriesIndex];
+    const content = createEntriesContent(data);
+    const ids = surfaceFocusIds(content);
+    const rowId = ids[data.entriesIndex] ?? '';
 
     if (event.type === INPUT_EVENTS.ESCAPE) {
       this.update(host, {...data, view: 'server', entriesSection: undefined});
@@ -343,17 +364,17 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
     }
 
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
-      this.update(host, {...data, entriesIndex: clamp(data.entriesIndex + (event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1), rows.length)});
+      this.update(host, {...data, entriesIndex: clamp(data.entriesIndex + (event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1), ids.length)});
       return;
     }
 
-    if (!row) {
+    if (!rowId) {
       return;
     }
 
-    if (event.type === INPUT_EVENTS.TEXT && event.value === 'd' && row.kind === 'entry') {
+    if (event.type === INPUT_EVENTS.TEXT && event.value === 'd' && rowId.startsWith('entry:')) {
       this.deleteEntry(data, data.entriesIndex);
-      this.update(host, {...data, entriesIndex: clamp(data.entriesIndex, getEntriesRows(data).length)});
+      this.update(host, {...data, entriesIndex: clamp(data.entriesIndex, surfaceFocusIds(createEntriesContent(data)).length)});
       return;
     }
 
@@ -361,7 +382,7 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
       return;
     }
 
-    if (row.id === 'addEntry') {
+    if (rowId === 'addEntry') {
       this.addEntry(data);
       this.update(host, {...data, view: 'entryDetail', entriesIndex: Math.max(0, getEntriesCount(data) - 1), entryDetailField: data.entriesSection === 'args' ? 'value' : 'key'});
       return;
@@ -371,7 +392,7 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
   }
 
   private handleEntryDetailEvent(data: McpPanelData, event: InputEvent, host: CommandHost): void {
-    const rows = getEntryDetailRows(data);
+    const ids = surfaceFocusIds(createEntryDetailContent(data));
 
     if (event.type === INPUT_EVENTS.ESCAPE) {
       this.update(host, {...data, view: 'entries'});
@@ -379,9 +400,9 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
     }
 
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
-      const currentIndex = data.entryDetailField === 'key' ? 0 : 1;
-      const nextIndex = clamp(currentIndex + (event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1), rows.length);
-      this.update(host, {...data, entryDetailField: nextIndex === 0 ? 'key' : 'value'});
+      const currentIndex = Math.max(0, ids.indexOf(data.entryDetailField));
+      const nextIndex = clamp(currentIndex + (event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1), ids.length);
+      this.update(host, {...data, entryDetailField: ids[nextIndex] === 'key' ? 'key' : 'value'});
       return;
     }
 
@@ -434,7 +455,7 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
     }
 
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
-      this.update(host, {...data, discardIndex: data.discardIndex === 0 ? 1 : 0});
+      this.update(host, {...data, discardId: data.discardId === CONFIRM_ACCEPT_ID ? CONFIRM_CANCEL_ID : CONFIRM_ACCEPT_ID});
       return;
     }
 
@@ -442,7 +463,7 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
       return;
     }
 
-    if (data.discardIndex === 1) {
+    if (data.discardId === CONFIRM_CANCEL_ID) {
       this.cancelConfirm(data, host);
       return;
     }
@@ -452,7 +473,11 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
       return;
     }
 
-    const index = data.deleteIndex ?? -1;
+    // 删除前先算出邻居行：被删 server 的 id 之后不再存在，不能拿它当焦点。
+    const overviewIds = surfaceFocusIds(createOverviewContent(data));
+    const deletedIndex = overviewIds.indexOf(data.deleteServerId ? `server:${data.deleteServerId}` : '');
+    const neighborId = overviewIds[deletedIndex + 1] ?? overviewIds[deletedIndex - 1] ?? '';
+    const index = data.draft.servers.findIndex((server) => server.id === data.deleteServerId);
 
     if (index >= 0) {
       data.draft.servers.splice(index, 1);
@@ -461,15 +486,15 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
     this.update(host, {
       ...data,
       view: 'overview',
-      deleteIndex: undefined,
-      serverIndex: 0,
-      fieldIndex: 0,
-      overviewIndex: clamp(index, getOverviewRows(data).length)
+      deleteServerId: undefined,
+      serverId: '',
+      fieldId: '',
+      overviewId: neighborId
     });
   }
 
   private cancelConfirm(data: McpPanelData, host: CommandHost): void {
-    this.update(host, {...data, view: data.returnView || 'overview', deleteIndex: undefined});
+    this.update(host, {...data, view: data.returnView || 'overview', deleteServerId: undefined});
   }
 
   /** 显式保存：先校验草稿，再写回并重载；失败时保留草稿并把问题投影到 error 视图。 */
@@ -493,9 +518,9 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
       draft: host.mcp.readConfigDraft(),
       factsByName: readFacts(host),
       view: 'overview',
-      serverIndex: 0,
-      fieldIndex: 0,
-      overviewIndex: 0,
+      serverId: '',
+      fieldId: '',
+      overviewId: '',
       entriesSection: undefined,
       entryDetailField: 'key',
       inventory: []
@@ -511,7 +536,7 @@ export class McpCommandHandler implements CommandHandler<McpPanelData> {
           kind: 'info',
           title: 'MCP reload',
           lines: ['已保存 MCP 配置，但 reload 产生诊断：', ...result.diagnostics],
-          dismissHint: 'Enter/Esc close'
+          dismissal: 'enter-or-esc'
         },
         data: null
       });
@@ -561,16 +586,16 @@ function createPanelData(host: CommandHost): McpPanelData {
     view: 'overview',
     draft,
     initialFingerprint: createDraftFingerprint(draft),
-    overviewIndex: 0,
-    serverIndex: 0,
-    fieldIndex: 0,
+    overviewId: '',
+    serverId: '',
+    fieldId: '',
     entriesIndex: 0,
     entryDetailField: 'key',
     inventorySection: 'tools',
     inventoryIndex: 0,
     inventory: [],
     factsByName: readFacts(host),
-    discardIndex: 0
+    discardId: CONFIRM_ACCEPT_ID
   };
 }
 
@@ -603,46 +628,64 @@ function readFacts(host: CommandHost): Record<string, CommandMcpServerFacts> {
   return facts;
 }
 
-function selectRows(data: McpPanelData): McpCommandRow[] {
+function selectContent(data: McpPanelData): SurfaceContent {
   switch (data.view) {
     case 'overview':
-      return getOverviewRows(data);
+      return createOverviewContent(data);
     case 'server':
-      return getServerRows(data);
+      return createServerContent(data);
     case 'entries':
-      return getEntriesRows(data);
+      return createEntriesContent(data);
     case 'entryDetail':
-      return getEntryDetailRows(data);
+      return createEntryDetailContent(data);
     case 'inventory':
-      return getInventoryRows(data);
+      return createInventoryContent(data);
     case 'discardConfirm':
-      return getConfirmRows(data, 'discard');
+      return createConfirmContent(data, 'discard');
     case 'deleteConfirm':
-      return getConfirmRows(data, 'delete');
+      return createConfirmContent(data, 'delete');
     case 'error':
-      return getErrorRows(data);
+      return createErrorContent(data);
   }
 }
 
 function createSurface(data: McpPanelData): McpCommandSurface {
-  const rows = selectRows(data);
-  const server = currentServer(data);
-  const facts = server ? data.factsByName[server.name] : undefined;
-
   return {
     kind: 'mcp',
     view: data.view,
     title: createTitle(data),
-    rows,
-    selectedIndex: clamp(selectIndex(data), rows.length),
-    ...(data.view === 'server' && facts ? {facts} : {}),
+    content: selectContent(data),
+    selectedId: selectRowId(data),
     ...(data.view === 'overview' && data.draft.servers.length === 0
       ? {emptyLines: ['当前没有配置 MCP server。', '配置位置：~/.echo/config.json', 'Enter 新增 server，或保持空态退出']}
       : {}),
     ...(data.feedback ? {feedback: data.feedback} : {}),
     ...(data.error ? {error: data.error} : {}),
     dirty: isDirty(data),
-    dismissHint: createDismissHint(data)
+    editing: data.editTarget !== undefined,
+    ...describeEdit(data)
+  };
+}
+
+/**
+ * 内联编辑态：只说明「哪一行在编辑、缓冲内容是什么」。
+ * 缓冲如何掩码、块光标放在哪里属于呈现，由渲染层按视图决定。
+ */
+function describeEdit(data: McpPanelData): Partial<McpCommandSurface> {
+  const target = data.editTarget;
+
+  if (!target) {
+    return {};
+  }
+
+  const editingId = target.kind === 'field'
+    ? target.field
+    : target.kind === 'entryKey' ? 'key' : 'value';
+
+  return {
+    editingId,
+    editText: data.editBuffer || '',
+    ...(target.kind === 'entryValue' && data.entriesSection !== 'args' ? {editMasked: true} : {})
   };
 }
 
@@ -663,48 +706,33 @@ function createTitle(data: McpPanelData): string {
   }
 }
 
-function createDismissHint(data: McpPanelData): string {
-  if (data.editTarget) {
-    return 'Enter 提交 · Esc 取消';
-  }
-
+/**
+ * 把当前视图焦点投影为条目 id，使 surface 只暴露一种选中表示。
+ * entries 与 inventory 的游标是位置性的，这里换算成 id；其余视图直接就是 id。
+ */
+function selectRowId(data: McpPanelData): string {
   switch (data.view) {
     case 'overview':
-      return 'Space 启停 · Enter 进入/新增/保存 · Esc 退出';
+      return resolveFocusId(createOverviewContent(data), data.overviewId);
     case 'server':
-      return 'Space 启停 · Enter 编辑/进入 · Esc 返回';
+      return resolveFocusId(createServerContent(data), data.fieldId);
     case 'entries':
-      return 'd 删除条目 · Enter 编辑/新增 · Esc 返回';
+      return surfaceFocusIds(createEntriesContent(data))[data.entriesIndex] ?? '';
     case 'entryDetail':
-      return 'd 清空密钥值 · Enter 编辑 · Esc 返回';
+      return data.entryDetailField;
     case 'inventory':
-      return '只读浏览 · Esc 返回';
+      return surfaceFocusIds(createInventoryContent(data))[data.inventoryIndex] ?? '';
     case 'discardConfirm':
     case 'deleteConfirm':
-      return '↑/↓ 选择 · Enter 确认 · Esc 取消';
+      return data.discardId;
     case 'error':
-      return 'Enter/Esc 返回';
+      return surfaceFocusIds(createErrorContent(data))[0] ?? '';
   }
 }
 
-function selectIndex(data: McpPanelData): number {
-  switch (data.view) {
-    case 'overview':
-      return data.overviewIndex;
-    case 'server':
-      return data.fieldIndex;
-    case 'entries':
-      return data.entriesIndex;
-    case 'entryDetail':
-      return data.entryDetailField === 'key' ? 0 : 1;
-    case 'inventory':
-      return data.inventoryIndex;
-    case 'discardConfirm':
-    case 'deleteConfirm':
-      return data.discardIndex;
-    case 'error':
-      return 0;
-  }
+/** 按 id 取当前视图的条目描述，用于读取只影响行为的标记（例如清单是否可用）。 */
+function focusEntryOf(content: SurfaceContent, rowId: string): SurfaceFocusEntry | undefined {
+  return content.entries.find((focus) => focus.entry.id === rowId);
 }
 
 function getEntriesCount(data: McpPanelData): number {
@@ -721,6 +749,11 @@ function getEntriesCount(data: McpPanelData): number {
   return (data.entriesSection === 'env' ? server.env : server.headers).length;
 }
 
+/** 总览行 id 形如 `server:<草稿 id>`；据它取回对应的草稿 server。 */
+function findServerByRowId(data: McpPanelData, rowId: string): McpServerEditDraft | undefined {
+  return data.draft.servers.find((server) => `server:${server.id}` === rowId);
+}
+
 function clamp(value: number, length: number): number {
   return Math.min(Math.max(0, value), Math.max(0, length - 1));
 }
@@ -730,5 +763,5 @@ export {
   createPanelData,
   createSurface,
   readFacts,
-  selectRows
+  selectContent
 };

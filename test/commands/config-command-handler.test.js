@@ -496,6 +496,7 @@ const {renderConfigSurface} = require('../../src/render/footer/config-surface');
 const {stripAnsi} = require('../../src/render/layout');
 
 const {parseMainAgentToolsConfig} = require('../../src/config/main-agent-tools-config');
+const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
 
 function createToolsDriver(options = {}) {
   let toolsDraft = parseMainAgentToolsConfig(options.draft ? {tools: {mainAgent: options.draft}} : {});
@@ -511,6 +512,7 @@ function createToolsDriver(options = {}) {
   ];
   const runtime = createCommandRuntime({
     resolveSlashCommand: () => handler,
+    viewStore: new SurfaceViewStore(),
     host: {
       ui: {render() {}, exit() {}},
       theme: {listThemes: () => []},
@@ -770,6 +772,7 @@ function createHistoryBudgetDriver(options = {}) {
   const handler = new ConfigCommandHandler();
   const runtime = createCommandRuntime({
     resolveSlashCommand: () => handler,
+    viewStore: new SurfaceViewStore(),
     host: {
       ui: {render() {}, exit() {}},
       theme: {listThemes: () => []},

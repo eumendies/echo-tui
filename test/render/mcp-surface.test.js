@@ -9,17 +9,16 @@ test('renderMcpSurface renders dot markers, two-column rows and action hints', (
     kind: 'mcp',
     view: 'server',
     title: 'MCP · docs',
-    selectedIndex: 2,
+    selectedId: 'url',
     dirty: true,
-    rows: [
-      {id: 'enabled', kind: 'field', label: '启用', dot: 'on', value: '已启用'},
-      {id: 'transport', kind: 'field', label: 'transport', value: 'http'},
-      {id: 'url', kind: 'field', label: 'url', value: 'https://example.invalid/mcp'},
-      {id: 'headers', kind: 'field', label: 'headers', value: '2 项'},
-      {id: 'inventory:tools', kind: 'inventory', label: 'Tools', detail: '3 项'},
-      {id: 'deleteServer', kind: 'action', label: '删除该 server', detail: '从草稿移除', tone: 'warning'}
-    ],
-    dismissHint: 'Space 启停 · Enter 编辑/进入 · Esc 返回'
+    content: {entries: [
+      {kind: 'toggle', entry: {id: 'enabled', label: '启用', status: 'enabled'}},
+      {kind: 'fact', entry: {id: 'transport', label: 'transport', value: 'http'}},
+      {kind: 'fact', entry: {id: 'url', label: 'url', value: 'https://example.invalid/mcp'}},
+      {kind: 'fact', entry: {id: 'headers', label: 'headers', value: '2 项'}},
+      {kind: 'action', entry: {id: 'inventory:tools', title: 'Tools', detail: '3 项'}},
+      {kind: 'action', entry: {id: 'deleteServer', title: '删除该 server', detail: '从草稿移除', tone: 'danger'}}
+    ]},
   }, 100);
 
   const text = stripAnsi(layout.lines.join('\n'));
@@ -45,11 +44,10 @@ test('renderMcpSurface renders empty state, off dot and inline block cursor', ()
     kind: 'mcp',
     view: 'overview',
     title: 'MCP',
-    rows: [],
-    selectedIndex: 0,
+    content: {entries: []},
+    selectedId: '',
     emptyLines: ['当前没有配置 MCP server。'],
     dirty: false,
-    dismissHint: 'Esc 关闭'
   }, 80);
 
   assert.match(stripAnsi(empty.lines.join('\n')), /当前没有配置 MCP server/);
@@ -59,13 +57,15 @@ test('renderMcpSurface renders empty state, off dot and inline block cursor', ()
     kind: 'mcp',
     view: 'overview',
     title: 'MCP',
-    selectedIndex: 1,
+    selectedId: 'addServer',
     dirty: false,
-    rows: [
-      {id: 'global', kind: 'global', label: 'MCP', dot: 'off', value: '已停用'},
-      {id: 'addServer', kind: 'field', label: '+ 新增 server', input: {text: 'docs', cursor: 4}}
-    ],
-    dismissHint: 'Enter 提交 · Esc 取消'
+    content: {entries: [
+      {kind: 'toggle', entry: {id: 'global', label: 'MCP', status: 'disabled'}},
+      {kind: 'fact', entry: {id: 'addServer', label: '+ 新增 server', value: '（未设置）'}}
+    ]},
+    editing: true,
+    editingId: 'addServer',
+    editText: 'docs',
   }, 80);
   const editingText = stripAnsi(editing.lines.join('\n'));
 
@@ -79,13 +79,16 @@ test('renderMcpSurface masks secret input buffers', () => {
     kind: 'mcp',
     view: 'entryDetail',
     title: 'MCP · docs · 条目 1',
-    selectedIndex: 1,
+    selectedId: 'value',
     dirty: true,
-    rows: [
-      {id: 'key', kind: 'field', label: '键', value: 'Authorization'},
-      {id: 'value', kind: 'field', label: '值', input: {text: 'tvly-secret', cursor: 12}, masked: true}
-    ],
-    dismissHint: 'd 清空密钥值 · Enter 编辑 · Esc 返回'
+    content: {entries: [
+      {kind: 'fact', entry: {id: 'key', label: '键', value: 'Authorization'}},
+      {kind: 'fact', entry: {id: 'value', label: '值', value: '（未设置）'}}
+    ]},
+    editing: true,
+    editingId: 'value',
+    editText: 'tvly-secret',
+    editMasked: true,
   }, 90);
   const text = stripAnsi(layout.lines.join('\n'));
 

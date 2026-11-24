@@ -220,7 +220,7 @@ export function createFooterRenderer(output: NodeJS.WriteStream = process.stdout
  * 根据当前状态生成 footer 的逐行布局和光标坐标。
  *
  */
-export function renderFooterLayout({ composer, conversationReference, pendingMessage, commandSurface, footerInteractionId, slashSuggestions, pending, working, viewIndexLines, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, statusLine, rows, width }: RenderState): FooterLayout {
+export function renderFooterLayout({ composer, conversationReference, pendingMessage, commandSurface, commandView, footerInteractionId, slashSuggestions, pending, working, viewIndexLines, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, statusLine, rows, width }: RenderState): FooterLayout {
   const footerWidth = width || 80;
   const maxFooterLines = calculateFooterMaxLines(rows);
   const transcriptComposerSpacerLine = TRANSCRIPT_COMPOSER_SPACER_LINE;
@@ -232,7 +232,7 @@ export function renderFooterLayout({ composer, conversationReference, pendingMes
   const boundedViewIndexLines = (viewIndexLines ?? []).slice(0, Math.max(0, maxFooterLines - fixedLineCount - (isSubagentViewSurface ? VIEW_SURFACE_RESERVED_LINES : VIEW_INDEX_RESERVED_LINES)));
   const effectiveStatusLine = attachStatusLineActivity(statusLine, pending, working);
   const inputSurface = commandSurface
-    ? renderCommandSurface(commandSurface, footerWidth, {maxLines: inputMaxLines, theme})
+    ? renderCommandSurface(commandSurface, footerWidth, {maxLines: inputMaxLines, theme, view: commandView})
     : isSubagentViewSurface
       ? renderSubagentViewSurface(effectiveStatusLine, footerWidth, boundedViewIndexLines, theme, renderPreferences)
       : renderComposerSurface(composer, effectiveStatusLine, footerWidth, slashSuggestions ?? null, inputMaxLines, theme, renderPreferences, conversationReference, pendingMessage);

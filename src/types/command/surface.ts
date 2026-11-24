@@ -6,6 +6,8 @@ import type {McpCommandSurface} from './mcp-surface';
 import type {SkillsCommandSurface} from './model-skills-surface';
 import type {ContextUsageCommandSurface, StatusCommandSurface, UsageCommandSurface} from './status-surface';
 
+import type {SurfaceEntityId} from './selection';
+
 export type CommandSurfaceOption = {
   label: string;
   description?: string;
@@ -32,11 +34,18 @@ export type SlashCommandDescriptor = {
   allowDuringAssistantTurn?: boolean; // 指示 active assistant turn 期间是否允许展示并立即启动该命令。
 };
 
+/** 信息面板接受的退出键位；键位文案由 render 层按该语义生成。 */
+export type InfoDismissal =
+  | 'esc' // 仅 Esc 关闭已完成的只读面板。
+  | 'enter-or-esc' // Enter 与 Esc 都是确认退出的合法键。
+  | 'cancel' // Esc 表示取消尚未完成的后台动作，而不是关闭面板。
+  | 'pending'; // 后台动作进行中且不可取消，界面暂不接受退出键。
+
 export type InfoCommandSurface = {
   kind: 'info';
   title: string;
   lines: string[];
-  dismissHint: string;
+  dismissal?: InfoDismissal; // 退出键位语义；缺省按仅 Esc 关闭处理。
 };
 
 export type SelectCommandSurface = {
@@ -44,10 +53,10 @@ export type SelectCommandSurface = {
   title: string;
   options: CommandSurfaceOption[];
   selectedIndex: number;
-  dismissHint: string;
 };
 
 export type ResumeCommandSurfaceSession = {
+  id: SurfaceEntityId; // 领域标识（会话 id）；刷新或删除后仍指向同一会话。
   label: string;
 };
 
@@ -59,19 +68,20 @@ export type ResumeCommandSurfacePreviewRecord = {
 
 export type ResumeCommandSurface = {
   kind: 'resume';
-  focus: 'list' | 'preview'; // 当前焦点栏，决定上下方向键作用对象。
+  action: ResumeBrowserAction; // Enter 的业务语义：恢复会话或引用对话；决定操作提示文案。
   title: string; // 面板顶部标题。
   sessions: ResumeCommandSurfaceSession[]; // 完整候选列表，可见窗口由渲染层投影。
-  selectedIndex: number; // 选中项在完整候选列表中的绝对索引。
-  previewScroll: number; // 右栏预览相对首条渲染行的滚动偏移，上界由渲染层钳制。
+  selectedId: SurfaceEntityId; // 选中会话的领域标识；集合刷新后不复用位置。
   previewStatus: 'loading' | 'ready' | 'error'; // 当前右栏预览的异步生命周期状态。
   previewRecords: ResumeCommandSurfacePreviewRecord[]; // ready 状态下按渲染行折行显示的预览记录。
   previewError?: string; // 预览读取失败时展示的稳定错误文案。
   notice?: string; // 当前浏览器状态的临时中文说明，例如当前会话删除保护提示。
   selectedMeta?: string; // 当前选中项的次要信息（更新时间与消息数），展示在右栏标题；左栏让位给会话标题。
   emptyPreviewHint: string; // 预览无记录时的占位文案。
-  dismissHint: string; // 面板底部键位提示。
 };
+
+/** 双栏会话浏览器的业务语义；复用同一 kind 的 /resume 与 /reference 据此区分确认动作。 */
+export type ResumeBrowserAction = 'restore' | 'reference';
 
 export type ScaleCommandSurface = {
   kind: 'scale';
@@ -80,8 +90,15 @@ export type ScaleCommandSurface = {
   rightLabel: string;
   options: CommandSurfaceOption[];
   selectedIndex: number;
-  dismissHint: string;
 };
+
+/** 通用选择卡片的交互形态；键位提示与之一一对应。 */
+export type ChoiceSurfaceKeymap =
+  | 'confirm' // 方向键移动加 Enter 确认的通用确认卡片。
+  | 'questions' // 多题问卷：左右切题、Space 多选、焦点进入 Other 时左右键改为移光标。
+  | 'submit' // 问卷提交页：左右切题、Enter 提交。
+  | 'prompt-input' // 单行行内输入：Enter 确认、Backspace 删除。
+  | 'snooze'; // 更新提示：Esc 语义为稍后提醒而非取消。
 
 export type ChoiceCommandSurface = {
   kind: 'choice';
@@ -95,7 +112,8 @@ export type ChoiceCommandSurface = {
   selectionMode?: 'single' | 'multiple';
   tabs?: ChoiceCommandSurfaceTab[];
   activeTabIndex?: number;
-  dismissHint: string;
+  keymap?: ChoiceSurfaceKeymap; // 该卡片接受的交互形态；缺省为通用确认。
+  validationMessage?: string; // 当前答案未通过校验的原因；存在时并入底部提示行。
 };
 
 export type ConfirmCommandSurface = {
@@ -120,14 +138,11 @@ export type CopySurfaceMessage = CopyableMessageRecord & {
 };
 
 export type CopyCommandSurface = {
-  dismissHint: string;
-  focus: 'list' | 'preview';
   kind: 'copy';
   messages: CopySurfaceMessage[];
   notice?: string;
-  previewScroll: number;
   selectedIds: string[];
-  selectedIndex: number;
+  selectedId: SurfaceEntityId; // 光标所在消息的领域标识；多选状态另见 selectedIds。
   title: string;
 };
 
@@ -142,26 +157,21 @@ export type FilePickerSurfaceEntry = {
 export type FilePickerCommandSurface = {
   kind: 'file_picker';
   currentDir: string;
-  dismissHint: string;
   entries: FilePickerSurfaceEntry[];
-  focus: 'list' | 'preview';
   notice?: string;
   previewLines: string[];
-  previewScroll: number; // 文本预览正文在换行后物理行中的滚动偏移，标题保持固定。
   previewMode?: 'code' | 'text';
   query: string;
-  selectedIndex: number;
+  selectedId: SurfaceEntityId; // 光标所在条目的绝对路径；过滤后不复用位置。
   selectedPaths: string[];
   title: string;
 };
 
 export type DiffCommandSurface = {
-  detailScroll: number;
   files: DiffFile[];
-  focus: 'list' | 'detail';
   kind: 'diff';
   notices?: string[];
-  selectedIndex: number;
+  selectedId: SurfaceEntityId; // 光标所在文件的 path；重新读取 diff 后不复用位置。
   source: DiffSourceInfo;
   title: string;
 };
@@ -169,7 +179,6 @@ export type DiffCommandSurface = {
 export type BtwCommandSurface = {
   kind: 'btw'; // 标识 command session 当前拥有 BTW 全视图输入。
   title: string; // BTW command runtime 的可读标题，仅用于兜底 surface。
-  dismissHint: string; // BTW surface 意外直接渲染时的退出提示。
 };
 
 /** footer 可渲染的全部 command surface；新增命令只需追加一个成员。 */

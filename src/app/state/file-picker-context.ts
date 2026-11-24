@@ -5,16 +5,14 @@ import * as composerOps from '../../input/composer';
 import {INPUT_EVENTS} from '../../input/event-types';
 import {formatFileMention} from '../../input/file-mentions';
 import {capUtf8Text} from '../../tools/tool-handler-utils';
-import {calculateCommandSurfaceMaxLines} from '../../render/footer';
-import {calculateFilePickerPreviewMaxScroll} from '../../render/footer/file-picker-surface';
-
 import type {ComposerState} from '../../types/composer';
 import type {FilePickerCommandSurface, FilePickerSurfaceEntry} from '../../types/command';
 import type {InputEvent, MouseWheelDirection} from '../../types/input';
 import type {FooterWheelPane} from '../../types/render';
+import type {CommandViewPort} from '../../types/command';
+import {resolveSelectionIndex, selectionIdAt} from '../../types/command/selection';
 
 type FilePickerEntryKind = FilePickerSurfaceEntry['kind'];
-type FilePickerFocus = FilePickerCommandSurface['focus'];
 
 type FilePickerEntry = {
   kind: FilePickerEntryKind;
@@ -30,10 +28,8 @@ type TextPreviewData =
 type FilePickerState = {
   currentDir: string;
   entries: FilePickerEntry[];
-  focus: FilePickerFocus;
-  index: number;
+  selectedId: string; // 当前光标条目的绝对路径；过滤或换目录后不复用位置。
   notice?: string;
-  previewScroll: number;
   query: string;
   selectedPaths: string[];
   triggerStart: number;
@@ -41,10 +37,9 @@ type FilePickerState = {
 };
 
 type FilePickerContextOptions = {
-  columns: () => number; // 当前终端列数，预览行宽需与实际 footer 一致。
   cwd: () => string;
   onChange: () => void;
-  rows?: () => number;
+  viewPort: CommandViewPort; // 焦点区域、预览偏移与滚动上界的唯一来源。
 };
 
 const TEXT_PREVIEW_BYTES = 64 * 1024;
@@ -116,13 +111,13 @@ class FilePickerContext {
     const cwd = this.options.cwd();
     const loaded = loadDirectoryEntries(cwd, '');
     this.textPreviewCache.clear();
+    // 选择器是全新的会话视图：焦点回到列表、预览偏移归零，避免继承上一次的浏览位置。
+    this.options.viewPort.resetView();
     this.state = {
       currentDir: '',
       entries: loaded.entries,
-      focus: 'list',
-      index: 0,
+      selectedId: '',
       notice: loaded.notice,
-      previewScroll: 0,
       query: '',
       selectedPaths: [],
       triggerEnd: triggerStart + 1,
@@ -183,23 +178,29 @@ class FilePickerContext {
   }
 
   /**
-   * 按当前过滤列表索引处理鼠标命中；鼠标不执行 mention 插入，只负责浏览目录和切换选择。
+   * 按条目路径处理鼠标命中；鼠标不执行 mention 插入，只负责浏览目录和切换选择。
    */
-  handlePointerEntry(index: number, activate: boolean): boolean {
-    if (!this.state || !Number.isInteger(index) || index < 0) {
+  handlePointerEntry(id: string, activate: boolean): boolean {
+    if (!this.state || typeof id !== 'string' || id === '') {
       return false;
     }
 
     const entries = this.getEntries();
-    const entry = entries[index];
+    const entry = entries.find((candidate) => candidate.path === id);
 
     if (!entry) {
       return false;
     }
 
-    const focusChanged = this.state.focus !== 'list' || this.state.index !== index || this.state.previewScroll !== 0 || this.state.notice !== undefined;
+    const surface = this.getSurface();
+    const focusChanged = this.options.viewPort.focusedPane() !== 'list'
+      || this.state.selectedId !== id
+      || (surface ? this.options.viewPort.contentScroll(surface) : 0) !== 0
+      || this.state.notice !== undefined;
     if (focusChanged) {
-      this.state = {...this.state, focus: 'list', index, notice: undefined, previewScroll: 0};
+      this.state = {...this.state, selectedId: id, notice: undefined};
+      this.options.viewPort.focusPane('list');
+      this.resetPreviewScroll();
       this.options.onChange();
     }
 
@@ -222,14 +223,20 @@ class FilePickerContext {
       return false;
     }
 
-    const step = direction === 'up' ? -1 : 1;
-    // 历史偏移可能超出当前窗口；按可见边界静默，不拉回也不抢焦点。
-    const visibleScroll = this.clampPreview(this.state.previewScroll);
-    const previewScroll = this.clampPreview(visibleScroll + step);
-    if (previewScroll === visibleScroll) {
+    const surface = this.getSurface();
+
+    if (!surface || this.currentEntry()?.kind !== 'text') {
       return false;
     }
-    this.state = {...this.state, focus: 'preview', previewScroll, notice: undefined};
+
+    const step = direction === 'up' ? -1 : 1;
+    // 历史偏移可能超出当前窗口；按可见边界静默，不拉回也不抢焦点。
+    if (!this.options.viewPort.scrollContent(surface, step)) {
+      return false;
+    }
+
+    this.state = {...this.state, notice: undefined};
+    this.options.viewPort.focusPane('content');
     this.options.onChange();
     return true;
   }
@@ -241,24 +248,20 @@ class FilePickerContext {
     }
 
     const entries = this.getEntries();
-    const selectedIndex = normalizeIndex(this.state.index, entries.length);
-    const current = entries[selectedIndex];
+    const current = resolveEntry(entries, this.state.selectedId);
 
     return {
       kind: 'file_picker',
       currentDir: path.join(this.options.cwd(), this.state.currentDir),
-      dismissHint: '鼠标悬停/点击 · ↑↓ 移动 · → 预览/进入目录 · ← 返回 · Space 选择 · Enter 插入 · Esc 取消',
       entries: entries.map((entry) => ({
         ...entry,
         selected: this.state?.selectedPaths.includes(entry.path) ?? false
       })),
-      focus: this.state.focus,
       notice: this.state.notice,
       previewLines: this.createPreview(current),
-      previewScroll: this.state.previewScroll,
       previewMode: current?.kind === 'text' && isCodeLikePreviewPath(current.path) ? 'code' : 'text',
       query: this.state.query,
-      selectedIndex,
+      selectedId: current?.path ?? '',
       selectedPaths: [...this.state.selectedPaths],
       title: 'Paths'
     };
@@ -276,12 +279,12 @@ class FilePickerContext {
     }
 
     composerOps.replaceRange(this.composer, this.state.triggerEnd, this.state.triggerEnd, value);
+    // 查询变化会换掉候选集：预览必须回到新文件的开头，焦点回到列表。
+    this.options.viewPort.resetView();
     this.state = {
       ...this.state,
-      focus: 'list',
-      index: 0,
+      selectedId: '',
       notice: undefined,
-      previewScroll: 0,
       query: this.composer.chars.slice(this.state.triggerStart + 1, this.composer.cursor).join(''),
       triggerEnd: this.composer.cursor
     };
@@ -306,30 +309,22 @@ class FilePickerContext {
       return;
     }
 
+    // 退格同样改变滤波结果：复用打开时的视图重置，避免候选换掉后仍停在旧预览偏移。
+    this.options.viewPort.resetView();
     this.state = {
       ...this.state,
-      focus: 'list',
-      index: 0,
+      selectedId: '',
       notice: undefined,
-      previewScroll: 0,
       query: this.composer.chars.slice(this.state.triggerStart + 1, this.composer.cursor).join(''),
       triggerEnd: this.composer.cursor
     };
     this.options.onChange();
   }
 
-  /** 按当前终端宽高和换行后的物理行钳制预览偏移；键盘与滚轮共用。 */
-  private clampPreview(offset: number): number {
-    if (!this.state) {
-      return 0;
-    }
-
+  /** 把预览偏移归零；surface 尚未就绪时无需处理，新 surface 本身就从首行开始。 */
+  private resetPreviewScroll(): void {
     const surface = this.getSurface();
-    if (!surface || this.currentEntry()?.kind !== 'text') {
-      return 0;
-    }
-    const maxScroll = calculateFilePickerPreviewMaxScroll(surface, this.options.columns(), calculateCommandSurfaceMaxLines(this.options.rows?.()));
-    return Math.min(Math.max(0, offset), maxScroll);
+    if (surface) this.options.viewPort.resetContentScroll(surface);
   }
 
   private move(direction: number): void {
@@ -337,23 +332,25 @@ class FilePickerContext {
       return;
     }
 
-    if (this.state.focus === 'preview') {
-      const nextScroll = this.clampPreview(this.state.previewScroll + direction);
+    if (this.options.viewPort.focusedPane() === 'content') {
+      const surface = this.getSurface();
+      const changed = surface ? this.options.viewPort.scrollContent(surface, direction) : false;
 
-      if (nextScroll !== this.state.previewScroll || this.state.notice) {
-        this.state = {...this.state, previewScroll: nextScroll, notice: undefined};
+      if (changed || this.state.notice) {
+        this.state = {...this.state, notice: undefined};
         this.options.onChange();
       }
       return;
     }
 
     const entries = this.getEntries();
+    const currentIndex = resolveSelectionIndex(entries, entryPathOf, this.state.selectedId);
     this.state = {
       ...this.state,
-      index: normalizeIndex(this.state.index + direction, entries.length),
-      notice: undefined,
-      previewScroll: 0
+      selectedId: selectionIdAt(entries, entryPathOf, currentIndex + direction) ?? '',
+      notice: undefined
     };
+    this.resetPreviewScroll();
     this.options.onChange();
   }
 
@@ -366,15 +363,18 @@ class FilePickerContext {
 
     if (entry.kind === 'directory') {
       const loaded = loadDirectoryEntries(this.options.cwd(), entry.path);
-      this.state = {...this.state, currentDir: entry.path, entries: loaded.entries, focus: 'list', index: 0, notice: loaded.notice, previewScroll: 0, query: ''};
+      this.state = {...this.state, currentDir: entry.path, entries: loaded.entries, selectedId: '', notice: loaded.notice, query: ''};
+      this.options.viewPort.focusPane('list');
+      this.resetPreviewScroll();
       composerOps.replaceRange(this.composer, this.state.triggerStart + 1, this.state.triggerEnd, '');
       this.state.triggerEnd = this.state.triggerStart + 1;
       this.options.onChange();
       return;
     }
 
-    if (this.state.focus !== 'preview' || this.state.notice) {
-      this.state = {...this.state, focus: 'preview', notice: undefined};
+    if (this.options.viewPort.focusedPane() !== 'content' || this.state.notice) {
+      this.state = {...this.state, notice: undefined};
+      this.options.viewPort.focusPane('content');
       this.options.onChange();
     }
   }
@@ -384,8 +384,9 @@ class FilePickerContext {
       return;
     }
 
-    if (this.state.focus === 'preview') {
-      this.state = {...this.state, focus: 'list', notice: undefined};
+    if (this.options.viewPort.focusedPane() === 'content') {
+      this.state = {...this.state, notice: undefined};
+      this.options.viewPort.focusPane('list');
       this.options.onChange();
       return;
     }
@@ -403,11 +404,11 @@ class FilePickerContext {
       ...this.state,
       currentDir: parentDir,
       entries: loaded.entries,
-      index: 0,
+      selectedId: '',
       notice: loaded.notice,
-      previewScroll: 0,
       query: ''
     };
+    this.resetPreviewScroll();
     composerOps.replaceRange(this.composer, this.state.triggerStart + 1, this.state.triggerEnd, '');
     this.state.triggerEnd = this.state.triggerStart + 1;
     this.options.onChange();
@@ -459,8 +460,7 @@ class FilePickerContext {
   }
 
   private currentEntry(): FilePickerEntry | null {
-    const entries = this.getEntries();
-    return entries[normalizeIndex(this.state?.index ?? 0, entries.length)] || null;
+    return resolveEntry(this.getEntries(), this.state?.selectedId ?? '');
   }
 
   private getEntries(): FilePickerEntry[] {
@@ -630,12 +630,17 @@ function isCodeLikePreviewPath(filePath: string): boolean {
   return CODE_PREVIEW_EXTENSIONS.has(extension) || CODE_PREVIEW_FILENAMES.has(filename);
 }
 
-function normalizeIndex(index: number, length: number): number {
-  if (length <= 0) {
-    return 0;
-  }
+/** 归档条目的稳定身份是绝对路径，鼠标命中、选择与预览都以它为唯一键。 */
+function entryPathOf(entry: FilePickerEntry): string {
+  return entry.path;
+}
 
-  return Math.min(Math.max(0, index), length - 1);
+/**
+ * 按路径取出条目；标识失效（条目被过滤或目录已切换）时回落到首个候选，
+ * 与 surface 侧 resolveSelectionIndex 的边界口径一致。
+ */
+function resolveEntry(entries: FilePickerEntry[], selectedId: string): FilePickerEntry | null {
+  return entries[resolveSelectionIndex(entries, entryPathOf, selectedId)] ?? null;
 }
 
 export {FilePickerContext, loadDirectoryEntries, formatFileMention};

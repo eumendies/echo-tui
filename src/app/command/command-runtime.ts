@@ -11,14 +11,16 @@ import type {
 } from '../../types/command';
 import type {InputEvent, MouseWheelDirection} from '../../types/input';
 import type {FooterMouseTarget, FooterWheelPane} from '../../types/render';
+import type {SurfaceViewStore} from './surface-view-store';
 
 /**
  * 创建 slash command runtime，集中管理命令会话、surface 快照和会话内事件分发。
  *
  * runtime 不解释业务 effect；handler 通过 CommandHost 直接调用受控 app 能力。
  */
-function createCommandRuntime(dependencies: CommandRuntimeDependencies) {
+function createCommandRuntime(dependencies: CommandRuntimeDependencies & {viewStore: SurfaceViewStore}) {
   const resolveSlashCommand = dependencies.resolveSlashCommand;
+  const viewStore = dependencies.viewStore;
   let activeCommandSession: CommandSession | null = null;
   let didMutateSession = false;
 
@@ -26,6 +28,8 @@ function createCommandRuntime(dependencies: CommandRuntimeDependencies) {
     ...dependencies.host,
     session: {
       open<TData extends object = Record<string, unknown>>(session: CommandSession<TData>): void {
+        // 每个新 command session 从初始视图态开始：焦点在列表、内容回到首行。
+        viewStore.reset();
         activeCommandSession = session as CommandSession;
         didMutateSession = true;
       },
@@ -41,6 +45,7 @@ function createCommandRuntime(dependencies: CommandRuntimeDependencies) {
         didMutateSession = true;
       },
       close(): void {
+        viewStore.reset();
         activeCommandSession = null;
         didMutateSession = true;
       },

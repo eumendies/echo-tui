@@ -52,8 +52,7 @@ export class SkillInvocationCommandHandler implements CommandHandler {
           lines: [
             `skill "${parsed.name}" 当前已禁用。`,
             '可通过 /skills 重新启用。'
-          ],
-          dismissHint: 'Esc 关闭'
+          ]
         },
         data: null
       });

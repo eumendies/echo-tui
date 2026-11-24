@@ -8,6 +8,7 @@ import type {FooterPointerController} from './footer-pointer-controller';
 import type {AppContext} from './state/app-context';
 import type {ToolApprovalContext} from './state/tool-approval-context';
 import type {SubagentViewController} from './subagent-view-controller';
+import type {SurfaceViewStore} from './command/surface-view-store';
 
 type RenderCoordinatorOptions = {
   appContext: AppContext; // 主会话状态与上次成功绘制的终端尺寸。
@@ -20,6 +21,7 @@ type RenderCoordinatorOptions = {
   subagentView: SubagentViewController; // 子 Agent 窗口的当前 run 与只读记录。
   terminal: TerminalController; // 读取绘制后的终端尺寸，判断 resize 恢复边界。
   toolApproval: ToolApprovalContext; // 主会话渲染状态所需的审批投影。
+  viewStore: SurfaceViewStore; // 当前 command session 的视图态来源。
 };
 
 /**
@@ -47,6 +49,7 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
       footerInteractionId: pointerConsumer?.id || null,
       toolApproval
     });
+    base.commandView = options.viewStore.snapshot();
     const mainTranscript = {
       records: appContext.transcriptContext.getResidentRecords(),
       baseRecordIndex: appContext.transcriptContext.baseRecordIndex,

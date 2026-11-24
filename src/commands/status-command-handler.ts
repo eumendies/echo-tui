@@ -1,6 +1,4 @@
 import {INPUT_EVENTS} from '../input/event-types';
-import {calculateStatusNavigation} from '../render/footer/status-surface';
-
 import type {
   CommandHandler,
   CommandHost,
@@ -21,8 +19,6 @@ type StatusCommandData = {
   deepseekBalance: StatusCommandDeepseekBalanceState; // DeepSeek 余额的异步查询状态。
   opencodeUsage: StatusCommandOpencodeUsageState; // OpenCode Go 用量的异步查询状态。
   page: StatusCommandPage; // 当前打开的只读页面。
-  compactionScroll: number; // 压缩摘要正文的视觉行偏移。
-  todoScroll: number; // Todo 正文的视觉行偏移。
 };
 
 const STATUS_PAGES: StatusCommandPage[] = ['overview', 'compaction', 'todos'];
@@ -38,12 +34,7 @@ function createStatusSurface(data: StatusCommandData): StatusCommandSurface {
     usage: data.usage,
     deepseekBalance: data.deepseekBalance,
     opencodeUsage: data.opencodeUsage,
-    page: data.page,
-    compactionScroll: data.compactionScroll,
-    todoScroll: data.todoScroll,
-    dismissHint: data.page === 'overview'
-      ? '←/→ 切页 · r 刷新 · Esc / Enter / q 关闭'
-      : '←/→ 切页 · ↑/↓ 滚动 · r 刷新 · Esc / Enter / q 关闭'
+    page: data.page
   };
 }
 
@@ -73,8 +64,6 @@ export class StatusCommandHandler implements CommandHandler<StatusCommandData> {
       deepseekBalance: {status: 'loading'},
       opencodeUsage: {status: 'loading'},
       page: 'overview',
-      compactionScroll: 0,
-      todoScroll: 0
     };
 
     host.session.open({
@@ -109,14 +98,12 @@ export class StatusCommandHandler implements CommandHandler<StatusCommandData> {
 
     if (event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT) {
       data.page = movePage(data.page, event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1);
-      clampDetailScroll(data, host);
       updateStatusSession(data, host);
       return;
     }
 
     if (event.type === INPUT_EVENTS.TEXT && event.value === 'r') {
       data.snapshot = host.status.createSnapshot();
-      clampDetailScroll(data, host);
       updateStatusSession(data, host);
       return;
     }
@@ -125,32 +112,30 @@ export class StatusCommandHandler implements CommandHandler<StatusCommandData> {
       return;
     }
 
-    const navigation = resolveNavigation(data, host);
-    const delta = event.type === INPUT_EVENTS.MOVE_UP
-      ? -1
-      : event.type === INPUT_EVENTS.MOVE_DOWN
-        ? 1
-        : event.type === INPUT_EVENTS.PAGE_UP
-          ? -navigation.windowSize
-          : event.type === INPUT_EVENTS.PAGE_DOWN
-            ? navigation.windowSize
-            : 0;
-
     if (event.type === INPUT_EVENTS.MOVE_HOME) {
-      setDetailScroll(data, 0);
-      updateStatusSession(data, host);
+      host.view.scrollContentToEdge(session.surface, 'start');
+      host.ui.render();
       return;
     }
 
     if (event.type === INPUT_EVENTS.MOVE_END) {
-      setDetailScroll(data, navigation.maxScroll);
-      updateStatusSession(data, host);
+      host.view.scrollContentToEdge(session.surface, 'end');
+      host.ui.render();
       return;
     }
 
-    if (delta !== 0) {
-      setDetailScroll(data, getDetailScroll(data) + delta, navigation.maxScroll);
-      updateStatusSession(data, host);
+    if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
+      if (host.view.scrollContent(session.surface, event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1)) {
+        host.ui.render();
+      }
+      return;
+    }
+
+    if (event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN) {
+      if (host.view.scrollContentByPage(session.surface, event.type === INPUT_EVENTS.PAGE_UP ? -1 : 1)) {
+        host.ui.render();
+      }
+      return;
     }
   }
 
@@ -217,45 +202,6 @@ export class StatusCommandHandler implements CommandHandler<StatusCommandData> {
 function movePage(page: StatusCommandPage, delta: number): StatusCommandPage {
   const current = STATUS_PAGES.indexOf(page);
   return STATUS_PAGES[(current + delta + STATUS_PAGES.length) % STATUS_PAGES.length];
-}
-
-/**
- * 根据当前终端 footer 预算计算详情正文的可滚动行数，渲染与输入使用同一投影规则。
- */
-function resolveNavigation(data: StatusCommandData, host: CommandHost): {maxScroll: number; windowSize: number} {
-  const viewport = host.status.getViewport();
-  return calculateStatusNavigation(createStatusSurface(data), viewport.width, viewport.maxLines);
-}
-
-/**
- * 刷新快照或切换页面后收敛当前详情页偏移，避免正文变短时停留在不可见位置。
- */
-function clampDetailScroll(data: StatusCommandData, host: CommandHost): void {
-  if (data.page === 'overview') {
-    return;
-  }
-
-  const navigation = resolveNavigation(data, host);
-  setDetailScroll(data, getDetailScroll(data), navigation.maxScroll);
-}
-
-/**
- * 读取当前详情页的独立视觉行偏移；概览没有正文滚动状态。
- */
-function getDetailScroll(data: StatusCommandData): number {
-  return data.page === 'compaction' ? data.compactionScroll : data.todoScroll;
-}
-
-/**
- * 写入当前详情页的视觉行偏移并约束到内容边界，保留另一详情页的阅读位置。
- */
-function setDetailScroll(data: StatusCommandData, value: number, maxScroll = Number.POSITIVE_INFINITY): void {
-  const normalized = Math.max(0, Math.min(maxScroll, Math.floor(Number.isFinite(value) ? value : 0)));
-  if (data.page === 'compaction') {
-    data.compactionScroll = normalized;
-  } else if (data.page === 'todos') {
-    data.todoScroll = normalized;
-  }
 }
 
 /**

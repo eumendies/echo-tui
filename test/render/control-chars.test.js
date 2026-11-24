@@ -87,7 +87,6 @@ test('choice card renders control-character-laden surface text cleanly', () => {
       {label: 'Other', inlineInput: {placeholder: 'Type your answer...', text: '', cursor: 0}}
     ],
     focusedIndex: 0,
-    dismissHint: 'Enter 确认 · Esc 取消'
   }, 100);
 
   for (const line of layout.lines) {

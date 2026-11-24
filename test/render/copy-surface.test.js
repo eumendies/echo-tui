@@ -8,13 +8,12 @@ test('renderCopySurface renders two-column copy panel with focus and selection m
   const layout = renderCopySurface({
     kind: 'copy',
     title: '/copy 复制消息',
-    selectedIndex: 1,
+    selectedId: 'message-1',
     selectedIds: ['message-1'],
     messages: [
       {id: 'message-0', role: 'user', text: 'first question', selected: false},
       {id: 'message-1', role: 'assistant', text: 'answer line one\nanswer line two', selected: true}
     ],
-    dismissHint: '↑↓ 移动 · Space 选择 · Enter 复制 · Esc 取消'
   }, 100);
   const text = stripAnsi(layout.lines.join('\n'));
 
@@ -34,7 +33,7 @@ test('renderCopySurface renders two-column copy panel with focus and selection m
 test('renderCopySurface respects width and height budgets', () => {
   const layout = renderCopySurface({
     kind: 'copy',
-    selectedIndex: 5,
+    selectedId: 'message-5',
     selectedIds: ['message-5'],
     messages: Array.from({length: 12}, (_value, index) => ({
       id: `message-${index}`,
@@ -42,7 +41,6 @@ test('renderCopySurface respects width and height budgets', () => {
       text: `message ${index} ${'very long text '.repeat(8)}`,
       selected: index === 5
     })),
-    dismissHint: 'hint'
   }, 48, 10);
 
   assert.equal(layout.lines.length, 10);
@@ -55,9 +53,7 @@ test('renderCopySurface respects width and height budgets', () => {
 test('renderCopySurface highlights preview focus and applies preview scroll', () => {
   const layout = renderCopySurface({
     kind: 'copy',
-    focus: 'preview',
-    previewScroll: 1,
-    selectedIndex: 0,
+    selectedId: 'message-0',
     selectedIds: ['message-0'],
     messages: [{
       id: 'message-0',
@@ -65,8 +61,7 @@ test('renderCopySurface highlights preview focus and applies preview scroll', ()
       text: ['line 1', 'line 2', 'line 3', 'line 4', 'line 5'].join('\n'),
       selected: true
     }],
-    dismissHint: 'hint'
-  }, 80, 9);
+  }, 80, 9, undefined, {focusedPane: 'content', scroll: 1});
   const text = stripAnsi(layout.lines.join('\n'));
 
   assert.match(text, /↑ 1 更多/);

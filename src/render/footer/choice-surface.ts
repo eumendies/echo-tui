@@ -4,6 +4,7 @@ import { sanitizeTerminalText } from '../../terminal/control-chars';
 import { activeBackground, codeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme } from '../colors';
 import { clampPlainText, padVisibleText } from './text';
 import { clampCursorRow, clampIndex, normalizeLineLimit } from './window';
+import { surfaceHint } from './surface-hints';
 import type { ChoiceCommandSurface, ChoiceCommandSurfaceTab } from '../../types/command';
 import type { FooterHitRegion, FooterLayout, FooterMouseTarget } from '../../types/render';
 
@@ -60,14 +61,18 @@ function sanitizeChoiceSurfaceText(commandSurface: ChoiceCommandSurface): Choice
         text: sanitizeTerminalText(option.inlineInput.text)
       }} : {})
     })),
-    dismissHint: sanitizeTerminalText(commandSurface.dismissHint)
+    ...(commandSurface.validationMessage !== undefined
+      ? {validationMessage: sanitizeTerminalText(commandSurface.validationMessage)}
+      : {})
   };
 }
 
 export function renderChoiceSurface(commandSurface: ChoiceCommandSurface, width: number, maxLines = Number.POSITIVE_INFINITY, theme: FooterTheme = resolveFooterTheme(undefined)): FooterLayout {
   // 选项文本来自模型参数等外部来源;进入布局前剥离控制字符,避免 CR 覆盖与 ANSI 注入破坏卡片。
   const surface = sanitizeChoiceSurfaceText(commandSurface);
-  const boxWidth = calculateChoiceCardBoxWidth(surface, width);
+  // 提示可能并入动态校验文案,同样需要在进入布局前净化。
+  const hint = sanitizeTerminalText(surfaceHint(surface));
+  const boxWidth = calculateChoiceCardBoxWidth(surface, hint, width);
   const innerWidth = Math.max(1, boxWidth - 2);
   const options = surface.options;
   const focusedIndex = surface.focusedIndex;
@@ -79,8 +84,7 @@ export function renderChoiceSurface(commandSurface: ChoiceCommandSurface, width:
     : [];
   const optionsLine = renderChoiceCardBoxLine(renderChoiceCardSectionRule(surface.optionsTitle, Math.max(1, innerWidth - 2), theme), innerWidth, theme);
   const optionUnits = options.map((option, index) => renderChoiceCardOptionUnit(option, index, focusedIndex, selectionMode, innerWidth, theme));
-  const dismissHint = surface.dismissHint;
-  const dismissLine = renderChoiceCardBoxLine(ansi.dim(clampPlainText(dismissHint, Math.max(1, innerWidth - 2))), innerWidth, theme);
+  const dismissLine = renderChoiceCardBoxLine(ansi.dim(clampPlainText(hint, Math.max(1, innerWidth - 2))), innerWidth, theme);
   const bottomLine = renderChoiceCardBorderBottom(innerWidth, theme);
   const fullLayout = createChoiceCardLayout({
     bottomLine,
@@ -676,9 +680,8 @@ function cropOptionUnit(unit: ChoiceOptionRenderUnit, maxLines: number): ChoiceO
 /**
  * 计算 card 宽度；在终端安全宽度内尽量容纳 message、选项和操作提示。
  */
-function calculateChoiceCardBoxWidth(commandSurface: ChoiceCommandSurface, width: number): number {
+function calculateChoiceCardBoxWidth(commandSurface: ChoiceCommandSurface, hint: string, width: number): number {
   const safeWidth = safeRenderWidth(width);
-  const hint = commandSurface.dismissHint;
   const contentWidths = [
     displayWidth(` ${commandSurface.title} `),
     ...(commandSurface.tabs || []).map((tab) => displayWidth(`[${getChoiceTabMarker(tab.status)} ${tab.label}]`)),

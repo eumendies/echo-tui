@@ -7,6 +7,9 @@ const { DEFAULT_APP_SETTINGS } = require('../../src/config/app-settings-config')
 const { ConfigCommandHandler } = require('../../src/commands/config/handler');
 const { createCommandRuntime } = require('../../src/app/command/command-runtime');
 const { getGeneralConfigRowIds } = require('../../src/commands/config/state');
+const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
+const {createViewCommandPort} = require('../../src/app/command/view-command-port');
+const {DEFAULT_TUI_THEME} = require('../../src/config/theme-config');
 
 const PROJECT_PATH = '/work/repo/SYSTEM.md';
 const GLOBAL_PATH = '/home/user/.echo/SYSTEM.md';
@@ -49,10 +52,17 @@ function createSystemPromptDriver(options = {}) {
   };
 
   const handler = new ConfigCommandHandler();
+  const viewStore = new SurfaceViewStore();
+  const viewPort = createViewCommandPort({
+    appContext: {renderContext: {terminal: {getSize: () => ({columns: 92, rows: 29})}, theme: DEFAULT_TUI_THEME}},
+    store: viewStore
+  });
   const runtime = createCommandRuntime({
     resolveSlashCommand: () => handler,
+    viewStore,
     host: {
       ui: {render() {}, exit() {}},
+      view: viewPort,
       theme: {listThemes: () => []},
       config: {
         readSettings: () => structuredClone(DEFAULT_APP_SETTINGS),
@@ -129,6 +139,7 @@ function createSystemPromptDriver(options = {}) {
     state,
     surface,
     send,
+    readScroll: () => viewStore.scrollOf('read'),
     async openSystemPromptView() {
       assert.equal(surface().view, 'general');
       const target = getGeneralConfigRowIds(surface().state).indexOf('systemPrompt');
@@ -199,27 +210,27 @@ test('system prompt read view scrolls with arrows and page keys, then returns to
   await driver.send(INPUT_EVENTS.SUBMIT);
 
   assert.equal(driver.surface().state.mode, 'read');
-  assert.equal(driver.surface().state.readScroll, 0);
+  assert.equal(driver.readScroll(), 0);
 
   await driver.send(INPUT_EVENTS.MOVE_DOWN);
   await driver.send(INPUT_EVENTS.MOVE_DOWN);
-  assert.equal(driver.surface().state.readScroll, 2);
+  assert.equal(driver.readScroll(), 2);
 
   await driver.send(INPUT_EVENTS.PAGE_DOWN);
   // 30 行内容在 26 行预算下可滚动 9 行，翻页在边界处夹取。
-  assert.equal(driver.surface().state.readScroll, 9);
+  assert.equal(driver.readScroll(), 9);
 
   await driver.send(INPUT_EVENTS.PAGE_UP);
-  assert.equal(driver.surface().state.readScroll, 0);
+  assert.equal(driver.readScroll(), 0);
 
   for (let index = 0; index < 40; index += 1) {
     await driver.send(INPUT_EVENTS.MOVE_DOWN);
   }
-  assert.equal(driver.surface().state.readScroll, 9);
+  assert.equal(driver.readScroll(), 9);
 
   await driver.send(INPUT_EVENTS.ESCAPE);
   assert.equal(driver.surface().state.mode, 'menu');
-  assert.equal(driver.surface().state.readScroll, 0);
+  assert.equal(driver.readScroll(), 0);
 });
 
 test('editing the project file prefills builtin text and writes through the explicit confirm step', async () => {

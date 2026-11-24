@@ -3,12 +3,32 @@ import {displayWidth, safeRenderWidth} from '../layout';
 import {activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme} from '../colors';
 import {sectionTitle} from './config-panel-rows';
 import {clampPlainText, padVisibleText} from './text';
-import {clampIndex, createSelectedWindowRows, normalizeLineLimit} from './window';
+import {createSelectedWindowRows, normalizeLineLimit} from './window';
+import {surfaceHint} from './surface-hints';
+import {resolveSelectionIndex} from '../../types/command';
 
-import type {AgentsCommandRow, AgentsCommandSection, AgentsCommandSummary, AgentsCommandSurface} from '../../types/command';
+import type {
+  AgentsCommandSection,
+  AgentsCommandSummary,
+  AgentsCommandSurface,
+  SurfaceBadge,
+  SurfaceFact,
+  SurfaceFocusEntry,
+  SurfaceItem
+} from '../../types/command';
 import type {FooterLayout} from '../../types/render';
 
 const AGENTS_SURFACE_HORIZONTAL_MARGIN = 4;
+
+/** 把领域选中标识投影为可见下标；标识失效时回落到首行。 */
+function resolveRowIndex(surface: AgentsCommandSurface): number {
+  return resolveSelectionIndex(surface.content.entries, (focus) => focus.entry.id, surface.selectedId);
+}
+
+/** 条目的主文本：事实与开关用 label，条目与动作用 title。 */
+function entryLabel(focus: SurfaceFocusEntry): string {
+  return focus.kind === 'fact' || focus.kind === 'toggle' ? focus.entry.label : focus.entry.title;
+}
 const AGENTS_DEFAULT_BODY_ROWS = 9;
 // 96 列终端扣除安全渲染宽度与卡片边距后正文为 87 列，低于该宽度改用上下堆叠布局。
 const AGENTS_WIDE_CONTENT_MIN_WIDTH = 87;
@@ -86,7 +106,7 @@ export function renderAgentsSurface(
     ...visibleMessages.filter((message) => message.token === 'warning').map((message) => renderMessage(normalizeSingleLineText(message.text), message.token, contentWidth, theme)),
     ...body.rows,
     ...visibleMessages.filter((message) => message.token !== 'warning').map((message) => renderMessage(normalizeSingleLineText(message.text), message.token, contentWidth, theme)),
-    ...(showHint ? [renderLine(ansi.dim(clampPlainText(normalizeSingleLineText(surface.dismissHint), contentWidth)), contentWidth, theme)] : []),
+    ...(showHint ? [renderLine(ansi.dim(clampPlainText(normalizeSingleLineText(surfaceHint(surface)), contentWidth)), contentWidth, theme)] : []),
     ...(showChrome ? [renderBottom(boxWidth, theme)] : [])
   ];
 
@@ -117,7 +137,7 @@ function renderBody(surface: AgentsCommandSurface, contentWidth: number, bodyBud
     return renderInstructionsEditor(surface, editText || '', contentWidth, bodyBudget, theme);
   }
 
-  if (surface.rows.length === 0) {
+  if (surface.content.entries.length === 0) {
     return withoutCursor([renderLine(ansi.dim('当前范围没有 Agent。'), contentWidth, theme)]);
   }
 
@@ -137,12 +157,12 @@ function renderListBody(surface: AgentsCommandSurface, contentWidth: number, bod
 
 /** 宽屏把列表窗口与摘要按同一高度合并，避免摘要额外消耗 footer 行数。 */
 function renderWideListBody(surface: AgentsCommandSurface, contentWidth: number, bodyBudget: number, theme: FooterTheme): AgentsBodyLayout {
-  const selectedIndex = clampIndex(surface.selectedIndex, surface.rows.length);
+  const selectedIndex = resolveRowIndex(surface);
   const divider = ansi.dim(' │ ');
   const dividerWidth = displayWidth(divider);
   const leftWidth = Math.min(42, Math.max(28, Math.floor((contentWidth - dividerWidth) * 0.38)));
   const rightWidth = Math.max(1, contentWidth - leftWidth - dividerWidth);
-  const listRows = renderListWindowCells(surface.rows, selectedIndex, bodyBudget, leftWidth, theme);
+  const listRows = renderListWindowCells(surface.content.entries, selectedIndex, bodyBudget, leftWidth, theme);
   const summaryRows = surface.summary ? renderSummaryCells(surface.summary, rightWidth, bodyBudget, theme) : [];
   const rowCount = Math.min(Math.max(listRows.length, summaryRows.length), bodyBudget);
   const rows: string[] = [];
@@ -158,10 +178,10 @@ function renderWideListBody(surface: AgentsCommandSurface, contentWidth: number,
 
 /** 窄屏先保留选中列表行，再把核心摘要放在固定分隔线下。 */
 function renderStackedListBody(surface: AgentsCommandSurface, contentWidth: number, bodyBudget: number, theme: FooterTheme): AgentsBodyLayout {
-  const selectedIndex = clampIndex(surface.selectedIndex, surface.rows.length);
+  const selectedIndex = resolveRowIndex(surface);
   const summary = surface.summary;
   if (bodyBudget <= 1 || !summary) {
-    return withoutCursor(renderListWindowCells(surface.rows, selectedIndex, bodyBudget, contentWidth, theme)
+    return withoutCursor(renderListWindowCells(surface.content.entries, selectedIndex, bodyBudget, contentWidth, theme)
       .map((row) => renderLine(row, contentWidth, theme)));
   }
 
@@ -172,14 +192,14 @@ function renderStackedListBody(surface: AgentsCommandSurface, contentWidth: numb
   const divider = dividerRows > 0 ? [renderSectionTitle('当前项', contentWidth, theme)] : [];
   const summaryRows = renderSummaryCells(summary, contentWidth, summaryBudget, theme)
     .map((row) => renderLine(row, contentWidth, theme));
-  const listRows = renderListWindowCells(surface.rows, selectedIndex, listBudget, contentWidth, theme)
+  const listRows = renderListWindowCells(surface.content.entries, selectedIndex, listBudget, contentWidth, theme)
     .map((row) => renderLine(row, contentWidth, theme));
   return withoutCursor([...listRows, ...divider, ...summaryRows]);
 }
 
 /** 详情和表单先按焦点选择窗口，再插入不参与 selectedIndex 的分区标题；超出预算时收缩条目窗口重试。 */
 function renderRowsBody(surface: AgentsCommandSurface, editText: string | undefined, contentWidth: number, bodyBudget: number, theme: FooterTheme): AgentsBodyLayout {
-  const selectedIndex = clampIndex(surface.selectedIndex, surface.rows.length);
+  const selectedIndex = resolveRowIndex(surface);
   for (let itemBudget = bodyBudget; itemBudget >= 1; itemBudget -= 1) {
     const projected = projectRowsWindow(surface, selectedIndex, itemBudget, editText, contentWidth, theme, true);
     if (projected.rows.length <= bodyBudget) return projected;
@@ -201,8 +221,8 @@ function projectRowsWindow(
   let cursorRow = 0;
   let cursorColumn = 0;
   let showCursor = false;
-  let previousSection: AgentsCommandSection | undefined;
-  const visibleRows = createSelectedWindowRows(surface.rows, selectedIndex, itemBudget);
+  let previousSection: string | undefined;
+  const visibleRows = createSelectedWindowRows(surface.content.entries, selectedIndex, itemBudget);
 
   for (const windowRow of visibleRows) {
     if (windowRow.kind === 'more') {
@@ -211,20 +231,20 @@ function projectRowsWindow(
     }
 
     const active = windowRow.index === selectedIndex;
-    const row = normalizeRow(windowRow.item);
-    if (showSections && row.section && row.section !== previousSection) {
-      rows.push(renderSectionTitle(SECTION_LABELS[row.section], contentWidth, theme));
+    const focus = normalizeEntry(windowRow.item);
+    if (showSections && focus.group && focus.group !== previousSection) {
+      rows.push(renderSectionTitle(SECTION_LABELS[focus.group as AgentsCommandSection] ?? focus.group, contentWidth, theme));
     }
-    previousSection = row.section;
-    if (active && editText !== undefined && surface.editField && row.id === surface.editField) {
-      const editing = renderEditingField(row, editText, surface.editCursor || 0, contentWidth, theme);
+    previousSection = focus.group;
+    if (active && editText !== undefined && surface.editField && focus.entry.id === surface.editField) {
+      const editing = renderEditingField(focus, editText, surface.editCursor || 0, contentWidth, theme);
       cursorRow = rows.length;
       cursorColumn = editing.cursorColumn;
       showCursor = true;
       rows.push(editing.row);
       continue;
     }
-    rows.push(renderRow(row, active, contentWidth, theme));
+    rows.push(renderRow(focus, active, contentWidth, theme));
   }
 
   return {rows, cursorColumn, cursorRow, showCursor};
@@ -250,32 +270,35 @@ function formatStats(surface: AgentsCommandSurface): string {
 }
 
 /** 创建包含焦点的紧凑列表窗口；返回未加外框的固定宽度单元格。 */
-function renderListWindowCells(rows: AgentsCommandRow[], selectedIndex: number, budget: number, width: number, theme: FooterTheme): string[] {
-  return createSelectedWindowRows(rows, selectedIndex, budget).map((entry) => {
+function renderListWindowCells(entries: SurfaceFocusEntry[], selectedIndex: number, budget: number, width: number, theme: FooterTheme): string[] {
+  return createSelectedWindowRows(entries, selectedIndex, budget).map((entry) => {
     if (entry.kind === 'more') {
       // 提示文案先在纯文本上裁剪再着色，保证极窄单元格内也不会超出声明宽度。
       const hint = clampCellText(`  ${entry.direction === 'up' ? '↑' : '↓'} ${entry.count} 更多`, width);
       return padVisibleText(ansi.dim(hint), width);
     }
-    return renderListCell(normalizeRow(entry.item), entry.index === selectedIndex, width, theme);
+    return renderListCell(normalizeEntry(entry.item), entry.index === selectedIndex, width, theme);
   });
 }
 
-/** 列表行独立表达定义选择与启停，完整策略和来源由选中项摘要展示。 */
-function renderListCell(row: AgentsCommandRow, active: boolean, width: number, theme: FooterTheme): string {
-  if (row.kind === 'agent') {
-    const status = resolveStatus(row.status);
-    const source = formatSource(row.sourceKind);
-    const capability = formatCapability(row.capability);
-    const enablement = row.enablement ? row.enablement.enabled === undefined ? '启停不可用' : row.enablement.enabled ? '启用' : '停用' : '';
-    const detail = `${status.marker} ${status.label}${enablement ? ` · ${enablement}` : ''} · ${source}${capability ? ` · ${capability}` : ''}`;
-    return renderSelectableCell(row.label, detail, active, width, theme, status.token);
+/**
+ * 列表单元格：左侧是名称，右侧是状态投影加附加标记。
+ * Agent 与诊断行共用同一形状——诊断行只是没有标记，因此不需要单独的行原语。
+ * 返回未加外框的单元格，由调用方负责整行。
+ */
+function renderListCell(focus: SurfaceFocusEntry, active: boolean, width: number, theme: FooterTheme): string {
+  if (focus.kind === 'action') {
+    return renderSelectableCell(focus.entry.title, focus.entry.detail || '按 Enter 执行', active, width, theme, focus.entry.tone === 'danger' ? 'danger' : 'accent');
   }
-  if (row.kind === 'action') {
-    return renderSelectableCell(row.label, row.description || '按 Enter 执行', active, width, theme, row.tone === 'danger' ? 'danger' : 'accent');
+
+  if (focus.kind !== 'item') {
+    return renderSelectableCell(entryLabel(focus), '', active, width, theme, 'accent');
   }
-  const status = resolveStatus(row.status || 'diagnostic');
-  return renderSelectableCell(row.label, `${status.marker} ${status.label}`, active, width, theme, status.token);
+
+  const status = resolveStatus(focus.entry.status);
+  const badges = (focus.entry.badges || []).map(formatBadge).filter(Boolean);
+  const detail = `${status.marker} ${status.label}${badges.map((badge) => ` · ${badge}`).join('')}`;
+  return renderSelectableCell(focus.entry.title, detail, active, width, theme, status.token);
 }
 
 /** 摘要按重要性生成有限行；内容先在纯文本上裁剪，再应用 dim、警告等样式。 */
@@ -329,11 +352,11 @@ function resolveStatus(status: string | undefined): StatusProjection {
   return {label, marker: '?', token: 'warning'};
 }
 
-function formatSource(sourceKind: AgentsCommandRow['sourceKind']): string {
+function formatSource(sourceKind: string | undefined): string {
   return sourceKind === 'builtin' ? '内置' : sourceKind === 'project' ? '项目' : sourceKind === 'user' ? '用户' : '未知来源';
 }
 
-function formatCapability(capability: AgentsCommandRow['capability']): string {
+function formatCapability(capability: string | undefined): string {
   return capability === 'readonly' ? '只读' : capability === 'general' ? '通用' : '';
 }
 
@@ -342,39 +365,48 @@ function renderSectionTitle(label: string, contentWidth: number, theme: FooterTh
   return renderLine(sectionTitle(label, contentWidth, theme), contentWidth, theme);
 }
 
-function renderRow(row: AgentsCommandRow, active: boolean, contentWidth: number, theme: FooterTheme): string {
-  if (row.kind === 'agent') {
-    return renderLine(renderListCell(row, active, contentWidth, theme), contentWidth, theme);
+/**
+ * 非列表层级的整行渲染。
+ * 条目类型决定行原语：动作走动作行，多选条目走圆点行，事实走字段行。
+ * 字段行与圆点行自带外框，不能再套一层 renderLine。
+ */
+function renderRow(focus: SurfaceFocusEntry, active: boolean, contentWidth: number, theme: FooterTheme): string {
+  if (focus.kind === 'action') {
+    const token = focus.entry.tone === 'danger' ? 'danger' : 'accent';
+    return renderLine(renderSelectableCell(focus.entry.title, focus.entry.detail, active, contentWidth, theme, token), contentWidth, theme);
   }
-  if (row.kind === 'action') {
-    const token = row.tone === 'danger' ? 'danger' : row.tone === 'warning' ? 'warning' : 'accent';
-    return renderLine(renderSelectableCell(row.label, row.description, active, contentWidth, theme, token), contentWidth, theme);
+
+  if (focus.kind === 'item' && focus.entry.selected !== undefined) {
+    return renderToolRow(focus.entry, active, contentWidth, theme);
   }
-  if (row.kind === 'confirm') {
-    return renderLine(renderSelectableCell(row.label, row.description, active, contentWidth, theme, row.tone === 'danger' ? 'danger' : 'accent'), contentWidth, theme);
+
+  if (focus.kind === 'item') {
+    return renderLine(renderListCell(focus, active, contentWidth, theme), contentWidth, theme);
   }
-  if (row.kind === 'tool') {
-    return renderToolRow(row, active, contentWidth, theme);
+
+  if (focus.kind === 'fact') {
+    return renderFieldRow(focus.entry, active, contentWidth, theme);
   }
-  return renderFieldRow(row, active, contentWidth, theme);
+
+  return renderFieldRow({id: focus.entry.id, label: focus.entry.label, value: ''}, active, contentWidth, theme);
 }
 
 /** 工具多选沿用 Skills surface 的实心/空心圆点，不使用复选框字形。 */
-function renderToolRow(row: AgentsCommandRow, active: boolean, contentWidth: number, theme: FooterTheme): string {
+function renderToolRow(item: SurfaceItem, active: boolean, contentWidth: number, theme: FooterTheme): string {
   const rowWidth = Math.max(1, contentWidth - (active ? 1 : 0));
   const prefix = active ? ' ' : '  ';
-  const detail = row.description || '';
-  const naturalLabelWidth = displayWidth(`● ${row.label}`);
+  const detail = item.detail || '';
+  const naturalLabelWidth = displayWidth(`● ${item.title}`);
   const detailWidth = calculateRightColumnWidth(displayWidth(detail), naturalLabelWidth, rowWidth, displayWidth(prefix));
   const labelWidth = Math.max(0, rowWidth - detailWidth);
   const gapWidth = calculateColumnGap(labelWidth, displayWidth(prefix), detailWidth);
   const contentBudget = Math.max(0, labelWidth - displayWidth(prefix) - gapWidth);
   const marker = contentBudget > 0
-    ? tokenText(theme, row.selected ? 'success' : 'off', row.selected ? ansi.bold('●') : '○')
+    ? tokenText(theme, item.selected ? 'success' : 'off', item.selected ? ansi.bold('●') : '○')
     : '';
   const separator = contentBudget > 1 ? ' ' : '';
-  const visibleLabel = clampCellText(row.label, Math.max(0, contentBudget - displayWidth(marker) - displayWidth(separator)));
-  const labelToken = row.status === 'invalid' || row.status === 'stale' ? 'warning' : active ? 'accentStrong' : 'accent';
+  const visibleLabel = clampCellText(item.title, Math.max(0, contentBudget - displayWidth(marker) - displayWidth(separator)));
+  const labelToken = item.status === 'invalid' || item.status === 'stale' ? 'warning' : active ? 'accentStrong' : 'accent';
   const label = tokenText(theme, labelToken, active ? ansi.bold(visibleLabel) : visibleLabel);
   const detailText = detailWidth > 0 ? ansi.dim(clampCellText(detail, detailWidth)) : '';
   const body = `${padVisibleText(`${prefix}${marker}${separator}${label}`, labelWidth)}${padLeftVisibleText(detailText, detailWidth)}`;
@@ -382,15 +414,15 @@ function renderToolRow(row: AgentsCommandRow, active: boolean, contentWidth: num
 }
 
 /** 字段值使用动态右列；短值贴右展示，长值只在右列预算内按 grapheme 截断。 */
-function renderFieldRow(row: AgentsCommandRow, active: boolean, contentWidth: number, theme: FooterTheme): string {
+function renderFieldRow(fact: SurfaceFact, active: boolean, contentWidth: number, theme: FooterTheme): string {
   const rowWidth = Math.max(1, contentWidth - (active ? 1 : 0));
   const prefix = active ? ' ' : '  ';
-  const value = row.description || '';
-  const valueWidth = calculateRightColumnWidth(displayWidth(value), displayWidth(row.label), rowWidth, displayWidth(prefix));
+  const value = fact.value || '';
+  const valueWidth = calculateRightColumnWidth(displayWidth(value), displayWidth(fact.label), rowWidth, displayWidth(prefix));
   const labelWidth = Math.max(0, rowWidth - valueWidth);
   const gapWidth = calculateColumnGap(labelWidth, displayWidth(prefix), valueWidth);
-  const labelText = clampCellText(row.label, Math.max(0, labelWidth - displayWidth(prefix) - gapWidth));
-  const labelToken = active ? 'accentStrong' : row.tone === 'danger' ? 'danger' : row.tone === 'warning' ? 'warning' : row.readonly ? 'muted' : 'accent';
+  const labelText = clampCellText(fact.label, Math.max(0, labelWidth - displayWidth(prefix) - gapWidth));
+  const labelToken = active ? 'accentStrong' : fact.tone === 'danger' ? 'danger' : fact.tone === 'warning' ? 'warning' : fact.readonly ? 'muted' : 'accent';
   const label = tokenText(theme, labelToken, active ? ansi.bold(labelText) : labelText);
   const valueText = valueWidth > 0 ? ansi.dim(clampCellText(value, valueWidth)) : '';
   const body = `${padVisibleText(`${prefix}${label}`, labelWidth)}${padLeftVisibleText(valueText, valueWidth)}`;
@@ -398,16 +430,16 @@ function renderFieldRow(row: AgentsCommandRow, active: boolean, contentWidth: nu
 }
 
 /** 编辑态保持右列对齐，并额外为行尾光标保留一列，防止光标落到卡片边框上。 */
-function renderEditingField(row: AgentsCommandRow, text: string, cursor: number, contentWidth: number, theme: FooterTheme): {cursorColumn: number; row: string} {
+function renderEditingField(focus: SurfaceFocusEntry, text: string, cursor: number, contentWidth: number, theme: FooterTheme): {cursorColumn: number; row: string} {
   const rowWidth = Math.max(1, contentWidth - 1);
   const desiredValueWidth = Math.max(1, displayWidth(text.replace(/\n/gu, ' ')) + 1);
-  const calculatedValueWidth = calculateRightColumnWidth(desiredValueWidth, displayWidth(row.label), rowWidth, 1);
+  const calculatedValueWidth = calculateRightColumnWidth(desiredValueWidth, displayWidth(entryLabel(focus)), rowWidth, 1);
   const valueWidth = Math.max(1, calculatedValueWidth);
   const labelWidth = Math.max(0, rowWidth - valueWidth);
   const prefix = labelWidth > 0 ? ' ' : '';
   const gapWidth = calculateColumnGap(labelWidth, displayWidth(prefix), valueWidth);
   const projected = projectSingleLineEditor(text, cursor, valueWidth);
-  const label = tokenText(theme, 'accentStrong', ansi.bold(clampCellText(row.label, Math.max(0, labelWidth - displayWidth(prefix) - gapWidth))));
+  const label = tokenText(theme, 'accentStrong', ansi.bold(clampCellText(entryLabel(focus), Math.max(0, labelWidth - displayWidth(prefix) - gapWidth))));
   const body = `${padVisibleText(`${prefix}${label}`, labelWidth)}${padVisibleText(projected.text, valueWidth)}`;
   return {
     cursorColumn: CONTENT_COLUMN_OFFSET + 1 + labelWidth + projected.cursorColumn,
@@ -453,12 +485,41 @@ function normalizeEditorText(value: string): string {
   return value.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/gu, ' ');
 }
 
-function normalizeRow(row: AgentsCommandRow): AgentsCommandRow {
+/** 外部文本可能带终端控制字符：只在渲染前清理主次文本，业务字段本身不改。 */
+function normalizeEntry(focus: SurfaceFocusEntry): SurfaceFocusEntry {
+  if (focus.kind === 'fact') {
+    // 值与备注同样来自文件路径、诊断等外部文本，必须一起压成单行，
+    // 否则内嵌换行会让实际终端行数超出 footer 的预算计算。
+    return {
+      ...focus,
+      entry: {
+        ...focus.entry,
+        label: normalizeSingleLineText(focus.entry.label),
+        value: normalizeSingleLineText(focus.entry.value),
+        ...(focus.entry.note === undefined ? {} : {note: normalizeSingleLineText(focus.entry.note)})
+      }
+    };
+  }
+
+  if (focus.kind === 'toggle') {
+    return {...focus, entry: {...focus.entry, label: normalizeSingleLineText(focus.entry.label)}};
+  }
+
   return {
-    ...row,
-    ...(row.description === undefined ? {} : {description: normalizeSingleLineText(row.description)}),
-    label: normalizeSingleLineText(row.label)
+    ...focus,
+    entry: {
+      ...focus.entry,
+      title: normalizeSingleLineText(focus.entry.title),
+      ...(focus.entry.detail === undefined ? {} : {detail: normalizeSingleLineText(focus.entry.detail)})
+    }
   };
+}
+
+/** 附加标记按维度本地化；取值未知时回落到原始值，不吞掉领域事实。 */
+function formatBadge(badge: SurfaceBadge): string {
+  if (badge.kind === 'source') return formatSource(badge.value);
+  if (badge.kind === 'capability') return formatCapability(badge.value);
+  return badge.value === 'enabled' ? '启用' : badge.value === 'disabled' ? '停用' : '启停不可用';
 }
 
 /** 返回未加外框的可聚焦单元格，供全宽行与宽屏左栏共享。 */

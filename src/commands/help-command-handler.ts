@@ -2,7 +2,7 @@ import { INPUT_EVENTS } from '../input/event-types';
 import type { CommandHandler, CommandHost, CommandSession, InfoCommandSurface } from '../types/command';
 import type { InputEvent } from '../types/input';
 
-const HELP_SURFACE: InfoCommandSurface & { title: string; lines: string[]; dismissHint: string } = {
+const HELP_SURFACE: InfoCommandSurface = {
   kind: 'info',
   title: '/help',
   lines: [
@@ -13,8 +13,7 @@ const HELP_SURFACE: InfoCommandSurface & { title: string; lines: string[]; dismi
     '工作流：/init 生成或评审当前指令文件 · /review 审查当前代码变更',
     '旁路：/btw [问题] 打开临时只读多轮会话 · Esc 丢弃并返回主会话',
     'Skills：/<skill-name> [arguments] 调用已启用 skill'
-  ],
-  dismissHint: 'Esc 关闭帮助'
+  ]
 };
 
 /**

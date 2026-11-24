@@ -1,0 +1,110 @@
+// command surface 内容滚动的唯一上界与可见窗口来源。
+// command 层不得自行计算这些数值；handler 通过受控视图端口间接使用。
+
+import {calculateCopyPreviewMaxScroll} from './copy-surface';
+import {calculateDiffDetailMaxScroll} from './diff-surface';
+import {calculateFilePickerPreviewMaxScroll} from './file-picker-surface';
+import {calculateHooksDetailMaxScroll} from './hooks-surface';
+import {calculateResumePreviewMaxScroll} from './resume-surface';
+import {calculateStatusNavigation} from './status-surface';
+import {calculateUsageNavigation} from './usage-surface';
+import {projectSystemPromptRead} from './system-prompt-surface';
+
+import type {CommandSurface, SurfaceScrollDomain, SurfaceScrollMetrics, SurfaceViewport} from '../../types/command';
+import type {TuiTheme} from '../../config/theme-config';
+
+type SurfaceMetricsOptions = {
+  theme?: TuiTheme; // 需要按主题投影时传入；缺省使用默认主题。
+};
+
+/**
+ * 返回当前 surface 内容区域对应的滚动域。
+ * 只有需要各自保留阅读位置的 surface 才使用非 `content` 的域。
+ */
+function surfaceScrollDomain(surface: CommandSurface): SurfaceScrollDomain {
+  if (surface.kind === 'status') {
+    return surface.page;
+  }
+
+  if (surface.kind === 'config' && surface.view === 'systemPrompt') {
+    return 'read';
+  }
+
+  return 'content';
+}
+
+/**
+ * 返回分页列表（例如 `/usage` 的日期窗口）的一页条目数与最大窗口偏移。
+ * 分页与内容滚动是两种语义：分页窗口与选中项联动，内容偏移是阅读位置。
+ */
+function surfacePageMetrics(surface: CommandSurface, viewport: SurfaceViewport): {pageSize: number; maxOffset: number} {
+  if (surface.kind === 'usage') {
+    const navigation = calculateUsageNavigation(surface, viewport.width, viewport.bodyHeight);
+    return {pageSize: Math.max(1, navigation.windowSize), maxOffset: navigation.maxOffset};
+  }
+
+  return {pageSize: 1, maxOffset: 0};
+}
+
+/**
+ * 返回当前 surface 内容区域的最大滚动偏移与一屏行数。
+ * 不支持内容滚动的 surface 返回零值，调用方无需按 kind 分支。
+ */
+function surfaceScrollMetrics(surface: CommandSurface, viewport: SurfaceViewport, options: SurfaceMetricsOptions = {}): SurfaceScrollMetrics {
+  const maxLines = viewport.bodyHeight;
+  const width = viewport.width;
+  const theme = options.theme;
+  const domain = surfaceScrollDomain(surface);
+
+  if (surface.kind === 'diff') {
+    const maxScroll = calculateDiffDetailMaxScroll(surface, width, maxLines);
+    return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
+  }
+
+  if (surface.kind === 'copy') {
+    const maxScroll = calculateCopyPreviewMaxScroll(surface, width, maxLines);
+    return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
+  }
+
+  if (surface.kind === 'resume') {
+    const maxScroll = calculateResumePreviewMaxScroll(surface, width, maxLines);
+    return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
+  }
+
+  if (surface.kind === 'file_picker') {
+    const maxScroll = calculateFilePickerPreviewMaxScroll(surface, width, maxLines, theme);
+    return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
+  }
+
+  if (surface.kind === 'hooks') {
+    const maxScroll = calculateHooksDetailMaxScroll(surface, width, maxLines);
+    return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
+  }
+
+  if (surface.kind === 'status') {
+    const navigation = calculateStatusNavigation(surface, width, maxLines);
+    return {domain, ...navigation};
+  }
+
+  if (surface.kind === 'config' && surface.view === 'systemPrompt') {
+    const projection = projectSystemPromptRead({
+      columns: width,
+      content: surface.state.baseContent,
+      maxLines,
+      offset: 0
+    });
+    return {domain, maxScroll: projection.maxScroll, windowSize: Math.max(1, projection.viewport)};
+  }
+
+  return {domain, maxScroll: 0, windowSize: 1};
+}
+
+export {
+  surfacePageMetrics,
+  surfaceScrollDomain,
+  surfaceScrollMetrics
+};
+
+export type {
+  SurfaceMetricsOptions
+};

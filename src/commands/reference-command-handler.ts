@@ -7,6 +7,7 @@ import {
 } from './session/session-browser';
 import {SessionBrowserPreviewController} from './session/session-browser-preview-controller';
 
+import {resolveSelectionIndex} from '../types/command';
 import type {CommandHandler, CommandHost, CommandSession, InfoCommandSurface, ResumeCommandSurface} from '../types/command';
 import type {InputEvent} from '../types/input';
 import type {TranscriptSessionSummary} from '../types/transcript';
@@ -20,28 +21,25 @@ function createEmptySurface(): InfoCommandSurface {
   return {
     kind: 'info',
     title: '/reference',
-    lines: ['当前目录没有可引用的其他历史会话。'],
-    dismissHint: 'Esc 关闭'
+    lines: ['当前目录没有可引用的其他历史会话。']
   };
 }
 
 /** 把共享会话浏览状态投影为引用场景的标题、标签和操作提示。 */
 function createReferenceSurface(data: ReferenceData): ResumeCommandSurface {
   return createSessionBrowserSurface(data, {
+    action: 'reference',
     title: `/reference 引用对话 (${data.sessions.length})`,
-    createSessionItem(session) {
-      // 与 /resume 一致：左栏只放标题，时间移到右栏标题。
-      return {label: session.title};
-    },
-    emptyPreviewHint: '没有可预览消息',
-    dismissHint: '↑↓ 选择/滚动 · →/Tab 预览 · ← 列表 · Enter 引用 · Esc 取消'
+    // 与 /resume 一致：左栏只放标题，时间移到右栏标题。
+    createSessionItem: (session) => session.title,
+    emptyPreviewHint: '没有可预览消息'
   });
 }
 
 /** 确认当前会话并进入 pending 状态；失败时重新打开独立错误 surface。 */
 async function confirmReference(session: CommandSession<ReferenceData>, host: CommandHost): Promise<void> {
   const data = normalizeSessionBrowserData(session.data);
-  const selected = data.sessions[data.selectedIndex];
+  const selected = data.sessions[resolveSelectionIndex(data.sessions, (session) => session.sessionId, data.selectedId)];
 
   if (!selected) {
     return;
@@ -60,8 +58,7 @@ async function confirmReference(session: CommandSession<ReferenceData>, host: Co
     surface: {
       kind: 'info',
       title: '/reference 引用失败',
-      lines: [result.error || '引用准备失败'],
-      dismissHint: 'Esc 关闭'
+      lines: [result.error || '引用准备失败']
     },
     data: null
   });
@@ -112,14 +109,32 @@ export class ReferenceCommandHandler implements CommandHandler<ReferenceData> {
     }
 
     const current = normalizeSessionBrowserData(session.data);
+
+    // 内容焦点下方向键只滚动右栏预览，不移动左侧选中项（与 /resume 同一口径）。
+    if ((event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN)
+      && host.view.focusedPane() === 'content') {
+      if (host.view.scrollContent(session.surface, event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1)) {
+        host.ui.render();
+      }
+      return;
+    }
+
     const navigation = navigateSessionBrowser(current, event);
     if (navigation.handled) {
+      // 焦点切换属于视图态，不体现在 data 上，必须单独重绘，否则 →/Tab 会看起来没反应。
+      const focusChanged = navigation.focusPane ? host.view.focusPane(navigation.focusPane) : false;
       if (navigation.changed) {
-        const selectionChanged = navigation.data.selectedIndex !== current.selectedIndex;
+        const selectionChanged = navigation.data.selectedId !== current.selectedId;
+        // 换选中项时内容区回到开头：否则新会话会沿用上一个会话的阅读位置（与 /resume 一致）。
+        if (selectionChanged) {
+          host.view.resetContentScroll(session.surface);
+        }
         host.session.update({data: navigation.data, surface: createReferenceSurface(navigation.data)});
         if (selectionChanged) {
           this.schedulePreview(navigation.data, host, 120);
         }
+      } else if (focusChanged) {
+        host.ui.render();
       }
       return;
     }

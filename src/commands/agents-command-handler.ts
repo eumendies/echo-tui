@@ -2,6 +2,7 @@ import {isDeepStrictEqual} from 'node:util';
 
 import {INPUT_EVENTS} from '../input/event-types';
 import * as composer from '../input/composer';
+import {moveFocusId, resolveFocusId, resolveSelectionId, surfaceFocusIds} from '../types/command';
 import {
   GENERAL_SUBAGENT_TOOL_CEILING,
   READONLY_SUBAGENT_TOOL_CEILING
@@ -12,7 +13,6 @@ import {selectSubagentEnablement} from '../agent/subagent/settings';
 import type {ComposerState} from '../types/composer';
 import type {
   AgentsCommandDraft,
-  AgentsCommandRow,
   AgentsCommandSummary,
   AgentsCommandSurface,
   AgentsCommandTab,
@@ -21,7 +21,11 @@ import type {
   CommandAgentsSnapshot,
   CommandHandler,
   CommandHost,
-  CommandSession
+  CommandSession,
+  SurfaceBadge,
+  SurfaceContent,
+  SurfaceFocusEntry,
+  SurfaceStatus
 } from '../types/command';
 import type {InputEvent} from '../types/input';
 import type {AgentManagementItem, AgentManagementScope} from '../agent/subagent/management-store';
@@ -81,7 +85,7 @@ type AgentsManageData = {
   instructionsComposer?: ComposerState; // instructions 独立多行 composer 状态。
   mode: AgentsCommandSurface['mode']; // 当前列表、详情、表单或子页面层级。
   selected?: AgentsSelection; // 当前详情或删除目标身份。
-  selectedIndex: number; // 当前页面 rows 中的焦点位置。
+  selectedId: string; // 动态行层级的焦点行 id；form/confirm 的固定菜单由各自下标字段表达。
   snapshot: CommandAgentsSnapshot; // 当前管理扫描、sidecar 与模型目录快照。
 };
 
@@ -97,15 +101,13 @@ const NEXT_TURN_FEEDBACK = '✓ 已保存，将在下一次 assistant turn 生�
 
 /** 把 controller 状态投影为与文件系统完全隔离的 Agents surface 快照。 */
 function createAgentsSurface(data: AgentsManageData): AgentsCommandSurface {
-  const rows = getRows(data);
-  const selectedIndex = clampIndex(data.selectedIndex, rows.length);
-  const selectedRow = rows[selectedIndex];
+  const selectedId = selectedRowId(data);
   const editText = data.edit ? composer.getText(data.edit.composer) : data.instructionsComposer ? composer.getText(data.instructionsComposer) : undefined;
   const editCursor = data.edit?.composer.cursor ?? data.instructionsComposer?.cursor;
   const notice = createNotice(data);
   return {
     activeTab: data.activeTab,
-    dismissHint: createDismissHint(data),
+    unsavedEnablement: Boolean(data.enablement && data.enablement.value !== data.enablement.original),
     ...(editCursor !== undefined ? {editCursor} : {}),
     ...(data.edit ? {editField: data.edit.field} : {}),
     ...(editText !== undefined ? {editText} : {}),
@@ -114,10 +116,10 @@ function createAgentsSurface(data: AgentsManageData): AgentsCommandSurface {
     kind: 'agents',
     mode: data.mode,
     ...(notice ? {notice} : {}),
-    rows,
-    selectedIndex,
-    ...(data.mode === 'list' ? {stats: createListStats(data, rows)} : {}),
-    ...(data.mode === 'list' && selectedRow ? {summary: createListSummary(data, selectedRow)} : {}),
+    content: createContent(data),
+    selectedId,
+    ...(data.mode === 'list' ? {stats: createListStats(data)} : {}),
+    ...(data.mode === 'list' && selectedId ? {summary: createListSummary(data, selectedId)} : {}),
     tabs: AGENTS_TABS.map((tab) => ({...tab})),
     title: createTitle(data, editText)
   };
@@ -134,85 +136,146 @@ function createTitle(data: AgentsManageData, editText?: string): string {
   return `AGENTS · ${AGENTS_TABS.find((tab) => tab.id === data.activeTab)?.label || 'Overview'}`;
 }
 
-/** 按当前页面提示操作；详情草稿变化直接标在底部提示中，不另占状态行。 */
-function createDismissHint(data: AgentsManageData): string {
-  if (data.edit) return '输入字段 · Enter 应用 · Esc 取消字段编辑';
-  if (data.mode === 'instructions') return '编辑 instructions · Ctrl+J 换行 · Enter/Esc 返回表单';
-  if (data.mode === 'tools') return '↑/↓ 选择 · Space 多选 · Enter 激活可见选项 · Esc 返回表单';
-  if (data.mode === 'skills') return '↑/↓ 选择 · Space 多选 · Enter 激活可见选项 · Esc 返回表单';
-  if (data.mode === 'confirm') return '↑/↓ 选择 · Enter 激活 · Esc 取消并保留草稿';
-  if (data.mode === 'form') return '↑/↓ 选择 · Enter 激活 · ←/→ 调整策略 · Esc 取消不保存';
-  if (data.mode === 'detail') return `${data.enablement && data.enablement.value !== data.enablement.original ? '未保存 · ' : ''}↑/↓ 选择 · Enter/Space/←/→ 切换开关 · 保存后生效 · Esc 取消返回`;
-  return 'Tab/Shift+Tab 切换范围 · ↑/↓ 选择 · Enter 打开 · Esc 关闭';
+/** 按当前层级产出内容集合；界面如何分区与排版由渲染层决定。 */
+function createContent(data: AgentsManageData): SurfaceContent {
+  if (data.mode === 'confirm' && data.confirm) return createConfirmContent(data);
+  if (data.mode === 'tools' && data.customForm) return createToolContent(data.customForm.draft);
+  if (data.mode === 'skills' && (data.customForm || data.builtinForm)) return createSkillContent(data);
+  if (data.mode === 'instructions') {
+    return {entries: [{kind: 'action', entry: {id: 'instructions-done', title: '完成 instructions 编辑'}}]};
+  }
+  if (data.mode === 'form' && data.customForm) return createCustomFormContent(data);
+  if (data.mode === 'form' && data.builtinForm) return createBuiltinFormContent(data);
+  if (data.mode === 'detail') return createDetailContent(data);
+  return createListContent(data);
 }
 
-function getRows(data: AgentsManageData): AgentsCommandRow[] {
-  if (data.mode === 'confirm' && data.confirm) return createConfirmRows(data);
-  if (data.mode === 'tools' && data.customForm) return createToolRows(data.customForm.draft);
-  if (data.mode === 'skills' && (data.customForm || data.builtinForm)) return createSkillRows(data);
-  if (data.mode === 'instructions') return [{id: 'instructions-done', kind: 'action', label: '完成 instructions 编辑'}];
-  if (data.mode === 'form' && data.customForm) return createCustomFormRows(data);
-  if (data.mode === 'form' && data.builtinForm) return createBuiltinFormRows(data);
-  if (data.mode === 'detail') return createDetailRows(data);
-  return createListRows(data);
+/** 动态层级的条目 id 即领域身份（`agent:<来源>:<名>`、`tool:<名>`、`create:<scope>` 等）。 */
+const rowIdOf = (id: string): string => id;
+
+/** 当前层级的可聚焦 id 序列。 */
+function focusIds(data: AgentsManageData): string[] {
+  return surfaceFocusIds(createContent(data));
 }
 
-function createListRows(data: AgentsManageData): AgentsCommandRow[] {
+/** 按 id 取当前层级的条目描述，用于读取只影响行为的标记（例如字段是否只读）。 */
+function focusEntryOf(data: AgentsManageData, rowId: string): SurfaceFocusEntry | undefined {
+  return createContent(data).entries.find((focus) => focus.entry.id === rowId);
+}
+
+/** 多选行以 `selected` 是否存在为判据：只有工具与 Skill 行携带该字段。 */
+function isMultiSelectRow(data: AgentsManageData, rowId: string): boolean {
+  const focus = focusEntryOf(data, rowId);
+  return focus?.kind === 'item' && focus.entry.selected !== undefined;
+}
+
+/** 当前层级的焦点条目 id；选中标识失效时回落到首项。 */
+function currentRowId(data: AgentsManageData): string {
+  return resolveFocusId(createContent(data), data.selectedId);
+}
+
+/** 移动一格后的条目 id；到达边界时保持原值。 */
+function moveRowId(data: AgentsManageData, event: InputEvent): string {
+  return moveFocusId(createContent(data), data.selectedId, moveDirection(event));
+}
+
+/**
+ * 当前模式的焦点行 id。
+ * form 与 confirm 是固定菜单，分别以 fieldIndex / confirm.selectedIndex 为准；
+ * 其余模式的行集合会随数据变化，使用领域选中标识。
+ */
+function selectedRowId(data: AgentsManageData): string {
+  if (data.mode === 'form') {
+    const fieldIndex = data.customForm?.fieldIndex ?? data.builtinForm?.fieldIndex ?? 0;
+    return focusIds(data)[fieldIndex] ?? '';
+  }
+
+  if (data.mode === 'confirm') {
+    return focusIds(data)[data.confirm?.selectedIndex ?? 0] ?? '';
+  }
+
+  return resolveFocusId(createContent(data), data.selectedId);
+}
+
+/** 当前 Tab 下的定义项；overview 只列生效候选，其他 Tab 按来源过滤。 */
+function listItems(data: AgentsManageData): CommandAgentsSnapshot['items'] {
   const source = data.activeTab;
-  let items: CommandAgentsSnapshot['items'];
-  if (source === 'overview') {
-    items = data.snapshot.items.filter((item) => item.status === 'active');
-  } else if (source === 'builtin') {
-    items = data.snapshot.items.filter((item) => item.sourceKind === 'builtin');
-  } else {
-    items = data.snapshot.items.filter((item) => item.sourceKind === source);
-  }
-  const rows = items.map((item): AgentsCommandRow => {
-    const builtin = item.sourceKind === 'builtin'
-      ? data.snapshot.builtins.find((candidate) => candidate.name === item.name)
-      : undefined;
-    const draft = item.draft;
-    return {
-      ...(builtin || draft ? {capability: builtin?.capability || draft?.capability} : {}),
-      description: draft?.description || builtin?.description,
-      enablement: item.enablement,
-      ...(builtin || draft ? {effort: builtin?.effort || draft?.effort} : {}),
+  if (source === 'overview') return data.snapshot.items.filter((item) => item.status === 'active');
+  if (source === 'builtin') return data.snapshot.items.filter((item) => item.sourceKind === 'builtin');
+  return data.snapshot.items.filter((item) => item.sourceKind === source);
+}
+
+/** 列表条目的附加标记：启停、来源、能力模板；渲染层负责本地化文案。 */
+function listBadges(data: AgentsManageData, item: CommandAgentsSnapshot['items'][number]): SurfaceBadge[] {
+  const builtin = item.sourceKind === 'builtin' ? data.snapshot.builtins.find((candidate) => candidate.name === item.name) : undefined;
+  const capability = builtin?.capability || item.draft?.capability;
+  return [
+    {
+      kind: 'enablement',
+      value: item.enablement.enabled === undefined ? 'unavailable' : item.enablement.enabled ? 'enabled' : 'disabled'
+    },
+    {kind: 'source', value: item.sourceKind},
+    ...(capability ? [{kind: 'capability' as const, value: capability}] : [])
+  ];
+}
+
+function createListContent(data: AgentsManageData): SurfaceContent {
+  const source = data.activeTab;
+  const entries: SurfaceFocusEntry[] = listItems(data).map((item) => ({
+    kind: 'item',
+    entry: {
       id: `agent:${item.sourceKind}:${item.name}`,
-      kind: 'agent',
-      label: item.name,
-      ...(builtin || draft ? {mcp: builtin?.includeMcpTools || draft?.mcp || false} : {}),
-      ...(builtin?.modelProfileId || draft?.modelProfileId ? {model: builtin?.modelProfileId || draft?.modelProfileId} : {}),
-      ...(builtin || draft ? {skillSummary: formatSkillSummary(builtin?.skillNames ?? draft?.skillNames, data.snapshot.skills)} : {}),
-      sourceKind: item.sourceKind,
-      status: item.status,
-      ...(builtin || draft ? {toolCount: builtin?.localToolNames.length || draft?.tools.length || 0} : {})
-    };
-  });
+      title: item.name,
+      status: item.status as SurfaceStatus,
+      badges: listBadges(data, item)
+    }
+  }));
+
   if (source === 'project' || source === 'user') {
-    rows.push({description: `在 ${source} scope 创建规范化 Markdown 定义`, id: `create:${source}`, kind: 'action', label: '新建 Agent', sourceKind: source});
+    entries.push({kind: 'action', entry: {id: `create:${source}`, title: '新建 Agent', detail: `在 ${source} scope 创建规范化 Markdown 定义`}});
   }
+
   if (source === 'overview') {
     for (const [index, diagnostic] of data.snapshot.diagnostics.entries()) {
-      rows.push({description: diagnostic.message, id: `overview:diagnostic:${index}`, kind: 'field', label: diagnostic.code, readonly: true, status: 'diagnostic'});
+      entries.push({kind: 'item', entry: {id: `overview:diagnostic:${index}`, title: diagnostic.code, status: 'diagnostic'}});
     }
+
     for (const item of data.snapshot.items.filter((candidate) => candidate.status === 'invalid' || candidate.status === 'reserved')) {
       const diagnostic = item.diagnostics[0];
-      if (diagnostic) rows.push({description: `${item.sourceKind} · ${diagnostic.message}`, id: `overview:item-diagnostic:${item.sourceKind}:${item.name}`, kind: 'field', label: `${item.name} · ${diagnostic.code}`, readonly: true, status: item.status});
+
+      if (diagnostic) {
+        entries.push({
+          kind: 'item',
+          entry: {
+            id: `overview:item-diagnostic:${item.sourceKind}:${item.name}`,
+            title: `${item.name} · ${diagnostic.code}`,
+            status: item.status as SurfaceStatus
+          }
+        });
+      }
     }
   }
-  return rows;
+
+  return {entries};
 }
 
 /** 统计定义胜出且启用的候选；配置异常时不发布有效启停计数，停用不算异常。 */
-function createListStats(data: AgentsManageData, rows: AgentsCommandRow[]): NonNullable<AgentsCommandSurface['stats']> {
+function createListStats(data: AgentsManageData): NonNullable<AgentsCommandSurface['stats']> {
+  const items = listItems(data);
   const unavailable = data.snapshot.overrides.some((source) => source.sourceKind === 'user' && source.status === 'invalid');
+  // overview 的异常来自目录级诊断与无效/保留定义；其他 Tab 只有定义自身的异常与失效 override。
+  const issueCount = data.activeTab === 'overview'
+    ? data.snapshot.diagnostics.length
+      + data.snapshot.items.filter((item) => (item.status === 'invalid' || item.status === 'reserved') && item.diagnostics[0]).length
+    : items.filter((item) => item.status === 'invalid' || item.status === 'reserved').length
+      + data.snapshot.overrides.filter((source) => source.status === 'invalid').length;
+
   return {
-    agentCount: rows.filter((row) => row.kind === 'agent').length,
-    issueCount: rows.filter((row) => row.status === 'invalid' || row.status === 'reserved' || row.status === 'diagnostic').length
-      + (data.activeTab === 'overview' ? 0 : data.snapshot.overrides.filter((source) => source.status === 'invalid').length),
+    agentCount: items.length,
+    issueCount,
     ...(unavailable ? {unavailable: true} : {
-      enabledCount: rows.filter((row) => row.kind === 'agent' && row.status === 'active' && row.enablement?.enabled === true).length,
-      disabledCount: rows.filter((row) => row.kind === 'agent' && (row.status === 'active' || row.status === 'shadowed') && row.enablement?.enabled === false).length
+      enabledCount: items.filter((item) => item.status === 'active' && item.enablement.enabled === true).length,
+      disabledCount: items.filter((item) => (item.status === 'active' || item.status === 'shadowed') && item.enablement.enabled === false).length
     })
   };
 }
@@ -228,121 +291,179 @@ function createNotice(data: AgentsManageData): string {
 }
 
 /** 为当前焦点重算策略摘要；启停由列表状态表达，动作或诊断不沿用上一 Agent 内容。 */
-function createListSummary(data: AgentsManageData, row: AgentsCommandRow): AgentsCommandSummary {
-  if (row.kind === 'agent') {
-    const item = findItemForAgentRow(data, row);
-    const sourcePath = item?.sourcePath;
-    // capability 缺失说明物理项没有可解析定义：此时不投影任何继承策略，只保留身份、路径与诊断。
-    const fields: AgentsCommandSummary['fields'] = [];
-    if (row.capability) {
-      fields.push(
-        {label: '模型', value: row.model || '继承父模型'},
-        {label: 'Effort', value: row.effort === 'inherit' || !row.effort ? '继承父 effort' : row.effort},
-        {label: '工具', value: `${row.toolCount ?? 0} 个`},
-        {label: 'Skills', value: row.skillSummary ?? '全部 enabled Skills'},
-        {label: 'MCP', value: row.mcp ? '启用' : '关闭'}
-      );
-    }
-    if (sourcePath) fields.push({label: '来源路径', value: sourcePath});
+function createListSummary(data: AgentsManageData, selectedId: string): AgentsCommandSummary {
+  if (selectedId.startsWith('create:')) {
+    const scope = selectedId.slice('create:'.length);
     return {
-      ...(row.description ? {description: row.description} : {}),
-      diagnostics: item?.diagnostics.map((diagnostic) => diagnostic.message) || [],
-      fields,
-      ...(row.sourceKind ? {sourceKind: row.sourceKind} : {}),
-      ...(row.status ? {status: row.status} : {}),
-      title: row.label
-    };
-  }
-
-  if (row.kind === 'action') {
-    return {
-      ...(row.description ? {description: row.description} : {}),
+      description: `在 ${scope} scope 创建规范化 Markdown 定义`,
       diagnostics: [],
       fields: [],
-      ...(row.sourceKind ? {sourceKind: row.sourceKind} : {}),
-      title: row.label
+      sourceKind: scope as AgentManagementScope,
+      title: '新建 Agent'
     };
   }
 
-  const diagnosticItem = findItemForDiagnosticRow(data, row);
-  const diagnostics = diagnosticItem
-    ? diagnosticItem.diagnostics.map((diagnostic) => diagnostic.message)
-    : row.description ? [row.description] : [];
+  if (selectedId.startsWith('agent:')) {
+    const item = findAgentItem(data, selectedId);
+
+    if (!item) {
+      return {diagnostics: [], fields: [], title: selectedId};
+    }
+
+    const builtin = item.sourceKind === 'builtin' ? data.snapshot.builtins.find((candidate) => candidate.name === item.name) : undefined;
+    const draft = item.draft;
+    const effort = builtin?.effort || draft?.effort;
+    // 没有可解析定义时 capability 缺失：此时不投影任何继承策略，只保留身份、路径与诊断。
+    const fields: AgentsCommandSummary['fields'] = [];
+
+    if (builtin || draft) {
+      fields.push(
+        {label: '模型', value: builtin?.modelProfileId || draft?.modelProfileId || '继承父模型'},
+        {label: 'Effort', value: !effort || effort === 'inherit' ? '继承父 effort' : effort},
+        {label: '工具', value: `${builtin?.localToolNames.length || draft?.tools.length || 0} 个`},
+        {label: 'Skills', value: formatSkillSummary(builtin?.skillNames ?? draft?.skillNames, data.snapshot.skills)},
+        {label: 'MCP', value: builtin?.includeMcpTools || draft?.mcp ? '启用' : '关闭'}
+      );
+    }
+
+    if (item.sourcePath) {
+      fields.push({label: '来源路径', value: item.sourcePath});
+    }
+
+    const description = draft?.description || builtin?.description;
+
+    return {
+      ...(description ? {description} : {}),
+      diagnostics: item.diagnostics.map((diagnostic) => diagnostic.message),
+      fields,
+      sourceKind: item.sourceKind,
+      status: item.status,
+      title: item.name
+    };
+  }
+
+  if (selectedId.startsWith('overview:diagnostic:')) {
+    const diagnostic = data.snapshot.diagnostics[Number(selectedId.slice('overview:diagnostic:'.length))];
+    return {
+      diagnostics: diagnostic ? [diagnostic.message] : [],
+      fields: [],
+      status: 'diagnostic',
+      title: diagnostic?.code || selectedId
+    };
+  }
+
+  const item = findItemForDiagnosticRow(data, selectedId);
+
   return {
-    diagnostics,
-    fields: diagnosticItem?.sourcePath ? [{label: '来源路径', value: diagnosticItem.sourcePath}] : [],
-    ...(diagnosticItem?.sourceKind ? {sourceKind: diagnosticItem.sourceKind} : {}),
-    ...(row.status ? {status: row.status} : {}),
-    title: row.label
+    diagnostics: item?.diagnostics.map((diagnostic) => diagnostic.message) || [],
+    fields: item?.sourcePath ? [{label: '来源路径', value: item.sourcePath}] : [],
+    ...(item?.sourceKind ? {sourceKind: item.sourceKind} : {}),
+    ...(item ? {status: item.status} : {}),
+    title: item ? `${item.name} · ${item.diagnostics[0]?.code || ''}` : selectedId
   };
 }
 
-/** 按行携带的来源与名称定位快照项；列表行的 label 即物理项名称，不再从 id 字符串反解身份。 */
-function findItemForAgentRow(data: AgentsManageData, row: AgentsCommandRow): Readonly<AgentManagementItem> | undefined {
-  return data.snapshot.items.find((item) => item.sourceKind === row.sourceKind && item.name === row.label);
+/** `agent:<来源>:<名称>` → 快照项；Agent 名称不含冒号，可按段直接解析。 */
+function findAgentItem(data: AgentsManageData, selectedId: string): Readonly<AgentManagementItem & {
+  enablement: Readonly<{enabled?: boolean}>;
+}> | undefined {
+  const [, sourceKind, name] = selectedId.split(':');
+  return data.snapshot.items.find((item) => item.sourceKind === sourceKind && item.name === name);
 }
 
-/** 诊断行 id 由 createListRows 生成为 overview:item-diagnostic:<sourceKind>:<name>；名称可含冒号，需整体还原。 */
-function findItemForDiagnosticRow(data: AgentsManageData, row: AgentsCommandRow): Readonly<AgentManagementItem> | undefined {
+/** 诊断行 id 形如 overview:item-diagnostic:<sourceKind>:<name>。 */
+function findItemForDiagnosticRow(data: AgentsManageData, selectedId: string): Readonly<AgentManagementItem> | undefined {
   const prefix = 'overview:item-diagnostic:';
-  if (!row.id.startsWith(prefix)) return undefined;
-  const [sourceKind, ...nameParts] = row.id.slice(prefix.length).split(':');
+  if (!selectedId.startsWith(prefix)) return undefined;
+  const [sourceKind, ...nameParts] = selectedId.slice(prefix.length).split(':');
   const name = nameParts.join(':');
   return data.snapshot.items.find((item) => item.sourceKind === sourceKind && item.name === name);
 }
 
 /** 一级详情统一呈现名称开关与现有策略/定义入口，子菜单不重复提供开关。 */
-function createDetailRows(data: AgentsManageData): AgentsCommandRow[] {
+function createDetailContent(data: AgentsManageData): SurfaceContent {
   const item = getSelectedItem(data);
-  if (!item) return [];
-  const enablementActions: AgentsCommandRow[] = item.sourceKind === 'builtin' || item.draft ? [
-    {id: 'enablement:save', kind: 'action', label: '保存更改', section: 'actions'},
-    {id: 'enablement:cancel', kind: 'action', label: '取消', section: 'actions'}
-  ] : [];
+  if (!item) return {entries: []};
+  const entries: SurfaceFocusEntry[] = [];
+  const pushEnablementActions = () => {
+    if (item.sourceKind !== 'builtin' && !item.draft) return;
+    entries.push({group: 'actions', kind: 'action', entry: {id: 'enablement:save', title: '保存更改'}});
+    entries.push({group: 'actions', kind: 'action', entry: {id: 'enablement:cancel', title: '取消'}});
+  };
+
   if (item.sourceKind === 'builtin') {
     const builtin = data.snapshot.builtins.find((candidate) => candidate.name === item.name);
-    if (!builtin) return [];
+    if (!builtin) return {entries: []};
     const name = builtin.name;
-    return [
-      {id: 'builtin:description', kind: 'field', label: 'description', description: builtin.description, readonly: true, section: 'identity'},
-      ...createEnablementDetailRows(data, item),
-      {id: 'builtin:policy', kind: 'field', label: 'policy', description: formatBuiltinPolicy(data, name), readonly: true, section: 'policy'},
-      {id: 'builtin:model', kind: 'field', label: 'model', description: `${builtin.modelProfileId || '继承父模型'}${formatPolicyOrigin(builtin.policy, 'model')}`, readonly: true, section: 'policy'},
-      {id: 'builtin:effort', kind: 'field', label: 'effort', description: builtin.effort === 'inherit' ? 'inherit（继承父 effort）' : `${builtin.effort}${formatPolicyOrigin(builtin.policy, 'effort')}`, readonly: true, section: 'policy'},
-      {id: 'builtin:capability', kind: 'field', label: 'capability', description: builtin.capability, readonly: true, section: 'capability'},
-      {id: 'builtin:tools', kind: 'field', label: 'tools', description: `${builtin.localToolNames.length} 个（只读）`, readonly: true, section: 'capability'},
-      {id: 'builtin:skills', kind: 'field', label: 'skills', description: `${formatSkillSummary(builtin.skillNames, data.snapshot.skills)}${formatPolicyOrigin(builtin.policy, 'skills')}`, readonly: true, section: 'capability'},
-      {id: 'builtin:mcp', kind: 'field', label: 'MCP', description: builtin.includeMcpTools ? '启用（固定）' : '关闭（固定）', readonly: true, section: 'capability'},
-      ...enablementActions,
-      {id: 'builtin:project', kind: 'action', label: '配置项目级策略', description: formatBuiltinScopeStatus(data, name, 'project'), section: 'actions'},
-      {id: 'builtin:user', kind: 'action', label: '配置用户级策略', description: formatBuiltinScopeStatus(data, name, 'user'), section: 'actions'}
-    ];
+    entries.push(
+      {group: 'identity', kind: 'fact', entry: {id: 'builtin:description', label: 'description', value: builtin.description, readonly: true}}
+    );
+    entries.push(...createEnablementDetailEntries(data, item));
+    entries.push(
+      {group: 'policy', kind: 'fact', entry: {id: 'builtin:policy', label: 'policy', value: formatBuiltinPolicy(data, name), readonly: true}},
+      {group: 'policy', kind: 'fact', entry: {id: 'builtin:model', label: 'model', value: `${builtin.modelProfileId || '继承父模型'}${formatPolicyOrigin(builtin.policy, 'model')}`, readonly: true}},
+      {group: 'policy', kind: 'fact', entry: {id: 'builtin:effort', label: 'effort', value: builtin.effort === 'inherit' ? 'inherit（继承父 effort）' : `${builtin.effort}${formatPolicyOrigin(builtin.policy, 'effort')}`, readonly: true}},
+      {group: 'capability', kind: 'fact', entry: {id: 'builtin:capability', label: 'capability', value: builtin.capability, readonly: true}},
+      {group: 'capability', kind: 'fact', entry: {id: 'builtin:tools', label: 'tools', value: `${builtin.localToolNames.length} 个（只读）`, readonly: true}},
+      {group: 'capability', kind: 'fact', entry: {id: 'builtin:skills', label: 'skills', value: `${formatSkillSummary(builtin.skillNames, data.snapshot.skills)}${formatPolicyOrigin(builtin.policy, 'skills')}`, readonly: true}},
+      {group: 'capability', kind: 'fact', entry: {id: 'builtin:mcp', label: 'MCP', value: builtin.includeMcpTools ? '启用（固定）' : '关闭（固定）', readonly: true}}
+    );
+    pushEnablementActions();
+    entries.push(
+      {group: 'actions', kind: 'action', entry: {id: 'builtin:project', title: '配置项目级策略', detail: formatBuiltinScopeStatus(data, name, 'project')}},
+      {group: 'actions', kind: 'action', entry: {id: 'builtin:user', title: '配置用户级策略', detail: formatBuiltinScopeStatus(data, name, 'user')}}
+    );
+    return {entries};
   }
-  const rows: AgentsCommandRow[] = [
-    {id: 'custom:path', kind: 'field', label: 'source', description: item.sourcePath, readonly: true, section: 'identity'},
-    {id: 'custom:status', kind: 'field', label: 'status', description: item.status, readonly: true, section: 'identity'},
-    ...item.diagnostics.map((diagnostic, index) => ({id: `diagnostic:${index}`, kind: 'field' as const, label: diagnostic.code, description: diagnostic.message, readonly: true, section: 'identity' as const, tone: 'warning' as const})),
-    ...(item.draft ? [{id: 'custom:skills', kind: 'field' as const, label: 'skills', description: formatSkillSummary(item.draft.skillNames, data.snapshot.skills), readonly: true, section: 'policy' as const}] : [])
-  ];
-  rows.push(...createEnablementDetailRows(data, item));
+
+  entries.push(
+    {group: 'identity', kind: 'fact', entry: {id: 'custom:path', label: 'source', value: item.sourcePath || '', readonly: true}},
+    {group: 'identity', kind: 'fact', entry: {id: 'custom:status', label: 'status', value: item.status, readonly: true}},
+    ...item.diagnostics.map((diagnostic, index): SurfaceFocusEntry => ({
+      group: 'identity',
+      kind: 'fact',
+      entry: {id: `diagnostic:${index}`, label: diagnostic.code, value: diagnostic.message, readonly: true, tone: 'warning'}
+    }))
+  );
+
   if (item.draft) {
-    rows.push({id: 'custom:edit', kind: 'action', label: '编辑配置', section: 'actions'});
+    entries.push({
+      group: 'policy',
+      kind: 'fact',
+      entry: {id: 'custom:skills', label: 'skills', value: formatSkillSummary(item.draft.skillNames, data.snapshot.skills), readonly: true}
+    });
   }
-  rows.push({id: 'custom:delete', kind: 'action', label: '删除 Agent', section: 'actions', tone: 'danger'});
-  rows.push(...enablementActions);
-  return rows;
+
+  entries.push(...createEnablementDetailEntries(data, item));
+
+  if (item.draft) {
+    entries.push({group: 'actions', kind: 'action', entry: {id: 'custom:edit', title: '编辑配置'}});
+  }
+
+  entries.push({group: 'actions', kind: 'action', entry: {id: 'custom:delete', title: '删除 Agent', tone: 'danger'}});
+  pushEnablementActions();
+  return {entries};
 }
 
-/** 一级详情仅用全局开关表达启停；无合法定义不提供开关，全局异常时只读。 */
-function createEnablementDetailRows(data: AgentsManageData, item: Readonly<AgentManagementItem>): AgentsCommandRow[] {
+/** 一级详情仅用全局开关表达启停；无合法定义不提供开关，全局异常时退化为只读事实行。 */
+function createEnablementDetailEntries(data: AgentsManageData, item: Readonly<AgentManagementItem>): SurfaceFocusEntry[] {
   if (item.sourceKind !== 'builtin' && !item.draft) return [];
   const entry = data.enablement || loadEnablement(data, item.name);
   const source = data.snapshot.overrides.find((candidate) => candidate.sourceKind === 'user');
   const unavailable = entry.value === undefined || source?.status === 'invalid';
+
+  if (unavailable) {
+    return [{
+      group: 'policy',
+      kind: 'fact',
+      entry: {id: 'enablement:toggle', label: '全局启用', value: '不可用（全局配置异常，只读）', readonly: true, tone: 'warning'}
+    }];
+  }
+
   return [{
-    id: 'enablement:toggle', kind: unavailable ? 'field' : 'tool', label: '全局启用',
-    description: unavailable ? '不可用（全局配置异常，只读）' : entry.value ? '启用' : '停用',
-    ...(unavailable ? {readonly: true, tone: 'warning' as const} : {selected: entry.value}), section: 'policy'
+    group: 'policy',
+    kind: 'item',
+    entry: {id: 'enablement:toggle', title: '全局启用', detail: entry.value ? '启用' : '停用', selected: entry.value}
   }];
 }
 
@@ -353,63 +474,65 @@ function loadEnablement(data: AgentsManageData, name: string): AgentsEnablement 
   return {value, original: value, fingerprint: source?.fingerprint ?? null};
 }
 
-function createCustomFormRows(data: AgentsManageData): AgentsCommandRow[] {
+function createCustomFormContent(data: AgentsManageData): SurfaceContent {
   const form = data.customForm!;
   const draft = form.draft;
   const ceiling = new Set(getToolCeiling(draft.capability));
   const disallowed = draft.tools.filter((tool) => !ceiling.has(tool));
-  return [
-    {id: 'name', kind: 'field', label: 'name', description: draft.name || '<必填>', readonly: form.kind === 'edit', section: 'identity'},
-    {id: 'description', kind: 'field', label: 'description', description: draft.description || '<必填>', section: 'identity'},
-    {id: 'model', kind: 'field', label: 'model', description: draft.modelProfileId || '继承父模型', section: 'policy'},
-    {id: 'effort', kind: 'field', label: 'effort', description: draft.effort, section: 'policy'},
-    {id: 'capability', kind: 'field', label: 'capability', description: draft.capability, section: 'capability'},
-    {id: 'tools', kind: 'field', label: 'tools', description: disallowed.length > 0 ? `${draft.tools.length} 个；需移除 ${disallowed.join(', ')}` : `${draft.tools.length} 个`, section: 'capability'},
-    {id: 'skills', kind: 'field', label: 'skills', description: formatSkillSummary(draft.skillNames, data.snapshot.skills), section: 'capability'},
-    {id: 'mcp', kind: 'field', label: 'MCP', description: draft.capability === 'readonly' ? '关闭（readonly）' : draft.mcp ? '启用' : '关闭', section: 'capability'},
-    {id: 'instructions', kind: 'field', label: 'instructions', description: draft.instructions ? `${Array.from(draft.instructions).length} 字符` : '<必填>', section: 'capability'},
-    {id: 'save', kind: 'action', label: form.kind === 'edit' ? '保存更改' : '创建 Agent', section: 'actions'},
-    {id: 'cancel', kind: 'action', label: '取消', section: 'actions'}
-  ];
+  return {entries: [
+    {group: 'identity', kind: 'fact', entry: {id: 'name', label: 'name', value: draft.name || '<必填>', readonly: form.kind === 'edit'}},
+    {group: 'identity', kind: 'fact', entry: {id: 'description', label: 'description', value: draft.description || '<必填>'}},
+    {group: 'policy', kind: 'fact', entry: {id: 'model', label: 'model', value: draft.modelProfileId || '继承父模型'}},
+    {group: 'policy', kind: 'fact', entry: {id: 'effort', label: 'effort', value: draft.effort}},
+    {group: 'capability', kind: 'fact', entry: {id: 'capability', label: 'capability', value: draft.capability}},
+    {group: 'capability', kind: 'fact', entry: {id: 'tools', label: 'tools', value: disallowed.length > 0 ? `${draft.tools.length} 个；需移除 ${disallowed.join(', ')}` : `${draft.tools.length} 个`}},
+    {group: 'capability', kind: 'fact', entry: {id: 'skills', label: 'skills', value: formatSkillSummary(draft.skillNames, data.snapshot.skills)}},
+    {group: 'capability', kind: 'fact', entry: {id: 'mcp', label: 'MCP', value: draft.capability === 'readonly' ? '关闭（readonly）' : draft.mcp ? '启用' : '关闭'}},
+    {group: 'capability', kind: 'fact', entry: {id: 'instructions', label: 'instructions', value: draft.instructions ? `${Array.from(draft.instructions).length} 字符` : '<必填>'}},
+    {group: 'actions', kind: 'action', entry: {id: 'save', title: form.kind === 'edit' ? '保存更改' : '创建 Agent'}},
+    {group: 'actions', kind: 'action', entry: {id: 'cancel', title: '取消'}}
+  ]};
 }
 
 /** 策略表单仅针对可读取的来源；显式保存继承策略也会建立该来源的整体覆盖。 */
-function createBuiltinFormRows(data: AgentsManageData): AgentsCommandRow[] {
+function createBuiltinFormContent(data: AgentsManageData): SurfaceContent {
   const form = data.builtinForm!;
   const hasOverride = Boolean(getScopeOverride(data, form.scope, form.name));
-  return [
-    {id: 'policy', kind: 'field', label: '生效策略', description: formatBuiltinPolicy(data, form.name, form.scope), readonly: true, section: 'policy'},
-    {id: 'model', kind: 'field', label: 'model', description: form.draft.modelProfileId || '继承父模型', section: 'policy'},
-    {id: 'effort', kind: 'field', label: 'effort', description: form.draft.effort, section: 'policy'},
-    {id: 'skills', kind: 'field', label: 'skills', description: formatSkillSummary(form.draft.skillNames, data.snapshot.skills), section: 'capability'},
-    {id: 'save', kind: 'action', label: '保存策略', section: 'actions'},
-    {id: 'remove', kind: 'action', label: '移除 override', description: hasOverride ? '恢复低优先级或父策略' : '当前 scope 未配置', section: 'actions', tone: 'danger'},
-    {id: 'cancel', kind: 'action', label: '取消', section: 'actions'}
-  ];
+  return {entries: [
+    {group: 'policy', kind: 'fact', entry: {id: 'policy', label: '生效策略', value: formatBuiltinPolicy(data, form.name, form.scope), readonly: true}},
+    {group: 'policy', kind: 'fact', entry: {id: 'model', label: 'model', value: form.draft.modelProfileId || '继承父模型'}},
+    {group: 'policy', kind: 'fact', entry: {id: 'effort', label: 'effort', value: form.draft.effort}},
+    {group: 'capability', kind: 'fact', entry: {id: 'skills', label: 'skills', value: formatSkillSummary(form.draft.skillNames, data.snapshot.skills)}},
+    {group: 'actions', kind: 'action', entry: {id: 'save', title: '保存策略'}},
+    {group: 'actions', kind: 'action', entry: {id: 'remove', title: '移除 override', detail: hasOverride ? '恢复低优先级或父策略' : '当前 scope 未配置', tone: 'danger'}},
+    {group: 'actions', kind: 'action', entry: {id: 'cancel', title: '取消'}}
+  ]};
 }
 
 /**
  * Skills 多选层：首行表达“全部 enabled Skills”缺省策略，其余行为 enabled Skills 与已配置的 stale 名称。
  */
-function createSkillRows(data: AgentsManageData): AgentsCommandRow[] {
+function createSkillContent(data: AgentsManageData): SurfaceContent {
   const skillNames = getDraftSkillNames(data);
   const allSkills = skillNames === undefined;
   const enabledSkills = data.snapshot.skills.filter((skill) => skill.enabled);
   const staleNames = (skillNames || []).filter((name) => !enabledSkills.some((skill) => skill.name === name));
-  const skillRow = (name: string, stale: boolean): AgentsCommandRow => ({
-    ...(stale ? {description: '已配置但当前 disabled 或缺失；保留以备再次启用'} : {description: `来源 ${data.snapshot.skills.find((skill) => skill.name === name)?.sourceKind || 'unknown'}`}),
-    id: `skill:${name}`,
-    kind: 'tool',
-    label: name,
-    selected: !allSkills && (skillNames || []).includes(name),
-    ...(stale ? {status: 'stale'} : {})
+  const skillEntry = (name: string, stale: boolean): SurfaceFocusEntry => ({
+    kind: 'item',
+    entry: {
+      id: `skill:${name}`,
+      title: name,
+      detail: stale ? '已配置但当前 disabled 或缺失；保留以备再次启用' : `来源 ${data.snapshot.skills.find((skill) => skill.name === name)?.sourceKind || 'unknown'}`,
+      selected: !allSkills && (skillNames || []).includes(name),
+      ...(stale ? {status: 'stale' as const} : {})
+    }
   });
-  return [
-    {description: allSkills ? '关闭后改为逐项 allowlist' : '切换回缺省全部策略', id: 'skills:all', kind: 'tool', label: '全部 enabled Skills', selected: allSkills},
-    ...enabledSkills.map((skill) => skillRow(skill.name, false)),
-    ...staleNames.map((name) => skillRow(name, true)),
-    {id: 'skills:done', kind: 'action', label: '完成 Skills 选择'}
-  ];
+  return {entries: [
+    {kind: 'item', entry: {id: 'skills:all', title: '全部 enabled Skills', detail: allSkills ? '关闭后改为逐项 allowlist' : '切换回缺省全部策略', selected: allSkills}},
+    ...enabledSkills.map((skill) => skillEntry(skill.name, false)),
+    ...staleNames.map((name) => skillEntry(name, true)),
+    {kind: 'action', entry: {id: 'skills:done', title: '完成 Skills 选择'}}
+  ]};
 }
 
 /** Skill 摘要不把暂时不可用的配置名称计入当前 effective 数量。 */
@@ -484,24 +607,25 @@ function formatBuiltinScopeStatus(data: AgentsManageData, name: BuiltinSubagentN
   return declared ? '已配置，当前未生效' : '未配置';
 }
 
-function createToolRows(draft: AgentsCommandDraft): AgentsCommandRow[] {
+function createToolContent(draft: AgentsCommandDraft): SurfaceContent {
   const ceiling = getToolCeiling(draft.capability);
   const allTools = [...new Set([...ceiling, ...draft.tools])];
-  return [
-    ...allTools.map((tool): AgentsCommandRow => ({
-      description: ceiling.includes(tool) ? undefined : '当前 capability 不允许，保存前必须取消选择',
-      id: `tool:${tool}`,
-      kind: 'tool',
-      label: tool,
-      selected: draft.tools.includes(tool),
-      status: ceiling.includes(tool) ? undefined : 'invalid'
+  return {entries: [
+    ...allTools.map((tool): SurfaceFocusEntry => ({
+      kind: 'item',
+      entry: {
+        id: `tool:${tool}`,
+        title: tool,
+        ...(ceiling.includes(tool) ? {} : {detail: '当前 capability 不允许，保存前必须取消选择', status: 'invalid' as const}),
+        selected: draft.tools.includes(tool)
+      }
     })),
-    {id: 'tools:done', kind: 'action', label: '完成工具选择'}
-  ];
+    {kind: 'action', entry: {id: 'tools:done', title: '完成工具选择'}}
+  ]};
 }
 
 /** 确认页只保留取消与执行两项；删除提示优先目标路径，仅补充用户定义接替的后果。 */
-function createConfirmRows(data: AgentsManageData): AgentsCommandRow[] {
+function createConfirmContent(data: AgentsManageData): SurfaceContent {
   const confirm = data.confirm!;
   const actionLabel = confirm.kind === 'create'
     ? `创建 ${data.customForm?.draft.name || 'Agent'}`
@@ -521,10 +645,10 @@ function createConfirmRows(data: AgentsManageData): AgentsCommandRow[] {
   } else if (confirm.kind === 'removeOverride' && data.builtinForm?.scope === 'project') {
     description += '；移除后用户级策略可能在下一 turn 重新生效';
   }
-  return [
-    {description: '默认安全选项', id: 'confirm:cancel', kind: 'confirm', label: '取消'},
-    {description, id: 'confirm:execute', kind: 'confirm', label: actionLabel, tone: 'danger'}
-  ];
+  return {entries: [
+    {kind: 'action', entry: {id: 'confirm:cancel', title: '取消', detail: '默认安全选项'}},
+    {kind: 'action', entry: {id: 'confirm:execute', title: actionLabel, detail: description, tone: 'danger'}}
+  ]};
 }
 
 export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
@@ -536,7 +660,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
   }
 
   start(_text: string, host: CommandHost): void {
-    const data = normalizeData({activeTab: 'overview', mode: 'list', selectedIndex: 0, snapshot: host.agents.list()});
+    const data = normalizeData({activeTab: 'overview', mode: 'list', selectedId: '', snapshot: host.agents.list()});
     host.session.open({commandName: 'agents', handler: this, surface: createAgentsSurface(data), data});
   }
 
@@ -586,20 +710,22 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
       return;
     }
     if (data.mode === 'instructions' || data.mode === 'tools' || data.mode === 'skills') {
-      this.update(host, {...data, instructionsComposer: undefined, mode: 'form', selectedIndex: data.customForm?.fieldIndex ?? data.builtinForm?.fieldIndex ?? 0, error: undefined});
+      this.update(host, {...data, instructionsComposer: undefined, mode: 'form', error: undefined});
       return;
     }
     if (data.mode === 'confirm') {
-      this.update(host, {...data, confirm: undefined, mode: data.confirm?.kind === 'delete' ? 'detail' : 'form', selectedIndex: data.confirm?.kind === 'delete' ? 0 : data.customForm?.fieldIndex || data.builtinForm?.fieldIndex || 0, error: undefined});
+      // 删除确认取消后回到详情首行；form 的焦点由 fieldIndex 派生，无需镜像。
+      const backToDetail = data.confirm?.kind === 'delete';
+      this.update(host, {...data, confirm: undefined, mode: backToDetail ? 'detail' : 'form', ...(backToDetail ? {selectedId: ''} : {}), error: undefined});
       return;
     }
     if (data.mode === 'form') {
       const returnMode = data.customForm?.returnMode || 'detail';
-      this.update(host, {...data, builtinForm: undefined, customForm: undefined, mode: returnMode, selectedIndex: 0, error: undefined});
+      this.update(host, {...data, builtinForm: undefined, customForm: undefined, mode: returnMode, selectedId: '', error: undefined});
       return;
     }
     if (data.mode === 'detail') {
-      this.update(host, {...data, mode: 'list', selected: undefined, enablement: undefined, selectedIndex: 0, error: undefined, snapshot: host.agents.list()});
+      this.update(host, {...data, mode: 'list', selected: undefined, enablement: undefined, selectedId: '', error: undefined, snapshot: host.agents.list()});
       return;
     }
     host.session.close();
@@ -610,37 +736,37 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
       const direction = event.type === INPUT_EVENTS.TAB ? 1 : -1;
       const current = AGENTS_TABS.findIndex((tab) => tab.id === data.activeTab);
       const next = (current + direction + AGENTS_TABS.length) % AGENTS_TABS.length;
-      this.update(host, {...data, activeTab: AGENTS_TABS[next].id, selectedIndex: 0, error: undefined, feedback: undefined});
+      this.update(host, {...data, activeTab: AGENTS_TABS[next].id, selectedId: '', error: undefined, feedback: undefined});
       return;
     }
     if (isMove(event)) {
-      this.update(host, {...data, selectedIndex: data.selectedIndex + moveDirection(event), error: undefined});
+      this.update(host, {...data, selectedId: moveRowId(data, event), error: undefined});
       return;
     }
     if (event.type !== INPUT_EVENTS.SUBMIT) return;
-    const rows = getRows(data);
-    const row = rows[clampIndex(data.selectedIndex, rows.length)];
-    if (!row) return;
-    if (row.id.startsWith('create:')) {
-      this.beginCustomForm(data, row.sourceKind === 'project' ? 'project' : 'user', 'create', createEmptyDraft(), 'list', host);
+    const rowId = currentRowId(data);
+    if (!rowId) return;
+    if (rowId.startsWith('create:')) {
+      this.beginCustomForm(data, rowId.endsWith('project') ? 'project' : 'user', 'create', createEmptyDraft(), 'list', host);
       return;
     }
-    if (row.kind === 'agent' && row.sourceKind) {
-      this.update(host, {...data, mode: 'detail', enablement: loadEnablement(data, row.label), selected: {name: row.label, sourceKind: row.sourceKind}, selectedIndex: 0, error: undefined, feedback: undefined});
+    const item = rowId.startsWith('agent:') ? findAgentItem(data, rowId) : undefined;
+    if (item) {
+      this.update(host, {...data, mode: 'detail', enablement: loadEnablement(data, item.name), selected: {name: item.name, sourceKind: item.sourceKind}, selectedId: '', error: undefined, feedback: undefined});
     }
   }
 
   /** 详情中的开关只改草稿；策略和定义入口与它们同层，保存/取消不进入新页面。 */
   private handleDetail(data: AgentsManageData, event: InputEvent, host: CommandHost): void {
     if (isMove(event)) {
-      this.update(host, {...data, selectedIndex: data.selectedIndex + moveDirection(event), error: undefined});
+      this.update(host, {...data, selectedId: moveRowId(data, event), error: undefined});
       return;
     }
-    const rows = getRows(data);
-    const row = rows[clampIndex(data.selectedIndex, rows.length)];
+    const rowId = currentRowId(data);
+    const focus = focusEntryOf(data, rowId);
     const item = getSelectedItem(data);
-    if (!row || !item || row.readonly) return;
-    if (row.id === 'enablement:toggle' &&
+    if (!focus || !item || (focus.kind === 'fact' && focus.entry.readonly)) return;
+    if (rowId === 'enablement:toggle' &&
       (event.type === INPUT_EVENTS.SUBMIT || (event.type === INPUT_EVENTS.TEXT && event.value === ' ') ||
         event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT)) {
       const entry = data.enablement || loadEnablement(data, item.name);
@@ -648,20 +774,20 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
       return;
     }
     if (event.type !== INPUT_EVENTS.SUBMIT) return;
-    if (row.id === 'enablement:save') {
+    if (rowId === 'enablement:save') {
       this.saveEnablement(data, host);
       return;
     }
-    if (row.id === 'enablement:cancel') {
+    if (rowId === 'enablement:cancel') {
       this.handleEscape(data, host);
       return;
     }
-    if (row.id === 'custom:edit' && item.draft && item.sourceKind !== 'builtin') {
+    if (rowId === 'custom:edit' && item.draft && item.sourceKind !== 'builtin') {
       this.beginCustomForm(data, item.sourceKind, 'edit', fromManifest(item.name, item.draft), 'detail', host, item.fingerprint);
-    } else if (row.id === 'custom:delete') {
+    } else if (rowId === 'custom:delete') {
       this.beginDelete(data, item, host);
-    } else if (row.id === 'builtin:project' || row.id === 'builtin:user') {
-      this.beginBuiltinForm(data, row.id.endsWith('project') ? 'project' : 'user', item.name as BuiltinSubagentName, host);
+    } else if (rowId === 'builtin:project' || rowId === 'builtin:user') {
+      this.beginBuiltinForm(data, rowId.endsWith('project') ? 'project' : 'user', item.name as BuiltinSubagentName, host);
     }
   }
 
@@ -671,8 +797,8 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
     if (!form) return;
     if (isMove(event)) {
       const next = form.fieldIndex + moveDirection(event);
-      if (data.customForm) this.update(host, {...data, customForm: {...data.customForm, fieldIndex: next}, selectedIndex: next, error: undefined});
-      else this.update(host, {...data, builtinForm: {...data.builtinForm!, fieldIndex: next}, selectedIndex: next, error: undefined});
+      if (data.customForm) this.update(host, {...data, customForm: {...data.customForm, fieldIndex: next}, error: undefined});
+      else this.update(host, {...data, builtinForm: {...data.builtinForm!, fieldIndex: next}, error: undefined});
       return;
     }
     if (event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT) {
@@ -694,13 +820,13 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
     } else if (rowId === 'capability' || rowId === 'model' || rowId === 'effort') {
       this.cycleFormField(data, 1, host);
     } else if (rowId === 'tools') {
-      this.update(host, {...data, mode: 'tools', selectedIndex: 0, error: undefined});
+      this.update(host, {...data, mode: 'tools', selectedId: '', error: undefined});
     } else if (rowId === 'skills') {
-      this.update(host, {...data, mode: 'skills', selectedIndex: 0, error: undefined});
+      this.update(host, {...data, mode: 'skills', selectedId: '', error: undefined});
     } else if (rowId === 'mcp') {
       if (form.draft.capability === 'general') this.updateCustomDraft(data, {...form.draft, mcp: !form.draft.mcp}, host);
     } else if (rowId === 'instructions') {
-      this.update(host, {...data, instructionsComposer: composer.createComposer(form.draft.instructions), mode: 'instructions', selectedIndex: 0, error: undefined});
+      this.update(host, {...data, instructionsComposer: composer.createComposer(form.draft.instructions), mode: 'instructions', selectedId: '', error: undefined});
     } else if (rowId === 'save') {
       if (form.kind === 'edit') this.saveForm(data, host);
       else this.beginCreateConfirmation(data, host);
@@ -715,7 +841,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
     if (rowId === 'model' || rowId === 'effort') {
       this.cycleFormField(data, 1, host);
     } else if (rowId === 'skills') {
-      this.update(host, {...data, mode: 'skills', selectedIndex: 0, error: undefined});
+      this.update(host, {...data, mode: 'skills', selectedId: '', error: undefined});
     } else if (rowId === 'save') {
       this.saveForm(data, host);
     } else if (rowId === 'remove') {
@@ -724,7 +850,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
         this.update(host, {...data, error: '当前 scope 没有可移除的 override。'});
         return;
       }
-      this.update(host, {...data, confirm: {kind: 'removeOverride', selectedIndex: 0, sourcePath: source.sourcePath}, mode: 'confirm', selectedIndex: 0, error: undefined});
+      this.update(host, {...data, confirm: {kind: 'removeOverride', selectedIndex: 0, sourcePath: source.sourcePath}, mode: 'confirm', selectedId: '', error: undefined});
     } else if (rowId === 'cancel') {
       this.handleEscape(data, host);
     }
@@ -773,7 +899,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
   private handleInstructions(data: AgentsManageData, event: InputEvent, host: CommandHost): void {
     const state = data.instructionsComposer || composer.createComposer(data.customForm?.draft.instructions || '');
     if (event.type === INPUT_EVENTS.SUBMIT) {
-      this.updateCustomDraft(data, {...data.customForm!.draft, instructions: composer.getText(state)}, host, {instructionsComposer: undefined, mode: 'form', selectedIndex: data.customForm!.fieldIndex});
+      this.updateCustomDraft(data, {...data.customForm!.draft, instructions: composer.getText(state)}, host, {instructionsComposer: undefined, mode: 'form'});
       return;
     }
     if (event.type === INPUT_EVENTS.INSERT_NEWLINE) composer.insertNewline(state);
@@ -785,18 +911,19 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
 
   private handleTools(data: AgentsManageData, event: InputEvent, host: CommandHost): void {
     if (isMove(event)) {
-      this.update(host, {...data, selectedIndex: data.selectedIndex + moveDirection(event), error: undefined});
+      this.update(host, {...data, selectedId: moveRowId(data, event), error: undefined});
       return;
     }
-    const rows = getRows(data);
-    const row = rows[clampIndex(data.selectedIndex, rows.length)];
-    if (!row) return;
-    if (event.type === INPUT_EVENTS.SUBMIT && row.id === 'tools:done') {
-      this.update(host, {...data, mode: 'form', selectedIndex: data.customForm!.fieldIndex, error: undefined});
+    const rowId = currentRowId(data);
+    if (!rowId) return;
+    if (event.type === INPUT_EVENTS.SUBMIT && rowId === 'tools:done') {
+      this.update(host, {...data, mode: 'form', error: undefined});
       return;
     }
-    if ((event.type === INPUT_EVENTS.TEXT && event.value === ' ') || (event.type === INPUT_EVENTS.SUBMIT && row.kind === 'tool')) {
-      const tool = row.id.slice('tool:'.length);
+    const multiSelect = isMultiSelectRow(data, rowId);
+    if ((event.type === INPUT_EVENTS.TEXT && event.value === ' ') || (event.type === INPUT_EVENTS.SUBMIT && multiSelect)) {
+      if (!multiSelect) return;
+      const tool = rowId.slice('tool:'.length);
       const tools = data.customForm!.draft.tools.includes(tool)
         ? data.customForm!.draft.tools.filter((candidate) => candidate !== tool)
         : [...data.customForm!.draft.tools, tool];
@@ -807,26 +934,25 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
   /** Skills 多选层与 tools 层同构；“全部 enabled”开启时按任意 Skill 行会直接切换为逐项 allowlist。 */
   private handleSkills(data: AgentsManageData, event: InputEvent, host: CommandHost): void {
     if (isMove(event)) {
-      this.update(host, {...data, selectedIndex: data.selectedIndex + moveDirection(event), error: undefined});
+      this.update(host, {...data, selectedId: moveRowId(data, event), error: undefined});
       return;
     }
-    const rows = getRows(data);
-    const row = rows[clampIndex(data.selectedIndex, rows.length)];
-    if (!row) return;
-    const spacePressed = (event.type === INPUT_EVENTS.TEXT && event.value === ' ') || (event.type === INPUT_EVENTS.SUBMIT && row.kind === 'tool');
-    if (row.id === 'skills:all') {
+    const rowId = currentRowId(data);
+    if (!rowId) return;
+    const spacePressed = (event.type === INPUT_EVENTS.TEXT && event.value === ' ') || (event.type === INPUT_EVENTS.SUBMIT && isMultiSelectRow(data, rowId));
+    if (rowId === 'skills:all') {
       if (spacePressed || event.type === INPUT_EVENTS.SUBMIT) {
         this.setDraftSkillNames(data, getDraftSkillNames(data) === undefined ? [] : undefined, host);
       }
       return;
     }
-    if (row.id === 'skills:done') {
+    if (rowId === 'skills:done') {
       if (event.type !== INPUT_EVENTS.SUBMIT) return;
-      this.update(host, {...data, mode: 'form', selectedIndex: data.customForm?.fieldIndex ?? data.builtinForm?.fieldIndex ?? 0, error: undefined});
+      this.update(host, {...data, mode: 'form', error: undefined});
       return;
     }
-    if (!row.id.startsWith('skill:') || !spacePressed) return;
-    const name = row.id.slice('skill:'.length);
+    if (!rowId.startsWith('skill:') || !spacePressed) return;
+    const name = rowId.slice('skill:'.length);
     const skillNames = getDraftSkillNames(data);
     if (skillNames === undefined) {
       this.setDraftSkillNames(data, [name], host);
@@ -857,7 +983,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
   private handleConfirm(data: AgentsManageData, event: InputEvent, host: CommandHost): void {
     if (isMove(event)) {
       const selectedIndex = clampIndex(data.confirm!.selectedIndex + moveDirection(event), 2);
-      this.update(host, {...data, confirm: {...data.confirm!, selectedIndex}, selectedIndex, error: undefined});
+      this.update(host, {...data, confirm: {...data.confirm!, selectedIndex}, error: undefined});
       return;
     }
     if (event.type !== INPUT_EVENTS.SUBMIT) return;
@@ -872,19 +998,19 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
       if (!item || item.sourceKind === 'builtin' || !item.fingerprint) return;
       const result = host.agents.delete(item.sourceKind, item.name, item.fingerprint);
       if (result.ok) this.finishSuccess(data, host);
-      else this.update(host, {...data, confirm: undefined, mode: 'detail', selectedIndex: 0, error: formatMutationError(result)});
+      else this.update(host, {...data, confirm: undefined, mode: 'detail', selectedId: '', error: formatMutationError(result)});
     } else {
       const form = data.builtinForm!;
       const source = data.snapshot.overrides.find((candidate) => candidate.sourceKind === form.scope);
       if (!source?.fingerprint) return;
       const result = host.agents.deleteBuiltinOverride(form.scope, form.name, source.fingerprint);
       if (result.ok) this.finishSuccess(data, host, {scope: form.scope, expectedFingerprint: form.fingerprint, fingerprint: result.fingerprint ?? null});
-      else this.update(host, {...data, confirm: undefined, mode: 'form', selectedIndex: form.fieldIndex, error: formatMutationError(result)});
+      else this.update(host, {...data, confirm: undefined, mode: 'form', error: formatMutationError(result)});
     }
   }
 
   private beginCustomForm(data: AgentsManageData, scope: AgentManagementScope, kind: AgentsCustomForm['kind'], draft: AgentsCommandDraft, returnMode: AgentsCustomForm['returnMode'], host: CommandHost, fingerprint?: string): void {
-    this.update(host, {...data, customForm: {draft: cloneDraft(draft), original: cloneDraft(draft), fieldIndex: 0, fingerprint, kind, returnMode, scope}, builtinForm: undefined, mode: 'form', selectedIndex: 0, error: undefined, feedback: undefined});
+    this.update(host, {...data, customForm: {draft: cloneDraft(draft), original: cloneDraft(draft), fieldIndex: 0, fingerprint, kind, returnMode, scope}, builtinForm: undefined, mode: 'form', selectedId: '', error: undefined, feedback: undefined});
   }
 
   /** 来源异常时留在详情并报告原因，不进入无法保存或修复的只读表单。 */
@@ -896,7 +1022,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
     }
     const existing = getScopeOverride(data, scope, name);
     const draft = existing ? {...existing} : {effort: 'inherit' as const};
-    this.update(host, {...data, builtinForm: {draft, fieldIndex: 0, fingerprint: source?.fingerprint || null, name, scope}, customForm: undefined, mode: 'form', selectedIndex: 0, error: undefined, feedback: undefined});
+    this.update(host, {...data, builtinForm: {draft, fieldIndex: 0, fingerprint: source?.fingerprint || null, name, scope}, customForm: undefined, mode: 'form', selectedId: '', error: undefined, feedback: undefined});
   }
 
   private beginCreateConfirmation(data: AgentsManageData, host: CommandHost): void {
@@ -906,7 +1032,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
       this.update(host, {...data, error: formatMutationError(validation)});
       return;
     }
-    this.update(host, {...data, confirm: {kind: 'create', selectedIndex: 0, sourcePath: validation.sourcePath}, mode: 'confirm', selectedIndex: 0, error: undefined});
+    this.update(host, {...data, confirm: {kind: 'create', selectedIndex: 0, sourcePath: validation.sourcePath}, mode: 'confirm', selectedId: '', error: undefined});
   }
 
   private beginDelete(data: AgentsManageData, item: Readonly<AgentManagementItem>, host: CommandHost): void {
@@ -915,7 +1041,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
       this.update(host, {...data, error: '该无效文件当前不可安全删除；请刷新后重试。'});
       return;
     }
-    this.update(host, {...data, confirm: {kind: 'delete', selectedIndex: 0, sourcePath: item.sourcePath}, mode: 'confirm', selectedIndex: 0, error: undefined});
+    this.update(host, {...data, confirm: {kind: 'delete', selectedIndex: 0, sourcePath: item.sourcePath}, mode: 'confirm', selectedId: '', error: undefined});
   }
 
   /** 全局开关只写一个 sidecar；失败保留草稿与原指纹供重试，不存在跨文件部分成功。 */
@@ -946,11 +1072,11 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
         ? host.agents.create(custom.scope, custom.draft.name, toManifest(custom.draft))
         : host.agents.update(custom.scope, custom.draft.name, toManifest(custom.draft), custom.fingerprint!);
       if (result.ok) this.finishSuccess(data, host);
-      else this.update(host, {...data, confirm: undefined, mode: 'form', selectedIndex: custom.fieldIndex, error: formatMutationError(result)});
+      else this.update(host, {...data, confirm: undefined, mode: 'form', error: formatMutationError(result)});
     } else if (builtin) {
       const result = host.agents.writeBuiltinOverride(builtin.scope, builtin.name, builtin.draft, builtin.fingerprint);
       if (result.ok) this.finishSuccess(data, host, {scope: builtin.scope, expectedFingerprint: builtin.fingerprint, fingerprint: result.fingerprint ?? null});
-      else this.update(host, {...data, mode: 'form', selectedIndex: builtin.fieldIndex, error: formatMutationError(result)});
+      else this.update(host, {...data, mode: 'form', error: formatMutationError(result)});
     }
   }
 
@@ -966,7 +1092,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
       ? {...entry, fingerprint: settingsWrite.fingerprint} : entry : undefined;
     this.update(host, {...data, enablement, builtinForm: undefined, confirm: undefined, customForm: undefined, edit: undefined, error: undefined,
       feedback: NEXT_TURN_FEEDBACK, instructionsComposer: undefined, mode: detail ? 'detail' : 'list', selected: detail ? data.selected : undefined,
-      selectedIndex: 0, snapshot: host.agents.list()});
+      selectedId: '', snapshot: host.agents.list()});
   }
 
   private updateCustomDraft(data: AgentsManageData, draft: AgentsCommandDraft, host: CommandHost, patch: Partial<AgentsManageData> = {}): void {
@@ -981,11 +1107,9 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
 }
 
 function normalizeData(data: AgentsManageData): AgentsManageData {
-  const rows = getRows(data);
-  const selectedIndex = clampIndex(data.selectedIndex, rows.length);
   const customForm = data.customForm ? {...data.customForm, fieldIndex: clampIndex(data.customForm.fieldIndex, CUSTOM_FORM_ROW_IDS.length)} : undefined;
   const builtinForm = data.builtinForm ? {...data.builtinForm, fieldIndex: clampIndex(data.builtinForm.fieldIndex, BUILTIN_FORM_ROW_IDS.length)} : undefined;
-  return {...data, builtinForm, customForm, selectedIndex};
+  return {...data, builtinForm, customForm, selectedId: resolveSelectionId(focusIds(data), rowIdOf, data.selectedId)};
 }
 
 function getSelectedItem(data: AgentsManageData): Readonly<AgentManagementItem> | undefined {

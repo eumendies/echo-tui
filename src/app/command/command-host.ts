@@ -21,6 +21,7 @@ import type {UsageStore} from '../../types/usage';
 import type {McpManager} from '../../mcp/manager';
 import type {AppContext} from '../state/app-context';
 import type {InputEvent} from '../../types/input';
+import type {CommandViewPort} from '../../types/command';
 
 type CommandHostOptions = {
   appContext: AppContext;
@@ -32,6 +33,7 @@ type CommandHostOptions = {
   renderResizeRecovery: () => void;
   usageStore: UsageStore;
   userConfigContext: UserConfigContext;
+  view: CommandViewPort; // 视图端口；与渲染读取的是同一份视图态。
   submitUserMessage: CommandHostApp['assistant']['submitUserMessage']; // 由组合根绑定到真实提交控制器。
   btw: {
     open(initialQuestion?: string): void; // 打开 BTW 临时会话。
@@ -98,6 +100,8 @@ function createCommandHost(options: CommandHostOptions): CommandHostApp {
       userConfigContext
     }),
     ui: {exit, render, renderResizeRecovery}
+    ,
+    view: options.view
   };
 }
 

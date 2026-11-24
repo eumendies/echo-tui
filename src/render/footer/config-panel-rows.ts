@@ -34,6 +34,11 @@ function renderDot(enabled: boolean, theme: FooterTheme): string {
   return enabled ? tokenText(theme, 'success', '●') : tokenText(theme, 'muted', '○');
 }
 
+/** 启停态的中文文案；由渲染层生成，handler 只提供状态值。 */
+function enablementText(enabled: boolean): string {
+  return enabled ? '已启用' : '已停用';
+}
+
 function kvRow(width: number, key: string, rawValue: string, active: boolean, theme: FooterTheme): string {
   return splitRow(width, key, rawValue || '未设置', active, theme);
 }
@@ -182,6 +187,7 @@ export {
   line,
   moreRow,
   renderDot,
+  enablementText,
   renderTabsLine,
   renderSelectableBody,
   sectionLine,

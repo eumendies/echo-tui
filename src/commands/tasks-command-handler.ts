@@ -1,15 +1,17 @@
 import {INPUT_EVENTS} from '../input/event-types';
-import {TASKS_LOG_MAX_LINES} from '../render/footer/tasks-surface';
+import {resolveSelectionId, resolveSelectionIndex, selectionIdAt} from '../types/command';
 
 import type {CommandHandler, CommandHost, CommandSession, TasksCommandSurface, TasksCommandSurfaceMode} from '../types/command';
 import type {BackgroundTaskView} from '../types/background-task';
 import type {InputEvent} from '../types/input';
 
+// 日志尾部的行预算与字节上限都属于领域裁剪策略，与渲染宽度无关，因此留在 command 层。
+const TASKS_LOG_MAX_LINES = 12;
 const TASKS_LOG_TAIL_BYTES = 8 * 1024;
 
 type TasksCommandData = {
   mode: TasksCommandSurfaceMode; // 当前层级;Esc 逐级返回。
-  selectedIndex: number; // 列表焦点的绝对索引。
+  selectedId: string; // 列表焦点任务的 taskId;刷新快照后不复用位置。
   logLines?: string[]; // 详情层日志尾部快照。
   logTruncated?: boolean; // 日志尾部被行预算截断。
   logUnavailable?: string; // 日志不可读取原因。
@@ -26,11 +28,11 @@ type DetailOptions = {
 /**
  * 用一次任务快照构造面板投影;进入、导航与刷新都复用同一入口,不在渲染期读取运行态。
  */
-function captureTasksSnapshot(tasks: BackgroundTaskView[], mode: TasksCommandSurfaceMode, selectedIndex: number, options: DetailOptions = {}): {data: TasksCommandData; surface: TasksCommandSurface} {
-  const index = Math.max(0, Math.min(selectedIndex, Math.max(0, tasks.length - 1)));
+function captureTasksSnapshot(tasks: BackgroundTaskView[], mode: TasksCommandSurfaceMode, selectedId: string, options: DetailOptions = {}): {data: TasksCommandData; surface: TasksCommandSurface} {
   const data: TasksCommandData = {
     mode,
-    selectedIndex: index,
+    // 任务刷新后顺序可能变化，选中标识始终重新落到当前快照里实际存在的任务上。
+    selectedId: resolveSelectionId(tasks, taskIdOf, selectedId),
     ...(options.error ? {error: options.error} : {}),
     ...(options.logLines ? {logLines: options.logLines} : {}),
     ...(options.logTruncated ? {logTruncated: true} : {}),
@@ -38,6 +40,16 @@ function captureTasksSnapshot(tasks: BackgroundTaskView[], mode: TasksCommandSur
   };
 
   return {data, surface: createTasksSurface(tasks, data)};
+}
+
+/** 后台任务的领域身份是 taskId；同一 session 的快照内唯一。 */
+function taskIdOf(task: BackgroundTaskView): string {
+  return task.reference.taskId;
+}
+
+/** 按领域标识取快照中的任务；标识已失效时返回 undefined，由调用方决定提示。 */
+function findTask(tasks: BackgroundTaskView[], selectedId: string): BackgroundTaskView | undefined {
+  return tasks.find((task) => taskIdOf(task) === selectedId);
 }
 
 /** 根据任务快照与当前层级生成面板；标题只描述操作，内部任务身份不进入展示。 */
@@ -52,16 +64,11 @@ function createTasksSurface(tasks: BackgroundTaskView[], data: TasksCommandData)
       : `/tasks ${mode === 'confirmStop' ? '停止任务' : '任务详情'}${runningCount > 0 ? ` · 运行中 ${runningCount}` : ''}`,
     mode,
     tasks,
-    selectedIndex: data.selectedIndex,
+    selectedId: data.selectedId,
     ...(data.logLines ? {logLines: data.logLines} : {}),
     ...(data.logTruncated ? {logTruncated: true} : {}),
     ...(data.logUnavailable ? {logUnavailable: data.logUnavailable} : {}),
-    ...(data.error ? {error: data.error} : {}),
-    dismissHint: mode === 'list'
-      ? '↑↓ 选择 · Enter 查看 · r 刷新 · Esc 关闭'
-      : mode === 'detail'
-        ? 'r 刷新 · s 停止(仅运行中) · Esc 返回'
-        : 'Enter 确认停止 · Esc 取消'
+    ...(data.error ? {error: data.error} : {})
   };
 }
 
@@ -100,7 +107,7 @@ export class TasksCommandHandler implements CommandHandler<TasksCommandData> {
 
   start(_text: string, host: CommandHost): void {
     const tasks = host.background.list();
-    const snapshot = captureTasksSnapshot(tasks, 'list', 0, readTaskLog(host, tasks[0]));
+    const snapshot = captureTasksSnapshot(tasks, 'list', '', readTaskLog(host, tasks[0]));
     host.session.open({commandName: 'tasks', handler: this, surface: snapshot.surface, data: snapshot.data});
   }
 
@@ -155,7 +162,9 @@ export class TasksCommandHandler implements CommandHandler<TasksCommandData> {
   private handleListEvent(data: TasksCommandData, event: InputEvent, host: CommandHost): void {
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
       const delta = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
-      this.openList(data, host, host.background.list(), {}, data.selectedIndex + delta);
+      const tasks = host.background.list();
+      const currentIndex = resolveSelectionIndex(tasks, taskIdOf, data.selectedId);
+      this.openList(data, host, tasks, {}, selectionIdAt(tasks, taskIdOf, currentIndex + delta));
       return;
     }
 
@@ -170,7 +179,7 @@ export class TasksCommandHandler implements CommandHandler<TasksCommandData> {
     }
 
     const tasks = host.background.list();
-    const task = tasks[data.selectedIndex];
+    const task = findTask(tasks, data.selectedId);
 
     // 历史条目没有句柄:只保留读取能力,不提供可重复停止的活动操作。
     if (!task || !task.managed || (task.state !== 'running' && task.state !== 'stopping')) {
@@ -178,7 +187,7 @@ export class TasksCommandHandler implements CommandHandler<TasksCommandData> {
       return;
     }
 
-    const snapshot = captureTasksSnapshot(tasks, 'confirmStop', data.selectedIndex);
+    const snapshot = captureTasksSnapshot(tasks, 'confirmStop', data.selectedId);
     host.session.update({surface: snapshot.surface, data: snapshot.data});
   }
 
@@ -188,7 +197,7 @@ export class TasksCommandHandler implements CommandHandler<TasksCommandData> {
     }
 
     const tasks = host.background.list();
-    const task = tasks[data.selectedIndex];
+    const task = findTask(tasks, data.selectedId);
 
     if (!task) {
       this.openDetail(data, host, tasks, {error: '任务已不在当前快照中，按 r 刷新。'});
@@ -205,20 +214,20 @@ export class TasksCommandHandler implements CommandHandler<TasksCommandData> {
     this.openDetail(data, host, host.background.list(), stopped ? {} : {error: '任务未能停止或已经结束。'});
   }
 
-  private openList(data: TasksCommandData, host: CommandHost, tasks: BackgroundTaskView[], options: {error?: string}, selectedIndex = data.selectedIndex): void {
-    const index = Math.max(0, Math.min(selectedIndex, Math.max(0, tasks.length - 1)));
+  private openList(data: TasksCommandData, host: CommandHost, tasks: BackgroundTaskView[], options: {error?: string}, selectedId: string = data.selectedId): void {
+    const selected = findTask(tasks, resolveSelectionId(tasks, taskIdOf, selectedId));
     // 宽屏右侧要展示日志预览,因此列表层也读取有界尾部。
-    const snapshot = captureTasksSnapshot(tasks, 'list', index, {
+    const snapshot = captureTasksSnapshot(tasks, 'list', selectedId, {
       ...options,
-      ...readTaskLog(host, tasks[index])
+      ...readTaskLog(host, selected)
     });
     host.session.update({surface: snapshot.surface, data: snapshot.data});
   }
 
   private openDetail(data: TasksCommandData, host: CommandHost, tasks: BackgroundTaskView[], options: {error?: string}): void {
-    const snapshot = captureTasksSnapshot(tasks, 'detail', data.selectedIndex, {
+    const snapshot = captureTasksSnapshot(tasks, 'detail', data.selectedId, {
       ...options,
-      ...readTaskLog(host, tasks[data.selectedIndex])
+      ...readTaskLog(host, findTask(tasks, data.selectedId))
     });
     host.session.update({surface: snapshot.surface, data: snapshot.data});
   }
@@ -233,7 +242,7 @@ export class TasksCommandHandler implements CommandHandler<TasksCommandData> {
     }
 
     if (data.mode === 'confirmStop') {
-      const snapshot = captureTasksSnapshot(tasks, 'confirmStop', data.selectedIndex);
+      const snapshot = captureTasksSnapshot(tasks, 'confirmStop', data.selectedId);
       host.session.update({surface: snapshot.surface, data: snapshot.data});
       return;
     }

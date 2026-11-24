@@ -24,6 +24,8 @@ import {ComposerSubmissionController} from './composer-submission-controller';
 import {InputEventController} from './input-event-controller';
 import {createCommandHost} from './command/command-host';
 import {createCommandRuntime} from './command/command-runtime';
+import {SurfaceViewStore} from './command/surface-view-store';
+import {createViewCommandPort} from './command/view-command-port';
 import {AppContext} from './state/app-context';
 import {FilePickerContext} from './state/file-picker-context';
 import {ToolApprovalContext} from './state/tool-approval-context';
@@ -72,7 +74,6 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   const transcriptStore = createTranscriptStore();
   const sessionApprovalsStore = createSessionApprovalsStore(transcriptStore);
   const theme = readTuiTheme();
-
   // 终态通知与故障提示需要 renderCoordinator,先以可变引用占位,组装完成后接管。
   let notifyBackgroundTaskSettled: (view: BackgroundTaskView) => void = () => {};
   let notifyBackgroundTaskRuntimeError: (message: string, sessionId: string) => void = () => {};
@@ -87,6 +88,9 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
 
   // AppContext 只组合语义 context，具体状态由子 context 持有。
   const appContext = new AppContext(terminal, transcriptStore, process.cwd, process.version, theme, undefined, userConfigContext, backgroundTasks);
+  // 视图态（焦点区域与内容偏移）由单一实例持有，渲染与 command handler 共享同一份快照。
+  const viewStore = new SurfaceViewStore();
+  const viewPort = createViewCommandPort({appContext, store: viewStore});
   const toolResultStore = createToolResultStore({cwd: () => appContext.getCurrentCwd()});
   let lifecycle: 'created' | 'running' | 'stopped' = 'created';
   let shutdownPromise: Promise<void> | null = null;
@@ -142,7 +146,8 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     renderer,
     subagentView,
     terminal,
-    toolApproval
+    toolApproval,
+    viewStore
   });
 
   // 终态通知只在当前会话身份下写入,清理期间与迟到回调都不得污染新会话。
@@ -257,10 +262,9 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   const sessionTitleGenerator = createSessionTitleGenerator();
   const userQuestion = new UserQuestionContext(() => renderCoordinator.render());
   const filePicker = new FilePickerContext(appContext.composerContext.composer, {
-    columns: () => terminal.getSize().columns,
     cwd: () => appContext.getCurrentCwd(),
     onChange: () => renderCoordinator.render(),
-    rows: () => terminal.getSize().rows
+    viewPort
   });
 
   // 命令可提交普通消息，因此 commandHost 的回调在实际执行命令时才访问下方的 submissionController。
@@ -283,7 +287,8 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     renderResizeRecovery: renderCoordinator.renderResizeRecovery,
     submitUserMessage: (input) => submissionController.submitCommandMessage(input),
     usageStore,
-    userConfigContext
+    userConfigContext,
+    view: viewPort
   });
   const slashCommandHandlers = createDefaultSlashCommandHandlers(
     () => userConfigContext.capture().getAppSettings().agentInstructionFileName,
@@ -291,7 +296,8 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   );
   const commandRuntime = createCommandRuntime({
     resolveSlashCommand: (text: string) => resolveSlashCommand(text, slashCommandHandlers),
-    host: commandHost
+    host: commandHost,
+    viewStore
   });
 
   appContext.configureSlashSuggestions(
@@ -320,7 +326,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
         kind: 'info',
         title: '会话引用准备失败',
         lines: [error],
-        dismissHint: 'Enter/Esc 关闭'
+        dismissal: 'enter-or-esc'
       };
     },
     render: renderCoordinator.render
@@ -590,7 +596,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     renderCoordinator.render();
     mcpBootstrapTask = mcpManager.bootstrap().catch((error: unknown) => {
       if (lifecycle === 'stopped') return;
-      mcpDiagnosticSurface = {kind: 'info', title: 'MCP initialization', lines: [`bootstrap: ${sanitizeMcpError(error)}`], dismissHint: 'Enter/Esc close'};
+      mcpDiagnosticSurface = {kind: 'info', title: 'MCP initialization', lines: [`bootstrap: ${sanitizeMcpError(error)}`], dismissal: 'enter-or-esc'};
     }).then(() => {
       if (lifecycle === 'stopped') return;
       appContext.turnContext.stopSpinner();
@@ -599,7 +605,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
       const diagnostics = mcpManager.getDiagnostics();
 
       if (!mcpDiagnosticSurface && diagnostics.length > 0) {
-        mcpDiagnosticSurface = {kind: 'info', title: 'MCP initialization', lines: diagnostics.map((diagnostic) => `${diagnostic.serverName}: ${diagnostic.message}`), dismissHint: 'Enter/Esc close'};
+        mcpDiagnosticSurface = {kind: 'info', title: 'MCP initialization', lines: diagnostics.map((diagnostic) => `${diagnostic.serverName}: ${diagnostic.message}`), dismissal: 'enter-or-esc'};
       }
 
       renderCoordinator.render();

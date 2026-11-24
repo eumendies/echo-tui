@@ -1,5 +1,5 @@
 import {INPUT_EVENTS} from '../input/event-types';
-import {calculateDiffDetailMaxScroll} from '../render/footer/diff-surface';
+import {resolveSelectionId, resolveSelectionIndex} from '../types/command/selection';
 
 import type {CommandHandler, CommandHost, CommandSession, DiffCommandSurface, InfoCommandSurface} from '../types/command';
 import type {DiffFile, DiffSourceInfo, DiffSourceResult} from '../types/diff';
@@ -7,11 +7,9 @@ import type {InputEvent, MouseWheelDirection} from '../types/input';
 import type {FooterMouseTarget, FooterWheelPane} from '../types/render';
 
 type DiffCommandData = {
-  detailScroll: number;
   files: DiffFile[];
-  focus: 'list' | 'detail';
   notices: string[];
-  selectedIndex: number;
+  selectedId: string; // 光标所在文件的 path；重新读取 diff 后不复用位置。
   source: DiffSourceInfo;
 };
 
@@ -26,7 +24,7 @@ function createDiffInfoSurface(result: DiffSourceResult): InfoCommandSurface {
       ...result.notices,
       '当前没有可展示差异。'
     ],
-    dismissHint: 'Enter/Esc 关闭'
+    dismissal: 'enter-or-esc'
   };
 }
 
@@ -40,9 +38,7 @@ function createDiffSurface(data: DiffCommandData): DiffCommandSurface {
     source: data.source,
     files: data.files,
     notices: data.notices,
-    focus: data.focus,
-    selectedIndex: data.selectedIndex,
-    detailScroll: data.detailScroll
+    selectedId: data.selectedId
   };
 }
 
@@ -51,25 +47,18 @@ function createDiffData(result: Extract<DiffSourceResult, {status: 'ready'}>): D
     source: result.source,
     files: result.files,
     notices: result.notices,
-    focus: 'list',
-    selectedIndex: 0,
-    detailScroll: 0
+    selectedId: result.files[0]?.path ?? ''
   };
 }
 
 function normalizeDiffData(data: Partial<DiffCommandData> | null | undefined): DiffCommandData {
   const files = Array.isArray(data?.files) ? data.files : [];
-  const selectedIndex = files.length > 0
-    ? Math.min(Math.max(Number.isInteger(data?.selectedIndex) ? Number(data?.selectedIndex) : 0, 0), files.length - 1)
-    : 0;
 
   return {
     source: data?.source || {kind: 'history', label: 'controlled file edit history'},
     files,
     notices: Array.isArray(data?.notices) ? data.notices : [],
-    focus: data?.focus === 'detail' ? 'detail' : 'list',
-    selectedIndex,
-    detailScroll: Math.max(0, Number.isInteger(data?.detailScroll) ? Number(data?.detailScroll) : 0)
+    selectedId: resolveSelectionId(files, (file) => file.path, data?.selectedId)
   };
 }
 
@@ -85,23 +74,25 @@ function updateDiffSession(session: CommandSession<DiffCommandData>, host: Comma
   });
 }
 
-function selectDiffFile(session: CommandSession<DiffCommandData>, index: number, host: CommandHost): void {
+function selectDiffFile(session: CommandSession<DiffCommandData>, id: string, host: CommandHost): void {
   const data = normalizeDiffData(session.data);
 
-  if (!Number.isInteger(index) || !data.files[index]) {
+  if (!data.files.some((file) => file.path === id)) {
     return;
   }
 
-  if (data.focus !== 'list' || data.selectedIndex !== index || data.detailScroll !== 0) {
-    updateDiffSession(session, host, {focus: 'list', selectedIndex: index, detailScroll: 0});
-  }
-}
+  const focusChanged = host.view.focusPane('list');
+  const scrollChanged = host.view.resetContentScroll(session.surface);
 
-function resolveNextDetailScroll(data: DiffCommandData, host: CommandHost, direction: number): {current: number; next: number} {
-  const viewport = host.diff.getViewport();
-  const maxScroll = calculateDiffDetailMaxScroll(createDiffSurface(data), viewport.width, viewport.maxLines);
-  const current = Math.min(data.detailScroll, maxScroll);
-  return {current, next: Math.min(Math.max(0, current + direction), maxScroll)};
+  if (data.selectedId !== id) {
+    updateDiffSession(session, host, {selectedId: id});
+    return;
+  }
+
+  // 悬停当前文件只改视图态，必须显式重绘。
+  if (focusChanged || scrollChanged) {
+    host.ui.render();
+  }
 }
 
 class DiffCommandHandler implements CommandHandler<DiffCommandData> {
@@ -146,13 +137,17 @@ class DiffCommandHandler implements CommandHandler<DiffCommandData> {
 
     const data = normalizeDiffData(session.data);
 
-    if (event.type === INPUT_EVENTS.MOVE_RIGHT) {
-      updateDiffSession(session, host, {focus: 'detail'});
+    if (event.type === INPUT_EVENTS.MOVE_RIGHT || event.type === INPUT_EVENTS.TAB) {
+      if (host.view.focusPane('content')) {
+        host.ui.render();
+      }
       return;
     }
 
     if (event.type === INPUT_EVENTS.MOVE_LEFT) {
-      updateDiffSession(session, host, {focus: 'list'});
+      if (host.view.focusPane('list')) {
+        host.ui.render();
+      }
       return;
     }
 
@@ -162,19 +157,22 @@ class DiffCommandHandler implements CommandHandler<DiffCommandData> {
 
     const direction = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
 
-    if (data.focus === 'list') {
-      const selectedIndex = Math.min(Math.max(0, data.selectedIndex + direction), Math.max(0, data.files.length - 1));
-      updateDiffSession(session, host, {selectedIndex, detailScroll: 0});
+    if (host.view.focusedPane() === 'list') {
+      const currentIndex = resolveSelectionIndex(data.files, (file) => file.path, data.selectedId);
+      const nextIndex = Math.min(Math.max(0, currentIndex + direction), Math.max(0, data.files.length - 1));
+      host.view.resetContentScroll(session.surface);
+      updateDiffSession(session, host, {selectedId: data.files[nextIndex]?.path ?? data.selectedId});
       return;
     }
 
-    const {next: detailScroll} = resolveNextDetailScroll(data, host, direction);
-    updateDiffSession(session, host, {detailScroll});
+    if (host.view.scrollContent(session.surface, direction)) {
+      host.ui.render();
+    }
   }
 
   handlePointer(session: CommandSession<DiffCommandData>, target: FooterMouseTarget, _activate: boolean, host: CommandHost): void {
     if (target.kind === 'command_diff_file' && session.surface.kind === 'diff') {
-      selectDiffFile(session, target.index, host);
+      selectDiffFile(session, target.id, host);
     }
   }
 
@@ -183,11 +181,10 @@ class DiffCommandHandler implements CommandHandler<DiffCommandData> {
     if (session.surface.kind !== 'diff' || !session.data || session.data.files.length === 0) {
       return;
     }
-    const data = normalizeDiffData(session.data);
     const step = direction === 'up' ? -1 : 1;
-    const {current, next: detailScroll} = resolveNextDetailScroll(data, host, step);
-    if (detailScroll !== current) {
-      updateDiffSession(session, host, {focus: 'detail', detailScroll});
+    if (host.view.scrollContent(session.surface, step)) {
+      host.view.focusPane('content');
+      host.ui.render();
     }
   }
 }

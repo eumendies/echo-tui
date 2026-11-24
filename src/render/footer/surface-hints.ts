@@ -1,0 +1,291 @@
+import type {
+  AgentsCommandSurface,
+  ChoiceCommandSurface,
+  CommandSurface,
+  HooksCommandSurface,
+  InfoCommandSurface,
+  McpCommandSurface,
+  MemoryCommandSurface,
+  ResumeCommandSurface,
+  SkillsCommandSurface,
+  StatusCommandSurface,
+  TasksCommandSurface,
+  UsageCommandSurface
+} from '../../types/command';
+
+/**
+ * 由本模块生成提示的 surface 集合。
+ *
+ * `/config` 不在此列：它的提示随模型/预设/沙箱等子视图排版，由 `config-surface.ts` 就地生成，
+ * 引入统一入口只会要求这里复制一份视图分派。
+ */
+export type HintedCommandSurface = Exclude<CommandSurface, {kind: 'config'}>;
+
+/**
+ * 键位提示的派生上下文。
+ *
+ * 提示本身由 surface 的领域状态决定；只有「当前是否有可滚动内容」属于视口事实，
+ * 无法从 surface 读出，因此由 renderer 在排版阶段补充。
+ */
+export type SurfaceHintContext = {
+  pannable?: boolean; // 内容是否超出可见窗口；true 时提示需列出翻页与跳转键。
+};
+
+/**
+ * 按 surface 种类与当前状态生成底部键位提示。
+ *
+ * 本模块是 command surface 提示文案的唯一来源：handler 不携带文案，键位体系调整只需改这里。
+ * 返回值是不含 ANSI 的纯文本，着色与裁剪由各 surface renderer 负责。
+ */
+export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintContext = {}): string {
+  switch (surface.kind) {
+    case 'info':
+      return infoHint(surface);
+    case 'select':
+      return 'Enter 选择 · Up/Down 移动 · Esc 取消';
+    case 'scale':
+      return 'Enter 选择 · ←/→ 移动 · Esc 取消';
+    case 'confirm':
+      // confirm 的可见操作行由 renderConfirmSurface 着色拼装；此处提供等价纯文本以保持入口完备。
+      return `Enter ${surface.confirmLabel} · Esc ${surface.cancelLabel}`;
+    case 'resume':
+      return resumeHint(surface);
+    case 'copy':
+      return '↑↓ 移动/滚动 · →/Tab 预览 · ← 列表 · Space 选择 · Enter 复制 · Esc 取消';
+    case 'file_picker':
+      return '鼠标悬停/点击 · ↑↓ 移动 · → 预览/进入目录 · ← 返回 · Space 选择 · Enter 插入 · Esc 取消';
+    case 'diff':
+      return '↑↓ 选择/滚动 · ←→ 切换焦点 · Enter/Esc 关闭';
+    case 'btw':
+      return 'Esc 返回主会话';
+    case 'choice':
+      return choiceHint(surface);
+    case 'context':
+      return '上下文占用详情 · 按任意键关闭';
+    case 'memory':
+      return memoryHint(surface);
+    case 'mcp':
+      return mcpHint(surface);
+    case 'agents':
+      return agentsHint(surface);
+    case 'hooks':
+      return hooksHint(surface);
+    case 'tasks':
+      return tasksHint(surface);
+    case 'skills':
+      return skillsHint(surface);
+    case 'status':
+      return statusHint(surface);
+    case 'usage':
+      return usageHintFor(surface.view, context.pannable === true);
+  }
+}
+
+/**
+ * 信息面板的提示由「退出键位」决定：Esc、Enter/Esc、取消进行中的动作，或尚不可退出。
+ */
+function infoHint(surface: InfoCommandSurface): string {
+  switch (surface.dismissal) {
+    case 'pending':
+      return '请稍候';
+    case 'cancel':
+      return 'Esc 取消';
+    case 'enter-or-esc':
+      return 'Enter/Esc 关闭';
+    case undefined:
+    case 'esc':
+      return 'Esc 关闭';
+  }
+}
+
+/**
+ * 双栏会话浏览器：Enter 的业务语义与删除能力由 action 区分。
+ */
+function resumeHint(surface: ResumeCommandSurface): string {
+  return surface.action === 'reference'
+    ? '↑↓ 选择/滚动 · →/Tab 预览 · ← 列表 · Enter 引用 · Esc 取消'
+    : '↑↓ 选择/滚动 · →/Tab 预览 · ← 列表 · Enter 恢复 · d 删除 · Esc 取消';
+}
+
+/**
+ * 通用选择卡片的提示：keymap 声明该卡片接受的交互形态，焦点落在行内输入时左右键改为移光标。
+ */
+function choiceHint(surface: ChoiceCommandSurface): string {
+  const hint = baseChoiceHint(surface);
+  // 校验未通过属于领域状态而非键位；渲染层决定把它们拼在同一行，避免挤占卡片正文。
+  return surface.validationMessage ? `${hint} · ${surface.validationMessage}` : hint;
+}
+
+function baseChoiceHint(surface: ChoiceCommandSurface): string {
+  switch (surface.keymap) {
+    case 'snooze':
+      return '↑/↓ 移动 · Enter 确认 · Esc 稍后提醒';
+    case 'prompt-input':
+      return 'Enter 确认 · Backspace 删除 · Esc 取消';
+    case 'submit':
+      return '←/→ 切换问题 · Enter 提交 · Esc 取消';
+    case 'questions': {
+      const focused = surface.options[surface.focusedIndex];
+      if (focused?.inlineInput) {
+        return '←/→ 移动光标 · Up/Down 离开 Other · Enter 确认 · Esc 取消';
+      }
+
+      const tabHint = surface.tabs ? '←/→ 切换问题 · ' : '';
+      return surface.selectionMode === 'multiple'
+        ? `鼠标悬停/点击 · ${tabHint}Space 选择/取消 · Enter 确认 · Up/Down 移动 · Esc 取消`
+        : `鼠标悬停/点击 · ${tabHint}Enter 确认 · Up/Down 选择 · Esc 取消`;
+    }
+    case undefined:
+    case 'confirm':
+      return '鼠标悬停/点击 · ↑/↓ 移动 · Enter 确认 · Esc 取消';
+  }
+}
+
+/**
+ * memory 面板：编辑态与确认态是模态，其余按 section 区分可用动作。
+ */
+function memoryHint(surface: MemoryCommandSurface): string {
+  if (surface.mode === 'edit') {
+    return surface.catalogForm
+      ? '↑/↓ 切换字段 · Enter 保存 · Ctrl+J 换行 · Esc 取消'
+      : '编辑 memory · Enter 保存 · Ctrl+J 换行 · Esc 取消';
+  }
+
+  if (surface.mode === 'deleteConfirm') {
+    return '↑/↓ 选择 · Enter 确认 · Esc 取消';
+  }
+
+  if (surface.section === 'types') {
+    return '↑/↓ 选择 · Enter 打开 · Esc 关闭';
+  }
+
+  if (surface.section === 'user-detail' || surface.section === 'item-detail') {
+    return '↑/↓ 选择 · Enter/Space 激活 · Esc 返回';
+  }
+
+  return '↑/↓ 选择 · Enter 打开 · Space 启停 · Esc 返回';
+}
+
+/**
+ * mcp 面板：行内编辑优先于视图语义，其余按 view 区分。
+ */
+function mcpHint(surface: McpCommandSurface): string {
+  if (surface.editing) {
+    return 'Enter 提交 · Esc 取消';
+  }
+
+  switch (surface.view) {
+    case 'overview':
+      return 'Space 启停 · Enter 进入/新增/保存 · Esc 退出';
+    case 'server':
+      return 'Space 启停 · Enter 编辑/进入 · Esc 返回';
+    case 'entries':
+      return 'd 删除条目 · Enter 编辑/新增 · Esc 返回';
+    case 'entryDetail':
+      return 'd 清空密钥值 · Enter 编辑 · Esc 返回';
+    case 'inventory':
+      return '只读浏览 · Esc 返回';
+    case 'discardConfirm':
+    case 'deleteConfirm':
+      return '↑/↓ 选择 · Enter 确认 · Esc 取消';
+    case 'error':
+      return 'Enter/Esc 返回';
+  }
+}
+
+/**
+ * agents 面板：行内字段编辑优先；详情页在存在未保存启停草稿时前置状态说明。
+ */
+function agentsHint(surface: AgentsCommandSurface): string {
+  if (surface.editField) {
+    return '输入字段 · Enter 应用 · Esc 取消字段编辑';
+  }
+
+  switch (surface.mode) {
+    case 'instructions':
+      return '编辑 instructions · Ctrl+J 换行 · Enter/Esc 返回表单';
+    case 'tools':
+    case 'skills':
+      return '↑/↓ 选择 · Space 多选 · Enter 激活可见选项 · Esc 返回表单';
+    case 'confirm':
+      return '↑/↓ 选择 · Enter 激活 · Esc 取消并保留草稿';
+    case 'form':
+      return '↑/↓ 选择 · Enter 激活 · ←/→ 调整策略 · Esc 取消不保存';
+    case 'detail':
+      return `${surface.unsavedEnablement ? '未保存 · ' : ''}↑/↓ 选择 · Enter/Space/←/→ 切换开关 · 保存后生效 · Esc 取消返回`;
+    case 'list':
+      return 'Tab/Shift+Tab 切换范围 · ↑/↓ 选择 · Enter 打开 · Esc 关闭';
+  }
+}
+
+/**
+ * hooks 面板：行内编辑优先于层级；事件列表只能查看 Hook。
+ */
+function hooksHint(surface: HooksCommandSurface): string {
+  if (surface.mode === 'events') {
+    return '↑/↓ 选择事件 · Enter 查看 Hook · Esc 取消';
+  }
+
+  if (surface.editTarget === 'command') {
+    return '编辑命令 · ←/→ 移动光标 · Enter 确认 · Esc 返回';
+  }
+
+  if (surface.editTarget === 'timeoutMs') {
+    return '编辑超时时间 · Enter 确认 · Esc 返回';
+  }
+
+  if (surface.mode === 'entryDetail') {
+    // 命令正文折行后靠左右键纵向滚动阅读，首行才宣传该键位。
+    return surface.detailIndex === 0
+      ? '↑/↓ 移动 · ←/→ 查看命令 · Enter 编辑 · Esc 返回'
+      : '↑/↓ 移动 · Enter 编辑/执行/保存 · Esc 返回';
+  }
+
+  return '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 取消';
+}
+
+/**
+ * tasks 面板：列表、详情与停止确认三层键位互不相同。
+ */
+function tasksHint(surface: TasksCommandSurface): string {
+  switch (surface.mode) {
+    case 'list':
+      return '↑↓ 选择 · Enter 查看 · r 刷新 · Esc 关闭';
+    case 'detail':
+      return 'r 刷新 · s 停止(仅运行中) · Esc 返回';
+    case 'confirmStop':
+      return 'Enter 确认停止 · Esc 取消';
+  }
+}
+
+/**
+ * skills 面板：提示需说明当前字段，因为左右键语义随字段切换。
+ */
+function skillsHint(surface: SkillsCommandSurface): string {
+  const field = surface.activeField === 'model' ? '模型' : 'effort';
+  return `当前字段 ${field} · Tab 切换 · ←/→ 调整 (仅限slash调用) · Space 启停 · Enter 保存 · Esc 取消`;
+}
+
+/**
+ * status 面板：概览页无滚动，详情页才有上下滚动。
+ */
+function statusHint(surface: StatusCommandSurface): string {
+  return surface.page === 'overview'
+    ? '←/→ 切页 · r 刷新 · Esc / Enter / q 关闭'
+    : '←/→ 切页 · ↑/↓ 滚动 · r 刷新 · Esc / Enter / q 关闭';
+}
+
+/**
+ * usage 面板的提示；pannable 由视口决定，是最宽行预算与显示文案的共同来源。
+ */
+export function usageHintFor(view: UsageCommandSurface['view'], pannable: boolean): string {
+  if (view === 'dayModels') {
+    return pannable
+      ? '↑/↓ 滚动 · PgUp/PgDn 翻页 · Home/End 跳转 · Esc/Backspace 返回日期 · q 关闭'
+      : 'Esc/Backspace 返回日期 · q 关闭';
+  }
+
+  return pannable
+    ? '↑/↓ 选择 · PgUp/PgDn 翻页 · Home/End 跳转 · Enter 查看模型 · Esc/q 关闭'
+    : '↑/↓ 选择 · Enter 查看模型 · Esc/q 关闭';
+}

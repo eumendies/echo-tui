@@ -244,7 +244,9 @@ class FooterPointerController {
 
 function createRegionKey(region: FooterHitRegion): string {
   const target = region.target;
-  return `${region.interactionId || ''}:${region.owner}:${target.kind}:${target.index}`;
+  // 领域标识型的 target 用 id 区分；下标型 target 仍用 index。
+  const identity = 'id' in target ? target.id : target.index;
+  return `${region.interactionId || ''}:${region.owner}:${target.kind}:${identity}`;
 }
 
 export {

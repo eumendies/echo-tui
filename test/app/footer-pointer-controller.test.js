@@ -154,14 +154,14 @@ test('FooterPointerController routes a command semantic target without interpret
     cursorRow: 0,
     cursorColumn: 0,
     originStable: false,
-    hitRegions: [{interactionId: 'command-session', owner: 'diff', target: {kind: 'command_diff_file', index: 4}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20}],
+    hitRegions: [{interactionId: 'command-session', owner: 'diff', target: {kind: 'command_diff_file', id: 'file-4.ts'}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20}],
     wheelRegions: []
   });
 
   controller.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
   controller.handleEvent(mouse('down', 12, 4));
 
-  assert.deepEqual(calls, ['cpr', {target: {kind: 'command_diff_file', index: 4}, activate: true}]);
+  assert.deepEqual(calls, ['cpr', {target: {kind: 'command_diff_file', id: 'file-4.ts'}, activate: true}]);
 });
 
 test('FooterPointerController enables wheel-only preview frames and ignores the left-list coordinates', () => {
@@ -223,13 +223,13 @@ test('FooterPointerController keeps wheel separate from clicks and re-enables ho
   const calls = [];
   const active = {current: {
     id: 'file-picker',
-    handlePointer(target, activate) { calls.push(`hit:${target.index}:${activate}`); },
+    handlePointer(target, activate) { calls.push(`hit:${target.id}:${activate}`); },
     handleWheel(pane, direction) { calls.push(`${pane}:${direction}`); }
   }};
   const controller = createController(active, null, calls);
   controller.update({
     ...slashSnapshot(1),
-    hitRegions: [{interactionId: 'file-picker', owner: 'file_picker', target: {kind: 'file_picker_entry', index: 2}, rowStart: 1, rowEnd: 1, columnStart: 1, columnEnd: 15}],
+    hitRegions: [{interactionId: 'file-picker', owner: 'file_picker', target: {kind: 'file_picker_entry', id: 'src/app.ts'}, rowStart: 1, rowEnd: 1, columnStart: 1, columnEnd: 15}],
     wheelRegions: [{interactionId: 'file-picker', owner: 'file_picker', pane: 'secondary', rowStart: 2, rowEnd: 2, columnStart: 16, columnEnd: 40}]
   });
   controller.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
@@ -239,6 +239,6 @@ test('FooterPointerController keeps wheel separate from clicks and re-enables ho
   controller.handleEvent(mouse('move', 10, 4, 'other'));
   controller.handleEvent(mouse('move', 10, 4, 'other'));
   controller.handleEvent(mouse('down', 11, 4));
-  assert.deepEqual(calls, ['cpr', 'hit:2:false', 'secondary:up', 'hit:2:false']);
+  assert.deepEqual(calls, ['cpr', 'hit:src/app.ts:false', 'secondary:up', 'hit:src/app.ts:false']);
   controller.dispose();
 });

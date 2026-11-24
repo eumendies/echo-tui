@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {createRenderCoordinator} = require('../../src/app/render-coordinator');
+const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
 
 function createHarness() {
   const frames = [];
@@ -40,6 +41,7 @@ function createHarness() {
   };
   const coordinator = createRenderCoordinator({
     appContext,
+    viewStore: new SurfaceViewStore(),
     btwConversation: {
       isActive: () => btwActive,
       createRenderState: (state) => state,

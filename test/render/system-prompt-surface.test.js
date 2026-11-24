@@ -54,14 +54,14 @@ function createState(options = {}) {
   return Object.assign(state, options.patch || {});
 }
 
-function render(state, width = 92, maxLines) {
+function render(state, width = 92, maxLines, scroll = 0) {
   return renderConfigSurface({
     kind: 'config',
     view: 'systemPrompt',
     activeTab: 'general',
     tabs: TABS,
     state
-  }, width, maxLines === undefined ? {} : {maxLines});
+  }, width, {...(maxLines === undefined ? {} : {maxLines}), contentScroll: scroll});
 }
 
 test('menu view shows source facts, six actions, and the dynamic section summary', () => {
@@ -118,11 +118,12 @@ test('menu view keeps the focused action visible at tiny heights', () => {
 
 test('read view numbers the base text and applies the scroll offset window', () => {
   const content = Array.from({length: 20}, (_value, index) => `line ${index + 1}`).join('\n');
-  const state = createState({projectContent: content, patch: {mode: 'read', readScroll: 5}});
-  const layout = render(state, 92, 10);
+  const state = createState({projectContent: content, patch: {mode: 'read'}});
+  const layout = render(state, 92, 10, 5);
   const text = layout.lines.map(stripAnsi).join('\n');
 
   assert.match(text, /只读 · 项目 SYSTEM\.md/);
+  // 偏移 5 表示跳过前 5 行：第 6 行必须是首行，更早的行不得出现在窗口内。
   assert.match(text, /6 │ line 6/);
   assert.doesNotMatch(text, /1 │ line 1\n/);
   assert.match(text, /↑\/↓ 逐行 · PgUp\/PgDn 翻页 · Esc 返回/);
@@ -132,10 +133,10 @@ test('read view numbers the base text and applies the scroll offset window', () 
 
 test('read view clamps the scroll offset to the last visible window', () => {
   const content = Array.from({length: 6}, (_value, index) => `line ${index + 1}`).join('\n');
-  const state = createState({projectContent: content, patch: {mode: 'read', readScroll: 99}});
-  const text = render(state, 92, 10).lines.map(stripAnsi).join('\n');
+  const state = createState({projectContent: content, patch: {mode: 'read'}});
+  const text = render(state, 92, 10, 99).lines.map(stripAnsi).join('\n');
 
-  // 视窗为 5 行时，最大起点是最后一行能落在窗口底部，因此从第 2 行开始渲染。
+  // 超界偏移被钳制到「最后一行可见」的边界，而不是渲染空白。
   assert.match(text, /2 │ line 2/);
   assert.match(text, /6 │ line 6/);
   assert.doesNotMatch(text, /1 │ line 1\n/);

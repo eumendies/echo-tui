@@ -33,7 +33,6 @@ export type SystemPromptConfigState = {
   pendingFallback?: string; // 删除确认态展示的回落目标，由 handler 预先计算。
   pendingOverwrites: boolean; // 待写入是否覆盖已存在文件；保存确认态展示。
   project: SystemPromptFileFact; // 项目根 SYSTEM.md 的事实快照。
-  readScroll: number; // 阅读态首行在正文中的绝对行偏移。
   selectedIndex: number; // menu 态按钮焦点索引。
   sourceKind: SystemPromptSourceKind; // 当前生效来源：project、global 或 builtin。
   target: SystemPromptTarget; // 写入目标；menu 态保留上次选择但不参与渲染。
