@@ -40,7 +40,7 @@ test('readAppSettings reads valid fields and falls back invalid fields independe
         instructions: {fileName: 'CLAUDE.md'},
         skills: {catalogContextRatio: 0.05},
         tools: {approval: {mode: 'auto', modelProfileId: 'reviewer'}, fileEdit: {mode: 'edit_file'}, readFiles: {autoCompressImages: false}},
-        ui: {activeTurnMessagePolicy: 'steer', defaultInteractionMode: 'plan', historyRenderLineLimit: 5000, mouseInteractionEnabled: true, slashSuggestionMaxVisible: 12, showReasoningSummary: false},
+        ui: {activeTurnMessagePolicy: 'steer', defaultInteractionMode: 'plan', historyRenderLineLimit: 5000, mouseInteractionEnabled: true, renderMode: 'fullscreen', slashSuggestionMaxVisible: 12, showReasoningSummary: false},
         updates: {checkOnStartup: false}
       });
     }
@@ -51,7 +51,7 @@ test('readAppSettings reads valid fields and falls back invalid fields independe
         compaction: {thresholdRatio: Number.NaN},
         skills: {catalogContextRatio: 0.5},
         tools: {approval: {mode: 'unexpected'}},
-        ui: {defaultInteractionMode: 'invalid', mouseInteractionEnabled: 'yes', slashSuggestionMaxVisible: 30, showReasoningSummary: false},
+        ui: {defaultInteractionMode: 'invalid', mouseInteractionEnabled: 'yes', renderMode: 'full', slashSuggestionMaxVisible: 30, showReasoningSummary: false},
         updates: {checkOnStartup: 'yes'}
       });
     }
@@ -66,6 +66,7 @@ test('readAppSettings reads valid fields and falls back invalid fields independe
     defaultInteractionMode: 'plan',
     historyRenderLineLimit: 5000,
     mouseInteractionEnabled: true,
+    renderMode: 'fullscreen',
     skillCatalogContextRatio: 0.05,
     slashSuggestionMaxVisible: 12,
     showReasoningSummary: false,
@@ -93,6 +94,7 @@ test('readAppSettings uses defaults for missing and malformed optional config', 
     defaultInteractionMode: 'normal',
     historyRenderLineLimit: 1000,
     mouseInteractionEnabled: false,
+    renderMode: 'inline',
     skillCatalogContextRatio: 0.1,
     slashSuggestionMaxVisible: 20,
     showReasoningSummary: true,
@@ -241,6 +243,7 @@ test('saveAppSettingsDraft patches owned fields and writes atomically', () => {
     defaultInteractionMode: 'plan',
     historyRenderLineLimit: 0,
     mouseInteractionEnabled: true,
+    renderMode: 'fullscreen',
     skillCatalogContextRatio: 0.04,
     slashSuggestionMaxVisible: 5,
     showReasoningSummary: false,
@@ -289,6 +292,7 @@ test('saveAppSettingsDraft patches owned fields and writes atomically', () => {
     defaultInteractionMode: 'plan',
     historyRenderLineLimit: 0,
     mouseInteractionEnabled: true,
+    renderMode: 'fullscreen',
     slashSuggestionMaxVisible: 5,
     showReasoningSummary: false,
     statusLine: {approval: false, contextUsage: true, dir: true, effort: true, model: true, rate: true, title: true}
@@ -332,6 +336,7 @@ test('saveAppSettingsDraft creates missing config and rejects invalid drafts bef
       defaultInteractionMode: 'normal',
       historyRenderLineLimit: 1000,
       mouseInteractionEnabled: false,
+      renderMode: 'inline',
       slashSuggestionMaxVisible: 8,
       showReasoningSummary: true,
       statusLine: {approval: true, contextUsage: true, dir: true, effort: true, model: true, rate: true, title: true}

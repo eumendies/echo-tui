@@ -10,6 +10,9 @@ import {createLifecycleHookDispatcher} from '../hooks/dispatcher';
 import {createObservation} from '../observation/observation-projector';
 import {McpManager, sanitizeMcpError} from '../mcp/manager';
 import {createAppRenderer} from '../render/app-renderer';
+import {createFullscreenAppRenderer} from '../render-fullscreen/app-renderer';
+import {FOOTER_TOP_PADDING_LINES, calculateCommandSurfaceMaxLines} from '../render/footer';
+import {MIN_TRANSCRIPT_ROWS} from '../render-fullscreen/footer-layout';
 import {runBashCommand} from '../tools/bash-command-runner';
 import {createBackgroundTaskManager, formatBackgroundTaskNotice} from '../tools/background-bash';
 import {createToolResultStore} from '../tools/tool-result-offloading';
@@ -69,8 +72,14 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   // app 层负责把 terminal、input、render 和 agent 串起来，不直接拼 ANSI 细节。
   const input = process.stdin;
   const output = process.stdout;
-  const terminal = setupTerminal(input, output);
-  const renderer = createAppRenderer(output);
+  // 渲染模式在启动时固定一次：它决定终端是否进入 alternate screen，运行中不热切换。
+  const renderMode = userConfigContext.capture().getAppSettings().renderMode;
+  // 全屏需要完整的交互式终端：stdin 或 stdout 任一不是 TTY 都退回 inline，
+  // 避免把光标控制序列写进管道，或在没有输入通道时占用 alternate screen。
+  const fullscreenBackend = renderMode === 'fullscreen' && Boolean(input.isTTY && output.isTTY);
+  const terminal = setupTerminal(input, output, {fullscreen: fullscreenBackend});
+  // 输出后端在启动时固定：inline 就地追加 scrollback，fullscreen 使用 alternate screen 与行缓冲。
+  const renderer = fullscreenBackend ? createFullscreenAppRenderer(output) : createAppRenderer(output);
   const transcriptStore = createTranscriptStore();
   const sessionApprovalsStore = createSessionApprovalsStore(transcriptStore);
   const theme = readTuiTheme();
@@ -90,7 +99,12 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   const appContext = new AppContext(terminal, transcriptStore, process.cwd, process.version, theme, undefined, userConfigContext, backgroundTasks);
   // 视图态（焦点区域与内容偏移）由单一实例持有，渲染与 command handler 共享同一份快照。
   const viewStore = new SurfaceViewStore();
-  const viewPort = createViewCommandPort({appContext, store: viewStore});
+  const viewPort = createViewCommandPort({
+    appContext,
+    // 面板可用高度必须与当前后端的 footer 预算一致，否则全屏下面板末行差一行滚不到。
+    surfaceBodyHeight: (rows) => calculateCommandSurfaceMaxLines(rows, fullscreenBackend ? MIN_TRANSCRIPT_ROWS : FOOTER_TOP_PADDING_LINES),
+    store: viewStore
+  });
   const toolResultStore = createToolResultStore({cwd: () => appContext.getCurrentCwd()});
   let lifecycle: 'created' | 'running' | 'stopped' = 'created';
   let shutdownPromise: Promise<void> | null = null;
@@ -230,7 +244,8 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     } finally {
       renderer.clearFooter();
       terminal.cleanup();
-      output.write('\n');
+      // fullscreen 已在 cleanup 中离开 alternate screen，回到宿主屏幕后不再补空行。
+      if (!fullscreenBackend) output.write('\n');
       observation.close();
     }
   }
@@ -372,6 +387,10 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   });
   footerPointer = new FooterPointerController({
     getActivePointerConsumer: () => activeInputResolver.getPointerConsumer(),
+    // 仅 fullscreen 后端实现视口滚动；inline 缺少该方法时滚轮保持既有语义。
+    onViewportWheel: (direction) => {
+      renderer.scrollViewport?.(direction);
+    },
     terminal
   });
   const inputController = new InputEventController({
@@ -646,7 +665,8 @@ function run(): void {
     config: userConfigContext.capture().getLifecycleHookConfig(),
     cwd
   });
-  const observation = createObservation(debug, hooks, process.stdout);
+  // 诊断首行写到 stderr：fullscreen 模式下 stdout 属于 alternate screen 帧，不能被旁路文本污染。
+  const observation = createObservation(debug, hooks, process.stderr);
 
   createApp(
     createAgentLoopRuntime(cwd, userConfigContext, mcpManager, observation, usageStore),

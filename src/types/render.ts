@@ -186,7 +186,8 @@ export type RenderState = {
   theme: TuiTheme;
   renderPreferences: RenderPreferences;
   statusLine?: StatusLineState;
-  rows?: number;
+  mouseInteractionEnabled?: boolean; // 是否允许暴露可鼠标交互区域；fullscreen 视口滚轮据此决定是否产出区域。
+  rows?: number; // 终端总行数（不是 footer、窗口或可用内容高度）；inline 由它推 footer 上限 rows-2，fullscreen 推 rows-3 且窗口占其余部分。缺省按 24。
   width: number;
 };
 
@@ -247,6 +248,17 @@ export type FooterWheelRegion = {
   columnEnd: number; // 相对终端的 1-based 可见结束列，含端点。
 };
 
+/**
+ * 全屏会话窗口的滚轮区域，使用屏幕绝对坐标表达；
+ * 与 footer 相对坐标的 FooterWheelRegion 分离，避免负行号特例。
+ */
+export type ViewportWheelRegion = {
+  rowStart: number; // 相对终端的 1-based 起始可见行，含端点。
+  rowEnd: number; // 相对终端的 1-based 结束可见行，含端点。
+  columnStart: number; // 相对终端行的 1-based 起始列，含端点。
+  columnEnd: number; // 相对终端行的 1-based 结束列，含端点。
+};
+
 export type FooterLayout = {
   lines: string[];
   cursorRow: number;
@@ -263,6 +275,8 @@ export type FooterPointerSnapshot = {
   hitRegions: FooterHitRegion[]; // 与该 frame 版本绑定的全部可见命中区域。
   wheelRegions: FooterWheelRegion[]; // 与该 frame 版本绑定的全部可见滚轮区域。
   originStable: boolean; // 本帧是否仅原位更新且 footer 顶部物理屏幕位置未变。
+  originRow?: number; // footer 第 0 行对应的 1-based 屏幕绝对行；提供时取代 CPR 校准。
+  viewportWheelRegions?: ViewportWheelRegion[]; // 屏幕绝对坐标的会话视口滚轮区域；仅 fullscreen 后端提供。
 };
 
 export type ComposerLayout = Omit<FooterLayout, 'showCursor'>;
@@ -288,6 +302,7 @@ export type AppRenderer = {
   clearFooter: () => void;
   renderDestructive: (options: RenderDestructiveOptions) => FooterPointerSnapshot;
   renderInitial: (options: RenderInitialOptions) => FooterPointerSnapshot;
+  scrollViewport?: (direction: 'up' | 'down') => boolean; // 仅 fullscreen 后端实现：移动会话视口并返回是否变化。
 };
 
 export type FooterRenderer = {

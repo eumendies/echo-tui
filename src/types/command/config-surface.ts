@@ -109,6 +109,7 @@ export type GeneralConfigState = {
   error?: string;
   feedback?: string;
   initialDraftFingerprint: string;
+  savedRenderMode: AppSettings['renderMode']; // 上次加载/保存时的渲染模式；用于保存时提示"需重启生效"。
   selectedIndex: number;
   systemPromptSummary: SystemPromptSummary; // 常规行展示的生效来源摘要；读取失败时为 unknown。
 };

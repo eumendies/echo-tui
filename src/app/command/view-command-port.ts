@@ -10,6 +10,7 @@ import type {CommandSurface, CommandViewPort, SurfaceScrollMetrics, SurfaceViewp
 
 type ViewCommandPortOptions = {
   appContext: Pick<AppContext, 'renderContext'>; // 终端尺寸的唯一读取来源。
+  surfaceBodyHeight?: (rows: number) => number; // 面板可用高度推导；缺省按 inline 预算。
   store: SurfaceViewStore; // 视图态持有者；与渲染读取的是同一实例。
 };
 
@@ -18,13 +19,15 @@ type ViewCommandPortOptions = {
  */
 function createViewCommandPort(options: ViewCommandPortOptions): CommandViewPort {
   const {appContext, store} = options;
+  // 全屏后端的 footer 预算更小，端口必须与 renderer 用同一份推导，否则面板末行滚不到。
+  const surfaceBodyHeight = options.surfaceBodyHeight ?? calculateCommandSurfaceMaxLines;
 
   /** 读取当前终端对应的内容视口。 */
   function viewport(): SurfaceViewport {
     const size = appContext.renderContext.terminal.getSize();
     return {
       width: size.columns,
-      bodyHeight: calculateCommandSurfaceMaxLines(size.rows)
+      bodyHeight: surfaceBodyHeight(size.rows)
     };
   }
 

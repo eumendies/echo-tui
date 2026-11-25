@@ -57,7 +57,7 @@ test('FooterPointerController calibrates current frame, deduplicates hover, and 
   controller.handleEvent(mouse('move', 10, 4, 'other'));
   controller.handleEvent(mouse('down', 10, 4));
 
-  assert.deepEqual(terminal.mouse, [true]);
+  assert.deepEqual(terminal.mouse, ['move']);
   assert.deepEqual(calls, ['cpr-request', 'slash:2:false', 'slash:2:true']);
 });
 
@@ -111,7 +111,7 @@ test('FooterPointerController rejects stale consumer identities and keeps unsupp
     hitRegions: [{interactionId: 'other', owner: 'choice', target: {kind: 'choice_option', index: 0, inlineInput: false}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20}],
     wheelRegions: []
   });
-  assert.deepEqual(terminal.mouse, [false]);
+  assert.deepEqual(terminal.mouse, ['off']);
 
   controller.update(slashSnapshot(2));
   controller.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
@@ -139,7 +139,7 @@ test('FooterPointerController disables tracking and cancels calibration when the
   controller.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
   controller.handleEvent(mouse('down', 10, 4));
 
-  assert.deepEqual(terminal.mouse, [true, false]);
+  assert.deepEqual(terminal.mouse, ['move', 'off']);
   assert.deepEqual(calls, ['cpr']);
 });
 
@@ -164,7 +164,7 @@ test('FooterPointerController routes a command semantic target without interpret
   assert.deepEqual(calls, ['cpr', {target: {kind: 'command_diff_file', id: 'file-4.ts'}, activate: true}]);
 });
 
-test('FooterPointerController enables wheel-only preview frames and ignores the left-list coordinates', () => {
+test('FooterPointerController keeps basic wheel reporting for preview-only frames and ignores left-list coordinates', () => {
   const calls = [];
   const terminal = {mouse: [], setMouseTracking(enabled) { this.mouse.push(enabled); }, requestCursorPosition() { calls.push('cpr'); return true; }};
   const active = {current: {id: 'file-picker', handleWheel(pane, direction) { calls.push(`${pane}:${direction}`); }}};
@@ -173,7 +173,8 @@ test('FooterPointerController enables wheel-only preview frames and ignores the 
     version: 1, cursorRow: 2, cursorColumn: 0, originStable: false, hitRegions: [],
     wheelRegions: [{interactionId: 'file-picker', owner: 'file_picker', pane: 'secondary', rowStart: 1, rowEnd: 3, columnStart: 16, columnEnd: 30}]
   });
-  assert.deepEqual(terminal.mouse, [true]);
+  // 没有可点击区域时只需基础报告：滚轮可用，但不引入高频 hover 事件。
+  assert.deepEqual(terminal.mouse, ['buttons']);
   assert.equal(controller.handleEvent(wheel('down', 10, 18)), true);
   assert.deepEqual(calls, ['cpr']);
   assert.equal(controller.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 11, column: 1}), true);
@@ -186,7 +187,7 @@ test('FooterPointerController enables wheel-only preview frames and ignores the 
   controller.handleEvent(mouse('down', 10, 18));
   assert.deepEqual(calls, ['cpr', 'secondary:down', 'secondary:down']);
   controller.dispose();
-  assert.equal(terminal.mouse.at(-1), false);
+  assert.equal(terminal.mouse.at(-1), 'off');
 });
 
 test('FooterPointerController gates wheel by CPR frame, active consumer identity and matching wheel regions', () => {
@@ -215,7 +216,7 @@ test('FooterPointerController gates wheel by CPR frame, active consumer identity
   assert.deepEqual(calls, ['cpr', 'cpr', 'secondary:down', 'secondary:up']);
   controller.update(frame(4));
   controller.handleEvent(wheel('up', 10, 6));
-  assert.deepEqual(terminal.mouse, [true, true, true, false]);
+  assert.deepEqual(terminal.mouse, ['buttons', 'buttons', 'buttons', 'off']);
   controller.dispose();
 });
 
@@ -241,4 +242,77 @@ test('FooterPointerController keeps wheel separate from clicks and re-enables ho
   controller.handleEvent(mouse('down', 11, 4));
   assert.deepEqual(calls, ['cpr', 'hit:src/app.ts:false', 'secondary:up', 'hit:src/app.ts:false']);
   controller.dispose();
+});
+
+test('FooterPointerController trusts the absolute footer origin and skips cursor position queries', () => {
+  const calls = [];
+  const terminal = {
+    mouse: [],
+    setMouseTracking(mode) { this.mouse.push(mode); },
+    requestCursorPosition() { calls.push('cpr'); return true; }
+  };
+  const activeConsumer = {
+    current: {id: 'slash', handlePointer(target, activate) { calls.push(`slash:${target.index}:${activate}`); }}
+  };
+  const controller = createController(activeConsumer, terminal, calls);
+
+  // fullscreen 后端每帧给出 footer 首行的屏幕绝对行号，命中换算不再依赖 CPR。
+  controller.update({...slashSnapshot(1), originRow: 8});
+  controller.handleEvent(mouse('down', 9, 4));
+
+  assert.deepEqual(calls, ['slash:2:true']);
+  assert.deepEqual(terminal.mouse, ['move']);
+});
+
+test('FooterPointerController routes panel-outside wheel to the viewport and keeps footer regions first', () => {
+  const calls = [];
+  const terminal = {
+    mouse: [],
+    setMouseTracking(mode) { this.mouse.push(mode); },
+    requestCursorPosition() { calls.push('cpr'); return true; }
+  };
+  const activeConsumer = {
+    current: {
+      id: 'file-picker',
+      handlePointer(target, activate) { calls.push(`hit:${target.id}:${activate}`); },
+      handleWheel(pane, direction) { calls.push(`${pane}:${direction}`); }
+    }
+  };
+  const controller = new FooterPointerController({
+    getActivePointerConsumer: () => activeConsumer.current,
+    onViewportWheel: (direction) => calls.push(`viewport:${direction}`),
+    terminal
+  });
+  const frame = {
+    version: 1,
+    cursorRow: 0,
+    cursorColumn: 0,
+    originStable: false,
+    originRow: 10,
+    hitRegions: [],
+    wheelRegions: [{interactionId: 'file-picker', owner: 'file_picker', pane: 'secondary', rowStart: 1, rowEnd: 2, columnStart: 10, columnEnd: 20}],
+    viewportWheelRegions: [{rowStart: 1, rowEnd: 9, columnStart: 1, columnEnd: 80}]
+  };
+
+  controller.update(frame);
+  controller.handleEvent(wheel('up', 5, 5));
+  controller.handleEvent(wheel('down', 11, 15));
+
+  assert.deepEqual(calls, ['viewport:up', 'secondary:down']);
+  // 只有滚轮区域（footer 或视口）时用基础报告：足以接收滚轮，不引入 hover 事件。
+  assert.deepEqual(terminal.mouse, ['buttons']);
+
+  // 出现可点击区域时才升级为移动追踪。
+  controller.update({
+    ...frame,
+    version: 2,
+    hitRegions: [{interactionId: 'file-picker', owner: 'file_picker', target: {kind: 'file_picker_entry', id: 'src/app.ts'}, rowStart: 1, rowEnd: 1, columnStart: 1, columnEnd: 10}]
+  });
+  assert.deepEqual(terminal.mouse, ['buttons', 'move']);
+
+  // 只剩会话窗口可滚时回到基础报告。
+  controller.update({...frame, version: 3, wheelRegions: []});
+  assert.deepEqual(terminal.mouse, ['buttons', 'move', 'buttons']);
+  controller.handleEvent(wheel('up', 5, 5));
+  assert.equal(calls.at(-1), 'viewport:up');
 });

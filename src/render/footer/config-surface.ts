@@ -98,6 +98,7 @@ function renderGeneralView(state: GeneralConfigState, tabs: ConfigSurfaceTab[], 
     if (rowId === 'statusLine') return {label: '状态栏显示项', value: formatStatusLineSegmentsSummary(state.draft.statusLineSegments)};
     if (rowId === 'historyRenderLineLimit') return {label: '历史重绘预算', value: state.draft.historyRenderLineLimit === 0 ? '不限' : `约 ${state.draft.historyRenderLineLimit.toLocaleString('en-US')} 行`};
     if (rowId === 'mouseInteraction') return {label: 'UI 鼠标交互', value: state.draft.mouseInteractionEnabled ? '开' : '关'};
+    if (rowId === 'renderMode') return {label: '渲染模式', value: state.draft.renderMode === 'fullscreen' ? '全屏渲染' : '就地渲染'};
     if (rowId === 'defaultInteractionMode') return {label: '默认启动模式', value: state.draft.defaultInteractionMode};
     if (rowId === 'autoCompressImages') return {label: '超限图片自动压缩', value: state.draft.autoCompressImages ? '开' : '关'};
     if (rowId === 'checkUpdatesOnStartup') return {label: '启动时检查更新', value: state.draft.checkUpdatesOnStartup ? '开' : '关'};
@@ -123,6 +124,8 @@ function renderGeneralView(state: GeneralConfigState, tabs: ConfigSurfaceTab[], 
   const selectedRow = rowIds[state.selectedIndex];
   const hint = selectedRow === 'historyRenderLineLimit'
     ? '控制恢复会话时渲染的消息行数，不影响模型上下文；回看受终端滚动历史上限限制'
+    : selectedRow === 'renderMode'
+      ? '全屏渲染使用 alternate screen；切换后需要重启 echo-tui 生效'
     : selectedRow === 'activeTurnMessagePolicy'
       ? '下一轮生效；即时引导不强停工具，等待其完成'
       : undefined;

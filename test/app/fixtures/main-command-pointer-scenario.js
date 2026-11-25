@@ -122,7 +122,7 @@ async function calibrate() {
   const disabledCprRequests = terminal.cprRequests;
 
   userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: true});
-  await waitFor(() => frames.at(-1)?.interactionId === 'command-session' && terminal.mouse.at(-1) === true, 'command pointer consumer did not activate');
+  await waitFor(() => frames.at(-1)?.interactionId === 'command-session' && terminal.mouse.at(-1) === 'move', 'command pointer consumer did not activate');
   const requestsBeforeHover = terminal.cprRequests;
   app.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
   app.handleEvent(mouse('move', 12, 4, 'other'));
@@ -137,7 +137,7 @@ async function calibrate() {
   app.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
 
   app.handleEvent({type: INPUT_EVENTS.ESCAPE});
-  await waitFor(() => terminal.mouse.at(-1) === false && frames.at(-1)?.interactionId === null, 'command close did not disable pointer tracking');
+  await waitFor(() => terminal.mouse.at(-1) === 'off' && frames.at(-1)?.interactionId === null, 'command close did not disable pointer tracking');
   const requestsBeforeClosedMouse = terminal.cprRequests;
   app.handleEvent(mouse('down', 12, 4));
 
@@ -218,7 +218,7 @@ async function calibrate() {
     requestsBeforeClosedMouse,
     requestsBeforeHover,
     requestsBeforeResize,
-    trackingAfterClose: terminal.mouse.includes(false),
+    trackingAfterClose: terminal.mouse.includes('off'),
     copyWheel: {
       initialCopy: {focus: initialCopy.focus, selectedId: initialCopy.selectedId, previewScroll: initialCopy.previewScroll},
       requestsBeforeCopyCpr, requestsAfterCopyCpr, beforeCprScroll, afterStaleCopyCprScroll, rightScroll, rightFocus, selectedAfterListWheel, focusAfterListWheel, scrollAfterListWheel,

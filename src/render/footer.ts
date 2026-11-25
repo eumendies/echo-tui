@@ -7,7 +7,8 @@ import { DEFAULT_RENDER_PREFERENCES } from '../config/app-settings-config';
 import { DEFAULT_TUI_THEME } from '../config/theme-config';
 import type { FooterHitRegion, FooterLayout, FooterPointerSnapshot, FooterRenderer, FooterWheelRegion, PendingState, RenderState, StatusLineState, WorkingState } from '../types/render';
 
-const FOOTER_TOP_PADDING_LINES = 2;
+// 就地渲染在屏幕顶部保留的安全行数；全屏后端用它把「最大行数」换算成 footer 预算。
+export const FOOTER_TOP_PADDING_LINES = 2;
 const DEFAULT_TERMINAL_ROWS = 24;
 // composer 自带边框；这里保留语义空行，分隔 transcript 与输入区而不画额外实线。
 const TRANSCRIPT_COMPOSER_SPACER_LINE = '';
@@ -220,12 +221,16 @@ export function createFooterRenderer(output: NodeJS.WriteStream = process.stdout
  * 根据当前状态生成 footer 的逐行布局和光标坐标。
  *
  */
-export function renderFooterLayout({ composer, conversationReference, pendingMessage, commandSurface, commandView, footerInteractionId, slashSuggestions, pending, working, viewIndexLines, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, statusLine, rows, width }: RenderState): FooterLayout {
+export function renderFooterLayout(
+  { composer, conversationReference, pendingMessage, commandSurface, commandView, footerInteractionId, slashSuggestions, pending, working, viewIndexLines, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, statusLine, rows, width }: RenderState,
+  options: { footerMaxLines?: number; suppressPendingPreview?: boolean } = {}
+): FooterLayout {
   const footerWidth = width || 80;
-  const maxFooterLines = calculateFooterMaxLines(rows);
+  // footer 上限可由后端直接指定：fullscreen 需要为会话窗口保留行数，不能再套 inline 的顶部预留语义。
+  const maxFooterLines = options.footerMaxLines ?? calculateFooterMaxLines(rows);
   const transcriptComposerSpacerLine = TRANSCRIPT_COMPOSER_SPACER_LINE;
   const fixedLineCount = TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT;
-  const inputMaxLines = calculateCommandSurfaceMaxLines(rows);
+  const inputMaxLines = calculateCommandSurfaceMaxLinesForFooter(maxFooterLines);
   // 只读会话窗口不渲染 composer 框；run 索引块直接贴状态行，仅预留 spacer 与状态行。
   const isSubagentViewSurface = !commandSurface && statusLine?.mode === 'subagent_view';
   // run 索引按终端高度封顶；普通 composer 分支额外预留 composer 最小框，避免索引把状态行挤出预算。
@@ -237,7 +242,8 @@ export function renderFooterLayout({ composer, conversationReference, pendingMes
       ? renderSubagentViewSurface(effectiveStatusLine, footerWidth, boundedViewIndexLines, theme, renderPreferences)
       : renderComposerSurface(composer, effectiveStatusLine, footerWidth, slashSuggestions ?? null, inputMaxLines, theme, renderPreferences, conversationReference, pendingMessage);
   const pendingMaxLines = Math.max(0, maxFooterLines - fixedLineCount - inputSurface.lines.length);
-  const pendingLines = pending ? renderPendingAssistantLines(pending, footerWidth, pendingMaxLines, theme) : [];
+  // fullscreen 把未提交尾部并入会话窗口，此时仍需要 pending 参与 status line 的计时派生。
+  const pendingLines = pending && !options.suppressPendingPreview ? renderPendingAssistantLines(pending, footerWidth, pendingMaxLines, theme) : [];
   const inputOffset = pendingLines.length + 1;
   // 只有组合根已确认当前 surface 的 pointer consumer 时才暴露可执行 hit map，避免通用 choice 布局猜测业务所有者。
   const hitRegions = footerInteractionId && inputSurface.hitRegions
@@ -276,16 +282,22 @@ function offsetWheelRegions(regions: FooterWheelRegion[], rowOffset: number): Fo
 /**
  * 计算 command surface 可使用的 footer 行数；需扣除 transcript 与 composer 之间的固定空行。
  */
-export function calculateCommandSurfaceMaxLines(rows: number | undefined): number {
-  return Math.max(1, calculateFooterMaxLines(rows) - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT);
+export function calculateCommandSurfaceMaxLines(rows: number | undefined, reservedTopRows = FOOTER_TOP_PADDING_LINES): number {
+  return calculateCommandSurfaceMaxLinesForFooter(calculateFooterMaxLines(rows, reservedTopRows));
 }
 
 /**
- * 根据终端总行数计算 footer 可占用高度；顶部保留两行，避免局部 footer 写入 scrollback。
+ * 根据终端总行数与顶部预留计算 footer 可占用高度。
+ * inline 预留两行避免局部 footer 写入 scrollback；fullscreen 用「会话窗口保底行数」作为预留。
  */
-function calculateFooterMaxLines(rows: number | undefined): number {
+export function calculateFooterMaxLines(rows: number | undefined, reservedTopRows = FOOTER_TOP_PADDING_LINES): number {
   const terminalRows = Number.isFinite(rows) ? Number(rows) : DEFAULT_TERMINAL_ROWS;
-  return Math.max(1, Math.floor(terminalRows) - FOOTER_TOP_PADDING_LINES);
+  return Math.max(1, Math.floor(terminalRows) - reservedTopRows);
+}
+
+/** 面板可用行数 = footer 上限减去 transcript/composer 之间的固定空行。 */
+function calculateCommandSurfaceMaxLinesForFooter(maxFooterLines: number): number {
+  return Math.max(1, maxFooterLines - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT);
 }
 
 /**

@@ -617,6 +617,7 @@ test('CommandHost config facade saves and refreshes skill catalog context ratio'
       defaultInteractionMode: 'plan',
       historyRenderLineLimit: 1000,
       mouseInteractionEnabled: false,
+      renderMode: 'inline',
       skillCatalogContextRatio: 0.03,
       slashSuggestionMaxVisible: 8,
       showReasoningSummary: true,

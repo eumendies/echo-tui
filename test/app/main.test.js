@@ -77,6 +77,30 @@ test('createApp suppresses timed footer redraws while a user question surface is
   }
 });
 
+test('createApp selects the rendering backend from ui.renderMode', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-render-mode-'));
+
+  try {
+    const runScenario = (mode, tty = 'tty') => {
+      const fixturePath = path.join(__dirname, 'fixtures/main-render-mode-scenario.js');
+      const output = childProcess.execFileSync(process.execPath, [fixturePath, mode, tty], {
+        cwd: path.resolve(__dirname, '../../..'),
+        encoding: 'utf8',
+        env: {...process.env, HOME: home},
+        timeout: 15_000
+      });
+      return JSON.parse(output);
+    };
+
+    assert.deepEqual(runScenario('inline'), {backend: 'inline', setupFullscreen: false});
+    assert.deepEqual(runScenario('fullscreen'), {backend: 'fullscreen', setupFullscreen: true});
+    // stdin/stdout 任一不是 TTY 时退回 inline：不占用 alternate screen，也不把光标序列写进管道。
+    assert.deepEqual(runScenario('fullscreen', 'nontty'), {backend: 'inline', setupFullscreen: false});
+  } finally {
+    fs.rmSync(home, {recursive: true, force: true});
+  }
+});
+
 test('createApp gates UI mouse interaction by the saved setting and applies changes immediately', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-ui-mouse-'));
 

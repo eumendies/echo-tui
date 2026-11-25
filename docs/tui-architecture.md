@@ -454,6 +454,29 @@ Context offloading 的交互式回归由人工执行，至少覆盖：
 
 ## Markdown 渲染
 
+## 渲染后端分层
+
+TUI 有两个输出后端，由启动时读取的 `ui.renderMode` 选择一次：
+
+| 目录 | 角色 | 约束 |
+|---|---|---|
+| `src/render/` | inline 后端 + inline UI（`app-renderer.ts`、`footer.ts`、`footer/*`、`live/*`） | 冻结：新 UI 不再加到这里，只做缺陷修复 |
+| `src/render-fullscreen/` | fullscreen 后端 + 未来 fullscreen UI | 第二个渲染层；后续逐个 surface 重做都落在这里 |
+| `src/render/` 其余文件 | 纯计算底座（`layout.ts`、`width-data.ts`、`colors.ts`、`markdown/`、`syntax-highlight.ts`、`blocks/`、`tool-message-renderers/`、`subagent-renderer.ts`、`transcript-renderer.ts`） | 两个后端共用；不得引入输出目标假设 |
+
+**为什么物理分叉**：fullscreen 的 UI 后续会与 inline 明显不同。如果共享一个 `ui/` 层，inline 的视觉决策会变成 fullscreen 的隐性约束，最终演变成「改一处要保证两种布局都不破」。分叉后 `render-fullscreen/footer-layout.ts` 是集中替换点：v1 每个 surface 分支调用 inline 的既有 renderer，重做时只改对应分支。
+
+`fullscreen` 后端的工作方式：
+
+1. `line-buffer.ts` 替代 scrollback 保存已提交投影；`appendContent` 只追加新行，超限从头部丢弃。缓冲存的是**渲染后的行**（已按当前宽度折行、已应用主题 ANSI），不是源文本：因此行与宽度绑定，换宽度必须整段重建；增量比对由 `render/live` 的**源文本**游标负责，两者口径不同。
+2. `footer-layout.ts` 分配垂直预算：会话窗口保留至少 `MIN_TRANSCRIPT_ROWS` 行，其余交给既有 footer 布局函数（通过 `FOOTER_TOP_PADDING_LINES` 把「最大行数」换算成 footer 预算，而不是沿用 inline 的 `rows - 2` 规则）。
+3. `viewport.ts` 保存距底部偏移；偏移 0 表示跟随尾部，回看期间新内容不移动窗口，投影重建后归零。
+4. 未提交尾部（streaming、reasoning、tool 预览、shell 运行期输出）属于会话流：跟随态接在已提交投影之后显示在窗口底部，回看态不进入窗口；footer 只包含输入区与状态行，高度不随流式内容变化。
+5. `screen-painter.ts` 每次绘制恰好 `rows` 行的整帧，未变行不动；变化行用**绝对光标定位**写入并清理行尾，内容与光标位置都未变时不产生写入。全屏模式在进入 alternate screen 时关闭终端自动换行（DECAWM），退出前恢复，因此宽字符宽度口径与终端不一致时只会裁掉超出部分，不会折行把后续行整体下推。
+6. 鼠标：fullscreen 每帧给出 footer 的屏幕绝对首行（`originRow`）以免除 CPR；基础模式 `1000+1006` 接收滚轮，出现**可点击区域**时才升级到 `1003+1006`；会话窗口滚轮区域用屏幕绝对坐标表达，命中优先级为 footer 区域优先。
+
+alternate screen 的生命周期收敛在 `setupTerminal` / `cleanup`：进入发生在首帧之前，退出按「停鼠标 → 停 bracketed paste → 离开 alternate screen → 显示光标 → 复位样式」顺序执行，正常退出、`Ctrl+C`/`Ctrl+D`、信号与前台更新前的收尾共用该路径。headless `--once` 不创建 terminal，因此不受影响。
+
 assistant 的 Markdown 支持位于 render 层，不改变 transcript、agent 或 persistence 的事实模型。`src/render/markdown.ts` 使用项目内轻量 parser 按行扫描文本，识别常见 LLM 输出子集：heading、paragraph、无序/有序列表、blockquote、horizontal rule、inline code、bold、italic、links、fenced code block 和 GFM 风格 pipe table。不支持完整 CommonMark、HTML table、rowspan/colspan、复杂 nested block table cell 或语法级完美高亮；无法识别的语法会安全降级为普通文本。
 
 ```mermaid
@@ -516,7 +539,7 @@ flowchart TB
 | footer divider | composer 或 command surface 上方固定 1 行弱强调分割线 |
 | composer | 默认输入编辑区投影为顶满 terminal safe width 的 boxed composer，保留 `> ` 前缀；空输入时显示 placeholder，不进入 composer state |
 | slash suggestions | 普通输入态下可选显示在 composer 和 status line 之间；展示 slash 命令、enabled skill 和描述 |
-| status line | 普通输入态下固定 1 行 segmented 状态条，左侧模型/effort/项目，左侧模型/effort/项目并在末尾追加输出速率，右侧 `ctx <used>/<window>` 与 ready/plan/shell/pending 状态；模型、推理强度、会话标题、目录、context usage、`TOOLS all` 与输出速率七段可通过 `/config` → 常规 → 状态栏显示项逐项关闭，运行模式段与中断提示固定保留 |
+| status line | 普通输入态下固定 1 行 segmented 状态条，左侧模型/effort/项目并在末尾追加输出速率，右侧 `ctx <used>/<window>` 与 ready/plan/shell/pending 状态；模型、推理强度、会话标题、目录、context usage、`TOOLS all` 与输出速率七段可通过 `/config` → 常规 → 状态栏显示项逐项关闭，运行模式段与中断提示固定保留。宽度不足时按 `rate → title → approval → dir → ctx` 逐段放弃展示信息，并在每步重新尝试左右对齐；模型、推理强度、运行状态与中断提示不参与丢弃，且任一行都保留分段样式，不会退化为整行单色 |
 | command surface | 命令会话、工具授权、用户问题、文件选择器或 MCP 诊断活跃时占据 footer 输入区的可见面板 |
 
 消息标记：
@@ -567,7 +590,7 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/cli/main.ts` | `runCli`、`parseCliArgs`、`readPackageVersion` | 普通命令行入口副作用：解析参数、输出 help/version、bootstrap 用户目录并启动 TUI |
 | `bin/echo-tui.ts` | `resolveCompiledCliMain` | bin shim，定位 `dist/src/cli/main.js` 并调用 `runCli` |
 | `src/config/user-setup-bootstrap.ts` | `bootstrapEchoUserSetup`、`createDefaultUserConfig` | 首启只补齐缺失的默认 config 和内置 setup skill |
-| `src/terminal/ansi.ts` | `cursorUp`、`clearLine`、`clearVisibleScreen`、`clearScrollback`、`hideCursor`、`showCursor` 等 | 集中生成 ANSI 控制序列；不使用 alternate screen |
+| `src/terminal/ansi.ts` | `cursorUp`、`clearLine`、`clearVisibleScreen`、`clearScrollback`、`enterAlternateScreen`、`leaveAlternateScreen`、`hideCursor`、`showCursor` 等 | 集中生成 ANSI 控制序列；alternate screen 仅在 `ui.renderMode=fullscreen` 时启用 |
 | `src/terminal/tty.ts` | `setupTerminal` | 进入 raw mode，注册 cleanup，退出时恢复输入模式和光标显示 |
 | `src/input/key-parser.ts` | `createKeyParser`、`parseKeyChunk` | 运行时用 stateful parser 跨 chunk 处理 bracketed paste；纯函数 parser 负责单 chunk 的按键/文本解析 |
 | `src/input/composer.ts` | `insertText`、`backspace`、`moveHome`、`moveEnd`、`replaceRange` 等 | 用字符数组维护 composer 内容和光标位置 |

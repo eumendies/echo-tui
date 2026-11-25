@@ -7,6 +7,7 @@ import type {FooterHitRegion, FooterPointerSnapshot, FooterWheelRegion} from '..
 
 type FooterPointerControllerOptions = {
   getActivePointerConsumer(): PointerInputConsumer | null; // 返回当前有效且显式支持鼠标语义的输入消费者。
+  onViewportWheel?: (direction: 'up' | 'down') => void; // fullscreen 会话窗口滚轮；未提供时不接管面板外滚轮。
   terminal: TerminalController; // TTY 鼠标模式与 CPR 查询的唯一能力边界。
 };
 
@@ -22,6 +23,7 @@ const CURSOR_POSITION_TIMEOUT_MS = 300;
  */
 class FooterPointerController {
   private readonly getActivePointerConsumer: () => PointerInputConsumer | null;
+  private readonly onViewportWheel: ((direction: 'up' | 'down') => void) | undefined;
   private readonly terminal: TerminalController;
   private interactive = false;
   private snapshot: FooterPointerSnapshot | null = null;
@@ -32,6 +34,7 @@ class FooterPointerController {
 
   constructor(options: FooterPointerControllerOptions) {
     this.getActivePointerConsumer = options.getActivePointerConsumer;
+    this.onViewportWheel = options.onViewportWheel;
     this.terminal = options.terminal;
   }
 
@@ -39,11 +42,11 @@ class FooterPointerController {
    * 接收 footer 已成功写入终端后的 frame 快照；仅当前 pointer consumer 有匹配区域时启用鼠标报告。
    */
   update(snapshot: FooterPointerSnapshot): void {
-    const interactive = this.isInteractiveSnapshot(snapshot);
-    this.interactive = interactive;
-    this.terminal.setMouseTracking(interactive);
+    const mode = this.resolveTrackingMode(snapshot);
+    this.interactive = mode !== 'off';
+    this.terminal.setMouseTracking(mode);
 
-    if (!interactive) {
+    if (!this.interactive) {
       this.clearCurrentFrame();
       this.cancelPendingCalibration();
       return;
@@ -52,6 +55,13 @@ class FooterPointerController {
     this.snapshot = snapshot;
     if (!snapshot.hitRegions.some((region) => createRegionKey(region) === this.lastHoverKey)) {
       this.lastHoverKey = null;
+    }
+
+    if (snapshot.originRow !== undefined) {
+      // fullscreen 后端每帧都给出 footer 的屏幕绝对首行，无需 CPR 校准。
+      this.calibration = {version: snapshot.version, rowOrigin: snapshot.originRow};
+      this.cancelPendingCalibration();
+      return;
     }
 
     if (snapshot.originStable && this.calibration) {
@@ -66,7 +76,7 @@ class FooterPointerController {
 
   /** 关闭鼠标模式并丢弃所有可能对应旧 footer 的定位与 hover 状态。 */
   dispose(): void {
-    this.terminal.setMouseTracking(false);
+    this.terminal.setMouseTracking('off');
     this.interactive = false;
     this.clearCurrentFrame();
     this.cancelPendingCalibration();
@@ -88,7 +98,20 @@ class FooterPointerController {
         && row <= candidate.rowEnd
         && event.column >= candidate.columnStart
         && event.column <= candidate.columnEnd);
-      if (region) this.routeWheel(region, event.direction);
+      if (region) {
+        this.routeWheel(region, event.direction);
+        return true;
+      }
+
+      // footer 区域优先；未命中时再交给会话视口，两者都未命中则消费但不动作。
+      const inViewport = this.snapshot.viewportWheelRegions?.some((candidate) => event.row >= candidate.rowStart
+        && event.row <= candidate.rowEnd
+        && event.column >= candidate.columnStart
+        && event.column <= candidate.columnEnd);
+      if (inViewport) {
+        this.lastHoverKey = null;
+        this.onViewportWheel?.(event.direction);
+      }
       return true;
     }
 
@@ -227,11 +250,24 @@ class FooterPointerController {
     this.clearCalibrationTimeout();
   }
 
-  /** 判断当前 hit map 是否属于当前 resolver 返回的 pointer consumer。 */
-  private isInteractiveSnapshot(snapshot: FooterPointerSnapshot): boolean {
+  /**
+   * 解析本帧需要的鼠标报告模式。
+   * 命中可点击区域或 footer 滚轮区域时保留既有移动追踪；只有会话视口滚轮时降级为基础报告。
+   */
+  private resolveTrackingMode(snapshot: FooterPointerSnapshot): 'off' | 'buttons' | 'move' {
     const consumer = this.getActivePointerConsumer();
-    return Boolean(consumer && ((consumer.handlePointer && snapshot.hitRegions.some((region) => region.interactionId === consumer.id))
-      || (consumer.handleWheel && snapshot.wheelRegions.some((region) => region.interactionId === consumer.id))));
+    const hasPointerRegion = Boolean(consumer?.handlePointer
+      && snapshot.hitRegions.some((region) => region.interactionId === consumer.id));
+    const hasFooterWheelRegion = Boolean(consumer?.handleWheel
+      && snapshot.wheelRegions.some((region) => region.interactionId === consumer.id));
+
+    // 只有可点击区域才需要移动追踪（hover）；滚轮只需要按键/滚轮报告。
+    if (hasPointerRegion) {
+      return 'move';
+    }
+
+    const hasViewportWheelRegion = Boolean(snapshot.viewportWheelRegions && snapshot.viewportWheelRegions.length > 0);
+    return hasFooterWheelRegion || hasViewportWheelRegion ? 'buttons' : 'off';
   }
 
   private clearCalibrationTimeout(): void {

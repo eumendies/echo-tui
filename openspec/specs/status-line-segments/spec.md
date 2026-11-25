@@ -180,7 +180,12 @@ TUI SHALL 在启动时从单次用户配置 snapshot 读取一次归一化 segme
 - **THEN** status line SHALL NOT 渲染速率 segment
 - **THEN** mode segment 的 spinner 与 elapsed SHALL 保持既有显示
 
-#### Scenario: 窄终端下的降级顺序
-- **WHEN** 终端宽度不足以同时容纳右侧全部 segment
-- **THEN** status line SHALL 继续按既有规则先丢弃右侧整体，再截断左侧
+#### Scenario: 窄终端按展示优先级逐段降级
+- **WHEN** 终端宽度不足以同时容纳左右两侧的全部 segment
+- **THEN** status line SHALL 按 `rate → title → approval → dir → ctx` 的顺序逐段放弃展示信息，并在每次放弃后重新尝试左右对齐
+- **THEN** `model`、`effort`、`mode` 与 key hint segment SHALL NOT 被该降级丢弃
+- **THEN** 每一行 SHALL 保留各 segment 的主题样式，SHALL NOT 把整行压成单一颜色或单一加粗区间
+- **THEN** 已被 `ui.statusLine` 关闭的 segment SHALL NOT 因降级重新出现
 - **THEN** 速率 segment SHALL NOT 改变既有的左右对齐判定条件
+- **THEN** 即使全部左侧 segment 都被关闭，status line SHALL 仍左对齐输出 mode 与 key hint
+
