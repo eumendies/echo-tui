@@ -85,7 +85,9 @@ Footer state is transient and re-renderable: normal input shows composer, option
 
 The `--once` CLI path is separate from the TUI lifecycle: `src/cli/one-shot.ts` reuses the agent loop, MCP manager, hooks, debug context, and usage store without creating terminal raw mode, renderer, stdin listeners, or transcript sessions. Its per-run `executionMode` is headless with `approvalPolicy: 'deny'` by default and `full-access` only when explicitly requested; `ask_user_questions` returns cancellation instead of waiting for stdin.
 
-Normal redraw clears the previous app-owned region before writing the next snapshot. When terminal columns change, or terminal rows shrink, the app may perform destructive recovery by clearing the visible screen and scrollback, then repainting from the top-left. **The app must not switch to alternate screen.**
+Normal redraw clears the previous app-owned region before writing the next snapshot. When terminal columns change, or terminal rows shrink, the app may perform destructive recovery by clearing the visible screen and scrollback, then repainting from the top-left.
+
+**`ui.renderMode` decides the output backend.** The default `inline` mode renders in place and must not switch to alternate screen. The opt-in `fullscreen` mode owns the whole screen via alternate screen (`?1049h` / `?1049l`), paints an in-memory line buffer with a full-frame diff, and must restore the host terminal through the single `terminal.cleanup` path. `src/render/` is the frozen inline backend; `src/render-fullscreen/` is the second rendering layer where the fullscreen UI will diverge surface by surface.
 
 ## Commit, Pull Request & Release Workflow
 

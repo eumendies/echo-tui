@@ -42,6 +42,32 @@ export function cursorHome(): string {
 }
 
 /**
+ * 把光标移动到指定位置；行列均为 1-based，超出屏幕时由终端钳制。
+ *
+ */
+export function cursorTo(row: number, column: number): string {
+  const normalizedRow = Number.isFinite(row) ? Math.max(1, Math.floor(row)) : 1;
+  const normalizedColumn = Number.isFinite(column) ? Math.max(1, Math.floor(column)) : 1;
+  return `${ESC}${normalizedRow};${normalizedColumn}H`;
+}
+
+/**
+ * 关闭终端自动换行（DECAWM）。
+ * 全屏整帧绘制依赖「一行=一个物理行」；关闭后即使某行实际宽度超出屏幕，
+ * 超出的部分也只被裁掉，而不会折行把后续行整体下推。
+ */
+export function disableAutoWrap(): string {
+  return `${ESC}?7l`;
+}
+
+/**
+ * 恢复终端自动换行；必须在交还终端前调用，避免影响用户 shell。
+ */
+export function enableAutoWrap(): string {
+  return `${ESC}?7h`;
+}
+
+/**
  * 清理当前整行内容，不影响其他行或 scrollback。
  *
  */
@@ -91,6 +117,22 @@ export function enableBracketedPaste(): string {
 }
 
 /**
+ * 进入 alternate screen（1049：切换屏幕并保存/恢复光标），供 fullscreen 渲染模式使用。
+ *
+ */
+export function enterAlternateScreen(): string {
+  return `${ESC}?1049h`;
+}
+
+/**
+ * 退出 alternate screen，把宿主终端恢复到进入前的屏幕内容。
+ *
+ */
+export function leaveAlternateScreen(): string {
+  return `${ESC}?1049l`;
+}
+
+/**
  * 关闭 bracketed paste，避免应用退出后影响用户 shell。
  *
  */
@@ -106,10 +148,18 @@ export function enableMouseTracking(): string {
 }
 
 /**
+ * 启用基础鼠标报告（1000：按键与滚轮，无移动追踪）与 SGR 坐标格式。
+ * 全屏模式用它接收滚轮，同时避免普通输入态被 hover 事件淹没。
+ */
+export function enableWheelTracking(): string {
+  return `${ESC}?1000h${ESC}?1006h`;
+}
+
+/**
  * 恢复终端默认鼠标报告状态；与启用顺序无关，可在异常清理路径中重复调用。
  */
 export function disableMouseTracking(): string {
-  return `${ESC}?1006l${ESC}?1003l`;
+  return `${ESC}?1006l${ESC}?1003l${ESC}?1000l`;
 }
 
 /**

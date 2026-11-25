@@ -60,6 +60,7 @@ const GENERAL_CONFIG_BASE_ROW_IDS = [
   'statusLine',
   'historyRenderLineLimit',
   'mouseInteraction',
+  'renderMode',
   'defaultInteractionMode',
   'autoCompressImages',
   'checkUpdatesOnStartup',
@@ -234,6 +235,7 @@ function createInitialGeneralConfigState(settings: AppSettings, approvalModelPro
     approvalModelProfiles: approvalModelProfiles.map((profile) => ({...profile})),
     draft,
     initialDraftFingerprint: createGeneralDraftFingerprint(draft),
+    savedRenderMode: draft.renderMode,
     selectedIndex: 0,
     systemPromptSummary
   };
@@ -388,6 +390,7 @@ function markGeneralConfigSaved(state: GeneralConfigState): GeneralConfigState {
     ...structuredClone(state),
     error: undefined,
     feedback: '✓ 常规设置已保存',
+    savedRenderMode: state.draft.renderMode,
     initialDraftFingerprint: createGeneralDraftFingerprint(state.draft)
   };
 }

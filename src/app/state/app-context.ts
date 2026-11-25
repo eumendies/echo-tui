@@ -269,7 +269,7 @@ class AppContext {
           }
         : this.createStatusLineModelRenderState();
 
-    return this.renderContext.createRenderState({
+    const state = this.renderContext.createRenderState({
       commandSurface,
       conversationReference: this.conversationReferenceContext.getRenderState(),
       contextUsage: this.contextUsage,
@@ -286,6 +286,9 @@ class AppContext {
       sessionTitle: this.transcriptContext.getSessionTitle(),
       slashSuggestions
     });
+
+    // 全屏后端据此决定是否暴露会话视口滚轮区域；inline 渲染路径不读取该字段。
+    return {...state, mouseInteractionEnabled: this.isMouseInteractionEnabled()};
   }
 
   /**

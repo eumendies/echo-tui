@@ -201,12 +201,12 @@ test('config center renders general tabs, settings, and constrained width', () =
   assert.match(text, /技能列表上下文占比上限/);
   assert.match(text, /2%/);
   assert.match(text, /UI 鼠标交互\s+关/);
+  assert.match(text, /渲染模式\s+就地渲染/);
   assert.match(text, /默认启动模式/);
   assert.match(text, /plan/);
-  assert.match(text, /启动时检查更新\s+开/);
+  assert.match(text, /超限图片自动压缩\s+开/);
   assert.doesNotMatch(text, /文件编辑工具|edit_file|apply_patch/);
-  assert.match(text, /超限图片自动压缩/);
-  assert.match(text, /↓ 6 更多/);
+  assert.match(text, /↓ 7 更多/);
   assert.ok(layout.lines.every((line) => displayWidth(line) <= 38));
 });
 
@@ -261,6 +261,7 @@ test('general config windows preserve every selected row at tiny heights with hi
     slashSuggestionLimit: 'Slash 建议最多显示', reasoningSummary: '显示推理摘要',
     statusLine: '状态栏显示项',
     historyRenderLineLimit: '历史重绘预算', mouseInteraction: 'UI 鼠标交互',
+    renderMode: '渲染模式',
     defaultInteractionMode: '默认启动模式', autoCompressImages: '超限图片自动压缩',
     checkUpdatesOnStartup: '启动时检查更新', toolApprovalMode: '工具审批模式',
     toolApprovalModel: '自动审批模型', titleModel: '标题生成模型', instructionFile: '项目指令文件',
@@ -285,9 +286,9 @@ test('general config windows preserve every selected row at tiny heights with hi
           if (feedbackText) {
             assert.equal(layout.lines.some((line) => stripAnsi(line).includes(feedbackText)), maxLines >= 6);
           }
-          const hasHint = rowId === 'historyRenderLineLimit' || rowId === 'activeTurnMessagePolicy';
+          const hasHint = rowId === 'historyRenderLineLimit' || rowId === 'activeTurnMessagePolicy' || rowId === 'renderMode';
           const minimumHintHeight = state.error || state.feedback ? 7 : 6;
-          const hintLines = layout.lines.map(stripAnsi).filter((line) => /控制恢复会话时|下一轮生效/.test(line));
+          const hintLines = layout.lines.map(stripAnsi).filter((line) => /控制恢复会话时|下一轮生效|全屏渲染使用/.test(line));
           assert.equal(hintLines.length, hasHint && maxLines >= minimumHintHeight ? 1 : 0, `${rowId}, height=${maxLines}`);
         }
       }

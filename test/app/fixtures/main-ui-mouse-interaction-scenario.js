@@ -104,16 +104,16 @@ function waitFor(predicate, message) {
   );
   await waitFor(() => snapshots.at(-1)?.surfaceKind === 'choice', 'question surface did not open');
   const disabledRequests = terminal.cprRequests;
-  const disabledEnabled = terminal.mouse.includes(true);
+  const disabledEnabled = terminal.mouse.includes('move');
 
   const enabledSettings = {...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: true};
   userConfigContext.saveAppSettingsDraft(enabledSettings);
-  await waitFor(() => terminal.mouse.includes(true), 'mouse tracking did not enable after settings save');
+  await waitFor(() => terminal.mouse.includes('move'), 'mouse tracking did not enable after settings save');
   const enabledInteractionId = snapshots.at(-1)?.footerInteractionId || null;
 
   const disabledSettings = {...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: false};
   userConfigContext.saveAppSettingsDraft(disabledSettings);
-  await waitFor(() => snapshots.at(-1)?.footerInteractionId === null && terminal.mouse.at(-1) === false, 'mouse tracking did not disable after settings save');
+  await waitFor(() => snapshots.at(-1)?.footerInteractionId === null && terminal.mouse.at(-1) === 'off', 'mouse tracking did not disable after settings save');
 
   app.handleEvent({type: INPUT_EVENTS.ESCAPE});
   await question;
@@ -123,7 +123,7 @@ function waitFor(predicate, message) {
     disabledRequests,
     enabledInteractionId,
     enabledRequests: terminal.cprRequests,
-    disabledAfterEnable: terminal.mouse.at(-1) === false
+    disabledAfterEnable: terminal.mouse.at(-1) === 'off'
   }), () => process.exit(0));
 })().catch((error) => {
   process.stderr.write(error.stack || String(error));

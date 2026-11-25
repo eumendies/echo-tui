@@ -49,6 +49,11 @@ import type {
 import type {InputEvent} from '../../types/input';
 import type {ConfigCommandData} from './state';
 
+/** 常规设置的保存结果：成功时携带已标记的状态与展示反馈。 */
+type GeneralSaveOutcome =
+  | {ok: true; state: GeneralConfigState; feedback: string}
+  | {ok: false; error: string};
+
 function createModelListState(requestId: number, result: CommandConfigListModelsResult): NonNullable<ConfigCommandState['modelList']> {
   if (result.ok) {
     return {
@@ -176,6 +181,9 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
         nextState.draft.showReasoningSummary = !nextState.draft.showReasoningSummary;
       } else if (selectedRow === 'mouseInteraction') {
         nextState.draft.mouseInteractionEnabled = !nextState.draft.mouseInteractionEnabled;
+      } else if (selectedRow === 'renderMode') {
+        // Enter 是双向切换：到边界后继续按 Enter 必须回到另一个模式，而不是停在原地。
+        nextState.draft.renderMode = nextState.draft.renderMode === 'inline' ? 'fullscreen' : 'inline';
       } else if (selectedRow === 'autoCompressImages') {
         nextState.draft.autoCompressImages = !nextState.draft.autoCompressImages;
       } else if (selectedRow === 'checkUpdatesOnStartup') {
@@ -199,16 +207,33 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
           return;
         }
       } else if (selectedRow === 'save') {
-        const result = host.config.saveSettings(nextState.draft);
-        nextState = result.ok
-          ? markGeneralConfigSaved(nextState)
-          : {...nextState, error: result.error || '无法保存常规设置'};
+        const outcome = this.saveGeneralDraft(nextState, host);
+        nextState = outcome.ok ? outcome.state : {...nextState, error: outcome.error};
       }
     }
 
     nextState.selectedIndex = clamp(nextState.selectedIndex, 0, getGeneralConfigRowIds(nextState).length - 1);
 
     this.update({...data, general: {state: nextState}}, host);
+  }
+
+  /**
+   * 保存常规草稿：常规页与状态栏子面板共用同一套写入与反馈，
+   * 避免某个入口漏掉「渲染模式需重启生效」的提示。
+   */
+  private saveGeneralDraft(state: GeneralConfigState, host: CommandHost): GeneralSaveOutcome {
+    const renderModeChanged = state.savedRenderMode !== state.draft.renderMode;
+    const result = host.config.saveSettings(state.draft);
+
+    if (!result.ok) {
+      return {ok: false, error: result.error || '无法保存常规设置'};
+    }
+
+    const feedback = renderModeChanged
+      ? '✓ 常规设置已保存；渲染模式需重启 echo-tui 生效'
+      : '✓ 常规设置已保存';
+
+    return {ok: true, state: {...markGeneralConfigSaved(state), feedback}, feedback};
   }
 
   /**
@@ -268,17 +293,17 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
         return;
       }
 
-      const result = host.config.saveSettings(general.draft);
+      const outcome = this.saveGeneralDraft(general, host);
 
-      if (!result.ok) {
-        this.update({...data, statusLine: {...nextState, error: result.error || '无法保存常规设置'}}, host);
+      if (!outcome.ok) {
+        this.update({...data, statusLine: {...nextState, error: outcome.error}}, host);
         return;
       }
 
       this.update({
         ...data,
-        general: {state: markGeneralConfigSaved(general)},
-        statusLine: {...nextState, feedback: '✓ 常规设置已保存'}
+        general: {state: outcome.state},
+        statusLine: {...nextState, feedback: outcome.feedback}
       }, host);
       return;
     }
@@ -963,6 +988,9 @@ function adjustGeneralValue(state: GeneralConfigState, direction: number): Gener
     state.draft.historyRenderLineLimit = HISTORY_RENDER_LINE_LIMIT_OPTIONS[next];
   } else if (selectedRow === 'mouseInteraction') {
     state.draft.mouseInteractionEnabled = !state.draft.mouseInteractionEnabled;
+  } else if (selectedRow === 'renderMode') {
+    // 只有两个取值，左右方向语义相同：任意方向都切换到另一个模式。
+    state.draft.renderMode = state.draft.renderMode === 'inline' ? 'fullscreen' : 'inline';
   } else if (selectedRow === 'defaultInteractionMode') {
     state.draft.defaultInteractionMode = state.draft.defaultInteractionMode === 'normal' ? 'plan' : 'normal';
   } else if (selectedRow === 'activeTurnMessagePolicy') {

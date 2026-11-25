@@ -29,10 +29,23 @@ type ComposerTheme = {
   prefix: string;
 };
 
+/** status line 语义段身份；宽度不足时按该身份决定丢弃顺序。 */
+type StatusSegmentKey = 'model' | 'effort' | 'title' | 'approval' | 'dir' | 'rate' | 'error' | 'ctx' | 'mode' | 'hint';
+
 type StatusSegment = {
-  plain: string;
-  rendered: string;
+  key: StatusSegmentKey; // 段的语义身份，供降级时按优先级丢弃。
+  plain: string; // 未加样式的可见文本，用于宽度计算与纯文本降级。
+  rendered: string; // 已应用主题样式的可见文本。
 };
+
+/** 已拼接的左右栏文本；不再参与按段丢弃，因此不携带语义身份。 */
+type JoinedStatusText = {
+  plain: string; // 未加样式的可见文本。
+  rendered: string; // 已应用主题样式的可见文本。
+};
+
+// 宽度不足时依次放弃的展示段：模型、推理强度、运行状态与中断提示永不丢弃。
+const STATUS_SEGMENT_DROP_ORDER: readonly StatusSegmentKey[] = ['rate', 'title', 'approval', 'dir', 'ctx'];
 
 type SlashSuggestionRow =
   | {kind: 'item'; index: number; item: SlashSuggestionState['options'][number]}
@@ -267,25 +280,50 @@ function renderStatusLineText(statusLine: StatusLineState | undefined, width: nu
   const safeWidth = safeRenderWidth(width);
   const leftSegments = createLeftStatusSegments(statusLine, theme, visible);
   const rightSegments = createRightStatusSegments(statusLine, theme, visible);
-  const left = joinStatusSegments(leftSegments, theme);
+  let leftOnlyFallback: string | null = null;
+
+  // 宽度不足时按优先级逐段放弃展示信息，而不是把整行压成单色：
+  // 模型、推理强度、运行状态与中断提示承载运行判断，始终保留。
+  for (let dropCount = 0; dropCount <= STATUS_SEGMENT_DROP_ORDER.length; dropCount += 1) {
+    const dropped = new Set<StatusSegmentKey>(STATUS_SEGMENT_DROP_ORDER.slice(0, dropCount));
+    const left = joinStatusSegments(dropStatusSegments(leftSegments, dropped), theme);
+    const right = joinStatusSegments(dropStatusSegments(rightSegments, dropped), theme);
+    const leftWidth = displayWidth(left.rendered);
+    const rightWidth = displayWidth(right.rendered);
+
+    if (leftWidth === 0 && rightWidth > 0) {
+      // 左侧全关时右栏独占一行，保持左对齐，避免输出以空格开头的状态行。
+      return rightWidth <= safeWidth ? right.rendered : tokenText(theme, 'muted', clampPlainText(right.plain, width));
+    }
+
+    if (rightWidth > 0 && leftWidth + rightWidth + 1 <= safeWidth) {
+      return `${left.rendered}${' '.repeat(safeWidth - leftWidth - rightWidth)}${right.rendered}`;
+    }
+
+    // 右栏一时放不下时先记住左栏，继续尝试丢弃低优先级段以恢复右栏运行状态。
+    if (leftOnlyFallback === null && leftWidth > 0 && leftWidth <= safeWidth) {
+      leftOnlyFallback = left.rendered;
+    }
+  }
+
+  if (leftOnlyFallback !== null) {
+    return leftOnlyFallback;
+  }
+
+  // 极端窄屏：只保留一个必要段并裁剪。已被 ui.statusLine 关闭的段不得因降级重新出现。
+  const essential = statusLine.model.kind === 'tuning' || visible.model
+    ? statusLine.model.label
+    : visible.effort && statusLine.model.effort
+      ? `effort ${statusLine.model.effort}`
+      : '';
+
+  if (essential !== '') {
+    return tokenText(theme, 'accentStrong', ansi.bold(clampPlainText(essential, safeWidth)));
+  }
+
+  // 左侧必要段全被关闭：退回右侧裁剪，避免输出空行白占 footer 高度。
   const right = joinStatusSegments(rightSegments, theme);
-  const leftWidth = displayWidth(left.rendered);
-  const rightWidth = displayWidth(right.rendered);
-
-  if (right.rendered && leftWidth + rightWidth + 1 <= safeWidth) {
-    return `${left.rendered}${' '.repeat(safeWidth - leftWidth - rightWidth)}${right.rendered}`;
-  }
-
-  if (leftWidth === 0) {
-    // 可选 segment 全关时左侧为空：退回右侧单行裁剪，避免输出空行白占 footer 高度。
-    return tokenText(theme, 'muted', clampPlainText(right.plain, width));
-  }
-
-  if (leftWidth <= safeWidth) {
-    return left.rendered;
-  }
-
-  return tokenText(theme, 'accentStrong', ansi.bold(clampPlainText(left.plain, width)));
+  return tokenText(theme, 'muted', clampPlainText(right.plain, width));
 }
 
 /**
@@ -301,6 +339,7 @@ function createLeftStatusSegments(statusLine: StatusLineState, theme: FooterThem
   if (visible.title && statusLine.sessionTitle && statusLine.model.kind !== 'tuning') {
     const title = clampPlainText(statusLine.sessionTitle, STATUS_SESSION_TITLE_BUDGET);
     segments.push({
+      key: 'title',
       plain: title,
       rendered: tokenText(theme, 'muted', title)
     });
@@ -308,6 +347,7 @@ function createLeftStatusSegments(statusLine: StatusLineState, theme: FooterThem
 
   if (visible.approval && statusLine.allowAllTools) {
     segments.push({
+      key: 'approval',
       plain: 'TOOLS all',
       rendered: tokenText(theme, 'warning', ansi.bold('TOOLS all'))
     });
@@ -315,6 +355,7 @@ function createLeftStatusSegments(statusLine: StatusLineState, theme: FooterThem
 
   if (visible.dir) {
     segments.push({
+      key: 'dir',
       plain: `dir ${statusLine.projectName}`,
       rendered: `${ansi.dim('dir')} ${tokenText(theme, 'accent', statusLine.projectName)}`
     });
@@ -324,6 +365,7 @@ function createLeftStatusSegments(statusLine: StatusLineState, theme: FooterThem
   if (visible.rate && statusLine.outputRatePerSecond !== undefined) {
     const text = `${statusLine.outputRatePerSecond} t/s`;
     segments.push({
+      key: 'rate',
       plain: text,
       rendered: tokenText(theme, 'muted', text)
     });
@@ -344,6 +386,7 @@ function createDefaultModelStatusSegments(model: Extract<StatusLineState['model'
 
   if (visible.model) {
     segments.push({
+      key: 'model',
       plain: modelLabel,
       rendered: tokenText(theme, 'accentStrong', ansi.bold(modelLabel))
     });
@@ -351,6 +394,7 @@ function createDefaultModelStatusSegments(model: Extract<StatusLineState['model'
 
   if (visible.effort && model.effort) {
     segments.push({
+      key: 'effort',
       plain: `effort ${model.effort}`,
       rendered: `${ansi.dim('effort')} ${tokenText(theme, 'accent', model.effort)}`
     });
@@ -371,10 +415,12 @@ function createModelTuningStatusSegments(model: Extract<StatusLineState['model']
 
   return [
     {
+      key: 'model',
       plain: modelText,
       rendered: tokenText(theme, modelFocused ? 'accentStrong' : 'accent', modelFocused ? ansi.bold(modelText) : modelText)
     },
     {
+      key: 'effort',
       plain: `effort ${effortValue}`,
       rendered: `${ansi.dim('effort')} ${tokenText(theme, effortFocused ? 'accentStrong' : 'accent', effortFocused ? ansi.bold(effortValue) : effortValue)}`
     }
@@ -390,6 +436,7 @@ function createRightStatusSegments(statusLine: StatusLineState, theme: FooterThe
 
   if (statusLine.model.kind === 'tuning' && statusLine.model.error) {
     segments.push({
+      key: 'error',
       plain: `保存失败 ${statusLine.model.error}`,
       rendered: tokenText(theme, 'danger', `保存失败 ${statusLine.model.error}`)
     });
@@ -398,6 +445,7 @@ function createRightStatusSegments(statusLine: StatusLineState, theme: FooterThe
   if (visible.contextUsage && statusLine.contextUsage) {
     const text = `${formatTokenCount(statusLine.contextUsage.usedTokens)}/${formatTokenCount(statusLine.contextUsage.contextWindow)}`;
     segments.push({
+      key: 'ctx',
       plain: `ctx ${text}`,
       rendered: `${ansi.dim('ctx')} ${tokenText(theme, 'muted', text)}`
     });
@@ -414,6 +462,7 @@ function createRightStatusSegments(statusLine: StatusLineState, theme: FooterThe
 
   if (statusLine.keyHint) {
     segments.push({
+      key: 'hint',
       plain: statusLine.keyHint,
       rendered: ansi.dim(statusLine.keyHint)
     });
@@ -434,7 +483,7 @@ function createModeSegment(statusLine: StatusLineState, theme: FooterTheme): Sta
     // detail 已携带位置/agent/任务/phase/elapsed 全量信息；必须先于 activity 分支，
     // 否则窗口 draft 尾部附加的 working activity 会把 detail 永久抢占成 spinner。
     const text = statusLine.detail || 'subagent view';
-    return {plain: text, rendered: tokenText(theme, 'btw', ansi.bold(text))};
+    return {key: 'mode', plain: text, rendered: tokenText(theme, 'btw', ansi.bold(text))};
   }
 
   if (statusLine.activity) {
@@ -443,6 +492,7 @@ function createModeSegment(statusLine: StatusLineState, theme: FooterTheme): Sta
 
   if (statusLine.mode === 'plan') {
     return {
+      key: 'mode',
       plain: 'PLAN',
       rendered: tokenText(theme, 'plan', ansi.bold('PLAN'))
     };
@@ -460,6 +510,7 @@ function createModeSegment(statusLine: StatusLineState, theme: FooterTheme): Sta
   const token = statusLine.mode === 'idle' ? 'success' : 'warning';
 
   return {
+    key: 'mode',
     plain: `● ${text}`,
     rendered: `${tokenText(theme, token, '●')} ${tokenText(theme, token, text)}`
   };
@@ -472,6 +523,7 @@ function createMcpInitializationSegment(activity: NonNullable<StatusLineState['a
   const text = `initializing MCP ${formatElapsedTime(elapsedMs)}`;
 
   return {
+    key: 'mode',
     plain: `${spinner} ${text}`,
     rendered: `${renderedSpinner} ${renderActivityText(text, elapsedMs, theme)}`
   };
@@ -487,6 +539,7 @@ function createActivitySegment(activity: NonNullable<StatusLineState['activity']
     : 'thinking';
 
   return {
+    key: 'mode',
     plain: `${spinner} ${text}`,
     rendered: `${renderedSpinner} ${renderActivityText(text, elapsedMs, theme)}`
   };
@@ -497,6 +550,7 @@ function createShellModeSegment(statusLine: StatusLineState, theme: FooterTheme)
   const text = `SHELL ${policy}`;
 
   return {
+    key: 'mode',
     plain: text,
     rendered: tokenText(theme, 'success', ansi.bold(text))
   };
@@ -562,7 +616,7 @@ function formatElapsedTime(elapsedMs: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-function joinStatusSegments(segments: StatusSegment[], theme: FooterTheme): StatusSegment {
+function joinStatusSegments(segments: StatusSegment[], theme: FooterTheme): JoinedStatusText {
   const separator = ` ${STATUS_SEPARATOR} `;
   const renderedSeparator = ` ${tokenText(theme, 'frame', STATUS_SEPARATOR)} `;
 
@@ -570,6 +624,11 @@ function joinStatusSegments(segments: StatusSegment[], theme: FooterTheme): Stat
     plain: segments.map((segment) => segment.plain).join(separator),
     rendered: segments.map((segment) => segment.rendered).join(renderedSeparator)
   };
+}
+
+/** 按语义身份过滤段；join 结果本身不再参与丢弃，因此 key 只作为占位。 */
+function dropStatusSegments(segments: StatusSegment[], dropped: ReadonlySet<StatusSegmentKey>): StatusSegment[] {
+  return dropped.size === 0 ? segments : segments.filter((segment) => !dropped.has(segment.key));
 }
 
 function formatTokenCount(value: number): string {

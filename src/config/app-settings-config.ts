@@ -10,6 +10,7 @@ type AppSettings = {
   defaultInteractionMode: DefaultInteractionMode;
   historyRenderLineLimit: number; // 主会话破坏性重绘的历史行数软预算；0 表示不限，完整消息块可超限。
   mouseInteractionEnabled: boolean; // 控制 TUI 是否启用终端鼠标报告、hover 与点击交互。
+  renderMode: RenderMode; // TUI 输出后端；inline 就地追加 scrollback，fullscreen 使用 alternate screen，启动时固定。
   skillCatalogContextRatio: number;
   showReasoningSummary: boolean;
   slashSuggestionMaxVisible: number;
@@ -21,6 +22,7 @@ type AppSettings = {
 };
 
 type DefaultInteractionMode = 'normal' | 'plan';
+type RenderMode = 'inline' | 'fullscreen';
 type ToolApprovalMode = 'manual' | 'auto';
 
 /**
@@ -68,6 +70,7 @@ const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   defaultInteractionMode: 'normal',
   historyRenderLineLimit: 1000,
   mouseInteractionEnabled: false,
+  renderMode: 'inline',
   skillCatalogContextRatio: 0.02,
   showReasoningSummary: true,
   slashSuggestionMaxVisible: 8,
@@ -125,6 +128,10 @@ function validateAppSettingsDraft(draft: AppSettings, modelProfileIds?: Readonly
 
   if (typeof draft.mouseInteractionEnabled !== 'boolean') {
     return {ok: false, error: 'UI 鼠标交互设置必须是布尔值'};
+  }
+
+  if (!isRenderMode(draft.renderMode)) {
+    return {ok: false, error: '渲染模式必须是 inline 或 fullscreen'};
   }
 
   if (!Number.isInteger(draft.slashSuggestionMaxVisible)
@@ -210,6 +217,7 @@ function applyAppSettingsDraft(rootConfig: UserConfigSource, draft: AppSettings)
   ui.defaultInteractionMode = draft.defaultInteractionMode;
   ui.historyRenderLineLimit = draft.historyRenderLineLimit;
   ui.mouseInteractionEnabled = draft.mouseInteractionEnabled;
+  ui.renderMode = draft.renderMode;
   ui.slashSuggestionMaxVisible = draft.slashSuggestionMaxVisible;
   ui.showReasoningSummary = draft.showReasoningSummary;
   // 浅合并而非整体替换：ui.statusLine 下的未知字段与 ui 的其他兄弟键都必须保留。
@@ -281,6 +289,9 @@ function normalizeAppSettings(rootConfig: UserConfigSource): AppSettings {
     mouseInteractionEnabled: typeof ui.mouseInteractionEnabled === 'boolean'
       ? ui.mouseInteractionEnabled
       : DEFAULT_APP_SETTINGS.mouseInteractionEnabled,
+    renderMode: isRenderMode(ui.renderMode)
+      ? ui.renderMode
+      : DEFAULT_APP_SETTINGS.renderMode,
     skillCatalogContextRatio: isFiniteNumberInRange(skillCatalogRatio, MIN_SKILL_CATALOG_CONTEXT_RATIO, MAX_SKILL_CATALOG_CONTEXT_RATIO)
       ? skillCatalogRatio
       : DEFAULT_APP_SETTINGS.skillCatalogContextRatio,
@@ -328,6 +339,10 @@ function normalizeStatusLineSegments(node: UserConfigSource): StatusLineSegments
 
 function isDefaultInteractionMode(value: unknown): value is DefaultInteractionMode {
   return value === 'normal' || value === 'plan';
+}
+
+function isRenderMode(value: unknown): value is RenderMode {
+  return value === 'inline' || value === 'fullscreen';
 }
 
 function isActiveTurnMessagePolicy(value: unknown): value is ActiveTurnMessagePolicy {
@@ -382,6 +397,7 @@ export type {
   AppSettings,
   AppSettingsValidationResult,
   DefaultInteractionMode,
+  RenderMode,
   StatusLineSegment,
   StatusLineSegments,
   ToolApprovalMode,
