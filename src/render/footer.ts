@@ -5,7 +5,10 @@ import { renderComposerSurface, renderSubagentViewSurface } from './footer/compo
 import { constrainLayoutTail } from './footer/window';
 import { DEFAULT_RENDER_PREFERENCES } from '../config/app-settings-config';
 import { DEFAULT_TUI_THEME } from '../config/theme-config';
-import type { FooterHitRegion, FooterLayout, FooterPointerSnapshot, FooterRenderer, FooterWheelRegion, PendingState, RenderState, StatusLineState, WorkingState } from '../types/render';
+import {createPointerFrame} from './pointer-frame';
+
+import type { FooterHitRegion, FooterLayout, FooterRenderer, FooterWheelRegion, PendingState, RenderState, StatusLineState, WorkingState } from '../types/render';
+import type { PointerFrame } from '../types/pointer';
 
 // 就地渲染在屏幕顶部保留的安全行数；全屏后端用它把「最大行数」换算成 footer 预算。
 export const FOOTER_TOP_PADDING_LINES = 2;
@@ -78,7 +81,7 @@ class DefaultFooterRenderer implements FooterRenderer {
    * 在一个终端帧中移除旧 footer、追加稳定内容并恢复新 footer。
    * content 必须以换行结束，使新 footer 从追加内容后的下一行开始；该内容后续不再重绘。
    */
-  append(content: string, options: RenderState): FooterPointerSnapshot {
+  append(content: string, options: RenderState): PointerFrame {
     const layout = renderFooterLayout(options);
 
     // 无 transcript 追加且已有上一帧时走帧级增量重绘；首帧与追加路径保持整帧重绘。
@@ -107,7 +110,7 @@ class DefaultFooterRenderer implements FooterRenderer {
    * 帧高变化只处理增量行(尾部追加或清理底部多余行)。全部序列合并为一次 write；
    * hide cursor 仅在整帧语义(帧高变化或多行变化)时输出，单行覆写不重置光标闪烁相位。
    */
-  private appendIncrementally(layout: FooterLayout): FooterPointerSnapshot {
+  private appendIncrementally(layout: FooterLayout): PointerFrame {
     const previousLines = this.previousLines;
     const previousHeight = previousLines.length;
     const nextLines = layout.lines;
@@ -190,25 +193,24 @@ class DefaultFooterRenderer implements FooterRenderer {
   }
 
   /** 渲染新的 footer 布局，并把光标放回 composer 的逻辑位置。 */
-  render(options: RenderState): FooterPointerSnapshot {
+  render(options: RenderState): PointerFrame {
     return this.append('', options);
   }
 
   /** 在其他路径完整绘制 footer 后，同步记录其形状供下一次局部清理使用。 */
-  rememberLayout(layout: FooterLayout, originStable = false): FooterPointerSnapshot {
+  rememberLayout(layout: FooterLayout, footerTopStable = false): PointerFrame {
     this.previousCursorRow = layout.cursorRow;
     this.previousLines = layout.lines.slice();
     this.previousCursorColumn = layout.cursorColumn;
     this.cursorVisible = layout.showCursor;
     this.renderVersion += 1;
-    return {
+    return createPointerFrame({
       version: this.renderVersion,
-      cursorRow: layout.cursorRow,
-      cursorColumn: layout.cursorColumn,
-      hitRegions: layout.hitRegions ? layout.hitRegions.map((region) => ({...region, target: {...region.target}})) : [],
-      wheelRegions: layout.wheelRegions ? layout.wheelRegions.map((region) => ({...region})) : [],
-      originStable
-    };
+      footerCursorRow: layout.cursorRow,
+      footerCursorColumn: layout.cursorColumn,
+      footerTopStable,
+      layout
+    });
   }
 }
 
@@ -245,20 +247,21 @@ export function renderFooterLayout(
   // fullscreen 把未提交尾部并入会话窗口，此时仍需要 pending 参与 status line 的计时派生。
   const pendingLines = pending && !options.suppressPendingPreview ? renderPendingAssistantLines(pending, footerWidth, pendingMaxLines, theme) : [];
   const inputOffset = pendingLines.length + 1;
-  // 只有组合根已确认当前 surface 的 pointer consumer 时才暴露可执行 hit map，避免通用 choice 布局猜测业务所有者。
-  const hitRegions = footerInteractionId && inputSurface.hitRegions
-    ? inputSurface.hitRegions.map((region) => ({...region, interactionId: footerInteractionId, target: {...region.target}}))
+  // 布局层只描述"哪里、点什么"；可执行归属由 pointerOwner 交给指针帧，缺省时区域不可执行。
+  const hitRegions = inputSurface.hitRegions && inputSurface.hitRegions.length > 0
+    ? offsetHitRegions(inputSurface.hitRegions, inputOffset)
     : undefined;
-  const wheelRegions = footerInteractionId && inputSurface.wheelRegions
-    ? inputSurface.wheelRegions.map((region) => ({...region, interactionId: footerInteractionId}))
+  const wheelRegions = inputSurface.wheelRegions && inputSurface.wheelRegions.length > 0
+    ? offsetWheelRegions(inputSurface.wheelRegions, inputOffset)
     : undefined;
   const layout = {
     lines: [...pendingLines, transcriptComposerSpacerLine, ...inputSurface.lines],
     cursorRow: pendingLines.length + 1 + inputSurface.cursorRow,
     cursorColumn: inputSurface.cursorColumn,
     showCursor: inputSurface.showCursor,
-    ...(hitRegions ? {hitRegions: offsetHitRegions(hitRegions, inputOffset)} : {}),
-    ...(wheelRegions ? {wheelRegions: offsetWheelRegions(wheelRegions, inputOffset)} : {})
+    ...(footerInteractionId ? {pointerOwner: footerInteractionId} : {}),
+    ...(hitRegions ? {hitRegions} : {}),
+    ...(wheelRegions ? {wheelRegions} : {})
   };
 
   return constrainLayoutTail(layout, maxFooterLines);

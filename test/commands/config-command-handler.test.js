@@ -986,7 +986,7 @@ test('history budget preserves keyboard focus on small surfaces and ignores unsu
     const selectedLines = layout.lines.map(stripAnsi).filter((line) => line.includes('▌'));
     assert.equal(selectedLines.length, 1);
     assert.match(selectedLines[0], /历史重绘预算.*2,000/);
-    assert.equal(layout.hitRegions, undefined);
+    assert.equal(layout.pointerOwner, undefined);
   }
   assert.equal(driver.runtime.hasPointerHandler(), false);
   await driver.runtime.handlePointer({kind: 'command_select_option', index: getGeneralConfigRowIds(surface.state).indexOf('save')}, true);

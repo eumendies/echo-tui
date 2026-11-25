@@ -64,7 +64,6 @@ function renderFilePickerSurface(
   ];
   const bodyStart = 3 + queryLineCount;
   const hitRegions: FooterHitRegion[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
-    owner: 'file_picker' as const,
     target: {
       kind: 'file_picker_entry' as const,
       id: row.entry.path
@@ -84,7 +83,7 @@ function renderFilePickerSurface(
     hitRegions,
     // 仅右侧预览主体可滚动；左侧条目继续只响应 hover/点击与键盘导航。
     wheelRegions: [
-      {owner: 'file_picker' as const, pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: 6 + leftWidth, columnEnd: 5 + leftWidth + rightWidth}
+      { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: 6 + leftWidth, columnEnd: 5 + leftWidth + rightWidth}
     ].filter((region) => region.columnEnd <= safeWidth)
   };
 }

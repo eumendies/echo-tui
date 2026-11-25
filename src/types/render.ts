@@ -5,6 +5,7 @@ import type { TuiTheme } from '../config/theme-config';
 import type { ContextUsage, ReasoningEffort } from './agent';
 import type { AppRenderPreferences } from '../config/app-settings-config';
 import type { ConversationReferenceProjectionMode } from './transcript';
+import type { PointerFrame } from './pointer';
 
 export type TerminalSize = {
   columns: number;
@@ -187,6 +188,7 @@ export type RenderState = {
   renderPreferences: RenderPreferences;
   statusLine?: StatusLineState;
   mouseInteractionEnabled?: boolean; // 是否允许暴露可鼠标交互区域；fullscreen 视口滚轮据此决定是否产出区域。
+  hoveredRegionId?: string; // 当前被 hover 的指针区域身份；自绘控件据此加高亮，其他渲染路径忽略。
   rows?: number; // 终端总行数（不是 footer、窗口或可用内容高度）；inline 由它推 footer 上限 rows-2，fullscreen 推 rows-3 且窗口占其余部分。缺省按 24。
   width: number;
 };
@@ -227,9 +229,7 @@ export type FooterMouseTarget =
     };
 
 export type FooterHitRegion = {
-  interactionId?: string; // 生成本区域的 pointer consumer 身份；缺省区域不得被终端鼠标路由执行。
-  owner: 'slash_suggestion' | 'choice' | 'file_picker' | 'command_select' | 'resume' | 'copy' | 'diff'; // 生成该区域的 footer 交互 surface 类别。
-  target: FooterMouseTarget; // 命中后交给输入路由的无副作用语义目标。
+  target: FooterMouseTarget; // 命中后交给指针处理器的语义目标；身份由指针帧补齐。
   rowStart: number; // 相对 footer 的 0-based 起始可见行，含端点。
   rowEnd: number; // 相对 footer 的 0-based 结束可见行，含端点。
   columnStart: number; // 相对终端行的 1-based 起始列，含端点。
@@ -239,24 +239,11 @@ export type FooterHitRegion = {
 export type FooterWheelPane = 'secondary';
 
 export type FooterWheelRegion = {
-  interactionId?: string; // 当前可执行滚轮消费者的唯一身份；缺省时不执行。
-  owner: FooterHitRegion['owner']; // 生成滚轮区域的可见 footer surface 类别。
-  pane: FooterWheelPane; // 滚轮命中后由消费者解释的右侧预览/详情主体语义。
+  pane: FooterWheelPane; // 滚轮命中后由处理器解释的右侧预览/详情主体语义。
   rowStart: number; // 相对 footer 的 0-based 可见起始行，含端点。
   rowEnd: number; // 相对 footer 的 0-based 可见结束行，含端点。
   columnStart: number; // 相对终端的 1-based 可见起始列，含端点。
   columnEnd: number; // 相对终端的 1-based 可见结束列，含端点。
-};
-
-/**
- * 全屏会话窗口的滚轮区域，使用屏幕绝对坐标表达；
- * 与 footer 相对坐标的 FooterWheelRegion 分离，避免负行号特例。
- */
-export type ViewportWheelRegion = {
-  rowStart: number; // 相对终端的 1-based 起始可见行，含端点。
-  rowEnd: number; // 相对终端的 1-based 结束可见行，含端点。
-  columnStart: number; // 相对终端行的 1-based 起始列，含端点。
-  columnEnd: number; // 相对终端行的 1-based 结束列，含端点。
 };
 
 export type FooterLayout = {
@@ -264,19 +251,9 @@ export type FooterLayout = {
   cursorRow: number;
   cursorColumn: number;
   showCursor: boolean;
-  hitRegions?: FooterHitRegion[]; // 当前 frame 可鼠标命中的临时区域；不参与持久化。
-  wheelRegions?: FooterWheelRegion[]; // 当前 frame 可滚轮导航的主体区域，独立于点击区域。
-};
-
-export type FooterPointerSnapshot = {
-  version: number; // footer 实际写入终端后的单调递增 frame 版本。
-  cursorRow: number; // 当前终端光标相对 footer 的 0-based 行位置。
-  cursorColumn: number; // 当前终端光标相对 footer 的 0-based 列位置。
-  hitRegions: FooterHitRegion[]; // 与该 frame 版本绑定的全部可见命中区域。
-  wheelRegions: FooterWheelRegion[]; // 与该 frame 版本绑定的全部可见滚轮区域。
-  originStable: boolean; // 本帧是否仅原位更新且 footer 顶部物理屏幕位置未变。
-  originRow?: number; // footer 第 0 行对应的 1-based 屏幕绝对行；提供时取代 CPR 校准。
-  viewportWheelRegions?: ViewportWheelRegion[]; // 屏幕绝对坐标的会话视口滚轮区域；仅 fullscreen 后端提供。
+  hitRegions?: FooterHitRegion[]; // 当前 frame 的候选点击区域（footer 相对）；身份由指针帧补齐。
+  wheelRegions?: FooterWheelRegion[]; // 当前 frame 的候选滚轮区域，独立于点击区域。
+  pointerOwner?: string; // 本帧 footer 区域的可执行归属；缺省表示当前没有 pointer consumer。
 };
 
 export type ComposerLayout = Omit<FooterLayout, 'showCursor'>;
@@ -297,17 +274,17 @@ export type RenderDestructiveOptions = RenderState & {
 
 export type AppRenderer = {
   syncMainTranscript: (snapshot: MainTranscriptRenderState, pending: PendingState | null) => void; // coordinator 每帧统一同步主会话驻留状态；后台逐出也不写终端。
-  renderRecords: (options: RenderRecordsOptions) => FooterPointerSnapshot;
-  render: (options: RenderState, finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>) => FooterPointerSnapshot;
+  renderRecords: (options: RenderRecordsOptions) => PointerFrame;
+  render: (options: RenderState, finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>) => PointerFrame;
   clearFooter: () => void;
-  renderDestructive: (options: RenderDestructiveOptions) => FooterPointerSnapshot;
-  renderInitial: (options: RenderInitialOptions) => FooterPointerSnapshot;
-  scrollViewport?: (direction: 'up' | 'down') => boolean; // 仅 fullscreen 后端实现：移动会话视口并返回是否变化。
+  renderDestructive: (options: RenderDestructiveOptions) => PointerFrame;
+  renderInitial: (options: RenderInitialOptions) => PointerFrame;
+  scrollViewport?: (direction: 'up' | 'down') => PointerFrame | null; // 仅 fullscreen 后端实现：移动会话视口并返回重绘后的新帧；已到边界时返回 null。
 };
 
 export type FooterRenderer = {
-  append: (content: string, options: RenderState) => FooterPointerSnapshot;
+  append: (content: string, options: RenderState) => PointerFrame;
   clear: () => void;
-  rememberLayout: (layout: FooterLayout) => FooterPointerSnapshot;
-  render: (options: RenderState) => FooterPointerSnapshot;
+  rememberLayout: (layout: FooterLayout, footerTopStable?: boolean) => PointerFrame;
+  render: (options: RenderState) => PointerFrame;
 };

@@ -46,7 +46,7 @@ test('command select hit regions retain absolute option indexes and omit more ro
   assert.deepEqual(layout.hitRegions.map((region) => region.target), [
     {kind: 'command_select_option', index: 5}
   ]);
-  assert.equal(layout.hitRegions.every((region) => region.owner === 'command_select' && region.rowStart === region.rowEnd), true);
+  assert.equal(layout.hitRegions.every((region) => region.rowStart === region.rowEnd), true);
 });
 
 test('scale surfaces remain keyboard-only without hit regions', () => {
@@ -76,7 +76,7 @@ test('resume hit regions cover only visible list rows regardless of focus', () =
   const layout = renderResumeSurface(surface, 80, 12);
 
   assert.equal(layout.hitRegions.length > 0, true);
-  assert.equal(layout.hitRegions.every((region) => region.owner === 'resume' && region.target.kind === 'command_resume_session'), true);
+  assert.equal(layout.hitRegions.every((region) => region.target.kind === 'command_resume_session'), true);
   assert.equal(layout.hitRegions.every((region) => region.columnEnd < 40), true);
   assert.equal(layout.hitRegions.some((region) => region.target.id === 'session-8'), true);
 
@@ -102,10 +102,10 @@ test('copy and diff hit regions stay in the visible left list column', () => {
   }, 80, 10);
 
   assert.equal(copyLayout.hitRegions.length > 0, true);
-  assert.equal(copyLayout.hitRegions.every((region) => region.owner === 'copy' && region.target.kind === 'command_copy_message' && region.columnEnd < 40), true);
+  assert.equal(copyLayout.hitRegions.every((region) => region.target.kind === 'command_copy_message' && region.columnEnd < 40), true);
   assert.equal(copyLayout.hitRegions.some((region) => region.target.id === 'message-7'), true);
   assert.equal(diffLayout.hitRegions.length > 0, true);
-  assert.equal(diffLayout.hitRegions.every((region) => region.owner === 'diff' && region.target.kind === 'command_diff_file' && region.columnEnd < 40), true);
+  assert.equal(diffLayout.hitRegions.every((region) => region.target.kind === 'command_diff_file' && region.columnEnd < 40), true);
   assert.equal(diffLayout.hitRegions.some((region) => region.target.id === 'file-7.ts'), true);
 });
 

@@ -28,12 +28,13 @@ function capture(options) {
   const interactionId = options.commandSurface?.kind === 'choice' ? options.footerInteractionId : null;
   return {
     version: ++version,
-    cursorRow: 0,
-    cursorColumn: 0,
-    originStable: false,
-    hitRegions: interactionId
-      ? [{interactionId, owner: 'choice', target: {kind: 'choice_option', index: 0, inlineInput: false}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20}]
-      : []
+    footerCursorRow: 0,
+    footerCursorColumn: 0,
+    footerTopStable: false,
+    footerRegions: interactionId
+      ? [{owner: interactionId, target: {kind: 'command', target: {kind: 'choice_option', index: 0, inlineInput: false}}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20, hover: 'select'}]
+      : [],
+    screenRegions: []
   };
 }
 require(path.join(root, 'dist/src/render/app-renderer')).createAppRenderer = () => ({

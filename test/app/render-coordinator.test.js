@@ -16,6 +16,7 @@ function createHarness() {
   let btwActive = false;
   let viewActive = false;
   let modalActive = false;
+  let scrollReturnsNull = false;
   const appContext = {
     isMouseInteractionEnabled: () => true,
     createRenderState: (options) => options,
@@ -37,7 +38,11 @@ function createHarness() {
     renderInitial(options) { frames.push({kind: 'initial', options}); return {version: frames.length}; },
     render(options, finalized) { frames.push({kind: 'footer', options, finalized}); return {version: frames.length}; },
     renderRecords(options) { frames.push({kind: 'records', options}); return {version: frames.length}; },
-    renderDestructive(options) { frames.push({kind: 'destructive', options}); return {version: frames.length}; }
+    renderDestructive(options) { frames.push({kind: 'destructive', options}); return {version: frames.length}; },
+    scrollViewport(direction) {
+      frames.push({kind: 'scroll', direction});
+      return scrollReturnsNull ? null : {version: frames.length, kind: 'scroll'};
+    }
   };
   const coordinator = createRenderCoordinator({
     appContext,
@@ -54,7 +59,7 @@ function createHarness() {
       getPointerConsumer: () => ({id: 'pointer'}),
       getActiveModalSurface: () => modalActive ? {kind: 'info'} : null
     }),
-    getFooterPointer: () => ({update: (snapshot) => pointerFrames.push(snapshot)}),
+    getFooterPointer: () => ({hoveredRegionKey: () => null, update: (frame) => pointerFrames.push(frame)}),
     isStopped: () => stopped,
     observation: {
       transcriptBatchRendered: ({records}) => observedBatches.push(records),
@@ -80,6 +85,7 @@ function createHarness() {
     setBtwActive: (value) => { btwActive = value; },
     setViewActive: (value) => { viewActive = value; },
     setModalActive: (value) => { modalActive = value; },
+    setScrollReturnsNull: (value) => { scrollReturnsNull = value; },
     stop: () => { stopped = true; }
   };
 }
@@ -179,4 +185,26 @@ test('render coordinator updates size and pointer only for active frames, recove
   coordinator.handleResize();
   coordinator.renderTimedActivity();
   assert.equal(pointerFrames.length, frames.length);
+});
+
+test('render coordinator publishes the frame produced by transcript scrolling', () => {
+  const harness = createHarness();
+  const {coordinator, pointerFrames} = harness;
+  coordinator.renderInitial();
+  const before = pointerFrames.length;
+
+  coordinator.scrollTranscript('up');
+  assert.equal(pointerFrames.length, before + 1);
+  // 发布的是滚动重绘的帧，而不是上一条普通绘制留下的帧。
+  assert.equal(pointerFrames.at(-1).kind, 'scroll');
+
+  // 已到边界时 renderer 不重绘，协调器也不得发布空帧。
+  harness.setScrollReturnsNull(true);
+  coordinator.scrollTranscript('up');
+  assert.equal(pointerFrames.length, before + 1);
+
+  harness.setScrollReturnsNull(false);
+  harness.stop();
+  coordinator.scrollTranscript('down');
+  assert.equal(pointerFrames.length, before + 1);
 });

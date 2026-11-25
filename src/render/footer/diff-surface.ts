@@ -54,7 +54,6 @@ function renderDiffSurface(surface: DiffCommandSurface, width: number, maxLines 
   lines.push(renderBottom(metrics.boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
   const hitRegions: FooterHitRegion[] = listRows.flatMap((row, visualIndex) => row.kind === 'file' ? [{
-    owner: 'diff' as const,
     target: {kind: 'command_diff_file' as const, id: row.file.path},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
@@ -70,7 +69,7 @@ function renderDiffSurface(surface: DiffCommandSurface, width: number, maxLines 
     hitRegions,
     // 窄屏无左栏时，详情从主体首列开始；左侧列表始终不接收滚轮。
     wheelRegions: [
-      {owner: 'diff' as const, pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + metrics.bodyHeight - 1, columnStart: leftColumnStart + (metrics.listWidth > 0 ? metrics.listWidth + 3 : 0), columnEnd: leftColumnStart + (metrics.listWidth > 0 ? metrics.listWidth + 3 : 0) + metrics.detailWidth - 1}
+      { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + metrics.bodyHeight - 1, columnStart: leftColumnStart + (metrics.listWidth > 0 ? metrics.listWidth + 3 : 0), columnEnd: leftColumnStart + (metrics.listWidth > 0 ? metrics.listWidth + 3 : 0) + metrics.detailWidth - 1}
     ].filter((region) => region.columnEnd <= safeRenderWidth(width))
   };
 }

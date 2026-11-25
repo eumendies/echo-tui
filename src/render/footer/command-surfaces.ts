@@ -179,7 +179,6 @@ function renderSelectSurface(commandSurface: SelectCommandSurface, width: number
     const rowIndex = titleLines.length + optionLines.length;
 
     hitRegions.push({
-      owner: 'command_select',
       target: {kind: 'command_select_option', index: originalIndex},
       rowStart: rowIndex,
       rowEnd: rowIndex,

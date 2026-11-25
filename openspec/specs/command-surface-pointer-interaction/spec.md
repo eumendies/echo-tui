@@ -4,11 +4,11 @@
 TBD - created by archiving change expand-command-surface-pointer-interaction. Update Purpose after archive.
 ## Requirements
 ### Requirement: 明确支持的 command session 可接收语义 pointer target
-系统 SHALL 允许 active command handler 显式声明其支持 footer pointer 语义。仅当当前 command session 的 handler 声明该能力、当前 surface 具有该 handler 支持的可见命中区域，且全局 UI 鼠标交互满足既有启用条件时，command session SHALL 成为 active pointer consumer。command runtime SHALL 将结构化 target 和 hover 或 activate 阶段转发给当前 handler，并负责与键盘事件相同的 session 更新后重绘及异步完成后重绘；runtime SHALL NOT 解释模型选择、会话恢复、复制或 diff 选择等业务 action。
+系统 SHALL 允许 active command handler 显式声明其支持 footer pointer 语义。仅当当前 command session 的 handler 声明该能力、当前 surface 具有该 handler 支持的可见区域，且全局 UI 鼠标交互满足既有启用条件时，该 session 的身份 SHALL 被写入其 command 区域的归属处理器身份，并由常驻适配器把结构化 target 与 hover 或 activate 阶段转交给当前 active pointer consumer。command runtime SHALL 在 session 更新后重绘及异步完成后重绘；runtime SHALL NOT 解释模型选择、会话恢复、复制或 diff 选择等业务 action。
 
 #### Scenario: 支持 pointer 的 command session 成为唯一消费者
 - **WHEN** 当前 active command handler 声明 pointer 处理能力
-- **AND** 当前可见 surface 包含与该 command session identity 绑定的可见 hit region
+- **AND** 当前可见 surface 包含与该 command session identity 绑定的可见区域
 - **AND** `ui.mouseInteractionEnabled` 为 true 且终端满足既有 TTY 条件
 - **THEN** resolver SHALL 将该 command session 作为当前 pointer consumer
 - **THEN** renderer SHALL 只为该 consumer identity 输出可执行 region

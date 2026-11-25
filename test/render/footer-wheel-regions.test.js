@@ -12,10 +12,9 @@ const {constrainLayoutTail} = require('../../src/render/footer/window');
 const {createComposer} = require('../../src/input/composer');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
 
-function assertPreviewRegion(layout, owner) {
+function assertPreviewRegion(layout) {
   assert.equal(layout.wheelRegions.length, 1);
   const [region] = layout.wheelRegions;
-  assert.equal(region.owner, owner);
   assert.equal(region.pane, 'secondary');
   assert.ok(region.rowStart < region.rowEnd && region.rowEnd < layout.lines.length - 2);
   assert.ok(region.columnEnd < displayWidth(layout.lines[region.rowStart]));
@@ -67,12 +66,12 @@ test('four two-column surfaces project only the right preview body regardless of
     [renderFilePickerSurface(pickerSurface, 80, 11), 'file_picker']
   ]) {
     assert.deepEqual(layout.hitRegions, []);
-    assertPreviewRegion(layout, owner);
+    assertPreviewRegion(layout);
   }
   const diff = renderDiffSurface({...diffSurface, files: [{path: 'x', kind: 'modified', added: 1, removed: 0, hunks: []}]}, 80, 11);
-  assertPreviewRegion(diff, 'diff');
+  assertPreviewRegion(diff);
   const narrow = renderDiffSurface(diffSurface, 32, 9);
-  assertPreviewRegion(narrow, 'diff');
+  assertPreviewRegion(narrow);
   assert.equal(narrow.wheelRegions[0].columnStart, 3);
   for (const width of [3, 5, 8]) {
     for (const layout of [
@@ -95,7 +94,7 @@ test('resume keeps left session hit regions after the preview takes focus', () =
     {kind: 'command_resume_session', id: 'session-1'},
     {kind: 'command_resume_session', id: 'session-2'}
   ]);
-  assertPreviewRegion(layout, 'resume');
+  assertPreviewRegion(layout);
   assert.ok(layout.hitRegions.every((region) => region.columnEnd < layout.wheelRegions[0].columnStart));
 });
 

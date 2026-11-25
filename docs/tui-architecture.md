@@ -473,7 +473,27 @@ TUI 有两个输出后端，由启动时读取的 `ui.renderMode` 选择一次�
 3. `viewport.ts` 保存距底部偏移；偏移 0 表示跟随尾部，回看期间新内容不移动窗口，投影重建后归零。
 4. 未提交尾部（streaming、reasoning、tool 预览、shell 运行期输出）属于会话流：跟随态接在已提交投影之后显示在窗口底部，回看态不进入窗口；footer 只包含输入区与状态行，高度不随流式内容变化。
 5. `screen-painter.ts` 每次绘制恰好 `rows` 行的整帧，未变行不动；变化行用**绝对光标定位**写入并清理行尾，内容与光标位置都未变时不产生写入。全屏模式在进入 alternate screen 时关闭终端自动换行（DECAWM），退出前恢复，因此宽字符宽度口径与终端不一致时只会裁掉超出部分，不会折行把后续行整体下推。
-6. 鼠标：fullscreen 每帧给出 footer 的屏幕绝对首行（`originRow`）以免除 CPR；基础模式 `1000+1006` 接收滚轮，出现**可点击区域**时才升级到 `1003+1006`；会话窗口滚轮区域用屏幕绝对坐标表达，命中优先级为 footer 区域优先。
+6. 鼠标：见下节「指针区域与派发」。
+
+## 指针区域与派发
+
+鼠标交互不再是一个动作一个回调，而是「区域 + 语义目标 + 处理器注册表」：
+
+| 层 | 职责 |
+|---|---|
+| 渲染层 | 产出 `PointerFrame`：版本、footer 内光标位置、可选的 `footerTopRow`（footer 首行的屏幕绝对行）、`footerRegions`（footer 相对 0-based）与 `screenRegions`（屏幕绝对 1-based），每条区域带 `owner` + `target` + 可选 `hover` 语义 |
+| `PointerRouter`（`src/app/pointer/pointer-router.ts`） | 坐标归一、帧版本校验、命中（同类内后写者在上，倒序）、hover 去重、鼠标报告模式推导、按 owner 派发 |
+| `PointerHandlerRegistry`（`src/app/pointer/handler-registry.ts`） | 精确 id 优先、其次按 `matches` 规则解析 owner；未注册的 owner 区域不可执行 |
+
+坐标空间两套：footer surface 继续用 footer 相对行并由布局层裁剪（inline 靠 CPR 反推 `footerTopRow`、fullscreen 直接给出），会话窗口内控件用屏幕绝对行、**不依赖 CPR**。归一化只有一处：`footer 相对行 = event.row - footerTopRow`。定位缺失或与当前帧不匹配时只让 footer 相对区域不可命中，屏幕绝对区域仍照常工作。
+
+hover 两种语义：`select` 转发处理器（现有列表"hover 即移动选中"），`highlight` 只记录由 `owner` 与语义目标派生的去重键并请求重绘；离开 `highlight` 进入 `select` 时重绘同样发出，渲染层据 `hoveredRegionId` 加高亮。
+
+鼠标报告模式由区域推导：存在可执行点击区域 → `1003+1006`；仅滚轮区域 → `1000+1006`；都没有 → 关闭。
+
+command 语义通过一个常驻适配器保持既有行为：command 区域的 owner 是当前 command session 身份，只有与 live pointer consumer 一致时才派发，适配器本身不解释业务。
+
+区域集合与屏幕内容属于同一帧，因此**任何重绘都必须经 `renderCoordinator` 发布新帧**，包括 fullscreen 的会话窗口滚动（`scrollTranscript`）。命中只使用当前帧的区域集合：鼠标报告不带来源帧标识，能保证的是旧帧区域不再参与命中，而不是识别一条报告的来源帧。
 
 alternate screen 的生命周期收敛在 `setupTerminal` / `cleanup`：进入发生在首帧之前，退出按「停鼠标 → 停 bracketed paste → 离开 alternate screen → 显示光标 → 复位样式」顺序执行，正常退出、`Ctrl+C`/`Ctrl+D`、信号与前台更新前的收尾共用该路径。headless `--once` 不创建 terminal，因此不受影响。
 

@@ -39,9 +39,19 @@ import {createToolApprovalReviewer} from './tool-approval/resolver';
 import {createSessionTitleGenerator} from './session-title-generator';
 import {AutoUpdateController} from './auto-update-controller';
 import {createActiveInputRouting} from './active-input-resolver';
-import {FooterPointerController} from './footer-pointer-controller';
+import {createPointerHandlerRegistry} from './pointer/handler-registry';
+import {PointerRouter} from './pointer/pointer-router';
 import {createRenderCoordinator} from './render-coordinator';
 import {createLocalNoticeEmitter} from './local-notice-emitter';
+
+/** 指针 handler 返回的 Promise 只做失败吞掉，避免未处理拒绝影响终端协议事件。 */
+function settlePointerResult(result: unknown): void {
+  if (!result || typeof result !== 'object' || !('then' in result)) {
+    return;
+  }
+
+  void Promise.resolve(result as Promise<unknown>).catch(() => {});
+}
 
 import type {RunAgent} from '../types/agent';
 import type {AppController} from '../types/app';
@@ -116,7 +126,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   let mcpDiagnosticSurface: CommandSurface | null = null;
   let referenceErrorSurface: CommandSurface | null = null;
   let activeTurnObservationScope: AssistantTurnScope | null = null;
-  let footerPointer: FooterPointerController | null = null;
+  let footerPointer: PointerRouter | null = null;
   // 授权 sidecar 跟随会话；写盘失败只提示，不改变本次会话的内存授权。
   const toolApproval = new ToolApprovalContext(() => renderCoordinator.render(), {
     getCwd: () => appContext.getCurrentCwd(),
@@ -385,12 +395,36 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     toolApproval,
     userQuestion
   });
-  footerPointer = new FooterPointerController({
-    getActivePointerConsumer: () => activeInputResolver.getPointerConsumer(),
-    // 仅 fullscreen 后端实现视口滚动；inline 缺少该方法时滚轮保持既有语义。
-    onViewportWheel: (direction) => {
-      renderer.scrollViewport?.(direction);
+  // 指针处理器注册表：command 语义走常驻适配器，会话视口滚轮单独一个 owner。
+  // 后续新增交互只需注册 handler 并输出区域，不修改路由层。
+  const pointerHandlers = createPointerHandlerRegistry();
+  pointerHandlers.register({
+    id: 'command',
+    // command 区域的 owner 是当前 session 身份；只有它与 live consumer 一致时才可执行。
+    matches: (owner) => activeInputResolver.getPointerConsumer()?.id === owner,
+    handlePointer(target, phase) {
+      const consumer = activeInputResolver.getPointerConsumer();
+      if (!consumer?.handlePointer || target.kind !== 'command') return;
+      settlePointerResult(consumer.handlePointer(target.target, phase === 'activate'));
     },
+    handleWheel(target, direction) {
+      const consumer = activeInputResolver.getPointerConsumer();
+      if (!consumer?.handleWheel || target.kind !== 'wheel' || target.pane !== 'secondary') return;
+      settlePointerResult(consumer.handleWheel(target.pane, direction));
+    }
+  });
+  pointerHandlers.register({
+    id: 'viewport',
+    handleWheel(target, direction) {
+      if (target.kind !== 'wheel' || target.pane !== 'transcript') return;
+      // 滚动也必须走协调器的帧发布路径，路由层才知道命中区域已经随滚动更新。
+      renderCoordinator.scrollTranscript(direction);
+    }
+  });
+  footerPointer = new PointerRouter({
+    registry: pointerHandlers,
+    // hover 高亮需要一帧反馈；其余语义由 handler 自行触发重绘。
+    requestRender: () => renderCoordinator.render(),
     terminal
   });
   const inputController = new InputEventController({
