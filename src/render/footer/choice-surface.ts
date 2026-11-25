@@ -6,7 +6,7 @@ import { clampPlainText, padVisibleText } from './text';
 import { clampCursorRow, clampIndex, normalizeLineLimit } from './window';
 import { surfaceHint } from './surface-hints';
 import type { ChoiceCommandSurface, ChoiceCommandSurfaceTab } from '../../types/command';
-import type { FooterHitRegion, FooterLayout, FooterMouseTarget } from '../../types/render';
+import type { FooterClickCandidate, FooterLayout, FooterMouseTarget } from '../../types/render';
 
 const CHOICE_CARD_MIN_WIDTH = 48;
 const CHOICE_CARD_MAX_WIDTH = 88;
@@ -129,7 +129,7 @@ function createChoiceCardLayout(options: {
   topLine: string;
 }): FooterLayout {
   const lines: string[] = [options.topLine];
-  const hitRegions: FooterHitRegion[] = [];
+  const clickCandidates: FooterClickCandidate[] = [];
   let cursorRow = 0;
   let cursorColumn = 0;
   let showCursor = false;
@@ -154,7 +154,7 @@ function createChoiceCardLayout(options: {
     }
 
     lines.push(...unit.lines);
-    hitRegions.push({
+    clickCandidates.push({
       target: {...unit.target},
       rowStart: unitStart,
       rowEnd: unitStart + unit.lines.length - 1,
@@ -172,7 +172,7 @@ function createChoiceCardLayout(options: {
     cursorColumn: showCursor ? cursorColumn : 0,
     cursorRow: showCursor ? cursorRow : lines.length - 1,
     showCursor,
-    hitRegions
+    clickCandidates
   };
 }
 
@@ -210,7 +210,7 @@ function createConstrainedChoiceCardLayout(options: {
   const usedOptionLines = visibleOptionUnits.reduce((sum, unit) => sum + unit.lines.length, 0);
   let remainingLines = Math.max(0, bodyLines - usedOptionLines);
   const lines: string[] = [options.topLine];
-  const hitRegions: FooterHitRegion[] = [];
+  const clickCandidates: FooterClickCandidate[] = [];
   let cursorRow = 0;
   let cursorColumn = 0;
   let showCursor = false;
@@ -237,7 +237,7 @@ function createConstrainedChoiceCardLayout(options: {
     }
 
     lines.push(...unit.lines);
-    hitRegions.push({
+    clickCandidates.push({
       target: {...unit.target},
       rowStart: unitStart,
       rowEnd: unitStart + unit.lines.length - 1,
@@ -256,7 +256,7 @@ function createConstrainedChoiceCardLayout(options: {
     cursorColumn,
     cursorRow: clampCursorRow(cursorRow, visibleLines.length),
     showCursor,
-    hitRegions: hitRegions.filter((region) => region.rowEnd < visibleLines.length)
+    clickCandidates: clickCandidates.filter((region) => region.rowEnd < visibleLines.length)
   };
 }
 
@@ -415,7 +415,7 @@ function attachChoiceTabHitRegions(layout: FooterLayout, tabs: ChoiceCommandSurf
   const tabWidth = Math.max(3, Math.floor((contentWidth - Math.max(0, tabs.length - 1)) / tabs.length));
   const labelWidth = Math.max(1, tabWidth - 4);
   let offset = 0;
-  const tabRegions: FooterHitRegion[] = tabs.map((tab, index) => {
+  const tabRegions: FooterClickCandidate[] = tabs.map((tab, index) => {
     const marker = getChoiceTabMarker(tab.status);
     const plain = `[${marker ? `${marker} ` : ''}${clampPlainText(tab.label, labelWidth)}]`;
     const columnStart = 3 + offset;
@@ -429,7 +429,7 @@ function attachChoiceTabHitRegions(layout: FooterLayout, tabs: ChoiceCommandSurf
     };
   });
 
-  return {...layout, hitRegions: [...tabRegions, ...(layout.hitRegions || [])]};
+  return {...layout, clickCandidates: [...tabRegions, ...(layout.clickCandidates || [])]};
 }
 
 /**

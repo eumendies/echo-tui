@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { createTuiTheme } = require('../../src/config/theme-config');
 const { createComposer } = require('../../src/input/composer');
 const { DEFAULT_RENDER_PREFERENCES } = require('../../src/config/app-settings-config');
-const { calculateCommandSurfaceMaxLines, calculateFooterMaxLines, renderFooterLayout } = require('../../src/render/footer');
+const { calculateCommandSurfaceMaxLines, calculateFooterMaxLines, renderFooterInputSurface } = require('../../src/render/footer');
+const { stripAnsi } = require('../../src/render/layout');
 const { MIN_TRANSCRIPT_ROWS, composeFullscreenFrame, renderFullscreenFrameLayout } = require('../../src/render-fullscreen/footer-layout');
 const { createFullscreenAppRenderer } = require('../../src/render-fullscreen/app-renderer');
 const { createFramePaintState } = require('../../src/render-fullscreen/screen-painter');
@@ -37,17 +38,68 @@ function createOutput() {
   };
 }
 
-test('fullscreen frame keeps the inline footer lines verbatim at the bottom of the screen', () => {
+test('fullscreen footer sticks to the screen bottom and stays within budget', () => {
   for (const rows of [10, 24, 40]) {
-    const state = createState({ rows });
-    const layout = renderFullscreenFrameLayout(state);
-    // 预算未触顶时，全屏 footer 与 inline 的 footer 投影必须逐行一致。
-    const inlineFooter = renderFooterLayout(state);
+    const layout = renderFullscreenFrameLayout(createState({ rows }));
 
-    assert.equal(layout.footer.lines.length, inlineFooter.lines.length);
-    assert.deepEqual(layout.footer.lines, inlineFooter.lines);
     assert.equal(layout.windowRows + layout.footer.lines.length, rows);
+    assert.ok(layout.footer.lines.length <= calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS));
+    assert.deepEqual(layout.footer.regions, []);
   }
+});
+
+test('scroll-back state only replaces the footer slot line and keeps rows and cursor stable', () => {
+  const state = createState({ rows: 24 });
+  const follow = renderFullscreenFrameLayout(state);
+  const scrolled = renderFullscreenFrameLayout(state, { scrollBack: true });
+
+  // footer 首行由全屏自己组合（跟随态空行 / 回看态槽位），其余行来自共享的输入区渲染。
+  const surface = renderFooterInputSurface(state, calculateFooterMaxLines(24, MIN_TRANSCRIPT_ROWS));
+  assert.equal(stripAnsi(follow.footer.lines[0]), '');
+  assert.deepEqual(follow.footer.lines.slice(1), surface.lines);
+  assert.equal(follow.footer.cursorRow, 1 + surface.cursorRow);
+
+  assert.equal(stripAnsi(scrolled.footer.lines[0]).trim(), '回到底部');
+  assert.deepEqual(scrolled.footer.lines.slice(1), follow.footer.lines.slice(1));
+  assert.equal(scrolled.footer.lines.length, follow.footer.lines.length);
+  assert.equal(scrolled.footer.cursorRow, follow.footer.cursorRow);
+  assert.equal(scrolled.footer.cursorColumn, follow.footer.cursorColumn);
+  assert.equal(scrolled.windowRows, follow.windowRows);
+  assert.equal(scrolled.rows, follow.rows);
+
+  assert.deepEqual(follow.footer.regions, []);
+  const [composerRegion] = scrolled.footer.regions;
+  assert.equal(composerRegion.kind, 'click');
+  assert.equal(composerRegion.space, 'footer');
+  assert.equal(composerRegion.owner, 'composer');
+  assert.equal(composerRegion.rowStart, 0);
+  assert.equal(composerRegion.rowEnd, 0);
+  assert.equal(composerRegion.hover, 'highlight');
+});
+
+test('the footer slot stays visible but inert when mouse interaction is off', () => {
+  const layout = renderFullscreenFrameLayout(
+    createState({ rows: 24, mouseInteractionEnabled: false }),
+    { scrollBack: true }
+  );
+
+  assert.equal(stripAnsi(layout.footer.lines[0]).trim(), '回到底部');
+  assert.deepEqual(layout.footer.regions, []);
+});
+
+test('a terminal too short to keep the slot line drops the control region with it', () => {
+  for (const rows of [3, 4, 5]) {
+    const layout = renderFullscreenFrameLayout(createState({ rows }), { scrollBack: true });
+
+    // 预算不足时头部裁剪会丢掉槽位行；控件文本与可命中区域必须一起消失。
+    assert.equal(layout.footer.lines.some((line) => stripAnsi(line).includes('回到底部')), false);
+    assert.equal(layout.footer.regions.some((region) => region.owner === 'composer'), false);
+  }
+
+  // 刚好放得下时两者一起出现，作为上面的对照。
+  const enough = renderFullscreenFrameLayout(createState({ rows: 6 }), { scrollBack: true });
+  assert.equal(stripAnsi(enough.footer.lines[0]).trim(), '回到底部');
+  assert.equal(enough.footer.regions.some((region) => region.owner === 'composer'), true);
 });
 
 test('frame composition puts the transcript window above the footer and pads the gap', () => {
@@ -106,12 +158,9 @@ test('fullscreen footer budget is declared explicitly and matches the panel budg
   const state = createState({ rows });
   const layout = renderFullscreenFrameLayout(state);
 
-  // footer 上限由 fullscreen 直接声明，不再借用 inline 的顶部预留换算。
-  const expected = renderFooterLayout(state, {
-    footerMaxLines: calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS),
-    suppressPendingPreview: true
-  });
-  assert.deepEqual(layout.footer.lines, expected.lines);
+  // footer 上限由 fullscreen 直接声明；首行来自本层槽位，其余行来自共享输入区。
+  const surface = renderFooterInputSurface(state, calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS));
+  assert.deepEqual(layout.footer.lines, ['', ...surface.lines]);
   assert.equal(layout.windowRows, rows - layout.footer.lines.length);
 
   // 面板预算与 footer 上限来自同一处推导：差一行 spacer，不能各算一套。

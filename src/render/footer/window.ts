@@ -125,14 +125,14 @@ export function constrainLayoutTail(layout: FooterLayout, maxLines: number | und
     ...layout,
     lines: layout.lines.slice(start),
     cursorRow: clampCursorRow(layout.cursorRow - start, normalizedMaxLines),
-    ...(layout.hitRegions ? {
-      hitRegions: layout.hitRegions
+    ...(layout.clickCandidates ? {
+      clickCandidates: layout.clickCandidates
         .filter((region) => region.rowStart >= start && region.rowEnd < start + normalizedMaxLines)
         .map((region) => ({...region, rowStart: region.rowStart - start, rowEnd: region.rowEnd - start}))
     } : {}),
-    ...(layout.wheelRegions ? {
+    ...(layout.wheelCandidates ? {
       // 滚轮区域可跨多行；尾部裁剪后只保留与可见行的交集。
-      wheelRegions: layout.wheelRegions
+      wheelCandidates: layout.wheelCandidates
         .filter((region) => region.rowEnd >= start && region.rowStart < start + normalizedMaxLines)
         .map((region) => ({
           ...region,

@@ -33,10 +33,10 @@ function capture(kind, options) {
     const frame = {
       kind, interactionId: options.footerInteractionId || null, surfaceKind: 'copy',
       selectedId: surface.selectedId, focus: options.commandView?.focusedPane === 'content' ? 'preview' : (options.commandView?.focusedPane || null), previewScroll: options.commandView?.scroll?.content || 0,
-      selectedIds: surface.selectedIds, hitRegions: layout.hitRegions || [], wheelRegions: layout.wheelRegions || [], cursorRow: layout.cursorRow,
+      selectedIds: surface.selectedIds, clickCandidates: layout.clickCandidates || [], wheelCandidates: layout.wheelCandidates || [], cursorRow: layout.cursorRow,
       cursorColumn: layout.cursorColumn
     };
-    if (frame.wheelRegions.length > 0) lastCopyWheelRegions = frame.wheelRegions;
+    if (frame.wheelCandidates.length > 0) lastCopyWheelRegions = frame.wheelCandidates;
     frames.push(frame);
     return {
       ...createPointerFrame({
@@ -44,7 +44,7 @@ function capture(kind, options) {
         footerCursorRow: layout.cursorRow,
         footerCursorColumn: layout.cursorColumn,
         footerTopStable: kind === 'render' && previousCopy,
-        layout
+        regions: layout.regions || []
       })
     };
   }
@@ -54,10 +54,9 @@ function capture(kind, options) {
     footerCursorRow: 0,
     footerCursorColumn: 0,
     footerTopStable: false,
-    footerRegions: interactionId
-      ? [{owner: interactionId, target: {kind: 'command', target: {kind: 'command_select_option', index: 2}}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20, hover: 'select'}]
+    regions: interactionId
+      ? [{kind: 'click', space: 'footer', owner: interactionId, target: {kind: 'command', target: {kind: 'command_select_option', index: 2}}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20, hover: 'select'}]
       : [],
-    screenRegions: []
   };
 }
 require(path.join(root, 'dist/src/render/app-renderer')).createAppRenderer = () => ({
@@ -108,7 +107,7 @@ function mouse(phase, row, column, button = 'left') {
 }
 
 async function wheel(pane, direction) {
-  const region = (frames.at(-1).wheelRegions.length ? frames.at(-1).wheelRegions : lastCopyWheelRegions)
+  const region = (frames.at(-1).wheelCandidates.length ? frames.at(-1).wheelCandidates : lastCopyWheelRegions)
     .find((candidate) => candidate.pane === pane);
   if (!region) throw new Error(`missing ${pane} wheel region`);
   await app.handleChunk(`\x1b[<${direction === 'down' ? 65 : 64};${region.columnStart};${region.rowStart + 1}M`);
@@ -171,7 +170,7 @@ async function calibrate() {
   await wheel('secondary', 'down');
   const rightScroll = frames.at(-1).previewScroll;
   const rightFocus = frames.at(-1).focus;
-  const listRegion = frames.at(-1).hitRegions[0];
+  const listRegion = frames.at(-1).clickCandidates[0];
   await app.handleChunk(`\x1b[<65;${listRegion.columnStart};${listRegion.rowStart + 1}M`);
   const selectedAfterListWheel = frames.at(-1).selectedId;
   const focusAfterListWheel = frames.at(-1).focus;

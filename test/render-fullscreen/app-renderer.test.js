@@ -35,12 +35,6 @@ function createState(overrides = {}) {
   };
 }
 
-function lastFrameLines(output) {
-  // 逐行覆写序列按「reset + 内容 + EL」输出，取本轮写入中最后出现的内容行。
-  const writes = output.writes.join('');
-  return writes;
-}
-
 test('fullscreen renderer paints exactly rows lines on the initial frame', () => {
   const output = createOutput();
   const renderer = createFullscreenAppRenderer(output);
@@ -58,7 +52,10 @@ test('fullscreen renderer paints exactly rows lines on the initial frame', () =>
   assert.equal(typeof snapshot.footerCursorRow, 'number');
   assert.ok(snapshot.footerTopRow >= 1 && snapshot.footerTopRow <= 10);
   assert.ok(snapshot.footerTopRow + snapshot.footerCursorRow <= 10);
-  assert.deepEqual(snapshot.screenRegions.map((region) => region.target), [{kind: 'wheel', pane: 'transcript'}]);
+  assert.deepEqual(
+    snapshot.regions.filter((region) => region.space === 'screen').map((region) => region.target),
+    [{pane: 'transcript'}]
+  );
 });
 
 test('fullscreen renderer repaints nothing when the state is unchanged', () => {
@@ -139,5 +136,49 @@ test('fullscreen renderer does not expose viewport wheel regions when mouse inte
     ...createState({ rows: 10, mouseInteractionEnabled: false })
   });
 
-  assert.deepEqual(snapshot.screenRegions, []);
+  assert.deepEqual(snapshot.regions.filter((region) => region.space === 'screen'), []);
+});
+
+test('fullscreen renderer swaps the footer spacer for the scroll-bottom control while scrolled back', () => {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({ rows: 10 });
+  renderer.renderInitial({
+    bannerContext: { cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: { columns: 80, rows: 10 }, mode: 'current terminal' },
+    ...state
+  });
+  const records = Array.from({ length: 40 }, (_, index) => ({ role: 'user', text: `message-${index}` }));
+  const followFrame = renderer.renderRecords({ records, ...state });
+
+  assert.equal(followFrame.regions.some((region) => region.owner === 'composer'), false);
+  assert.equal(stripAnsi(output.writes.join('')).includes('回到底部'), false);
+
+  const scrollFrame = renderer.scrollViewport('up');
+  const composerRegions = scrollFrame.regions.filter((region) => region.owner === 'composer');
+  assert.deepEqual(composerRegions.map((region) => region.target), [{ kind: 'composer', control: 'scroll_bottom' }]);
+  assert.equal(composerRegions[0].hover, 'highlight');
+  assert.equal(stripAnsi(output.writes.join('')).includes('回到底部'), true);
+
+  const bottomFrame = renderer.scrollViewportToBottom();
+  assert.ok(bottomFrame);
+  assert.equal(bottomFrame.regions.some((region) => region.owner === 'composer'), false);
+  // 已在跟随态：不重绘也不发布新帧。
+  assert.equal(renderer.scrollViewportToBottom(), null);
+});
+
+test('fullscreen renderer keeps the scroll-bottom control visible but inert when mouse interaction is off', () => {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({ rows: 10, mouseInteractionEnabled: false });
+  renderer.renderInitial({
+    bannerContext: { cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: { columns: 80, rows: 10 }, mode: 'current terminal' },
+    ...state
+  });
+  const records = Array.from({ length: 40 }, (_, index) => ({ role: 'user', text: `message-${index}` }));
+  renderer.renderRecords({ records, ...state });
+  const scrollFrame = renderer.scrollViewport('up');
+
+  assert.ok(scrollFrame);
+  assert.equal(stripAnsi(output.writes.join('')).includes('回到底部'), true);
+  assert.equal(scrollFrame.regions.some((region) => region.owner === 'composer'), false);
 });

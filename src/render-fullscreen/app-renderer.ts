@@ -1,9 +1,9 @@
 /**
  * 全屏（alternate screen）输出后端。
  *
- * 与 inline 后端的差异只在输出目标：稳定投影追加到应用私有行缓冲，每帧按
- * 「会话窗口 + footer」切成恰好 `rows` 行再整帧绘制。投影本身复用
- * `src/render/` 的纯计算原语，v1 因此保证两种模式 UI 逐行等价。
+ * 与 inline 后端的差异在输出目标与 footer 组合：稳定投影追加到应用私有行缓冲，每帧按
+ * 「会话窗口 + footer」切成恰好 `rows` 行再整帧绘制。会话流复用 `src/render/` 的纯计算
+ * 原语以保证 transcript 投影一致；footer 由本层自行组合，允许逐面与 inline 分化。
  */
 import { isCompactionSummaryNotice } from '../agent/context/context-compaction';
 import { renderBanner } from '../render/blocks/banner-renderer';
@@ -207,6 +207,17 @@ class FullscreenAppRenderer implements AppRenderer {
     return state ? this.finishFrame(state, false) : null;
   }
 
+  /** 回到跟随态并重绘；已在跟随时不产生写入，因此也不发布新帧。 */
+  scrollViewportToBottom(): PointerFrame | null {
+    if (isFollowing(this.viewport)) {
+      return null;
+    }
+
+    resetViewport(this.viewport);
+    const state = this.lastPreparedState;
+    return state ? this.finishFrame(state, false) : null;
+  }
+
   /** 按 owner 注入已提交内容边界，避免 footer pending 重复展示已进入缓冲的文本。 */
   private prepareRenderState(options: RenderState): RenderState {
     return this.shellLive.injectHistory(this.streamingLive.injectHistory(options));
@@ -233,7 +244,7 @@ class FullscreenAppRenderer implements AppRenderer {
 
   /** 组装并绘制一帧，返回与既有 footer 协议兼容的快照。 */
   private finishFrame(state: RenderState, full: boolean): PointerFrame {
-    const layout = renderFullscreenFrameLayout(state);
+    const layout = renderFullscreenFrameLayout(state, {scrollBack: !isFollowing(this.viewport)});
 
     if (this.paintState.lines.length !== layout.rows) {
       // 终端行数变化后必须丢弃旧帧形状，否则 diff 会错位。
@@ -273,8 +284,8 @@ class FullscreenAppRenderer implements AppRenderer {
       footerCursorColumn: layout.footer.cursorColumn,
       footerTopStable,
       footerTopRow: layout.rows - footerHeight + 1,
-      layout: layout.footer,
-      screenRegions: createViewportWheelRegions(layout, this.lastPreparedState)
+      // footer 区域由布局层产出，「回到底部」等控件也在其中；窗口区域由本层按屏幕绝对行补上。
+      regions: [...(layout.footer.regions || []), ...createViewportWheelRegions(layout, this.lastPreparedState)]
     });
   }
 
@@ -308,8 +319,10 @@ function createViewportWheelRegions(
   }
 
   return [{
+    kind: 'wheel',
+    space: 'screen',
     owner: 'viewport',
-    target: {kind: 'wheel', pane: 'transcript'},
+    target: {pane: 'transcript'},
     rowStart: 1,
     rowEnd: layout.windowRows,
     columnStart: 1,

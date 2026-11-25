@@ -7,7 +7,7 @@ import { DEFAULT_RENDER_PREFERENCES } from '../../config/app-settings-config';
 import { clampPlainText, formatSelectOptionText, padVisibleText } from './text';
 import { clampIndex, normalizeLineLimit } from './window';
 import type { ComposerState } from '../../types/composer';
-import type { FooterHitRegion, FooterLayout, RenderPreferences, RenderState, SlashSuggestionState, StatusLineState } from '../../types/render';
+import type { FooterClickCandidate, FooterLayout, RenderPreferences, RenderState, SlashSuggestionState, StatusLineState } from '../../types/render';
 import type { StatusLineSegments } from '../../config/app-settings-config';
 
 const COMPOSER_PLACEHOLDER = '/ 命令 · @ 路径 · TAB mode · Ctrl+T 模型 · Shift+Tab 授权 · Ctrl+J 换行';
@@ -76,7 +76,7 @@ export function renderComposerSurface(
   const suggestionItemBudget = slashSuggestions ? Math.min(slashSuggestions.options.length, renderPreferences.slashSuggestionMaxVisible, Math.max(0, contentBudget - 3)) : 0;
   const suggestionSurface = slashSuggestions && suggestionItemBudget > 0
     ? renderSlashSuggestionLines(slashSuggestions, width, suggestionItemBudget, Math.max(0, contentBudget - 3), theme)
-    : {lines: [], hitRegions: []};
+    : {lines: [], clickCandidates: []};
   const suggestionLines = suggestionSurface.lines;
   const composerBudget = Math.min(COMPOSER_MAX_VISIBLE_LINES, Math.max(1, contentBudget - suggestionLines.length));
   const composerTheme = resolveComposerTheme(statusLine, theme);
@@ -92,8 +92,8 @@ export function renderComposerSurface(
     cursorRow: referenceLines.length + pendingMessageLines.length + composerLayout.cursorRow,
     cursorColumn: composerLayout.cursorColumn,
     showCursor: statusLine?.model.kind !== 'tuning',
-    ...(suggestionSurface.hitRegions.length > 0 ? {
-      hitRegions: suggestionSurface.hitRegions.map((region) => ({
+    ...(suggestionSurface.clickCandidates.length > 0 ? {
+      clickCandidates: suggestionSurface.clickCandidates.map((region) => ({
         ...region,
         rowStart: region.rowStart + referenceLines.length + pendingMessageLines.length + composerLayout.lines.length,
         rowEnd: region.rowEnd + referenceLines.length + pendingMessageLines.length + composerLayout.lines.length,
@@ -661,12 +661,12 @@ function defaultBorder(text: string): string {
 /**
  * 渲染 composer 编辑态下的 slash 命令提示，不接管 composer 光标。
  */
-function renderSlashSuggestionLines(slashSuggestions: SlashSuggestionState, width: number, maxItems: number, maxRows: number, theme: FooterTheme): {lines: string[]; hitRegions: FooterHitRegion[]} {
+function renderSlashSuggestionLines(slashSuggestions: SlashSuggestionState, width: number, maxItems: number, maxRows: number, theme: FooterTheme): {lines: string[]; clickCandidates: FooterClickCandidate[]} {
   const rows = createSlashSuggestionRows(slashSuggestions.options, slashSuggestions.selectedIndex, maxItems, maxRows);
-  const hitRegions: FooterHitRegion[] = [];
+  const clickCandidates: FooterClickCandidate[] = [];
   const lines = rows.map((row, rowIndex) => {
     if (row.kind === 'item') {
-      hitRegions.push({
+      clickCandidates.push({
         target: {kind: 'slash_suggestion', index: row.index},
         rowStart: rowIndex,
         rowEnd: rowIndex,
@@ -690,7 +690,7 @@ function renderSlashSuggestionLines(slashSuggestions: SlashSuggestionState, widt
     return `${renderFocusBar(theme)}${activeBackground(theme, padVisibleText(` ${text}`, rowWidth))}`;
   });
 
-  return {lines, hitRegions};
+  return {lines, clickCandidates};
 }
 
 /**

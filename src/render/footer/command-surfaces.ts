@@ -29,7 +29,7 @@ import type {
   SurfaceContentView,
   SurfaceViewSnapshot
 } from '../../types/command';
-import type { FooterHitRegion, FooterLayout } from '../../types/render';
+import type { FooterClickCandidate, FooterLayout } from '../../types/render';
 
 type CommandSurfaceRenderOptions = {
   maxLines?: number;
@@ -159,7 +159,7 @@ function renderInfoSurface(commandSurface: InfoCommandSurface, width: number, ma
 function renderSelectSurface(commandSurface: SelectCommandSurface, width: number, maxLines: number | undefined, theme: FooterTheme): FooterLayout {
   const titleLines = wrapText(commandSurface.title, width).map((line) => ansi.bold(tokenText(theme, 'accentStrong', line)));
   const optionLines: string[] = [];
-  const hitRegions: FooterHitRegion[] = [];
+  const clickCandidates: FooterClickCandidate[] = [];
   const options = commandSurface.options;
   const selectedIndex = commandSurface.selectedIndex;
   const optionBudget = calculateBodyBudget(maxLines, titleLines.length, 1);
@@ -178,7 +178,7 @@ function renderSelectSurface(commandSurface: SelectCommandSurface, width: number
     const optionText = formatSelectOptionText(option.label, option.description);
     const rowIndex = titleLines.length + optionLines.length;
 
-    hitRegions.push({
+    clickCandidates.push({
       target: {kind: 'command_select_option', index: originalIndex},
       rowStart: rowIndex,
       rowEnd: rowIndex,
@@ -201,7 +201,7 @@ function renderSelectSurface(commandSurface: SelectCommandSurface, width: number
     cursorRow: lines.length - 1,
     cursorColumn: 0,
     showCursor: false,
-    hitRegions
+    clickCandidates
   };
 }
 

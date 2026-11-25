@@ -22,7 +22,7 @@ function createFiles(count) {
 }
 
 function assertHitRegionsFollowRenderedList(layout, labelForTarget) {
-  for (const region of layout.hitRegions || []) {
+  for (const region of layout.clickCandidates || []) {
     const line = stripAnsi(layout.lines[region.rowStart]);
     const firstBar = line.indexOf('│');
     const middleBar = line.indexOf('│', firstBar + 1);
@@ -42,11 +42,11 @@ test('command select hit regions retain absolute option indexes and omit more ro
     selectedIndex: 5,
   }, 60, {maxLines: 5});
 
-  assert.equal(layout.hitRegions.length, 1);
-  assert.deepEqual(layout.hitRegions.map((region) => region.target), [
+  assert.equal(layout.clickCandidates.length, 1);
+  assert.deepEqual(layout.clickCandidates.map((region) => region.target), [
     {kind: 'command_select_option', index: 5}
   ]);
-  assert.equal(layout.hitRegions.every((region) => region.rowStart === region.rowEnd), true);
+  assert.equal(layout.clickCandidates.every((region) => region.rowStart === region.rowEnd), true);
 });
 
 test('scale surfaces remain keyboard-only without hit regions', () => {
@@ -59,7 +59,7 @@ test('scale surfaces remain keyboard-only without hit regions', () => {
     selectedIndex: 0,
   }, 80, {maxLines: 9});
 
-  assert.deepEqual(layout.hitRegions || [], []);
+  assert.deepEqual(layout.clickCandidates || [], []);
 });
 
 test('resume hit regions cover only visible list rows regardless of focus', () => {
@@ -75,13 +75,13 @@ test('resume hit regions cover only visible list rows regardless of focus', () =
   };
   const layout = renderResumeSurface(surface, 80, 12);
 
-  assert.equal(layout.hitRegions.length > 0, true);
-  assert.equal(layout.hitRegions.every((region) => region.target.kind === 'command_resume_session'), true);
-  assert.equal(layout.hitRegions.every((region) => region.columnEnd < 40), true);
-  assert.equal(layout.hitRegions.some((region) => region.target.id === 'session-8'), true);
+  assert.equal(layout.clickCandidates.length > 0, true);
+  assert.equal(layout.clickCandidates.every((region) => region.target.kind === 'command_resume_session'), true);
+  assert.equal(layout.clickCandidates.every((region) => region.columnEnd < 40), true);
+  assert.equal(layout.clickCandidates.some((region) => region.target.id === 'session-8'), true);
 
   const previewLayout = renderResumeSurface(surface, 80, 12, undefined, {focusedPane: 'content', scroll: 0});
-  assert.deepEqual(previewLayout.hitRegions, layout.hitRegions);
+  assert.deepEqual(previewLayout.clickCandidates, layout.clickCandidates);
 });
 
 test('copy and diff hit regions stay in the visible left list column', () => {
@@ -101,12 +101,12 @@ test('copy and diff hit regions stay in the visible left list column', () => {
     files: createFiles(12)
   }, 80, 10);
 
-  assert.equal(copyLayout.hitRegions.length > 0, true);
-  assert.equal(copyLayout.hitRegions.every((region) => region.target.kind === 'command_copy_message' && region.columnEnd < 40), true);
-  assert.equal(copyLayout.hitRegions.some((region) => region.target.id === 'message-7'), true);
-  assert.equal(diffLayout.hitRegions.length > 0, true);
-  assert.equal(diffLayout.hitRegions.every((region) => region.target.kind === 'command_diff_file' && region.columnEnd < 40), true);
-  assert.equal(diffLayout.hitRegions.some((region) => region.target.id === 'file-7.ts'), true);
+  assert.equal(copyLayout.clickCandidates.length > 0, true);
+  assert.equal(copyLayout.clickCandidates.every((region) => region.target.kind === 'command_copy_message' && region.columnEnd < 40), true);
+  assert.equal(copyLayout.clickCandidates.some((region) => region.target.id === 'message-7'), true);
+  assert.equal(diffLayout.clickCandidates.length > 0, true);
+  assert.equal(diffLayout.clickCandidates.every((region) => region.target.kind === 'command_diff_file' && region.columnEnd < 40), true);
+  assert.equal(diffLayout.clickCandidates.some((region) => region.target.id === 'file-7.ts'), true);
 });
 
 test('two-column hit regions follow the drawn list rows across width, height and notices', () => {
@@ -131,12 +131,12 @@ test('two-column hit regions follow the drawn list rows across width, height and
       // 左栏文本会被截断到安全宽度，因此按角色前缀而非完整文本匹配。
       assertHitRegionsFollowRenderedList(copy, () => /User/);
       assertHitRegionsFollowRenderedList(diff, (target) => { const index = Number(target.id.slice(5, -3)); return new RegExp(`\\+${index + 1} -${index}(?!\\d)`); });
-      assert.equal(resume.hitRegions.some((region) => region.target.id === 'session-8'), true);
-      assert.equal(copy.hitRegions.some((region) => region.target.id === 'message-8'), true);
-      assert.equal(diff.hitRegions.some((region) => region.target.id === 'file-8.ts'), true);
+      assert.equal(resume.clickCandidates.some((region) => region.target.id === 'session-8'), true);
+      assert.equal(copy.clickCandidates.some((region) => region.target.id === 'message-8'), true);
+      assert.equal(diff.clickCandidates.some((region) => region.target.id === 'file-8.ts'), true);
       for (const layout of [resume, copy, diff]) {
-        assert.equal(layout.hitRegions.every((region) => region.rowStart < layout.lines.length), true);
-        assert.equal(layout.hitRegions.every((region) => !stripAnsi(layout.lines[region.rowStart]).includes('↓') && !stripAnsi(layout.lines[region.rowStart]).includes('↑')), true);
+        assert.equal(layout.clickCandidates.every((region) => region.rowStart < layout.lines.length), true);
+        assert.equal(layout.clickCandidates.every((region) => !stripAnsi(layout.lines[region.rowStart]).includes('↓') && !stripAnsi(layout.lines[region.rowStart]).includes('↑')), true);
       }
     }
   }
@@ -150,7 +150,7 @@ test('two-column empty and narrow detail-only panels have no executable list reg
   const copy = renderCopySurface({kind: 'copy', title: '/copy', messages: [], selectedId: '', selectedIds: []}, 48, 8);
   const diff = renderDiffSurface({kind: 'diff', title: '/diff', source: {kind: 'history', label: 'history'}, notices: [], files: createFiles(3), selectedId: 'file-0.ts'}, 32, 8);
 
-  assert.deepEqual(resume.hitRegions, []);
-  assert.deepEqual(copy.hitRegions, []);
-  assert.deepEqual(diff.hitRegions, []);
+  assert.deepEqual(resume.clickCandidates, []);
+  assert.deepEqual(copy.clickCandidates, []);
+  assert.deepEqual(diff.clickCandidates, []);
 });

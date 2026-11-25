@@ -7,8 +7,8 @@ import { DEFAULT_RENDER_PREFERENCES } from '../config/app-settings-config';
 import { DEFAULT_TUI_THEME } from '../config/theme-config';
 import {createPointerFrame} from './pointer-frame';
 
-import type { FooterHitRegion, FooterLayout, FooterRenderer, FooterWheelRegion, PendingState, RenderState, StatusLineState, WorkingState } from '../types/render';
-import type { PointerFrame } from '../types/pointer';
+import type { FooterClickCandidate, FooterLayout, FooterRenderer, FooterWheelCandidate, PendingState, RenderState, StatusLineState, WorkingState } from '../types/render';
+import type { PointerFrame, PointerRect, PointerRegion } from '../types/pointer';
 
 // 就地渲染在屏幕顶部保留的安全行数；全屏后端用它把「最大行数」换算成 footer 预算。
 export const FOOTER_TOP_PADDING_LINES = 2;
@@ -209,7 +209,7 @@ class DefaultFooterRenderer implements FooterRenderer {
       footerCursorRow: layout.cursorRow,
       footerCursorColumn: layout.cursorColumn,
       footerTopStable,
-      layout
+      regions: layout.regions || []
     });
   }
 }
@@ -223,63 +223,110 @@ export function createFooterRenderer(output: NodeJS.WriteStream = process.stdout
  * 根据当前状态生成 footer 的逐行布局和光标坐标。
  *
  */
-export function renderFooterLayout(
-  { composer, conversationReference, pendingMessage, commandSurface, commandView, footerInteractionId, slashSuggestions, pending, working, viewIndexLines, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, statusLine, rows, width }: RenderState,
-  options: { footerMaxLines?: number; suppressPendingPreview?: boolean } = {}
-): FooterLayout {
+/**
+ * 选择并渲染 footer 的输入区：command surface / 只读 subagent 视图 / 普通 composer。
+ *
+ * 两种后端共用这一层——它决定"画哪种输入区"，但不决定 footer 首行与堆叠方式：
+ * inline 在前面铺 pending 预览与固定空行，fullscreen 换成自己的槽位行。
+ * `pending` 即使不展示预览也参与 status line 的计时派生，因此照常传入。
+ */
+export function renderFooterInputSurface(state: RenderState, maxFooterLines: number): FooterLayout {
+  const { composer, conversationReference, pendingMessage, commandSurface, commandView, slashSuggestions, pending, working, viewIndexLines, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, statusLine, width } = state;
   const footerWidth = width || 80;
-  // footer 上限可由后端直接指定：fullscreen 需要为会话窗口保留行数，不能再套 inline 的顶部预留语义。
-  const maxFooterLines = options.footerMaxLines ?? calculateFooterMaxLines(rows);
-  const transcriptComposerSpacerLine = TRANSCRIPT_COMPOSER_SPACER_LINE;
-  const fixedLineCount = TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT;
   const inputMaxLines = calculateCommandSurfaceMaxLinesForFooter(maxFooterLines);
   // 只读会话窗口不渲染 composer 框；run 索引块直接贴状态行，仅预留 spacer 与状态行。
   const isSubagentViewSurface = !commandSurface && statusLine?.mode === 'subagent_view';
   // run 索引按终端高度封顶；普通 composer 分支额外预留 composer 最小框，避免索引把状态行挤出预算。
-  const boundedViewIndexLines = (viewIndexLines ?? []).slice(0, Math.max(0, maxFooterLines - fixedLineCount - (isSubagentViewSurface ? VIEW_SURFACE_RESERVED_LINES : VIEW_INDEX_RESERVED_LINES)));
+  const boundedViewIndexLines = (viewIndexLines ?? []).slice(0, Math.max(0, maxFooterLines - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT - (isSubagentViewSurface ? VIEW_SURFACE_RESERVED_LINES : VIEW_INDEX_RESERVED_LINES)));
   const effectiveStatusLine = attachStatusLineActivity(statusLine, pending, working);
-  const inputSurface = commandSurface
+
+  return commandSurface
     ? renderCommandSurface(commandSurface, footerWidth, {maxLines: inputMaxLines, theme, view: commandView})
     : isSubagentViewSurface
       ? renderSubagentViewSurface(effectiveStatusLine, footerWidth, boundedViewIndexLines, theme, renderPreferences)
       : renderComposerSurface(composer, effectiveStatusLine, footerWidth, slashSuggestions ?? null, inputMaxLines, theme, renderPreferences, conversationReference, pendingMessage);
-  const pendingMaxLines = Math.max(0, maxFooterLines - fixedLineCount - inputSurface.lines.length);
+}
+
+/**
+ * inline footer 布局：pending 预览 + 固定空行 + 输入区，再裁剪与盖章。
+ *
+ * fullscreen 不走这里——它有自己的首行槽位与堆叠方式，只复用 `renderFooterInputSurface`。
+ */
+export function renderFooterLayout(
+  state: RenderState,
+  options: { footerMaxLines?: number; suppressPendingPreview?: boolean } = {}
+): FooterLayout {
+  const { pending, footerInteractionId, theme = DEFAULT_TUI_THEME, width } = state;
+  const footerWidth = width || 80;
+  // footer 上限可由后端直接指定：fullscreen 需要为会话窗口保留行数，不能再套 inline 的顶部预留语义。
+  const maxFooterLines = options.footerMaxLines ?? calculateFooterMaxLines(state.rows);
+  const inputSurface = renderFooterInputSurface(state, maxFooterLines);
+  const pendingMaxLines = Math.max(0, maxFooterLines - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT - inputSurface.lines.length);
   // fullscreen 把未提交尾部并入会话窗口，此时仍需要 pending 参与 status line 的计时派生。
   const pendingLines = pending && !options.suppressPendingPreview ? renderPendingAssistantLines(pending, footerWidth, pendingMaxLines, theme) : [];
   const inputOffset = pendingLines.length + 1;
-  // 布局层只描述"哪里、点什么"；可执行归属由 pointerOwner 交给指针帧，缺省时区域不可执行。
-  const hitRegions = inputSurface.hitRegions && inputSurface.hitRegions.length > 0
-    ? offsetHitRegions(inputSurface.hitRegions, inputOffset)
-    : undefined;
-  const wheelRegions = inputSurface.wheelRegions && inputSurface.wheelRegions.length > 0
-    ? offsetWheelRegions(inputSurface.wheelRegions, inputOffset)
-    : undefined;
   const layout = {
-    lines: [...pendingLines, transcriptComposerSpacerLine, ...inputSurface.lines],
+    lines: [...pendingLines, TRANSCRIPT_COMPOSER_SPACER_LINE, ...inputSurface.lines],
     cursorRow: pendingLines.length + 1 + inputSurface.cursorRow,
     cursorColumn: inputSurface.cursorColumn,
     showCursor: inputSurface.showCursor,
-    ...(footerInteractionId ? {pointerOwner: footerInteractionId} : {}),
-    ...(hitRegions ? {hitRegions} : {}),
-    ...(wheelRegions ? {wheelRegions} : {})
+    clickCandidates: offsetCandidates(inputSurface.clickCandidates, inputOffset),
+    wheelCandidates: offsetCandidates(inputSurface.wheelCandidates, inputOffset)
   };
 
-  return constrainLayoutTail(layout, maxFooterLines);
+  // 先裁剪再盖章：被裁掉的候选行不得留下可命中区域。
+  const clipped = constrainLayoutTail(layout, maxFooterLines);
+  return {...clipped, regions: stampFooterRegions(clipped, footerInteractionId || null)};
 }
 
-/** 把 input surface 的相对行命中区域平移到完整 footer 的坐标系。 */
-function offsetHitRegions(regions: FooterHitRegion[], rowOffset: number): FooterHitRegion[] {
-  return regions.map((region) => ({
-    ...region,
-    rowStart: region.rowStart + rowOffset,
-    rowEnd: region.rowEnd + rowOffset,
-    target: {...region.target}
-  }));
+/**
+ * 给可见候选区域补上归属身份与坐标空间，转成路由层可直接使用的完整区域。
+ * 没有 pointer consumer 时不产出可执行区域，使"区域集合 == 可执行集合"保持在布局层。
+ */
+export function stampFooterRegions(layout: FooterLayout, owner: string | null): PointerRegion[] {
+  if (!owner) {
+    return [];
+  }
+
+  return [
+    ...(layout.clickCandidates || []).map((region): PointerRegion => ({
+      kind: 'click',
+      space: 'footer',
+      owner,
+      target: {kind: 'command', target: region.target},
+      ...boundsOf(region),
+      hover: 'select'
+    })),
+    ...(layout.wheelCandidates || []).map((region): PointerRegion => ({
+      kind: 'wheel',
+      space: 'footer',
+      owner,
+      target: {pane: region.pane},
+      ...boundsOf(region)
+    }))
+  ];
 }
 
-/** 将滚轮主体区域平移到组合 footer 的行坐标；保持与点击 map 分离。 */
-function offsetWheelRegions(regions: FooterWheelRegion[], rowOffset: number): FooterWheelRegion[] {
-  return regions.map((region) => ({...region, rowStart: region.rowStart + rowOffset, rowEnd: region.rowEnd + rowOffset}));
+/** 复制区域矩形，确保帧快照与布局对象不共享可写引用。 */
+function boundsOf(region: FooterClickCandidate | FooterWheelCandidate): PointerRect {
+  return {
+    rowStart: region.rowStart,
+    rowEnd: region.rowEnd,
+    columnStart: region.columnStart,
+    columnEnd: region.columnEnd
+  };
+}
+
+/**
+ * 把候选区域平移到目标行坐标系（surface 相对行 → footer 相对行）。
+ * 空列表或未提供时保持"未提供"，避免下游为无候选的帧处理空数组。
+ */
+export function offsetCandidates<T extends FooterClickCandidate | FooterWheelCandidate>(candidates: T[] | undefined, rowOffset: number): T[] | undefined {
+  if (!candidates || candidates.length === 0) {
+    return undefined;
+  }
+
+  return candidates.map((candidate) => ({...candidate, rowStart: candidate.rowStart + rowOffset, rowEnd: candidate.rowEnd + rowOffset}));
 }
 
 /**

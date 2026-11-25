@@ -409,16 +409,24 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     },
     handleWheel(target, direction) {
       const consumer = activeInputResolver.getPointerConsumer();
-      if (!consumer?.handleWheel || target.kind !== 'wheel' || target.pane !== 'secondary') return;
+      if (!consumer?.handleWheel || target.pane !== 'secondary') return;
       settlePointerResult(consumer.handleWheel(target.pane, direction));
     }
   });
   pointerHandlers.register({
     id: 'viewport',
     handleWheel(target, direction) {
-      if (target.kind !== 'wheel' || target.pane !== 'transcript') return;
+      if (target.pane !== 'transcript') return;
       // 滚动也必须走协调器的帧发布路径，路由层才知道命中区域已经随滚动更新。
       renderCoordinator.scrollTranscript(direction);
+    }
+  });
+  pointerHandlers.register({
+    id: 'composer',
+    handlePointer(target, phase) {
+      // 「回到底部」只在激活时生效；hover 由 highlight 语义交给一次重绘。
+      if (phase !== 'activate' || target.kind !== 'composer' || target.control !== 'scroll_bottom') return;
+      renderCoordinator.scrollTranscriptToBottom();
     }
   });
   footerPointer = new PointerRouter({

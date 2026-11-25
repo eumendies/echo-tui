@@ -8,7 +8,7 @@ import {resolveSelectionIndex} from '../../types/command';
 
 import type {DiffCommandSurface, SurfaceContentView} from '../../types/command';
 import type {DiffFile, DiffHunk, DiffLine} from '../../types/diff';
-import type {FooterHitRegion, FooterLayout} from '../../types/render';
+import type {FooterClickCandidate, FooterLayout} from '../../types/render';
 
 const MIN_SPLIT_CELL_WIDTH = 56;
 const BODY_OUTER_DECORATION_WIDTH = 7;
@@ -53,7 +53,7 @@ function renderDiffSurface(surface: DiffCommandSurface, width: number, maxLines 
   lines.push(renderLine(ansi.dim(clampPlainText('↑↓ 选择/滚动 · ←→ 切换焦点 · Enter/Esc 关闭', metrics.boxWidth - 4)), metrics.boxWidth, theme));
   lines.push(renderBottom(metrics.boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
-  const hitRegions: FooterHitRegion[] = listRows.flatMap((row, visualIndex) => row.kind === 'file' ? [{
+  const clickCandidates: FooterClickCandidate[] = listRows.flatMap((row, visualIndex) => row.kind === 'file' ? [{
     target: {kind: 'command_diff_file' as const, id: row.file.path},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
@@ -66,9 +66,9 @@ function renderDiffSurface(surface: DiffCommandSurface, width: number, maxLines 
     cursorRow: lines.length - 1,
     cursorColumn: 0,
     showCursor: false,
-    hitRegions,
+    clickCandidates,
     // 窄屏无左栏时，详情从主体首列开始；左侧列表始终不接收滚轮。
-    wheelRegions: [
+    wheelCandidates: [
       { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + metrics.bodyHeight - 1, columnStart: leftColumnStart + (metrics.listWidth > 0 ? metrics.listWidth + 3 : 0), columnEnd: leftColumnStart + (metrics.listWidth > 0 ? metrics.listWidth + 3 : 0) + metrics.detailWidth - 1}
     ].filter((region) => region.columnEnd <= safeRenderWidth(width))
   };

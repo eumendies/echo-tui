@@ -772,7 +772,7 @@ test('renderFooterLayout exposes hit regions only for visible slash, choice, and
     width: 80
   });
   // 无 pointer consumer 时布局仍描述候选区域，但可执行归属为空。
-  assert.equal(disabled.pointerOwner, undefined);
+  assert.deepEqual(disabled.regions, []);
 
   const slash = renderFooterLayout({
     composer: createComposer('/'),
@@ -783,11 +783,13 @@ test('renderFooterLayout exposes hit regions only for visible slash, choice, and
     statusLine: DEFAULT_STATUS_LINE,
     width: 80
   });
-  assert.deepEqual(slash.hitRegions.map((region) => region.target), [
+  assert.deepEqual(slash.clickCandidates.map((region) => region.target), [
     {kind: 'slash_suggestion', index: 0},
     {kind: 'slash_suggestion', index: 1}
   ]);
-  assert.equal(slash.pointerOwner, 'slash-suggestion');
+  assert.equal(slash.regions[0].owner, 'slash-suggestion');
+  assert.equal(slash.regions[0].kind, 'click');
+  assert.equal(slash.regions[0].space, 'footer');
 
   const choice = renderFooterLayout({
     composer: createComposer(''),
@@ -802,11 +804,11 @@ test('renderFooterLayout exposes hit regions only for visible slash, choice, and
     pending: null,
     width: 80
   });
-  assert.deepEqual(choice.hitRegions.map((region) => region.target), [
+  assert.deepEqual(choice.clickCandidates.map((region) => region.target), [
     {kind: 'choice_option', index: 0, inlineInput: false},
     {kind: 'choice_option', index: 1, inlineInput: true}
   ]);
-  assert.equal(choice.pointerOwner, 'user-question');
+  assert.equal(choice.regions[0].owner, 'user-question');
 
   const picker = renderFooterLayout({
     composer: createComposer(''),
@@ -825,12 +827,12 @@ test('renderFooterLayout exposes hit regions only for visible slash, choice, and
     pending: null,
     width: 80
   });
-  assert.deepEqual(picker.hitRegions.map((region) => region.target), [
+  assert.deepEqual(picker.clickCandidates.map((region) => region.target), [
     {kind: 'file_picker_entry', id: 'src'}
   ]);
-  assert.equal(picker.pointerOwner, 'file-picker');
-  assert.equal(picker.hitRegions[0].columnStart, 3);
-  assert.ok(picker.hitRegions[0].columnEnd < 40);
+  assert.equal(picker.regions[0].owner, 'file-picker');
+  assert.equal(picker.clickCandidates[0].columnStart, 3);
+  assert.ok(picker.clickCandidates[0].columnEnd < 40);
 });
 
 test('renderFooterLayout binds right wheel rows to the current identity and snapshots them independently', () => {
@@ -847,26 +849,26 @@ test('renderFooterLayout binds right wheel rows to the current identity and snap
   const noPending = renderFooterLayout({...state, pending: null, footerInteractionId: 'command-session'});
 
   // 布局层始终描述候选区域；没有 pointer consumer 时只是不可执行。
-  assert.equal(disabled.pointerOwner, undefined);
-  assert.equal(enabled.wheelRegions.length, 1);
-  assert.equal(enabled.pointerOwner, 'command-session');
-  assert.deepEqual(enabled.wheelRegions.map(({pane}) => pane), ['secondary']);
-  assert.equal(enabled.wheelRegions[0].rowStart, noPending.wheelRegions[0].rowStart);
-  assert.equal(enabled.hitRegions[0].rowStart, noPending.hitRegions[0].rowStart);
-  assert.ok(enabled.hitRegions[0].columnEnd < enabled.wheelRegions[0].columnStart);
-  assert.ok(enabled.wheelRegions[0].rowEnd < enabled.lines.length - 1);
+  assert.deepEqual(disabled.regions, []);
+  assert.equal(enabled.wheelCandidates.length, 1);
+  assert.equal(enabled.regions[0].owner, 'command-session');
+  assert.deepEqual(enabled.wheelCandidates.map(({pane}) => pane), ['secondary']);
+  assert.equal(enabled.wheelCandidates[0].rowStart, noPending.wheelCandidates[0].rowStart);
+  assert.equal(enabled.clickCandidates[0].rowStart, noPending.clickCandidates[0].rowStart);
+  assert.ok(enabled.clickCandidates[0].columnEnd < enabled.wheelCandidates[0].columnStart);
+  assert.ok(enabled.wheelCandidates[0].rowEnd < enabled.lines.length - 1);
 
   const renderer = createFooterRenderer({write() {}});
   const snapshot = renderer.render({...state, footerInteractionId: 'command-session'});
-  const wheelRegions = () => snapshot.footerRegions.filter((region) => region.target.kind === 'wheel');
-  assert.equal(wheelRegions().length, 1);
-  assert.equal(wheelRegions()[0].owner, 'command-session');
-  assert.equal(wheelRegions()[0].rowStart, enabled.wheelRegions[0].rowStart);
+  const wheelCandidates = () => snapshot.regions.filter((region) => region.kind === 'wheel');
+  assert.equal(wheelCandidates().length, 1);
+  assert.equal(wheelCandidates()[0].owner, 'command-session');
+  assert.equal(wheelCandidates()[0].rowStart, enabled.wheelCandidates[0].rowStart);
   // 帧快照是拷贝：外部修改不得污染下一帧。
-  wheelRegions()[0].rowStart = -1;
-  const fresh = renderer.render({...state, footerInteractionId: 'command-session'}).footerRegions
-    .filter((region) => region.target.kind === 'wheel');
-  assert.equal(fresh[0].rowStart, enabled.wheelRegions[0].rowStart);
+  wheelCandidates()[0].rowStart = -1;
+  const fresh = renderer.render({...state, footerInteractionId: 'command-session'}).regions
+    .filter((region) => region.kind === 'wheel');
+  assert.equal(fresh[0].rowStart, enabled.wheelCandidates[0].rowStart);
 });
 
 test('renderFooterLayout drops hit regions for choice options hidden by the footer height budget', () => {
@@ -884,13 +886,13 @@ test('renderFooterLayout drops hit regions for choice options hidden by the foot
     rows: 8,
     width: 34
   });
-  const optionIndexes = layout.hitRegions
+  const optionIndexes = layout.clickCandidates
     .filter((region) => region.target.kind === 'choice_option')
     .map((region) => region.target.index);
 
   assert.ok(optionIndexes.includes(6));
   assert.ok(optionIndexes.length < 8);
-  assert.equal(layout.hitRegions.some((region) => region.rowEnd >= layout.lines.length), false);
+  assert.equal(layout.clickCandidates.some((region) => region.rowEnd >= layout.lines.length), false);
 });
 
 test('renderFooterLayout renders provider context usage in status line', () => {
