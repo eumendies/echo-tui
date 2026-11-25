@@ -4,7 +4,7 @@
 TBD - created by archiving change add-mouse-list-interactions. Update Purpose after archive.
 ## Requirements
 ### Requirement: 鼠标能力按交互列表生命周期启停
-系统 SHALL 仅在 `ui.mouseInteractionEnabled` 为 `true`、stdin 与 stdout 均为 TTY、且当前可见 footer 为明确支持鼠标的交互列表时启用包含移动追踪的终端鼠标报告。支持的交互列表包括 slash suggestion、用户问题 choice、工具审批 choice、file picker，以及 handler 显式声明 pointer 能力的通用 `select`、`/resume`、`/copy` 与 `/diff` command session surface。系统 SHALL 使用支持移动、按下、释放和垂直滚轮报告的 SGR 扩展格式；当前 pointer consumer 存在匹配的可执行点击区域或右侧预览/详情滚轮区域时方可启用该模式。fullscreen 模式下，系统 SHALL 在鼠标交互开启且终端为 TTY 时保持不包含移动追踪的基础鼠标报告能力（用于会话视口滚轮），仅当存在与 active pointer consumer 匹配的可执行点击区域时升级为包含移动追踪的模式。在设置关闭、列表关闭、owner 切换、应用退出、信号清理或终端初始化失败时 SHALL 禁用此前启用的鼠标模式。系统 SHALL NOT 在 headless `--once`、非 TTY 路径或用户关闭 UI 鼠标交互时启用该模式。
+系统 SHALL 仅在 `ui.mouseInteractionEnabled` 为 `true`、stdin 与 stdout 均为 TTY 时启用终端鼠标报告，并由当前帧区域推导报告模式：存在可执行点击区域（slash suggestion、用户问题 choice、工具审批 choice、file picker、handler 显式声明 pointer 能力的 `select`、`/resume`、`/copy`、`/diff` command session surface，或 fullscreen 的会话窗口控件）时启用含移动追踪的模式；仅存在滚轮区域时启用不含移动追踪的基础模式。系统 SHALL 使用支持移动、按下、释放和垂直滚轮报告的 SGR 扩展格式。在设置关闭、可点击区域消失、owner 切换、应用退出、信号清理或终端初始化失败时 SHALL 相应降级或禁用鼠标模式。系统 SHALL NOT 在 headless `--once`、非 TTY 路径或用户关闭 UI 鼠标交互时启用该模式。
 
 #### Scenario: 开启 UI 鼠标交互后打开支持的交互列表
 - **WHEN** `ui.mouseInteractionEnabled` 为 true
@@ -14,12 +14,12 @@ TBD - created by archiving change add-mouse-list-interactions. Update Purpose af
 - **THEN** 系统 SHALL 保持既有 raw mode 与 bracketed paste 行为
 
 #### Scenario: 仅有预览滚轮区域的 surface 保持 tracking
-- **WHEN** 当前 active pointer consumer 的 footer frame 没有可执行点击区域但仍有匹配身份的可见滚轮区域
-- **THEN** 系统 SHALL 保持 tracking 并按当前 frame 的定位处理滚轮
+- **WHEN** 当前帧没有可执行点击区域但仍有可见滚轮区域
+- **THEN** 系统 SHALL 保持基础鼠标报告并按当前 frame 的定位处理滚轮
 - **THEN** 系统 SHALL NOT 因滚轮区域而生成可点击数据项
 
 #### Scenario: fullscreen 模式无列表时保留滚轮能力
-- **WHEN** fullscreen 模式、`ui.mouseInteractionEnabled` 为 true 且当前 footer 没有任何可点击区域或 footer 滚轮区域
+- **WHEN** fullscreen 模式、`ui.mouseInteractionEnabled` 为 true 且当前帧没有任何可执行点击区域
 - **THEN** 系统 SHALL 保持基础鼠标报告能力以接收垂直滚轮
 - **THEN** 系统 SHALL NOT 启用移动追踪，也 SHALL NOT 因缺少可点击区域而请求 CPR
 
@@ -69,68 +69,68 @@ TBD - created by archiving change add-mouse-list-interactions. Update Purpose af
 - **THEN** 系统 SHALL NOT 将该报告作为鼠标点击、普通文本或业务输入分发
 
 ### Requirement: 当前 footer 布局提供版本化鼠标命中区域
-系统 SHALL 仅在 `ui.mouseInteractionEnabled` 为 true 时，由 footer renderer 为当前可见且可鼠标操作的列表项生成临时命中区域。每个区域 SHALL 绑定当前 render version、布局 surface owner、当前 pointer consumer 的稳定交互身份、相对 footer 的可见行列范围及结构化语义 target。高度裁剪、窗口化、`more` 提示、不可选行、用户关闭 UI 鼠标交互或被替换的 footer SHALL NOT 暴露可执行命中区域。命中区域、交互身份、屏幕定位信息与 hover 状态 SHALL NOT 写入 transcript、会话持久化或 provider request。
+系统 SHALL 仅在 `ui.mouseInteractionEnabled` 为 true 时产出可执行鼠标区域。每个区域 SHALL 绑定当前 render version、归属处理器身份、该处理器内的稳定元素身份、可见范围与结构化语义目标，并 MAY 声明 hover 语义。footer 内元素 SHALL 使用 footer 相对行坐标，fullscreen 会话窗口内控件 SHALL 使用屏幕绝对坐标。高度裁剪、窗口化、`more` 提示、不可选行、用户关闭 UI 鼠标交互或被替换的 footer SHALL NOT 暴露可执行区域。区域、hover 状态与定位信息 SHALL NOT 写入 transcript、会话持久化或 provider request。
 
 #### Scenario: 仅可见 option 可命中
 - **WHEN** 已开启 UI 鼠标交互的支持鼠标列表因 footer 高度预算而窗口化
-- **THEN** hit map SHALL 只包含当前实际渲染的可选项
+- **THEN** 区域集合 SHALL 只包含当前实际渲染的可选项
 - **THEN** 被裁剪的 option 与 `more` 提示行 SHALL NOT 可通过鼠标直接选择或确认
 
-#### Scenario: 关闭设置不生成可执行命中区域
+#### Scenario: 关闭设置不生成可执行区域
 - **WHEN** `ui.mouseInteractionEnabled` 为 false
-- **AND** 当前 footer 的布局 surface 本身提供候选 hit region
-- **THEN** 最终 footer layout SHALL 不包含带 interaction identity 的可执行 hit region
-- **THEN** pointer controller SHALL 不得因该 layout 启用鼠标报告或执行 hover、点击动作
+- **AND** 当前 footer 的布局 surface 本身提供候选区域
+- **THEN** 最终 footer layout SHALL 不包含可执行区域
+- **THEN** 系统 SHALL NOT 因该 layout 启用鼠标报告或执行 hover、点击动作
 
-#### Scenario: 新 render 使旧命中区域失效
+#### Scenario: 新 render 使旧区域失效
 - **WHEN** footer 因输入、UI 鼠标交互设置变化、surface owner 切换、resize recovery 或清理而完成新 render
-- **THEN** 系统 SHALL 使上一 render version 的 hit map 失效
+- **THEN** 系统 SHALL 使上一 render version 的区域集合失效
 - **THEN** 迟到的鼠标事件 SHALL NOT 作用于旧 layout 的目标
 
 #### Scenario: 通用 choice 布局保留消费者身份
 - **WHEN** 已开启 UI 鼠标交互且不同业务消费者使用同一个 choice footer 布局
-- **THEN** renderer SHALL 为当前可见 option 生成带当前消费者交互身份的 hit region
-- **THEN** pointer 路由 SHALL 不通过猜测 `choice` 的业务来源来决定处理者
+- **THEN** renderer SHALL 为当前可见 option 生成带当前消费者身份的 region
+- **THEN** 系统 SHALL NOT 通过猜测 `choice` 的业务来源来决定处理者
 
 ### Requirement: pointer 层通过当前消费者路由语义 target
-`FooterPointerController` SHALL 仅负责终端鼠标模式、CPR 校准、frame/version 校验、坐标命中、右侧滚轮区域匹配与 hover 去重。controller SHALL 从 active input resolver 取得当前 pointer consumer；点击/hover 只命中已有数据项 hit region，垂直滚轮只命中独立的右侧预览/详情区域，并仅在对应区域的交互身份与该 consumer 匹配时转交结构化语义 target 或滚轮方向。controller SHALL NOT 直接依赖或判断用户问题、工具审批、文件选择、slash suggestion、command 名或 AppContext 的业务方法。没有匹配 pointer consumer 的 footer SHALL 保持纯键盘交互且 SHALL NOT 因候选区域启用鼠标报告。
+指针路由层 SHALL 仅负责终端鼠标模式、屏幕定位、frame/version 校验、坐标命中、hover 去重与按归属处理器身份派发。路由层 SHALL 从注册表解析区域 owner 对应的处理器，并只在存在匹配处理器时转交结构化语义目标与阶段。command 语义 SHALL 由一个常驻适配器转交给当前 active pointer consumer，且仅在区域 owner 与该 consumer 身份一致时生效。路由层 SHALL NOT 直接依赖或判断用户问题、工具审批、文件选择、slash suggestion、command 名、会话窗口控件或 AppContext 的业务方法。未注册 owner 或未命中区域的鼠标事件 SHALL 被消费且不产生业务动作。
 
 #### Scenario: 匹配身份的鼠标命中被转交
-- **WHEN** 当前 frame、CPR calibration 和 hit region 都有效
-- **AND** hit region 的交互身份与当前 pointer consumer 相同
-- **THEN** FooterPointerController SHALL 将该 region 的结构化 target 与 hover 或 activate 阶段转交给该 consumer
-- **THEN** controller SHALL 不解释该 target 对应的业务选择、审批或文件操作
+- **WHEN** 当前 frame、屏幕定位与区域均有效
+- **AND** 命中区域的 owner 已注册处理器
+- **THEN** 路由层 SHALL 将该区域的语义目标与 hover 或 activate 阶段交给该处理器
+- **THEN** 路由层 SHALL 不解释该目标对应的业务选择、审批、文件操作或折叠
 
 #### Scenario: 匹配身份的滚轮区域被转交
-- **WHEN** 当前 frame、CPR calibration 与滚轮区域都有效
-- **AND** 滚轮区域的交互身份与当前 pointer consumer 相同
-- **THEN** FooterPointerController SHALL 仅转交该区域的 secondary 语义与滚轮上/下方向
-- **THEN** controller SHALL 不合成键盘事件、不调用点击或 hover handler、也不识别具体业务命令
+- **WHEN** 当前 frame、屏幕定位与滚轮区域均有效
+- **AND** 滚轮区域 owner 已注册处理器
+- **THEN** 路由层 SHALL 仅转交该区域的栏位语义与滚轮上/下方向
+- **THEN** 路由层 SHALL 不合成键盘事件、不调用点击或 hover handler、也不识别具体业务命令
 
 #### Scenario: 活跃消费者变化后拒绝旧身份
 - **WHEN** 一个高优先级 surface 替换了之前的 pointer consumer
-- **AND** 后续鼠标事件命中旧 consumer 身份的点击或滚轮区域
-- **THEN** FooterPointerController SHALL 忽略该事件
+- **AND** 后续鼠标事件命中旧 consumer 身份的 command 区域
+- **THEN** 路由层 SHALL 忽略该事件
 - **THEN** 旧 surface SHALL NOT 改变焦点、确认选择或修改 composer
 
 ### Requirement: 鼠标命中必须使用当前有效的屏幕坐标定位
-系统 SHALL 在使用鼠标坐标命中点击或滚轮区域前取得与当前 render version 对应的终端屏幕位置定位。系统 SHALL 通过终端 cursor position report 或等价可靠机制，将屏幕绝对坐标转换为 footer 相对坐标。定位不可用、超时、失配、超界或在定位后 layout 已变化时，系统 SHALL 忽略鼠标事件并保持键盘交互可用。
+系统 SHALL 仅在命中 footer 相对区域前取得与当前 render version 对应的终端屏幕位置定位，并通过终端 cursor position report 或等价可靠机制把屏幕绝对坐标换算为 footer 相对坐标。屏幕绝对区域 SHALL 直接使用终端报告的坐标。定位不可用、超时、失配、超界或在定位后 layout 已变化时，系统 SHALL 使 footer 相对区域不可命中，SHALL 保持屏幕绝对区域可用，并 SHALL 保持键盘交互可用。
 
 #### Scenario: 已校准坐标命中当前列表项
 - **WHEN** 当前 footer layout 与屏幕位置定位均有效且属于同一 render version
-- **AND** 鼠标事件的行列落在一个当前 hit map 区域内
-- **THEN** 系统 SHALL 将事件路由到该区域所属 surface 与语义 target
+- **AND** 鼠标事件的行列落在一个当前可执行区域内
+- **THEN** 系统 SHALL 将事件路由到该区域所属处理器与语义 target
 
 #### Scenario: 已校准坐标命中当前滚轮栏位
 - **WHEN** 当前 footer layout 与屏幕位置定位均有效且属于同一 render version
 - **AND** 垂直滚轮报告的行列落在一个当前可见的滚轮区域内
-- **THEN** 系统 SHALL 将该区域的栏位语义与方向交给当前消费者
-- **THEN** 系统 SHALL NOT 将滚轮当作点击或应用级 transcript 滚动
+- **THEN** 系统 SHALL 将该区域的栏位语义与方向交给对应处理器
+- **THEN** 系统 SHALL NOT 将滚轮当作点击
 
 #### Scenario: 终端无法提供可靠定位时安全降级
 - **WHEN** 终端位置查询没有在实现定义的有界等待期内得到匹配回复，或回复与当前 render version 不匹配
-- **THEN** 系统 SHALL 不执行任何鼠标 hover、点击或滚轮动作
-- **THEN** 用户 SHALL 仍能使用既有键盘操作该列表
+- **THEN** 系统 SHALL 不执行任何 footer 区域的鼠标 hover、点击或滚轮动作
+- **THEN** 屏幕绝对区域与键盘交互 SHALL 保持可用
 
 ### Requirement: hover 焦点更新受限且去重
 系统 SHALL 仅在鼠标进入当前 hit map 中不同的可聚焦 target 时更新焦点和重绘。鼠标移出命中区域、停留在同一 target、使用非左键或命中当前 owner 之外的区域 SHALL NOT 改变业务状态。mouse move SHALL NOT 提交 composer、确认审批、提交用户问题、插入文件 mention 或修改 transcript。

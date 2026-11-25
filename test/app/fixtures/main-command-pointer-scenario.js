@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const root = process.cwd();
+const {createPointerFrame} = require(path.join(root, 'dist/src/render/pointer-frame'));
 const {renderFooterLayout} = require(path.join(root, 'dist/src/render/footer'));
 const terminal = {
   cprRequests: 0,
@@ -38,19 +39,25 @@ function capture(kind, options) {
     if (frame.wheelRegions.length > 0) lastCopyWheelRegions = frame.wheelRegions;
     frames.push(frame);
     return {
-      version: ++version, cursorRow: layout.cursorRow, cursorColumn: layout.cursorColumn,
-      originStable: kind === 'render' && previousCopy, hitRegions: layout.hitRegions || [], wheelRegions: layout.wheelRegions || []
+      ...createPointerFrame({
+        version: ++version,
+        footerCursorRow: layout.cursorRow,
+        footerCursorColumn: layout.cursorColumn,
+        footerTopStable: kind === 'render' && previousCopy,
+        layout
+      })
     };
   }
   frames.push({kind, interactionId, selectedIndex: surface?.kind === 'select' ? surface.selectedIndex : null, surfaceKind: surface?.kind || null});
   return {
     version: ++version,
-    cursorRow: 0,
-    cursorColumn: 0,
-    originStable: false,
-    hitRegions: interactionId
-      ? [{interactionId, owner: 'command-session', target: {kind: 'command_select_option', index: 2}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20}]
-      : []
+    footerCursorRow: 0,
+    footerCursorColumn: 0,
+    footerTopStable: false,
+    footerRegions: interactionId
+      ? [{owner: interactionId, target: {kind: 'command', target: {kind: 'command_select_option', index: 2}}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20, hover: 'select'}]
+      : [],
+    screenRegions: []
   };
 }
 require(path.join(root, 'dist/src/render/app-renderer')).createAppRenderer = () => ({

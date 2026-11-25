@@ -189,7 +189,7 @@ test('scrolling back hides the unsubmitted tail and keeps the footer height stab
 
   // 回看后流式尾部不再占据任何可见行；footer 高度不变，只有窗口内容变化。
   const layout = renderFullscreenFrameLayout(streamingState);
-  assert.equal(renderer.scrollViewport('up'), true);
+  assert.ok(renderer.scrollViewport('up'));
   const historyScreen = plainLines(replay(output.writes.join(''), ROWS, COLUMNS));
   assert.equal(historyScreen.some((line) => line.includes('streaming-tail-marker')), false);
   assert.deepEqual(historyScreen.slice(ROWS - layout.footer.lines.length), plainLines(layout.footer.lines));

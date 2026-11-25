@@ -1,10 +1,11 @@
 import type {TerminalController} from '../types/app';
-import type {AppRenderer, FooterPointerSnapshot, RenderState} from '../types/render';
+import type {AppRenderer, RenderState} from '../types/render';
+import type {PointerFrame} from '../types/pointer';
 import type {TranscriptRecord} from '../types/transcript';
 import type {Observation} from '../observation/observation';
 import type {ActiveInputResolver} from './active-input-resolver';
 import type {BtwConversationController} from './btw-conversation-controller';
-import type {FooterPointerController} from './footer-pointer-controller';
+import type {PointerRouter} from './pointer/pointer-router';
 import type {AppContext} from './state/app-context';
 import type {ToolApprovalContext} from './state/tool-approval-context';
 import type {SubagentViewController} from './subagent-view-controller';
@@ -14,7 +15,7 @@ type RenderCoordinatorOptions = {
   appContext: AppContext; // 主会话状态与上次成功绘制的终端尺寸。
   btwConversation: BtwConversationController; // BTW 全视图的记录与后台活动摘要。
   getActiveInputResolver: () => ActiveInputResolver; // 输入仲裁稍后组装，绘制时才读取有效 surface。
-  getFooterPointer: () => FooterPointerController | null; // 鼠标控制器稍后组装；每帧写入成功后同步命中区域。
+  getFooterPointer: () => PointerRouter | null; // 指针路由稍后组装；每帧写入成功后同步区域与 hover。
   isStopped: () => boolean; // 退出后禁止任何迟到回调重新写入终端。
   observation: Observation; // 记录主会话批量投影与 resize 恢复事实。
   renderer: AppRenderer; // 持有终端增量绘制和破坏性恢复的实际 renderer。
@@ -49,6 +50,11 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
       footerInteractionId: pointerConsumer?.id || null,
       toolApproval
     });
+    // hover 高亮属于渲染态：由指针路由回填，供自绘控件在下一帧读取。
+    const hoveredRegionId = options.getFooterPointer()?.hoveredRegionKey();
+    if (hoveredRegionId) {
+      base.hoveredRegionId = hoveredRegionId;
+    }
     base.commandView = options.viewStore.snapshot();
     const mainTranscript = {
       records: appContext.transcriptContext.getResidentRecords(),
@@ -73,8 +79,8 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
   }
 
   /** 将已绘制的 footer frame 同步给鼠标控制器，再记录此次绘制的终端尺寸。 */
-  function finishFrame(snapshot: FooterPointerSnapshot | undefined): void {
-    if (snapshot) options.getFooterPointer()?.update(snapshot);
+  function finishFrame(frame: PointerFrame | undefined): void {
+    if (frame) options.getFooterPointer()?.update(frame);
     const terminalSize = terminal.getSize();
     appContext.renderContext.previousColumns = terminalSize.columns;
     appContext.renderContext.previousRows = terminalSize.rows;
@@ -135,6 +141,13 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
     finishFrame(snapshot);
   }
 
+  /** 会话窗口滚动：滚动重绘同样产生新帧，必须经 finishFrame 发布，否则命中区域会落后于屏幕。 */
+  function scrollTranscript(direction: 'up' | 'down'): void {
+    if (options.isStopped()) return;
+    const snapshot = renderer.scrollViewport?.(direction);
+    if (snapshot) finishFrame(snapshot);
+  }
+
   /** 清屏后按当前 owner 重建投影；主会话仅使用驻留后缀，不读取 journal，并重新校准 footer。 */
   function renderResizeRecovery(): void {
     if (options.isStopped()) return;
@@ -161,7 +174,7 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
     }
   }
 
-  return {currentOwner, handleResize, render, renderInitial, renderRecords, renderResizeRecovery, renderTimedActivity};
+  return {currentOwner, handleResize, render, renderInitial, renderRecords, renderResizeRecovery, renderTimedActivity, scrollTranscript};
 }
 
 export {createRenderCoordinator};

@@ -1,0 +1,136 @@
+## ADDED Requirements
+
+### Requirement: 鼠标区域协议与坐标空间
+系统 SHALL 用统一的区域描述表达所有可鼠标交互的位置：每个区域 SHALL 携带归属处理器身份、可见矩形范围、结构化语义目标，以及可选的 hover 语义。元素身份 SHALL 可由「归属处理器身份 + 语义目标」派生，使同一元素跨帧稳定、无需渲染层另行生成。区域 SHALL 是可序列化数据，SHALL NOT 携带回调、渲染器实例或应用状态引用。系统 SHALL 支持两套坐标空间：footer 相对行（0-based，供既有 footer surface 沿用）与屏幕绝对行列（1-based，供会话窗口内控件使用）；两者 SHALL 在命中前归一化为屏幕绝对坐标。
+
+#### Scenario: footer 区域沿用相对坐标
+- **WHEN** command surface、slash suggestion、choice、file picker 等 footer 内元素产生可点击区域
+- **THEN** 其行范围 SHALL 相对 footer 计算，与既有布局裁剪口径一致
+- **THEN** 渲染层 SHALL NOT 为这些元素计算整屏绝对位置
+
+#### Scenario: 窗口内控件使用绝对坐标
+- **WHEN** fullscreen 的会话窗口内产生可交互区域
+- **THEN** 其行范围 SHALL 为屏幕绝对 1-based 行
+- **THEN** 系统 SHALL NOT 为其请求终端光标位置定位
+
+#### Scenario: 区域不含回调
+- **WHEN** 渲染层产出区域
+- **THEN** 区域 SHALL 只包含身份、范围、语义目标与 hover 语义
+- **THEN** 系统 SHALL NOT 通过闭包把业务动作附着在区域上
+
+### Requirement: 帧版本与区域生命周期
+系统 SHALL 把区域与产出它的渲染帧绑定：每帧 SHALL 携带单调递增版本号与当帧完整区域集合，新帧 SHALL 使上一帧的区域集合不再参与命中。鼠标报告不携带来源帧标识，系统无法识别一条报告产生于哪一帧，因此命中 SHALL 只使用当前帧的区域集合与匹配当前帧的屏幕定位；当前帧为空、定位与当前帧不匹配或 owner 未注册时，对应区域 SHALL NOT 可命中。所有产生新帧的重绘路径（含会话窗口滚动）SHALL 把新帧交给路由层，SHALL NOT 只更新屏幕而保留旧区域集合。区域 SHALL NOT 跨帧缓存或持久化。
+
+#### Scenario: 迟到事件不作用于旧帧
+- **WHEN** 终端在上一帧之后才送达鼠标事件，而当前帧已用新集合替换旧区域
+- **THEN** 系统 SHALL 只在当前帧的区域集合上命中该坐标
+- **THEN** 旧帧存在但当前帧已不包含的元素 SHALL NOT 被选中或触发
+
+#### Scenario: 滚动后立即点击
+- **WHEN** 会话窗口滚动重绘后，用户在滚动前被点击元素所在的行上按下鼠标
+- **THEN** 系统 SHALL 以滚动后的可见内容命中
+- **THEN** SHALL NOT 触发滚动前位于该行的元素
+
+#### Scenario: 区域随帧重建
+- **WHEN** 会话窗口滚动、终端 resize 或内容变化导致可见范围改变
+- **THEN** 系统 SHALL 按新可见范围重新产出区域
+- **THEN** 已移出可见范围或已裁剪的区域 SHALL NOT 可命中
+
+#### Scenario: 关闭鼠标交互不产出区域
+- **WHEN** `ui.mouseInteractionEnabled` 为 false
+- **THEN** 渲染层 SHALL NOT 产出任何区域
+- **THEN** 系统 SHALL 关闭终端鼠标报告
+
+### Requirement: 命中与按 owner 派发
+系统 SHALL 先做坐标命中，再按区域的归属处理器身份派发：命中区域的 owner SHALL 能被注册表解析为处理器，解析 SHALL 先尝试精确 id、再按注册顺序尝试匹配规则（用于无法枚举的稳定身份，例如当前 command session）。系统 SHALL 把该区域的语义目标与 `hover` 或 `activate` 阶段交给该处理器。系统 SHALL NOT 在路由层解释选择、确认、审批、文件操作、折叠等业务语义。未命中的鼠标事件 SHALL 被消费且 SHALL NOT 派发，SHALL NOT 回落到键盘输入或应用级滚动。
+
+#### Scenario: 命中已注册的 owner
+- **WHEN** 当前帧有效且鼠标位置落在某区域内
+- **AND** 该区域的 owner 已注册处理器
+- **THEN** 系统 SHALL 把该区域的语义目标与阶段交给该处理器
+- **THEN** 系统 SHALL NOT 调用其他 owner 的处理器
+
+#### Scenario: owner 未注册
+- **WHEN** 命中的区域 owner 既无精确匹配的处理器、也无匹配规则认同
+- **THEN** 系统 SHALL 忽略该事件
+- **THEN** 系统 SHALL NOT 退化为猜测式派发
+
+#### Scenario: 未命中任何区域
+- **WHEN** 鼠标位置不落在当前帧任何区域内
+- **THEN** 系统 SHALL 消费该事件并清除 hover 状态
+- **THEN** 系统 SHALL NOT 修改 composer、会话、选择或滚动位置
+
+### Requirement: 命中优先级与重叠规则
+系统 SHALL 在 footer 相对区域与屏幕绝对区域之间保持互不相交的布局前提。同类区域内 SHALL 以数组顺序表达层级，后写出的区域位于上层，命中时从后向前匹配。滚轮命中的优先级 SHALL 为 footer 滚轮区域先于屏幕滚轮区域。
+
+#### Scenario: 嵌套区域的后写者优先
+- **WHEN** 同一屏幕位置上存在同一坐标空间内的两个区域
+- **THEN** 系统 SHALL 命中数组中更靠后的区域
+- **THEN** 渲染层 SHALL NOT 产出无法确定层级的重复区域
+
+#### Scenario: footer 滚轮区域优先
+- **WHEN** 滚轮报告同时落在 footer 右栏滚轮区域与屏幕会话窗口区域
+- **THEN** 系统 SHALL 命中 footer 右栏滚轮区域
+- **THEN** 会话窗口 SHALL NOT 滚动
+
+### Requirement: hover 的两种语义
+区域 MAY 声明 `hover` 语义。声明为 `select` 时，系统 SHALL 在每个新命中的区域上向处理器派发一次 `hover`，并做去重；声明为 `highlight` 时，系统 SHALL 只记录当前 hover 的元素身份并请求重绘，SHALL NOT 调用处理器、SHALL NOT 改变任何业务状态。渲染层 SHALL 通过渲染状态中的 hover 标识决定视觉表现。hover 去重键 SHALL 由 owner 与元素身份共同构成。
+
+#### Scenario: select 语义保持列表跟随
+- **WHEN** 支持 pointer 的 command 列表进入可点击状态且用户移动鼠标到某个可见选项
+- **THEN** 系统 SHALL 向 command 处理器派发一次该选项的 hover
+- **THEN** 系统 SHALL 在指针停留于同一选项期间不重复派发
+
+#### Scenario: highlight 语义不改变业务状态
+- **WHEN** 用户把鼠标移到一个声明为 `highlight` 的控件上
+- **THEN** 系统 SHALL 只记录该控件的元素身份并请求重绘
+- **THEN** 系统 SHALL NOT 修改选中项、composer、会话或任何持久化状态
+
+#### Scenario: 离开区域清除 hover
+- **WHEN** 鼠标移动到不再命中该元素的坐标
+- **THEN** 系统 SHALL 清除 hover 标识并在下一帧取消对应视觉表现
+
+### Requirement: 鼠标报告模式由区域推导
+系统 SHALL 依据当前帧区域推导终端鼠标报告模式：存在可执行点击区域时 SHALL 使用含移动追踪的模式；仅存在滚轮区域时 SHALL 使用不含移动追踪的基础模式；不存在任何区域时 SHALL 关闭鼠标报告。系统 SHALL 仅在 stdin 与 stdout 均为 TTY 且 `ui.mouseInteractionEnabled` 为 true 时启用鼠标报告。
+
+#### Scenario: 仅有滚轮区域
+- **WHEN** 当前帧只包含滚轮区域
+- **THEN** 系统 SHALL 启用基础鼠标报告以接收滚轮
+- **THEN** 系统 SHALL NOT 启用移动追踪
+
+#### Scenario: 出现可点击区域时升级
+- **WHEN** 当前帧出现可执行点击区域
+- **THEN** 系统 SHALL 升级为含移动追踪的报告模式
+- **THEN** 区域消失后 SHALL 降级回基础模式或关闭
+
+#### Scenario: 非交互终端
+- **WHEN** stdin 或 stdout 不是 TTY，或运行 headless `--once`
+- **THEN** 系统 SHALL NOT 启用鼠标报告
+- **THEN** 系统 SHALL 保持既有非交互输入、输出与退出语义
+
+### Requirement: command 区域的行为等价委托
+command 相关区域 SHALL 使用当前 command session 的稳定身份作为归属处理器身份，其语义目标 SHALL 复用既有 command pointer target 结构。系统 SHALL 通过一个常驻适配器把这些区域转交给当前 active pointer consumer，并 SHALL 在身份不匹配时忽略。适配器 SHALL NOT 解释具体业务 action。
+
+#### Scenario: session 身份匹配时转交
+- **WHEN** 命中区域的 owner 等于当前 active pointer consumer 的身份
+- **THEN** 适配器 SHALL 把既有语义目标与阶段交给该 consumer
+- **THEN** consumer 收到的数据 SHALL 与改造前一致
+
+#### Scenario: 身份不匹配时忽略
+- **WHEN** 命中的 command 区域 owner 与当前 active pointer consumer 身份不同
+- **THEN** 系统 SHALL 忽略该事件
+- **THEN** 旧 surface SHALL NOT 改变焦点、确认选择或修改 composer
+
+#### Scenario: 无 pointer consumer
+- **WHEN** 当前没有支持 pointer 的 command session、文件选择器、审批、提问或更新提示
+- **THEN** command 处理器 SHALL NOT 派发任何 action
+- **THEN** 其余 owner 的区域 SHALL 保持可用
+
+### Requirement: 坐标定位的适用范围
+系统 SHALL 仅在命中 footer 相对区域前取得与当前帧版本对应的屏幕定位，并把绝对坐标换算为 footer 相对坐标。屏幕绝对区域 SHALL 直接使用终端报告的坐标，SHALL NOT 依赖定位结果。定位不可用、超时或与当前帧不匹配时，系统 SHALL 使 footer 相对区域不可命中，并 SHALL 保持屏幕绝对区域与键盘交互可用。
+
+#### Scenario: 定位失败只影响 footer 区域
+- **WHEN** 终端未在实现定义的有界等待期内返回匹配的定位信息
+- **THEN** 系统 SHALL NOT 执行 footer 区域的 hover、点击或滚轮动作
+- **THEN** 屏幕绝对区域 SHALL 仍可命中
+- **THEN** 用户 SHALL 仍能使用既有键盘操作

@@ -23,6 +23,7 @@ import {
 } from '../render/transcript-renderer';
 import { createFullscreenProjectionState, getActiveSubagentRunIds, getSubagentAppendState, syncMainBaseRecordIndex } from './transcript-projection';
 import { composeFullscreenFrame, renderFullscreenFrameLayout, renderPendingConversationLines, resolveRows } from './footer-layout';
+import { createPointerFrame } from '../render/pointer-frame';
 import { appendContent, appendLines, createLineBuffer, getBufferLineCount, getBufferWindow, replaceBuffer, resolveLineBufferLimit, setBufferLimit, takeConversationTail, type BufferAppendResult } from './line-buffer';
 import { createFramePaintState, paintFrame, resetFramePaintState, type FramePaintState } from './screen-painter';
 import { applyAppendDelta, clampViewport, createTranscriptViewport, isFollowing, resetViewport, scrollViewport } from './viewport';
@@ -33,13 +34,13 @@ import type { LineBuffer } from './line-buffer';
 import type { TranscriptViewport } from './viewport';
 import type {
   AppRenderer,
-  FooterPointerSnapshot,
   PendingState,
   RenderDestructiveOptions,
   RenderInitialOptions,
   RenderRecordsOptions,
   RenderState
 } from '../types/render';
+import type { PointerFrame, PointerRegion } from '../types/pointer';
 import type { TranscriptRecord } from '../types/transcript';
 
 /**
@@ -70,7 +71,7 @@ class FullscreenAppRenderer implements AppRenderer {
   }
 
   /** 启动先输出 banner：全屏下 banner 进入行缓冲头部，随后随提交内容一起上移。 */
-  renderInitial({ bannerContext, ...options }: RenderInitialOptions): FooterPointerSnapshot {
+  renderInitial({ bannerContext, ...options }: RenderInitialOptions): PointerFrame {
     const prepared = this.prepareRenderState(options);
     this.syncBufferLimit(prepared);
     replaceBuffer(this.buffer, splitRenderedBlock(renderBanner(bannerContext, prepared.theme)));
@@ -88,7 +89,7 @@ class FullscreenAppRenderer implements AppRenderer {
    * 提交本轮新增的稳定投影并重绘整帧。
    * finalizeRecord 的尾部补写由 live renderer 负责，这里只消费其返回内容。
    */
-  render(options: RenderState, finalizeRecord?: Extract<TranscriptRecord, { role: 'assistant' | 'reasoning_summary' }>): FooterPointerSnapshot {
+  render(options: RenderState, finalizeRecord?: Extract<TranscriptRecord, { role: 'assistant' | 'reasoning_summary' }>): PointerFrame {
     // 与 inline 同序：先按投影身份取状态，再净化 pending，最后提交新增文本。
     getSubagentAppendState(this.projection, options);
     const state = options.pending ? { ...options, pending: sanitizePendingDisplayText(options.pending) } : options;
@@ -99,7 +100,7 @@ class FullscreenAppRenderer implements AppRenderer {
   }
 
   /** 成组新增记录时一次性追加已提交块，语义与 inline 的 append 路径一致。 */
-  renderRecords({ records, ...rawState }: RenderRecordsOptions): FooterPointerSnapshot {
+  renderRecords({ records, ...rawState }: RenderRecordsOptions): PointerFrame {
     const options = rawState.pending ? { ...rawState, pending: sanitizePendingDisplayText(rawState.pending) } : rawState;
     const subagentAppendState = getSubagentAppendState(this.projection, options);
     this.syncBufferLimit(options);
@@ -127,7 +128,7 @@ class FullscreenAppRenderer implements AppRenderer {
    * 破坏性重绘：按当前宽度与当前 owner 的记录集合重建行缓冲，再整帧覆盖。
    * 不输出清理 scrollback 的序列，也不沿用旧视口偏移。
    */
-  renderDestructive({ bannerContext, records, ...rawState }: RenderDestructiveOptions): FooterPointerSnapshot {
+  renderDestructive({ bannerContext, records, ...rawState }: RenderDestructiveOptions): PointerFrame {
     const options = rawState.pending ? { ...rawState, pending: sanitizePendingDisplayText(rawState.pending) } : rawState;
     const subagentAppendState = getSubagentAppendState(this.projection, options);
     const activeSubagentRunId = options.pending?.kind === 'subagent' ? options.pending.runId : undefined;
@@ -193,21 +194,17 @@ class FullscreenAppRenderer implements AppRenderer {
 
   /**
    * 移动会话视口；回看期间新内容不会移动窗口，回到偏移 0 后恢复跟随。
-   * 返回 false 表示已在边界，调用方不需要额外重绘。
+   * 返回重绘后的新帧，供路由层同步命中区域；已在边界时不重绘并返回 null。
    */
-  scrollViewport(direction: 'up' | 'down'): boolean {
+  scrollViewport(direction: 'up' | 'down'): PointerFrame | null {
     const changed = scrollViewport(this.viewport, direction, getBufferLineCount(this.buffer), this.lastWindowRows);
 
     if (!changed) {
-      return false;
+      return null;
     }
 
     const state = this.lastPreparedState;
-    if (state) {
-      this.finishFrame(state, false);
-    }
-
-    return true;
+    return state ? this.finishFrame(state, false) : null;
   }
 
   /** 按 owner 注入已提交内容边界，避免 footer pending 重复展示已进入缓冲的文本。 */
@@ -235,7 +232,7 @@ class FullscreenAppRenderer implements AppRenderer {
   }
 
   /** 组装并绘制一帧，返回与既有 footer 协议兼容的快照。 */
-  private finishFrame(state: RenderState, full: boolean): FooterPointerSnapshot {
+  private finishFrame(state: RenderState, full: boolean): PointerFrame {
     const layout = renderFullscreenFrameLayout(state);
 
     if (this.paintState.lines.length !== layout.rows) {
@@ -263,29 +260,22 @@ class FullscreenAppRenderer implements AppRenderer {
   }
 
   /** 记录本帧几何并产出快照：footer 坐标保持相对，另附屏幕绝对原点供鼠标换算。 */
-  private rememberFrame(layout: FullscreenFrameLayout): FooterPointerSnapshot {
+  private rememberFrame(layout: FullscreenFrameLayout): PointerFrame {
     const footerHeight = layout.footer.lines.length;
-    const originStable = footerHeight === this.lastFooterHeight;
+    const footerTopStable = footerHeight === this.lastFooterHeight;
     this.lastFooterHeight = footerHeight;
     this.lastWindowRows = layout.windowRows;
     this.renderVersion += 1;
 
-    const snapshot: FooterPointerSnapshot = {
+    return createPointerFrame({
       version: this.renderVersion,
-      cursorRow: layout.footer.cursorRow,
-      cursorColumn: layout.footer.cursorColumn,
-      hitRegions: layout.footer.hitRegions ? layout.footer.hitRegions.map((region) => ({ ...region, target: { ...region.target } })) : [],
-      wheelRegions: layout.footer.wheelRegions ? layout.footer.wheelRegions.map((region) => ({ ...region })) : [],
-      originStable,
-      originRow: layout.rows - footerHeight + 1
-    };
-
-    const viewportRegions = createViewportWheelRegions(layout, this.lastPreparedState);
-    if (viewportRegions.length > 0) {
-      snapshot.viewportWheelRegions = viewportRegions;
-    }
-
-    return snapshot;
+      footerCursorRow: layout.footer.cursorRow,
+      footerCursorColumn: layout.footer.cursorColumn,
+      footerTopStable,
+      footerTopRow: layout.rows - footerHeight + 1,
+      layout: layout.footer,
+      screenRegions: createViewportWheelRegions(layout, this.lastPreparedState)
+    });
   }
 
   /**
@@ -311,13 +301,15 @@ class FullscreenAppRenderer implements AppRenderer {
 function createViewportWheelRegions(
   layout: FullscreenFrameLayout,
   state: RenderState | null
-): NonNullable<FooterPointerSnapshot['viewportWheelRegions']> {
+): PointerRegion[] {
   // 鼠标交互关闭时不暴露视口区域，保持既有「无区域即无 tracking」的语义。
   if (layout.windowRows <= 0 || !state?.mouseInteractionEnabled) {
     return [];
   }
 
   return [{
+    owner: 'viewport',
+    target: {kind: 'wheel', pane: 'transcript'},
     rowStart: 1,
     rowEnd: layout.windowRows,
     columnStart: 1,

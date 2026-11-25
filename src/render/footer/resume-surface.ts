@@ -97,7 +97,6 @@ export function renderResumeSurface(commandSurface: ResumeCommandSurface, width:
   lines.push(renderBoxBottom(boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
   const hitRegions: FooterHitRegion[] = sessionRows.flatMap((row, visualIndex) => row.kind === 'session' ? [{
-    owner: 'resume' as const,
     target: {kind: 'command_resume_session' as const, id: row.session.id},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
@@ -113,7 +112,7 @@ export function renderResumeSurface(commandSurface: ResumeCommandSurface, width:
     hitRegions,
     // 预览即使未聚焦也保留右侧滚轮区域；左侧会话仅沿用原有点击区域。
     wheelRegions: [
-      {owner: 'resume' as const, pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: leftColumnStart + leftWidth + 3, columnEnd: leftColumnStart + leftWidth + 2 + rightWidth}
+      { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: leftColumnStart + leftWidth + 3, columnEnd: leftColumnStart + leftWidth + 2 + rightWidth}
     ].filter((region) => region.columnEnd <= safeWidth)
   };
 }

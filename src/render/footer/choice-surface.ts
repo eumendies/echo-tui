@@ -155,7 +155,6 @@ function createChoiceCardLayout(options: {
 
     lines.push(...unit.lines);
     hitRegions.push({
-      owner: 'choice',
       target: {...unit.target},
       rowStart: unitStart,
       rowEnd: unitStart + unit.lines.length - 1,
@@ -239,7 +238,6 @@ function createConstrainedChoiceCardLayout(options: {
 
     lines.push(...unit.lines);
     hitRegions.push({
-      owner: 'choice',
       target: {...unit.target},
       rowStart: unitStart,
       rowEnd: unitStart + unit.lines.length - 1,
@@ -423,7 +421,6 @@ function attachChoiceTabHitRegions(layout: FooterLayout, tabs: ChoiceCommandSurf
     const columnStart = 3 + offset;
     offset += displayWidth(plain) + 1;
     return {
-      owner: 'choice',
       target: {kind: 'choice_tab', index},
       rowStart: row,
       rowEnd: row,

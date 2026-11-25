@@ -60,7 +60,6 @@ function renderCopySurface(
   lines.push(renderBottom(boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
   const hitRegions: FooterHitRegion[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
-    owner: 'copy' as const,
     target: {kind: 'command_copy_message' as const, id: row.entry.id},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
@@ -76,7 +75,7 @@ function renderCopySurface(
     hitRegions,
     // 点击仅命中消息，滚轮仅覆盖右侧预览主体（含空白行）。
     wheelRegions: [
-      {owner: 'copy' as const, pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: leftColumnStart + leftWidth + 3, columnEnd: leftColumnStart + leftWidth + 2 + rightWidth}
+      { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: leftColumnStart + leftWidth + 3, columnEnd: leftColumnStart + leftWidth + 2 + rightWidth}
     ].filter((region) => region.columnEnd <= safeWidth)
   };
 }

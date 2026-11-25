@@ -5,7 +5,7 @@ import {createKeyParser} from '../input/key-parser';
 import type {InputEvent} from '../types/input';
 import {ActiveInputResolver} from './active-input-resolver';
 import type {AppContext} from './state/app-context';
-import type {FooterPointerController} from './footer-pointer-controller';
+import type {PointerRouter} from './pointer/pointer-router';
 
 const ESCAPE_SEQUENCE_WAIT_MS = 30;
 
@@ -20,7 +20,7 @@ type InputEventControllerOptions = {
   interruptActiveTurn(): boolean; // 尝试中断当前 assistant turn。
   exit(): void; // 执行 app 退出与终端清理。
   render(): void; // 瞬时输入状态变化后刷新当前可见投影。
-  pointer?: Pick<FooterPointerController, 'handleEvent'>; // footer 鼠标命中与 CPR 的临时控制器。
+  pointer?: Pick<PointerRouter, 'handleEvent'>; // 指针命中与 CPR 的临时路由。
 };
 
 /**
@@ -37,7 +37,7 @@ class InputEventController {
   private readonly interruptActiveTurn: () => boolean;
   private readonly exit: () => void;
   private readonly render: () => void;
-  private readonly pointer: Pick<FooterPointerController, 'handleEvent'> | null;
+  private readonly pointer: Pick<PointerRouter, 'handleEvent'> | null;
   private readonly keyParser = createKeyParser();
   private lastInputAt = 0;
   private pendingEscape: {

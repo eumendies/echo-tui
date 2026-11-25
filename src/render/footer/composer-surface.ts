@@ -667,7 +667,6 @@ function renderSlashSuggestionLines(slashSuggestions: SlashSuggestionState, widt
   const lines = rows.map((row, rowIndex) => {
     if (row.kind === 'item') {
       hitRegions.push({
-        owner: 'slash_suggestion',
         target: {kind: 'slash_suggestion', index: row.index},
         rowStart: rowIndex,
         rowEnd: rowIndex,

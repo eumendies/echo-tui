@@ -55,10 +55,10 @@ test('fullscreen renderer paints exactly rows lines on the initial frame', () =>
   assert.ok(sequence.includes('echo_tui'));
   assert.ok(sequence.includes('draft'));
   // footer 坐标仍相对 footer，另附屏幕绝对原点供鼠标换算。
-  assert.equal(typeof snapshot.cursorRow, 'number');
-  assert.ok(snapshot.originRow >= 1 && snapshot.originRow <= 10);
-  assert.ok(snapshot.originRow + snapshot.cursorRow <= 10);
-  assert.equal(snapshot.viewportWheelRegions?.length, 1);
+  assert.equal(typeof snapshot.footerCursorRow, 'number');
+  assert.ok(snapshot.footerTopRow >= 1 && snapshot.footerTopRow <= 10);
+  assert.ok(snapshot.footerTopRow + snapshot.footerCursorRow <= 10);
+  assert.deepEqual(snapshot.screenRegions.map((region) => region.target), [{kind: 'wheel', pane: 'transcript'}]);
 });
 
 test('fullscreen renderer repaints nothing when the state is unchanged', () => {
@@ -114,10 +114,12 @@ test('fullscreen renderer scrolls the viewport and returns to follow mode', () =
     ...state
   });
   const records = Array.from({ length: 40 }, (_, index) => ({ role: 'user', text: `message-${index}` }));
-  renderer.renderRecords({ records, ...state });
+  const recordsFrame = renderer.renderRecords({ records, ...state });
 
   const writesBeforeScroll = output.writes.length;
-  assert.equal(renderer.scrollViewport('up'), true);
+  const scrollFrame = renderer.scrollViewport('up');
+  // 滚动重绘同样产出新帧，路由层据此更新命中区域。
+  assert.equal(scrollFrame.version, recordsFrame.version + 1);
   assert.ok(output.writes.length > writesBeforeScroll);
 
   // 一路滚回底部后恢复跟随，边界处不再产生写入。
@@ -125,7 +127,7 @@ test('fullscreen renderer scrolls the viewport and returns to follow mode', () =
     // drain
   }
   const writesAtBottom = output.writes.length;
-  assert.equal(renderer.scrollViewport('down'), false);
+  assert.equal(renderer.scrollViewport('down'), null);
   assert.equal(output.writes.length, writesAtBottom);
 });
 
@@ -137,5 +139,5 @@ test('fullscreen renderer does not expose viewport wheel regions when mouse inte
     ...createState({ rows: 10, mouseInteractionEnabled: false })
   });
 
-  assert.equal(snapshot.viewportWheelRegions, undefined);
+  assert.deepEqual(snapshot.screenRegions, []);
 });

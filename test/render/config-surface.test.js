@@ -281,7 +281,7 @@ test('general config windows preserve every selected row at tiny heights with hi
           assert.equal(focusLines.filter((line) => line.includes(labels[rowId])).length, 1, `${rowId}, height=${maxLines}`);
           assert.ok(layout.lines.length <= maxLines);
           assert.ok(layout.lines.every((line) => displayWidth(line) <= 66));
-          assert.equal(layout.hitRegions, undefined);
+          assert.equal(layout.pointerOwner, undefined);
           const feedbackText = state.error || state.feedback;
           if (feedbackText) {
             assert.equal(layout.lines.some((line) => stripAnsi(line).includes(feedbackText)), maxLines >= 6);

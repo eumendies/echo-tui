@@ -16,9 +16,9 @@ import type {
   RenderInitialOptions,
   PendingState,
   RenderState,
-  FooterPointerSnapshot,
   MainTranscriptRenderState
 } from '../types/render';
+import type { PointerFrame } from '../types/pointer';
 
 /**
  * 外部来源的 pending 文本(模型草稿、工具参数)可能混入控制字符;
@@ -113,7 +113,7 @@ class DefaultAppRenderer implements AppRenderer {
   }
 
   /** 启动时先追加 banner，再绘制 footer。 */
-  renderInitial({bannerContext, ...options}: RenderInitialOptions): FooterPointerSnapshot {
+  renderInitial({bannerContext, ...options}: RenderInitialOptions): PointerFrame {
     this.output.write(renderBanner(bannerContext, options.theme));
     return this.footer.render(this.prepareRenderState(options));
   }
@@ -127,7 +127,7 @@ class DefaultAppRenderer implements AppRenderer {
    * 追加本轮新增的稳定内容、按需完成 assistant/reasoning 流式记录，并重绘 footer。
    * finalizeRecord 是已经写入会话事实的权威文本；对应通道由 record role 决定。
    */
-  render(options: RenderState, finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>): FooterPointerSnapshot {
+  render(options: RenderState, finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>): PointerFrame {
     this.getSubagentAppendState(options);
     options = options.pending ? {...options, pending: sanitizePendingDisplayText(options.pending)} : options;
     // 流式通道与 shell 通道互斥；两者的确定与 footer 重绘合并为同一次 append。
@@ -137,7 +137,7 @@ class DefaultAppRenderer implements AppRenderer {
   }
 
   /** transcript 成组新增时一次性追加所有可见块并重绘 footer。 */
-  renderRecords({records, ...rawState}: RenderRecordsOptions): FooterPointerSnapshot {
+  renderRecords({records, ...rawState}: RenderRecordsOptions): PointerFrame {
     const options = rawState.pending ? {...rawState, pending: sanitizePendingDisplayText(rawState.pending)} : rawState;
     const subagentAppendState = this.getSubagentAppendState(options);
     const shellCompletionContent = this.shellLive.takeCompletion(records, options);
@@ -164,7 +164,7 @@ class DefaultAppRenderer implements AppRenderer {
    * 在普通屏幕按 owner 清屏重绘；主会话按 render preferences 从驻留记录选择预算后缀。
    * 瞬时提示不入会话事实，实时内容、footer 与光标完整恢复。
    */
-  renderDestructive({bannerContext, records, ...rawState}: RenderDestructiveOptions): FooterPointerSnapshot {
+  renderDestructive({bannerContext, records, ...rawState}: RenderDestructiveOptions): PointerFrame {
     const options = rawState.pending ? {...rawState, pending: sanitizePendingDisplayText(rawState.pending)} : rawState;
     const subagentAppendState = this.getSubagentAppendState(options);
     const activeSubagentRunId = options.pending?.kind === 'subagent' ? options.pending.runId : undefined;

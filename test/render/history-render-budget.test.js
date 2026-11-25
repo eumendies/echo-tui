@@ -156,8 +156,8 @@ for (const kind of ['streaming', 'reasoning_streaming', 'shell_output']) {
       ? {...pending, historyRawLength: text.indexOf('\n') + 1}
       : {...pending, historyText: kind === 'streaming' ? getCommittableStreamingText(text) : getCommittableReasoningText(text, 60)};
     const footer = renderFooterLayout({...next, pending: preparedPending});
-    assert.equal(pointer.cursorRow, footer.cursorRow);
-    assert.equal(pointer.cursorColumn, footer.cursorColumn);
+    assert.equal(pointer.footerCursorRow, footer.cursorRow);
+    assert.equal(pointer.footerCursorColumn, footer.cursorColumn);
     assert.ok(h.writes.at(-1).endsWith(ansi.cursorUp(footer.lines.length - 1 - footer.cursorRow)
       + ansi.carriageReturn() + ansi.cursorForward(footer.cursorColumn) + (footer.showCursor ? ansi.showCursor() : '')));
 
