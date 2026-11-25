@@ -481,17 +481,21 @@ TUI 有两个输出后端，由启动时读取的 `ui.renderMode` 选择一次�
 
 | 层 | 职责 |
 |---|---|
-| 渲染层 | 产出 `PointerFrame`：版本、footer 内光标位置、可选的 `footerTopRow`（footer 首行的屏幕绝对行）、`footerRegions`（footer 相对 0-based）与 `screenRegions`（屏幕绝对 1-based），每条区域带 `owner` + `target` + 可选 `hover` 语义 |
+| 渲染层 | 产出 `PointerFrame`：版本、footer 内光标位置、可选的 `footerTopRow`（footer 首行的屏幕绝对行）与单一 `regions` 列表；每条区域自带 `kind`（`click`/`wheel`）、`space`（`footer` 相对 0-based / `screen` 绝对 1-based）、`owner`、`target` 与可选 `hover` |
 | `PointerRouter`（`src/app/pointer/pointer-router.ts`） | 坐标归一、帧版本校验、命中（同类内后写者在上，倒序）、hover 去重、鼠标报告模式推导、按 owner 派发 |
 | `PointerHandlerRegistry`（`src/app/pointer/handler-registry.ts`） | 精确 id 优先、其次按 `matches` 规则解析 owner；未注册的 owner 区域不可执行 |
 
-坐标空间两套：footer surface 继续用 footer 相对行并由布局层裁剪（inline 靠 CPR 反推 `footerTopRow`、fullscreen 直接给出），会话窗口内控件用屏幕绝对行、**不依赖 CPR**。归一化只有一处：`footer 相对行 = event.row - footerTopRow`。定位缺失或与当前帧不匹配时只让 footer 相对区域不可命中，屏幕绝对区域仍照常工作。
+区域只有两种（可点 / 可滚），坐标空间写在区域自身上：footer surface 继续用 footer 相对行并由布局层裁剪（inline 靠 CPR 反推 `footerTopRow`、fullscreen 直接给出），会话窗口内控件用屏幕绝对行、**不依赖 CPR**。归一化只有一处：`space === 'footer'` 的区域行 `= event.row - footerTopRow`。定位缺失或与当前帧不匹配时只让 footer 空间区域不可命中，屏幕空间区域仍照常工作。身份由知道归属的产出方补齐——footer 区域在 `renderFooterLayout` 裁剪后统一盖章，窗口区域由 fullscreen 渲染层给出，帧构造只做版本包装。
 
 hover 两种语义：`select` 转发处理器（现有列表"hover 即移动选中"），`highlight` 只记录由 `owner` 与语义目标派生的去重键并请求重绘；离开 `highlight` 进入 `select` 时重绘同样发出，渲染层据 `hoveredRegionId` 加高亮。
 
 鼠标报告模式由区域推导：存在可执行点击区域 → `1003+1006`；仅滚轮区域 → `1000+1006`；都没有 → 关闭。
 
 command 语义通过一个常驻适配器保持既有行为：command 区域的 owner 是当前 command session 身份，只有与 live pointer consumer 一致时才派发，适配器本身不解释业务。
+
+fullscreen 的 footer 首行是自己组合的槽位：跟随态空行，回看态显示「回到底部」控件（`composer` handler）。footer 堆叠由 `render-fullscreen/footer-layout.ts` 自己拥有（`[槽位行, ...输入区]`），只与 inline 共用 `renderFooterInputSurface()` 这段"画哪种输入区"的逻辑；因此 footer 行数、会话窗口高度与 footer 屏幕首行都不随回看态变化。点击后经 `renderCoordinator.scrollTranscriptToBottom()` 重新发布帧，使控件区域在被点掉的那一帧内立即失效。
+
+footer 与 inline 的逐行等价是 v1 的一致性目标，已经退休：fullscreen 允许逐面分化 footer 与 composer，只有 transcript 投影原语的复用仍然受约束。
 
 区域集合与屏幕内容属于同一帧，因此**任何重绘都必须经 `renderCoordinator` 发布新帧**，包括 fullscreen 的会话窗口滚动（`scrollTranscript`）。命中只使用当前帧的区域集合：鼠标报告不带来源帧标识，能保证的是旧帧区域不再参与命中，而不是识别一条报告的来源帧。
 

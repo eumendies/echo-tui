@@ -10,7 +10,7 @@ import {surfaceHint} from './surface-hints';
 import {resolveSelectionIndex} from '../../types/command';
 
 import type {FilePickerCommandSurface, FilePickerSurfaceEntry, SurfaceContentView, SurfacePane} from '../../types/command';
-import type {FooterHitRegion, FooterLayout} from '../../types/render';
+import type {FooterClickCandidate, FooterLayout} from '../../types/render';
 
 const BODY_OUTER_DECORATION_WIDTH = 7;
 const BODY_INNER_DECORATION_WIDTH = 5;
@@ -63,7 +63,7 @@ function renderFilePickerSurface(
     renderBottom(boxWidth, theme)
   ];
   const bodyStart = 3 + queryLineCount;
-  const hitRegions: FooterHitRegion[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
+  const clickCandidates: FooterClickCandidate[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
     target: {
       kind: 'file_picker_entry' as const,
       id: row.entry.path
@@ -80,9 +80,9 @@ function renderFilePickerSurface(
     cursorRow: lines.length - 1,
     cursorColumn: 0,
     showCursor: false,
-    hitRegions,
+    clickCandidates,
     // 仅右侧预览主体可滚动；左侧条目继续只响应 hover/点击与键盘导航。
-    wheelRegions: [
+    wheelCandidates: [
       { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: 6 + leftWidth, columnEnd: 5 + leftWidth + rightWidth}
     ].filter((region) => region.columnEnd <= safeWidth)
   };

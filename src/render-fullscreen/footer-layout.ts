@@ -1,5 +1,7 @@
-import { calculateFooterMaxLines, renderFooterLayout } from '../render/footer';
+import { calculateFooterMaxLines, offsetCandidates, renderFooterInputSurface, stampFooterRegions } from '../render/footer';
+import { constrainLayoutTail } from '../render/footer/window';
 import { renderPendingAssistantLines } from '../render/blocks/pending-preview-renderer';
+import { renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY } from './scroll-bottom-slot';
 
 import type { FooterLayout, RenderState } from '../types/render';
 
@@ -14,31 +16,51 @@ export type FullscreenFrameLayout = {
   windowRows: number; // 会话窗口可用行数 = rows - footer 行数。
 };
 
+export type FullscreenFrameLayoutOptions = {
+  scrollBack?: boolean; // 视口是否处于回看态；true 时 footer 首行显示「回到底部」控件。
+};
+
 /**
  * 全屏垂直预算：先给会话窗口保留保底行数，其余高度交给 footer。
  *
- * 与 inline 的 `rows - 2`（顶部两行安全区）不同，全屏把「footer 可用行数」作为
- * `footerMaxLines` 显式传给既有布局函数，复用它内部的裁剪与窗口化逻辑，不再借用顶部预留换算。
- * 同一份预算也供 `view-command-port` 推导面板可见高度，两处必须来自同一次计算，
- * 否则面板滚动上界会比实际可见高度多一行。
+ * 与 inline 的 `rows - 2`（顶部两行安全区）不同，全屏把「footer 可用行数」显式算出来，
+ * 再交给共享的输入区渲染；同一份预算也供 `view-command-port` 推导面板可见高度，
+ * 两处必须来自同一次计算，否则面板滚动上界会比实际可见高度多一行。
  *
- * 同时抑制 pending 预览行：未提交尾部由会话窗口承担，footer 高度只随输入区变化。
+ * footer 的首行与堆叠由本函数自己拥有：inline 的「pending 预览 + 固定空行」结构在这里
+ * 换成单个槽位行（跟随态空行、回看态「回到底部」），未提交尾部由会话窗口承担。
  */
-export function renderFullscreenFrameLayout(state: RenderState): FullscreenFrameLayout {
+export function renderFullscreenFrameLayout(state: RenderState, options: FullscreenFrameLayoutOptions = {}): FullscreenFrameLayout {
   const rows = resolveRows(state.rows);
   // 与 view-command-port 共用同一份预算推导，避免面板滚动上界与实际可见高度差一行。
   const footerBudget = calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS);
-  // 未提交尾部属于会话流，由窗口承担；footer 只保留输入区与状态行，高度因此不随流式内容抖动。
-  // pending 仍传给布局函数，让 status line 的 thinking/working 计时与 inline 保持一致。
-  const footer = renderFooterLayout(
-    state,
-    {footerMaxLines: footerBudget, suppressPendingPreview: true}
-  );
+  const surface = renderFooterInputSurface(state, footerBudget);
+  const slot = renderScrollBottomSlot(state.width, {
+    scrollBack: options.scrollBack === true,
+    hovered: state.hoveredRegionId === SCROLL_BOTTOM_REGION_KEY,
+    mouseInteractionEnabled: state.mouseInteractionEnabled === true,
+    theme: state.theme
+  });
+  // 首行是本层自己的槽位：回看态只换文本，不增删行，会话窗口高度与 footer 屏幕首行因此不动。
+  const layout = {
+    lines: [slot?.line ?? '', ...surface.lines],
+    cursorRow: 1 + surface.cursorRow,
+    cursorColumn: surface.cursorColumn,
+    showCursor: surface.showCursor,
+    clickCandidates: offsetCandidates(surface.clickCandidates, 1),
+    wheelCandidates: offsetCandidates(surface.wheelCandidates, 1)
+  };
+  const clipped = constrainLayoutTail(layout, footerBudget);
+  const regions = stampFooterRegions(clipped, state.footerInteractionId || null);
+  // 极小终端会从头裁掉槽位行；区域必须跟着消失，否则会命中被顶上来的输入区首行。
+  if (slot?.region && clipped.lines.length === layout.lines.length) {
+    regions.push(slot.region);
+  }
 
   return {
-    footer,
+    footer: {...clipped, regions},
     rows,
-    windowRows: Math.max(0, rows - footer.lines.length)
+    windowRows: Math.max(0, rows - clipped.lines.length)
   };
 }
 

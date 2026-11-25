@@ -9,7 +9,7 @@ import {renderStyledLine} from '../markdown/styled-line';
 import {surfaceHint} from './surface-hints';
 
 import type {CopyCommandSurface, CopySurfaceMessage, SurfaceContentView} from '../../types/command';
-import type {FooterHitRegion, FooterLayout} from '../../types/render';
+import type {FooterClickCandidate, FooterLayout} from '../../types/render';
 
 const BODY_OUTER_DECORATION_WIDTH = 7;
 const BODY_INNER_DECORATION_WIDTH = 5;
@@ -59,7 +59,7 @@ function renderCopySurface(
   lines.push(renderLine(ansi.dim(clampPlainText(surface.notice || surfaceHint(surface), innerWidth)), boxWidth, theme));
   lines.push(renderBottom(boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
-  const hitRegions: FooterHitRegion[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
+  const clickCandidates: FooterClickCandidate[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
     target: {kind: 'command_copy_message' as const, id: row.entry.id},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
@@ -72,9 +72,9 @@ function renderCopySurface(
     cursorRow: lines.length - 1,
     cursorColumn: 0,
     showCursor: false,
-    hitRegions,
+    clickCandidates,
     // 点击仅命中消息，滚轮仅覆盖右侧预览主体（含空白行）。
-    wheelRegions: [
+    wheelCandidates: [
       { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: leftColumnStart + leftWidth + 3, columnEnd: leftColumnStart + leftWidth + 2 + rightWidth}
     ].filter((region) => region.columnEnd <= safeWidth)
   };

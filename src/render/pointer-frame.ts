@@ -1,5 +1,4 @@
-import type {FooterHitRegion, FooterLayout, FooterWheelRegion} from '../types/render';
-import type {PointerFrame, PointerRegion} from '../types/pointer';
+import type {PointerClickTarget, PointerFrame, PointerRegion, PointerWheelTarget} from '../types/pointer';
 
 type PointerFrameSource = {
   version: number; // 本帧渲染版本。
@@ -7,60 +6,59 @@ type PointerFrameSource = {
   footerCursorColumn: number; // 光标在 footer 内的 0-based 列。
   footerTopStable: boolean; // footer 顶部是否未移动。
   footerTopRow?: number; // fullscreen 提供的 footer 屏幕绝对首行。
-  layout: FooterLayout; // 本帧布局。
-  screenRegions?: PointerRegion[]; // 屏幕绝对坐标区域。
+  regions: PointerRegion[]; // 生产方已带 owner 与 space 的完整区域。
 };
 
+/** 区域身份所需的最小信息：显式判别联合，避免 Pick 把联合压平后无法按 kind 收窄。 */
+type PointerRegionIdentity =
+  | {owner: string; kind: 'click'; target: PointerClickTarget}
+  | {owner: string; kind: 'wheel'; target: PointerWheelTarget};
+
 /**
- * 把 footer 布局上的候选区域转换成带归属身份的指针区域。
+ * 把生产方给出的完整区域包装成版本化帧。
  *
- * 布局层只描述"哪里、点什么"（`target` + 范围），身份由调用方给出：
- * 没有当前 consumer 时不产出可执行区域，与改造前"无 interactionId 即不可执行"一致。
+ * 本函数不解析任何语义：身份由布局/控件产出方补齐，坐标空间写在区域自身上，
+ * 因此帧构造与 footer 布局、fullscreen 窗口都不存在形状耦合。
  */
 function createPointerFrame(source: PointerFrameSource): PointerFrame {
-  const interactionId = source.layout.pointerOwner || '';
-  const footerRegions: PointerRegion[] = [];
-
-  if (interactionId !== '') {
-    for (const region of source.layout.hitRegions || []) {
-      footerRegions.push(createRegion(interactionId, {kind: 'command', target: region.target}, region, 'select'));
-    }
-
-    for (const region of source.layout.wheelRegions || []) {
-      footerRegions.push(createRegion(interactionId, {kind: 'wheel', pane: region.pane}, region));
-    }
-  }
-
   return {
     version: source.version,
     footerCursorRow: source.footerCursorRow,
     footerCursorColumn: source.footerCursorColumn,
     footerTopStable: source.footerTopStable,
     ...(source.footerTopRow === undefined ? {} : {footerTopRow: source.footerTopRow}),
-    footerRegions,
-    screenRegions: source.screenRegions || []
+    regions: source.regions
   };
 }
 
-function createRegion(
-  owner: string,
-  target: PointerRegion['target'],
-  bounds: FooterHitRegion | FooterWheelRegion,
-  hover?: PointerRegion['hover']
-): PointerRegion {
-  return {
-    owner,
-    target,
-    rowStart: bounds.rowStart,
-    rowEnd: bounds.rowEnd,
-    columnStart: bounds.columnStart,
-    columnEnd: bounds.columnEnd,
-    ...(hover === undefined ? {} : {hover})
-  };
+/**
+ * 区域身份 = owner + 语义目标。
+ *
+ * 同一元素跨帧保持稳定，因此它同时是 hover 去重键与渲染层判断高亮的依据：
+ * 路由层与 fullscreen 渲染层必须共用这一份派生，避免键格式出现两份实现。
+ */
+function createPointerRegionKey(region: PointerRegionIdentity): string {
+  if (region.kind === 'wheel') {
+    return `${region.owner}:wheel:${region.target.pane}`;
+  }
+
+  const target = region.target;
+  if (target.kind === 'command') {
+    // 领域标识型的 target 用 id 区分；下标型 target 仍用 index。
+    const identity = 'id' in target.target ? target.target.id : target.target.index;
+    return `${region.owner}:command:${target.target.kind}:${identity}`;
+  }
+
+  if (target.kind === 'composer') {
+    return `${region.owner}:composer:${target.control}`;
+  }
+
+  return `${region.owner}:transcript:${target.action}:${target.key || ''}`;
 }
 
 export {
-  createPointerFrame
+  createPointerFrame,
+  createPointerRegionKey
 };
 
 export type {

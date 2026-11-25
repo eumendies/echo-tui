@@ -120,24 +120,6 @@ fullscreen 后端 SHALL 在 `rows` 之内自行分配会话窗口与 footer 的�
 - **THEN** 会话窗口高度 SHALL 保持不变，新增尾部 SHALL 在窗口内部推挤较早内容
 - **THEN** 系统 SHALL NOT 让帧总行数超过 `rows`
 
-### Requirement: 会话投影与 inline 等价
-fullscreen 后端的 v1 会话流 SHALL 复用 inline 使用的同一批渲染原语：banner、transcript block 投影、工具与子 Agent 渲染、Markdown、pending preview、theme 与 footer surface 布局。对同一 `RenderState`、同一记录集合与同一终端尺寸，footer 区域逐行内容 SHALL 与 inline 模式一致；差异 SHALL 仅限输出目标（行缓冲与整帧绘制）与垂直预算分配。
-
-#### Scenario: footer 行逐行等价
-- **WHEN** 同一状态分别由 inline 与 fullscreen 后端投影，且 footer 预算均未被触发
-- **THEN** 两种后端产出的 footer 行序列与光标相对 footer 的位置 SHALL 逐行相等
-- **THEN** 系统 SHALL NOT 因模式不同改变文案、颜色 token、marker 或键位提示
-
-#### Scenario: banner 位于会话流起始
-- **WHEN** fullscreen 模式绘制启动 banner
-- **THEN** banner SHALL 位于行缓冲起始位置
-- **THEN** 后续提交内容 SHALL 使 banner 随之上移出窗口，且 SHALL NOT 固定在屏幕顶部
-
-#### Scenario: command surface 不进入会话区
-- **WHEN** command surface 处于活跃状态
-- **THEN** 该 surface SHALL 仅在 footer 区域呈现
-- **THEN** 系统 SHALL NOT 把 surface 内容追加到会话窗口或行缓冲
-
 ### Requirement: 提交投影目标与会话窗口映射
 fullscreen 模式下，既有条款中「写入 terminal scrollback」的已提交投影 SHALL 解释为「追加到应用私有行缓冲的已提交前缀」。流式稳定前缀、shell 运行期确定行与 transcript record 投影 SHALL 保持既有确定时机、边界与去重语义，仅替换输出目标。尚未提交的流式尾部 SHALL 作为会话流尾部投影：跟随态显示在会话窗口底部，SHALL NOT 固定占据 composer 上方区域；回看态 SHALL NOT 进入会话窗口。系统 SHALL NOT 向宿主终端的原生 scrollback 写入应用内容。
 
@@ -212,4 +194,27 @@ fullscreen 后端 SHALL 在 frame 快照中提供屏幕绝对坐标：光标的 
 - **WHEN** fullscreen 后端提供了 footer 首行行号
 - **THEN** 鼠标命中 SHALL 直接使用该绝对行号换算 footer 相对坐标
 - **THEN** 系统 SHALL NOT 为每帧重复查询终端光标位置
+
+### Requirement: 会话投影原语复用
+fullscreen 后端的会话流 SHALL 复用 inline 使用的同一批渲染原语：banner、transcript block 投影、工具与子 Agent 渲染、Markdown 与 pending preview，使同一记录集合在同一宽度下产生相同的会话窗口内容。footer SHALL NOT 受 inline 输出约束：fullscreen SHALL 自行组合 footer，允许逐面分化文案、布局与控件；复用共享 footer surface 渲染函数属于实现选择，SHALL NOT 作为外部一致性要求。v1 建立的双后端 footer 逐行等价目标在本变更后作废。
+
+#### Scenario: 会话窗口内容一致
+- **WHEN** 同一记录集合与同一宽度分别由 inline 与 fullscreen 投影
+- **THEN** transcript 投影的逐行内容 SHALL 相同
+- **THEN** 差异 SHALL 仅限窗口高度、输出目标与 footer 组合方式
+
+#### Scenario: footer 允许分化
+- **WHEN** fullscreen 的 footer 需要承载 inline 没有的控件或不同文案
+- **THEN** 系统 SHALL 允许 fullscreen footer 与 inline footer 逐行不同
+- **THEN** 系统 SHALL NOT 以 footer 差异为由判定回归
+
+#### Scenario: banner 位于会话流起始
+- **WHEN** fullscreen 模式绘制启动 banner
+- **THEN** banner SHALL 位于行缓冲起始位置
+- **THEN** 后续提交内容 SHALL 使 banner 随之上移出窗口，且 SHALL NOT 固定在屏幕顶部
+
+#### Scenario: command surface 不进入会话区
+- **WHEN** command surface 处于活跃状态
+- **THEN** 该 surface SHALL 仅在 footer 区域呈现
+- **THEN** 系统 SHALL NOT 把 surface 内容追加到会话窗口或行缓冲
 

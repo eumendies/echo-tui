@@ -1,8 +1,9 @@
 import {INPUT_EVENTS} from '../../input/event-types';
+import {createPointerRegionKey} from '../../render/pointer-frame';
 
 import type {TerminalController} from '../../types/app';
 import type {InputEvent, MouseWheelDirection} from '../../types/input';
-import type {PointerFrame, PointerRegion, PointerRegionHover, PointerTarget} from '../../types/pointer';
+import type {PointerFrame, PointerRegion, PointerRegionHover, PointerSpace} from '../../types/pointer';
 import type {PointerHandlerRegistry} from './handler-registry';
 
 type PointerRouterOptions = {
@@ -108,15 +109,10 @@ class PointerRouter {
       }
 
       // footer 滚轮区域优先：右栏预览的既有语义不能被会话窗口抢走。
-      const footerRegion = this.findRegion(frame.footerRegions, 'wheel', this.footerRowOf(frame, event.row), event.column);
-      if (footerRegion) {
-        this.routeWheel(footerRegion, event.direction);
-        return true;
-      }
-
-      const screenRegion = this.findRegion(frame.screenRegions, 'wheel', event.row, event.column);
-      if (screenRegion) {
-        this.routeWheel(screenRegion, event.direction);
+      const region = this.findRegion(frame.regions, 'wheel', 'footer', this.footerRowOf(frame, event.row), event.column)
+        || this.findRegion(frame.regions, 'wheel', 'screen', event.row, event.column);
+      if (region) {
+        this.routeWheel(region, event.direction);
       }
       return true;
     }
@@ -135,16 +131,15 @@ class PointerRouter {
     }
 
     // 屏幕绝对区域直接使用终端坐标；footer 区域需要与当前帧匹配的校准。
-    const screenRegion = this.findRegion(frame.screenRegions, 'click', event.row, event.column);
-    const footerRegion = this.findRegion(frame.footerRegions, 'click', this.footerRowOf(frame, event.row), event.column);
-    const region = screenRegion || footerRegion;
+    const region = this.findRegion(frame.regions, 'click', 'screen', event.row, event.column)
+      || this.findRegion(frame.regions, 'click', 'footer', this.footerRowOf(frame, event.row), event.column);
 
     if (!region) {
       this.clearHover();
       return true;
     }
 
-    const key = createRegionKey(region);
+    const key = createPointerRegionKey(region);
     if (event.phase === 'move') {
       if (key === this.hoveredKey) {
         return true;
@@ -195,8 +190,8 @@ class PointerRouter {
       return;
     }
 
-    // 没有 footer 区域的帧不需要 footer 坐标，直接跳过定位。
-    if (frame.footerRegions.length === 0) {
+    // 没有 footer 坐标区域的帧不需要 footer 原点，直接跳过定位。
+    if (!frame.regions.some((region) => region.space === 'footer')) {
       return;
     }
 
@@ -219,9 +214,10 @@ class PointerRouter {
   }
 
   /** 记录当前 hover 区域，并按声明语义决定是否派发或请求重绘。 */
-  private setHover(region: PointerRegion, key: string, dispatch: boolean): void {
+  private setHover(region: Extract<PointerRegion, {kind: 'click'}>, key: string, dispatch: boolean): void {
     const semantics = region.hover || null;
     const previous = this.hoveredSemantics;
+    const changed = key !== this.hoveredKey;
     this.hoveredKey = key;
     this.hoveredSemantics = semantics;
 
@@ -229,8 +225,9 @@ class PointerRouter {
       this.routePointer(region, 'hover');
     }
 
-    // highlight 只改视觉：离开或进入高亮区域都需要一次重绘，select 派发不替代这次重绘。
-    if (semantics === 'highlight' || previous === 'highlight') {
+    // highlight 只改视觉：离开或进入高亮区域都需要一次重绘，select 派发不替代这次重绘；
+    // 但按下同一控件不改变外观，不重复请求重绘。
+    if ((semantics === 'highlight' || previous === 'highlight') && changed) {
       this.requestRender?.();
     }
   }
@@ -246,7 +243,7 @@ class PointerRouter {
   }
 
   /** 派发点击或 hover；异步结果不阻塞终端协议输入，失败也不影响后续事件。 */
-  private routePointer(region: PointerRegion, phase: 'hover' | 'activate'): void {
+  private routePointer(region: Extract<PointerRegion, {kind: 'click'}>, phase: 'hover' | 'activate'): void {
     const handler = this.registry.resolve(region.owner);
     if (!handler?.handlePointer) {
       return;
@@ -256,7 +253,7 @@ class PointerRouter {
   }
 
   /** 派发滚轮；离开列表后重置 hover，返回原 surface 时仍可重新聚焦。 */
-  private routeWheel(region: PointerRegion, direction: MouseWheelDirection): void {
+  private routeWheel(region: Extract<PointerRegion, {kind: 'wheel'}>, direction: MouseWheelDirection): void {
     const handler = this.registry.resolve(region.owner);
     if (!handler?.handleWheel) {
       return;
@@ -278,20 +275,29 @@ class PointerRouter {
     return row - this.calibration.footerTopRow;
   }
 
-  /** 在指定坐标空间内查找命中区域；行坐标为 null 表示该空间当前不可命中；同类内后写者在上，因此倒序遍历。 */
-  private findRegion(regions: PointerRegion[], kind: 'click' | 'wheel', row: number | null, column: number): PointerRegion | null {
+  /**
+   * 在指定「种类 + 坐标空间」内查找命中区域。
+   * 行坐标为 null 表示该空间当前不可命中；同级内后写者在上，因此倒序遍历。
+   */
+  private findRegion<K extends PointerRegion['kind']>(
+    regions: PointerRegion[],
+    kind: K,
+    space: PointerSpace,
+    row: number | null,
+    column: number
+  ): Extract<PointerRegion, {kind: K}> | null {
     if (row === null) {
       return null;
     }
 
     for (let index = regions.length - 1; index >= 0; index -= 1) {
       const region = regions[index];
-      const isWheel = region.target.kind === 'wheel';
-      if ((kind === 'wheel') !== isWheel) continue;
+      if (region.kind !== kind || region.space !== space) continue;
       if (row < region.rowStart || row > region.rowEnd) continue;
       if (column < region.columnStart || column > region.columnEnd) continue;
       if (!this.registry.resolve(region.owner)) continue;
-      return region;
+      // 已按 kind 过滤，泛型收窄在此处成立。
+      return region as Extract<PointerRegion, {kind: K}>;
     }
 
     return null;
@@ -304,11 +310,11 @@ class PointerRouter {
   private resolveTrackingMode(frame: PointerFrame): 'off' | 'buttons' | 'move' {
     let hasWheel = false;
 
-    for (const region of [...frame.footerRegions, ...frame.screenRegions]) {
+    for (const region of frame.regions) {
       const handler = this.registry.resolve(region.owner);
       if (!handler) continue;
 
-      if (region.target.kind === 'wheel') {
+      if (region.kind === 'wheel') {
         hasWheel ||= Boolean(handler.handleWheel);
         continue;
       }
@@ -349,31 +355,8 @@ class PointerRouter {
   }
 }
 
-/** 区域身份 = owner + 语义目标；同一元素跨帧保持稳定，用于 hover 去重。 */
-function createRegionKey(region: PointerRegion): string {
-  return `${region.owner}:${createTargetKey(region.target)}`;
-}
-
-function createTargetKey(target: PointerTarget): string {
-  if (target.kind === 'command') {
-    // 领域标识型的 target 用 id 区分；下标型 target 仍用 index。
-    const identity = 'id' in target.target ? target.target.id : target.target.index;
-    return `command:${target.target.kind}:${identity}`;
-  }
-
-  if (target.kind === 'composer') {
-    return `composer:${target.control}`;
-  }
-
-  if (target.kind === 'transcript') {
-    return `transcript:${target.action}:${target.key || ''}`;
-  }
-
-  return `wheel:${target.pane}`;
-}
-
 function frameHasRegionKey(frame: PointerFrame, key: string): boolean {
-  return [...frame.footerRegions, ...frame.screenRegions].some((region) => createRegionKey(region) === key);
+  return frame.regions.some((region) => createPointerRegionKey(region) === key);
 }
 
 function settleAsync(result: void | Promise<void>): void {

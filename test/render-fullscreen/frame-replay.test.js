@@ -187,8 +187,9 @@ test('scrolling back hides the unsubmitted tail and keeps the footer height stab
   renderer.render(streamingState);
   assert.ok(plainLines(replay(output.writes.join(''), ROWS, COLUMNS)).some((line) => line.includes('streaming-tail-marker')));
 
-  // 回看后流式尾部不再占据任何可见行；footer 高度不变，只有窗口内容变化。
-  const layout = renderFullscreenFrameLayout(streamingState);
+  // 回看后流式尾部不再占据任何可见行；footer 高度不变，只有窗口内容与首行槽位变化。
+  // 首行在回看态换成「回到底部」控件，因此对照的是回看态布局而不是跟随态布局。
+  const layout = renderFullscreenFrameLayout(streamingState, { scrollBack: true });
   assert.ok(renderer.scrollViewport('up'));
   const historyScreen = plainLines(replay(output.writes.join(''), ROWS, COLUMNS));
   assert.equal(historyScreen.some((line) => line.includes('streaming-tail-marker')), false);

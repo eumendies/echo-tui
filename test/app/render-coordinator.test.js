@@ -17,6 +17,7 @@ function createHarness() {
   let viewActive = false;
   let modalActive = false;
   let scrollReturnsNull = false;
+  let scrollToBottomReturnsNull = false;
   const appContext = {
     isMouseInteractionEnabled: () => true,
     createRenderState: (options) => options,
@@ -42,6 +43,10 @@ function createHarness() {
     scrollViewport(direction) {
       frames.push({kind: 'scroll', direction});
       return scrollReturnsNull ? null : {version: frames.length, kind: 'scroll'};
+    },
+    scrollViewportToBottom() {
+      frames.push({kind: 'scroll-bottom'});
+      return scrollToBottomReturnsNull ? null : {version: frames.length, kind: 'scroll-bottom'};
     }
   };
   const coordinator = createRenderCoordinator({
@@ -86,6 +91,7 @@ function createHarness() {
     setViewActive: (value) => { viewActive = value; },
     setModalActive: (value) => { modalActive = value; },
     setScrollReturnsNull: (value) => { scrollReturnsNull = value; },
+    setScrollToBottomReturnsNull: (value) => { scrollToBottomReturnsNull = value; },
     stop: () => { stopped = true; }
   };
 }
@@ -206,5 +212,26 @@ test('render coordinator publishes the frame produced by transcript scrolling', 
   harness.setScrollReturnsNull(false);
   harness.stop();
   coordinator.scrollTranscript('down');
+  assert.equal(pointerFrames.length, before + 1);
+});
+
+test('render coordinator publishes the frame produced by returning to the transcript tail', () => {
+  const harness = createHarness();
+  const {coordinator, pointerFrames} = harness;
+  coordinator.renderInitial();
+  const before = pointerFrames.length;
+
+  coordinator.scrollTranscriptToBottom();
+  assert.equal(pointerFrames.length, before + 1);
+  assert.equal(pointerFrames.at(-1).kind, 'scroll-bottom');
+
+  // 已在跟随态：renderer 不重绘，协调器也不得发布空帧。
+  harness.setScrollToBottomReturnsNull(true);
+  coordinator.scrollTranscriptToBottom();
+  assert.equal(pointerFrames.length, before + 1);
+
+  harness.setScrollToBottomReturnsNull(false);
+  harness.stop();
+  coordinator.scrollTranscriptToBottom();
   assert.equal(pointerFrames.length, before + 1);
 });

@@ -3,6 +3,7 @@ import type { CommandSurface, CommandSurfaceOption, SurfaceViewSnapshot } from '
 import type { CompactionState, TranscriptRecord } from './transcript';
 import type { TuiTheme } from '../config/theme-config';
 import type { ContextUsage, ReasoningEffort } from './agent';
+import type { PointerRegion } from './pointer';
 import type { AppRenderPreferences } from '../config/app-settings-config';
 import type { ConversationReferenceProjectionMode } from './transcript';
 import type { PointerFrame } from './pointer';
@@ -228,8 +229,9 @@ export type FooterMouseTarget =
       id: string; // 文件的 path；重新读取 diff 后不复用位置。
     };
 
-export type FooterHitRegion = {
-  target: FooterMouseTarget; // 命中后交给指针处理器的语义目标；身份由指针帧补齐。
+/** footer 空间的可点候选：还没有归属身份与坐标空间标签，由 footer 组合层盖章成 PointerRegion。 */
+export type FooterClickCandidate = {
+  target: FooterMouseTarget; // 命中后交给输入消费者的语义目标；归属身份由组合层补齐。
   rowStart: number; // 相对 footer 的 0-based 起始可见行，含端点。
   rowEnd: number; // 相对 footer 的 0-based 结束可见行，含端点。
   columnStart: number; // 相对终端行的 1-based 起始列，含端点。
@@ -238,7 +240,8 @@ export type FooterHitRegion = {
 
 export type FooterWheelPane = 'secondary';
 
-export type FooterWheelRegion = {
+/** footer 空间的可滚候选：与可点候选同样只描述范围与语义，身份由组合层补齐。 */
+export type FooterWheelCandidate = {
   pane: FooterWheelPane; // 滚轮命中后由处理器解释的右侧预览/详情主体语义。
   rowStart: number; // 相对 footer 的 0-based 可见起始行，含端点。
   rowEnd: number; // 相对 footer 的 0-based 可见结束行，含端点。
@@ -251,12 +254,12 @@ export type FooterLayout = {
   cursorRow: number;
   cursorColumn: number;
   showCursor: boolean;
-  hitRegions?: FooterHitRegion[]; // 当前 frame 的候选点击区域（footer 相对）；身份由指针帧补齐。
-  wheelRegions?: FooterWheelRegion[]; // 当前 frame 的候选滚轮区域，独立于点击区域。
-  pointerOwner?: string; // 本帧 footer 区域的可执行归属；缺省表示当前没有 pointer consumer。
+  clickCandidates?: FooterClickCandidate[]; // surface 产出的可点候选（footer 相对、无身份）。
+  wheelCandidates?: FooterWheelCandidate[]; // surface 产出的可滚候选，独立于可点候选。
+  regions?: PointerRegion[]; // 完整指针区域；仅 footer 组合层填充，surface 级布局留空。
 };
 
-export type ComposerLayout = Omit<FooterLayout, 'showCursor'>;
+export type ComposerLayout = Omit<FooterLayout, 'showCursor' | 'regions'>;
 
 export type RenderInitialOptions = RenderState & {
   bannerContext: BannerContext;
@@ -280,6 +283,7 @@ export type AppRenderer = {
   renderDestructive: (options: RenderDestructiveOptions) => PointerFrame;
   renderInitial: (options: RenderInitialOptions) => PointerFrame;
   scrollViewport?: (direction: 'up' | 'down') => PointerFrame | null; // 仅 fullscreen 后端实现：移动会话视口并返回重绘后的新帧；已到边界时返回 null。
+  scrollViewportToBottom?: () => PointerFrame | null; // 仅 fullscreen 后端实现：回到跟随态并返回重绘后的新帧；已跟随时返回 null。
 };
 
 export type FooterRenderer = {

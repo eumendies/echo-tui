@@ -148,6 +148,13 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
     if (snapshot) finishFrame(snapshot);
   }
 
+  /** 会话窗口回到尾部：同样产生新帧，必须经 finishFrame 发布，使「回到底部」控件立即失效。 */
+  function scrollTranscriptToBottom(): void {
+    if (options.isStopped()) return;
+    const snapshot = renderer.scrollViewportToBottom?.();
+    if (snapshot) finishFrame(snapshot);
+  }
+
   /** 清屏后按当前 owner 重建投影；主会话仅使用驻留后缀，不读取 journal，并重新校准 footer。 */
   function renderResizeRecovery(): void {
     if (options.isStopped()) return;
@@ -174,7 +181,7 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
     }
   }
 
-  return {currentOwner, handleResize, render, renderInitial, renderRecords, renderResizeRecovery, renderTimedActivity, scrollTranscript};
+  return {currentOwner, handleResize, render, renderInitial, renderRecords, renderResizeRecovery, renderTimedActivity, scrollTranscript, scrollTranscriptToBottom};
 }
 
 export {createRenderCoordinator};

@@ -82,7 +82,7 @@ test('menu view shows source facts, six actions, and the dynamic section summary
   assert.match(text, /Runtime environment\s+cwd · ~12 tokens/);
   assert.match(text, /Available Skills\s+3 个已启用 · ~120 tokens/);
   assert.equal(layout.showCursor, false);
-  assert.equal(layout.pointerOwner, undefined);
+  assert.equal(layout.regions, undefined);
   // 视图不提供字母快捷键，避免用户误以为存在 e/g/r 之类的直接操作。
   assert.doesNotMatch(text, /e 编辑|g 切换|r 恢复/);
   assert.ok(layout.lines.every((line) => displayWidth(line) <= 88));
