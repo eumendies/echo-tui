@@ -21,17 +21,17 @@ import {
   splitRenderedBlock,
   trackParallelSubagentRecords
 } from '../render/transcript-renderer';
-import { createFullscreenProjectionState, getActiveSubagentRunIds, getSubagentAppendState, syncMainBaseRecordIndex } from './transcript-projection';
-import { composeFullscreenFrame, renderFullscreenFrameLayout, renderPendingConversationLines, resolveRows } from './footer-layout';
+import { createFullscreenProjectionState, getActiveSubagentRunIds, getSubagentAppendState, syncMainBaseRecordIndex } from './transcript/projection';
+import { composeFullscreenFrame, renderFullscreenFrameLayout, renderPendingConversationLines, resolveRows } from './frame-layout';
 import { createPointerFrame } from '../render/pointer-frame';
-import { appendContent, appendLines, createLineBuffer, getBufferLineCount, getBufferWindow, replaceBuffer, resolveLineBufferLimit, setBufferLimit, takeConversationTail, type BufferAppendResult } from './line-buffer';
+import { appendContent, appendLines, createLineBuffer, getBufferLineCount, getBufferWindow, replaceBuffer, resolveLineBufferLimit, setBufferLimit, takeConversationTail, type BufferAppendResult } from './transcript/line-buffer';
 import { createFramePaintState, paintFrame, resetFramePaintState, type FramePaintState } from './screen-painter';
-import { applyAppendDelta, clampViewport, createTranscriptViewport, isFollowing, resetViewport, scrollViewport } from './viewport';
+import { applyAppendDelta, clampViewport, createTranscriptViewport, isFollowing, resetViewport, scrollViewport } from './transcript/viewport';
 
-import type { FullscreenProjectionState } from './transcript-projection';
-import type { FullscreenFrameLayout } from './footer-layout';
-import type { LineBuffer } from './line-buffer';
-import type { TranscriptViewport } from './viewport';
+import type { FullscreenProjectionState } from './transcript/projection';
+import type { FullscreenFrameLayout } from './frame-layout';
+import type { LineBuffer } from './transcript/line-buffer';
+import type { TranscriptViewport } from './transcript/viewport';
 import type {
   AppRenderer,
   PendingState,
@@ -42,6 +42,11 @@ import type {
 } from '../types/render';
 import type { PointerFrame, PointerRegion } from '../types/pointer';
 import type { TranscriptRecord } from '../types/transcript';
+import type { ActiveFullscreenPopover } from '../types/fullscreen-popover';
+
+type FullscreenAppRendererOptions = {
+  getActivePopover?: () => ActiveFullscreenPopover | null; // 在整帧合成前读取唯一生效的浮层；不经过共享 RenderState。
+};
 
 /**
  * 全屏应用 renderer：把既有投影原语的结果写进行缓冲，并维护视口与整帧绘制状态。
@@ -59,7 +64,7 @@ class FullscreenAppRenderer implements AppRenderer {
   private lastFooterHeight = -1;
   private renderVersion = 0;
 
-  constructor(output: NodeJS.WriteStream = process.stdout) {
+  constructor(output: NodeJS.WriteStream, private readonly options: FullscreenAppRendererOptions) {
     this.output = output;
     this.buffer = createLineBuffer(resolveLineBufferLimit(0));
     this.paintState = createFramePaintState(resolveRows(undefined));
@@ -244,7 +249,10 @@ class FullscreenAppRenderer implements AppRenderer {
 
   /** 组装并绘制一帧，返回与既有 footer 协议兼容的快照。 */
   private finishFrame(state: RenderState, full: boolean): PointerFrame {
-    const layout = renderFullscreenFrameLayout(state, {scrollBack: !isFollowing(this.viewport)});
+    const layout = renderFullscreenFrameLayout(state, {
+      scrollBack: !isFollowing(this.viewport),
+      popover: this.options.getActivePopover?.()
+    });
 
     if (this.paintState.lines.length !== layout.rows) {
       // 终端行数变化后必须丢弃旧帧形状，否则 diff 会错位。
@@ -284,8 +292,12 @@ class FullscreenAppRenderer implements AppRenderer {
       footerCursorColumn: layout.footer.cursorColumn,
       footerTopStable,
       footerTopRow: layout.rows - footerHeight + 1,
-      // footer 区域由布局层产出，「回到底部」等控件也在其中；窗口区域由本层按屏幕绝对行补上。
-      regions: [...(layout.footer.regions || []), ...createViewportWheelRegions(layout, this.lastPreparedState)]
+      // 区域顺序：footer → 浮层（遮罩、菜单项、面板滚轮）→ 窗口滚轮（浮层打开时不暴露）。
+      regions: [
+        ...(layout.footer.regions || []),
+        ...layout.overlayRegions,
+        ...(layout.overlay ? [] : createViewportWheelRegions(layout, this.lastPreparedState))
+      ]
     });
   }
 
@@ -331,6 +343,6 @@ function createViewportWheelRegions(
 }
 
 /** 创建全屏后端实例；模式由组合根在启动时固定。 */
-export function createFullscreenAppRenderer(output: NodeJS.WriteStream = process.stdout): AppRenderer {
-  return new FullscreenAppRenderer(output);
+export function createFullscreenAppRenderer(output: NodeJS.WriteStream = process.stdout, options: FullscreenAppRendererOptions = {}): AppRenderer {
+  return new FullscreenAppRenderer(output, options);
 }

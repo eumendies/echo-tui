@@ -1,9 +1,9 @@
-import {INPUT_EVENTS} from '../input/event-types';
-import {moveWrappedIndex} from './utils';
+import {INPUT_EVENTS} from '../../input/event-types';
+import {moveWrappedIndex} from '../utils';
 
-import type {ChoiceCommandSurface} from '../types/command';
-import type {InputEvent} from '../types/input';
-import type {UpdateCheckResult} from '../update/update-check';
+import type {ChoiceCommandSurface} from '../../types/command';
+import type {InputEvent} from '../../types/input';
+import type {UpdateCheckResult} from '../../update/update-check';
 
 type UpdateDecision = 'update' | 'later' | 'ignore';
 

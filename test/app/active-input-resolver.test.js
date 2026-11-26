@@ -103,6 +103,9 @@ test('ActiveInputResolver exposes wheel-only consumers independently of click op
 
 test('createActiveInputRouting keeps modal priority and exposes modal pointer semantics', () => {
   const calls = [];
+  let approvalActive = true;
+  let questionActive = true;
+  const snapshot = {kind: 'status-line-picker', menu: 'effort', items: [{label: 'low'}], selectedIndex: 0};
   const routing = createActiveInputRouting({
     appContext: {},
     autoUpdate: {getSurface: () => null, handleEvent: () => false, hasActiveRequest: () => false},
@@ -114,18 +117,26 @@ test('createActiveInputRouting keeps modal priority and exposes modal pointer se
     localSurface: {dismiss() {}, getSurface: () => null},
     render() {},
     subagentView: {handleEvent: () => false, isActive: () => false},
+    statusLinePopover: {
+      isActive: () => true,
+      handleEvent: () => true,
+      getSnapshot: () => snapshot,
+      close: () => calls.push('dismiss'),
+      activate: (index) => calls.push(`select:${index}`),
+      handleWheel: (direction) => calls.push(direction)
+    },
     toolApproval: {
       getSurface: () => ({kind: 'info', title: 'approval', lines: []}),
       handleEvent: () => true,
       handlePointerOption: () => false,
-      hasActiveRequest: () => true
+      hasActiveRequest: () => approvalActive
     },
     userQuestion: {
       getSurface: () => ({kind: 'info', title: 'question', lines: []}),
       handleEvent: () => true,
       handlePointerOption(index, activate) { calls.push(`option:${index}:${activate}`); return true; },
       handlePointerTab: () => false,
-      hasActiveRequest: () => true
+      hasActiveRequest: () => questionActive
     }
   });
 
@@ -133,4 +144,19 @@ test('createActiveInputRouting keeps modal priority and exposes modal pointer se
   assert.equal(routing.getSurface('btw').title, 'question');
   routing.getPointerConsumer().handlePointer({kind: 'choice_option', index: 1, inlineInput: false}, true);
   assert.deepEqual(calls, ['option:1:true']);
+  assert.equal(routing.getActivePopover(), null);
+  questionActive = false;
+  assert.equal(routing.getSurface('main').title, 'approval');
+  assert.equal(routing.getActivePopover(), null);
+
+  approvalActive = false;
+  assert.deepEqual(routing.getActivePopover(), {owner: 'status-line-popover', snapshot});
+  assert.equal(routing.getPointerConsumer(), null); // 浮层不占 footer 的鼠标身份。
+  const [pointer] = routing.createPopoverPointerHandlers();
+  assert.equal(pointer.id, 'status-line-popover');
+  pointer.handlePointer({kind: 'popover', action: 'select', index: 0}, 'hover');
+  pointer.handlePointer({kind: 'popover', action: 'select', index: 0}, 'activate');
+  pointer.handlePointer({kind: 'popover', action: 'dismiss'}, 'activate');
+  pointer.handleWheel({pane: 'popover'}, 'down');
+  assert.deepEqual(calls, ['option:1:true', 'select:0', 'dismiss', 'down']);
 });

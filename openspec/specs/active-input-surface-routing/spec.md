@@ -2,7 +2,6 @@
 
 ## Purpose
 定义有效输入消费者的统一解析、键盘与鼠标语义路由、footer surface 投影一致性，以及既有输入优先级和生命周期的保持规则。
-
 ## Requirements
 ### Requirement: 有效输入消费者由共享 resolver 解析
 系统 SHALL 以结构化 `InputConsumer` 契约表示可接收语义输入事件的 footer 交互能力。契约 SHALL 支持活跃判定和键盘事件处理，并 MAY 提供 footer surface 投影或结构化鼠标 target 处理能力；系统 SHALL 允许既有 context 通过 adapter 接入，且 SHALL NOT 要求它们继承共同基类。`ActiveInputResolver` SHALL 按唯一的有序注册表、在每次解析时返回第一个活跃消费者，而 SHALL NOT 以可变的全局 active UI 字段作为事实来源。
@@ -55,3 +54,23 @@ resolver 的注册顺序 SHALL 保持既有输入优先级：用户问题、工�
 - **WHEN** 没有更高优先级消费者消费 Esc
 - **THEN** 系统 SHALL 继续按 pending message、会话引用、活跃 shell 命令、活跃 assistant turn 的顺序尝试处理
 - **THEN** 首个成功处理者 SHALL 阻止之后的低优先级动作
+
+### Requirement: 阻塞式提示面板通过统一端口接入
+输入仲裁链 SHALL 以统一端口接入工具审批、用户问题、文件选择与启动更新四类阻塞式提示面板。组合根 SHALL 用一个映射步骤把端口能力转换为消费者条目，SHALL NOT 为每个面板重复编写活跃判定、surface 投影与键盘处理的转发闭包。面板的领域指针能力 SHALL 通过窄方法在组合根映射，SHALL NOT 要求面板实现渲染层目标类型。
+
+#### Scenario: 四类面板共用一次映射
+- **WHEN** 组合根构建输入仲裁链
+- **THEN** 工具审批、用户问题、文件选择与启动更新 SHALL 通过同一个映射步骤接入
+- **THEN** 该映射 SHALL 只表达端口到消费者的身份、活跃判定、surface 与键盘转发
+- **THEN** 每个面板额外的指针或滚轮能力 SHALL 由组合根以窄领域方法补充
+
+#### Scenario: 新增提示面板不改变仲裁结构
+- **WHEN** 未来新增一个阻塞式提示面板
+- **THEN** 该面板 SHALL 只需实现统一端口并在组合根注册一行
+- **THEN** 系统 SHALL NOT 需要修改仲裁模块自身的结构或优先级实现
+
+#### Scenario: 既有优先级与生命周期保持
+- **WHEN** 提示面板接入方式改变后，用户问题与工具审批同时活跃
+- **THEN** resolver SHALL 仍返回用户问题消费者
+- **THEN** 高优先级面板关闭后 SHALL 仍直接回落到仍活跃的次高优先级消费者
+

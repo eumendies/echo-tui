@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const { createTuiTheme } = require('../../src/config/theme-config');
 const { displayWidth, safeRenderWidth, stripAnsi } = require('../../src/render/layout');
-const { renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY } = require('../../src/render-fullscreen/scroll-bottom-slot');
+const { renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY } = require('../../src/render-fullscreen/footer/scroll-bottom-slot');
 
 const theme = createTuiTheme({});
 

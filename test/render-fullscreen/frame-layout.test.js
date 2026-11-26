@@ -4,9 +4,10 @@ const assert = require('node:assert/strict');
 const { createTuiTheme } = require('../../src/config/theme-config');
 const { createComposer } = require('../../src/input/composer');
 const { DEFAULT_RENDER_PREFERENCES } = require('../../src/config/app-settings-config');
-const { calculateCommandSurfaceMaxLines, calculateFooterMaxLines, renderFooterInputSurface } = require('../../src/render/footer');
+const { calculateCommandSurfaceMaxLines, calculateFooterMaxLines, renderFooterLayout } = require('../../src/render/footer');
 const { stripAnsi } = require('../../src/render/layout');
-const { MIN_TRANSCRIPT_ROWS, composeFullscreenFrame, renderFullscreenFrameLayout } = require('../../src/render-fullscreen/footer-layout');
+const { renderFullscreenComposerSurface } = require('../../src/render-fullscreen/footer/composer-surface');
+const { MIN_TRANSCRIPT_ROWS, composeFullscreenFrame, renderFullscreenFrameLayout } = require('../../src/render-fullscreen/frame-layout');
 const { createFullscreenAppRenderer } = require('../../src/render-fullscreen/app-renderer');
 const { createFramePaintState } = require('../../src/render-fullscreen/screen-painter');
 
@@ -44,7 +45,9 @@ test('fullscreen footer sticks to the screen bottom and stays within budget', ()
 
     assert.equal(layout.windowRows + layout.footer.lines.length, rows);
     assert.ok(layout.footer.lines.length <= calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS));
-    assert.deepEqual(layout.footer.regions, []);
+    // status line 的模型段与推理强度段是合法控件；这里只关心没有浮层与槽位控件。
+    assert.equal(layout.footer.regions.some((region) => region.target.kind === 'composer' && region.target.control === 'scroll_bottom'), false);
+    assert.deepEqual(layout.overlayRegions, []);
   }
 });
 
@@ -53,8 +56,8 @@ test('scroll-back state only replaces the footer slot line and keeps rows and cu
   const follow = renderFullscreenFrameLayout(state);
   const scrolled = renderFullscreenFrameLayout(state, { scrollBack: true });
 
-  // footer 首行由全屏自己组合（跟随态空行 / 回看态槽位），其余行来自共享的输入区渲染。
-  const surface = renderFooterInputSurface(state, calculateFooterMaxLines(24, MIN_TRANSCRIPT_ROWS));
+  // footer 首行由全屏自己组合（跟随态空行 / 回看态槽位），其余行来自全屏 composer。
+  const surface = renderFullscreenComposerSurface(state, calculateCommandSurfaceMaxLines(24, MIN_TRANSCRIPT_ROWS), false);
   assert.equal(stripAnsi(follow.footer.lines[0]), '');
   assert.deepEqual(follow.footer.lines.slice(1), surface.lines);
   assert.equal(follow.footer.cursorRow, 1 + surface.cursorRow);
@@ -67,8 +70,11 @@ test('scroll-back state only replaces the footer slot line and keeps rows and cu
   assert.equal(scrolled.windowRows, follow.windowRows);
   assert.equal(scrolled.rows, follow.rows);
 
-  assert.deepEqual(follow.footer.regions, []);
-  const [composerRegion] = scrolled.footer.regions;
+  const slotRegions = (layout) => layout.footer.regions.filter(
+    (region) => region.target.kind === 'composer' && region.target.control === 'scroll_bottom'
+  );
+  assert.deepEqual(slotRegions(follow), []);
+  const [composerRegion] = slotRegions(scrolled);
   assert.equal(composerRegion.kind, 'click');
   assert.equal(composerRegion.space, 'footer');
   assert.equal(composerRegion.owner, 'composer');
@@ -84,7 +90,7 @@ test('the footer slot stays visible but inert when mouse interaction is off', ()
   );
 
   assert.equal(stripAnsi(layout.footer.lines[0]).trim(), '回到底部');
-  assert.deepEqual(layout.footer.regions, []);
+  assert.equal(layout.footer.regions.some((region) => region.target.kind === 'composer' && region.target.control === 'scroll_bottom'), false);
 });
 
 test('a terminal too short to keep the slot line drops the control region with it', () => {
@@ -158,14 +164,70 @@ test('fullscreen footer budget is declared explicitly and matches the panel budg
   const state = createState({ rows });
   const layout = renderFullscreenFrameLayout(state);
 
-  // footer 上限由 fullscreen 直接声明；首行来自本层槽位，其余行来自共享输入区。
-  const surface = renderFooterInputSurface(state, calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS));
-  assert.deepEqual(layout.footer.lines, ['', ...surface.lines]);
-  assert.equal(layout.windowRows, rows - layout.footer.lines.length);
-
   // 面板预算与 footer 上限来自同一处推导：差一行 spacer，不能各算一套。
-  assert.equal(calculateCommandSurfaceMaxLines(rows, MIN_TRANSCRIPT_ROWS), calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS) - 1);
-  assert.notEqual(calculateCommandSurfaceMaxLines(rows), calculateCommandSurfaceMaxLines(rows, MIN_TRANSCRIPT_ROWS));
+  const inputRows = calculateCommandSurfaceMaxLines(rows, MIN_TRANSCRIPT_ROWS);
+  assert.deepEqual(layout.footer.lines, ['', ...renderFullscreenComposerSurface(state, inputRows, false).lines]);
+  assert.equal(layout.windowRows, rows - layout.footer.lines.length);
+  assert.equal(inputRows, calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS) - 1);
+  assert.notEqual(calculateCommandSurfaceMaxLines(rows), inputRows);
+});
+
+test('fullscreen composer publishes local status controls in the main and BTW views', () => {
+  const statusLine = {...STATUS_LINE, model: {...STATUS_LINE.model, effort: 'high'}};
+  for (const mode of ['idle', 'btw']) {
+    const state = createState({statusLine: {...statusLine, mode}});
+    const surface = renderFullscreenComposerSurface(state, 20, false);
+    const footer = renderFullscreenFrameLayout(state).footer;
+
+    assert.deepEqual(surface.regions.map(({target}) => target.control), ['model', 'effort']);
+    for (const region of surface.regions) {
+      assert.equal(region.rowStart, surface.lines.length - 1);
+      assert.ok(footer.regions.some((placed) => placed.target.control === region.target.control && placed.rowStart === region.rowStart + 1));
+    }
+    assert.equal(surface.showCursor, true);
+    assert.equal(surface.composerTopRow, 0);
+  }
+});
+
+test('the subagent status line displays model and effort without hover or click targets', () => {
+  const state = createState({
+    statusLine: {...STATUS_LINE, mode: 'subagent_view', model: {kind: 'default', label: 'subagent-model', effort: 'high'}},
+    viewIndexLines: ['run A', 'run B']
+  });
+  const surface = renderFullscreenComposerSurface(state, 20, false);
+  assert.deepEqual(surface.lines.slice(0, -1), ['run A', 'run B']);
+  assert.match(stripAnsi(surface.lines.at(-1)), /subagent-model.*effort high/);
+  assert.deepEqual(surface.regions, []);
+  assert.equal(surface.showCursor, false);
+  assert.equal(surface.composerTopRow, undefined);
+
+  const options = {scrollBack: true};
+  const {footer} = renderFullscreenFrameLayout(state, options);
+  for (const control of ['model', 'effort']) {
+    const hovered = renderFullscreenFrameLayout({...state, hoveredRegionId: `composer:composer:${control}`}, options);
+    assert.deepEqual(hovered.footer, footer);
+  }
+  assert.deepEqual(footer.regions.map(({target}) => target.control), ['scroll_bottom']);
+});
+
+test('the read-only composer keeps its existing height budget on short screens', () => {
+  const state = createState({rows: 6, statusLine: {...STATUS_LINE, mode: 'subagent_view'}, viewIndexLines: ['run A', 'run B']});
+  const {footer, windowRows} = renderFullscreenFrameLayout(state);
+  assert.equal(windowRows, 4);
+  assert.equal(footer.lines.length, 2);
+  assert.match(stripAnsi(footer.lines[1]), /GPT-4o/);
+  assert.deepEqual(footer.regions, []);
+});
+
+test('inline status line remains display-only even with a hover identity present', () => {
+  const state = createState({
+    statusLine: {...STATUS_LINE, model: {...STATUS_LINE.model, effort: 'high'}},
+    footerInteractionId: 'composer',
+    hoveredRegionId: 'composer:composer:model'
+  });
+  const expected = renderFooterLayout({...state, hoveredRegionId: undefined});
+  assert.deepEqual(renderFooterLayout(state), expected);
+  assert.deepEqual(expected.regions, []);
 });
 
 test('frame paint state always matches the terminal row count', () => {

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 
-const {UserQuestionContext} = require('../../src/app/state/user-question-context');
+const {UserQuestionPrompt} = require('../../src/app/modal/user-question-prompt');
 
 function createCall(callId) {
   return {callId, toolName: 'ask_user_questions', argumentsText: '{}'};
@@ -13,7 +13,7 @@ function createRequest(question = 'Choose?') {
 
 function createContext() {
   let updates = 0;
-  const context = new UserQuestionContext(() => {
+  const context = new UserQuestionPrompt(() => {
     updates += 1;
   });
   return {context, getUpdates: () => updates};

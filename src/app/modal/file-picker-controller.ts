@@ -36,7 +36,7 @@ type FilePickerState = {
   triggerEnd: number;
 };
 
-type FilePickerContextOptions = {
+type FilePickerControllerOptions = {
   cwd: () => string;
   onChange: () => void;
   viewPort: CommandViewPort; // 焦点区域、预览偏移与滚动上界的唯一来源。
@@ -90,13 +90,13 @@ const CODE_PREVIEW_FILENAMES = new Set(['dockerfile', 'gemfile', 'makefile', 'pr
 /**
  * 管理 composer 内 @ 文件选择器的 transient 状态、文件列表和按键语义。
  */
-class FilePickerContext {
+class FilePickerController {
   private readonly composer: ComposerState;
-  private readonly options: FilePickerContextOptions;
+  private readonly options: FilePickerControllerOptions;
   private readonly textPreviewCache: Map<string, TextPreviewData>;
   private state: FilePickerState | null;
 
-  constructor(composer: ComposerState, options: FilePickerContextOptions) {
+  constructor(composer: ComposerState, options: FilePickerControllerOptions) {
     this.composer = composer;
     this.options = options;
     this.textPreviewCache = new Map();
@@ -643,5 +643,5 @@ function resolveEntry(entries: FilePickerEntry[], selectedId: string): FilePicke
   return entries[resolveSelectionIndex(entries, entryPathOf, selectedId)] ?? null;
 }
 
-export {FilePickerContext, loadDirectoryEntries, formatFileMention};
+export {FilePickerController, loadDirectoryEntries, formatFileMention};
 export type {FilePickerEntry};

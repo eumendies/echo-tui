@@ -1,14 +1,14 @@
 import type {MouseWheelDirection} from './input';
 import type {FooterMouseTarget} from './render';
 
-/** composer 自身的可交互控件。 */
-export type ComposerControlId = 'scroll_bottom';
+/** composer 区域的可交互控件：回到底部按钮与 status line 的两个可点段。 */
+export type ComposerControlId = 'scroll_bottom' | 'model' | 'effort';
 
 /** 会话窗口内控件可表达的动作。 */
 export type TranscriptAction = 'toggle_collapse' | 'copy_record';
 
-/** 滚轮作用的栏位：footer 右栏预览，或会话窗口本体。 */
-export type PointerWheelPane = 'secondary' | 'transcript';
+/** 滚轮作用的栏位：footer 右栏预览、会话窗口或状态栏浮层。 */
+export type PointerWheelPane = 'secondary' | 'transcript' | 'popover';
 
 /**
  * 区域的坐标空间，与交互种类正交。
@@ -22,7 +22,9 @@ export type PointerSpace = 'footer' | 'screen';
 export type PointerClickTarget =
   | {kind: 'command'; target: FooterMouseTarget} // command session / choice / file picker 的既有语义目标。
   | {kind: 'composer'; control: ComposerControlId} // composer 及其附属控件。
-  | {kind: 'transcript'; action: TranscriptAction; key?: string}; // 会话窗口内控件。
+  | {kind: 'transcript'; action: TranscriptAction; key?: string} // 会话窗口内控件。
+  | {kind: 'popover'; action: 'dismiss'} // fullscreen 浮层：关闭遮罩。
+  | {kind: 'popover'; action: 'select'; index: number}; // fullscreen 浮层：选择某一项，index 必填。
 
 /** 可滚区域的语义目标：按栏位区分。 */
 export type PointerWheelTarget = {pane: PointerWheelPane};

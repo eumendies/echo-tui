@@ -12,7 +12,7 @@ import {McpManager, sanitizeMcpError} from '../mcp/manager';
 import {createAppRenderer} from '../render/app-renderer';
 import {createFullscreenAppRenderer} from '../render-fullscreen/app-renderer';
 import {FOOTER_TOP_PADDING_LINES, calculateCommandSurfaceMaxLines} from '../render/footer';
-import {MIN_TRANSCRIPT_ROWS} from '../render-fullscreen/footer-layout';
+import {MIN_TRANSCRIPT_ROWS} from '../render-fullscreen/frame-layout';
 import {runBashCommand} from '../tools/bash-command-runner';
 import {createBackgroundTaskManager, formatBackgroundTaskNotice} from '../tools/background-bash';
 import {createToolResultStore} from '../tools/tool-result-offloading';
@@ -30,18 +30,19 @@ import {createCommandRuntime} from './command/command-runtime';
 import {SurfaceViewStore} from './command/surface-view-store';
 import {createViewCommandPort} from './command/view-command-port';
 import {AppContext} from './state/app-context';
-import {FilePickerContext} from './state/file-picker-context';
-import {ToolApprovalContext} from './state/tool-approval-context';
-import {UserQuestionContext} from './state/user-question-context';
+import {FilePickerController} from './modal/file-picker-controller';
+import {ToolApprovalPrompt} from './modal/tool-approval-prompt';
+import {UserQuestionPrompt} from './modal/user-question-prompt';
 import {BtwConversationController} from './btw-conversation-controller';
 import {SubagentViewController} from './subagent-view-controller';
 import {createToolApprovalReviewer} from './tool-approval/resolver';
 import {createSessionTitleGenerator} from './session-title-generator';
-import {AutoUpdateController} from './auto-update-controller';
+import {AutoUpdateController} from './modal/auto-update-controller';
 import {createActiveInputRouting} from './active-input-resolver';
 import {createPointerHandlerRegistry} from './pointer/handler-registry';
 import {PointerRouter} from './pointer/pointer-router';
 import {createRenderCoordinator} from './render-coordinator';
+import {StatusLinePopoverController} from './modal/status-line-popover-controller';
 import {createLocalNoticeEmitter} from './local-notice-emitter';
 
 /** 指针 handler 返回的 Promise 只做失败吞掉，避免未处理拒绝影响终端协议事件。 */
@@ -89,7 +90,9 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   const fullscreenBackend = renderMode === 'fullscreen' && Boolean(input.isTTY && output.isTTY);
   const terminal = setupTerminal(input, output, {fullscreen: fullscreenBackend});
   // 输出后端在启动时固定：inline 就地追加 scrollback，fullscreen 使用 alternate screen 与行缓冲。
-  const renderer = fullscreenBackend ? createFullscreenAppRenderer(output) : createAppRenderer(output);
+  const renderer = fullscreenBackend
+    ? createFullscreenAppRenderer(output, {getActivePopover: () => activeInputResolver.getActivePopover()})
+    : createAppRenderer(output);
   const transcriptStore = createTranscriptStore();
   const sessionApprovalsStore = createSessionApprovalsStore(transcriptStore);
   const theme = readTuiTheme();
@@ -128,7 +131,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   let activeTurnObservationScope: AssistantTurnScope | null = null;
   let footerPointer: PointerRouter | null = null;
   // 授权 sidecar 跟随会话；写盘失败只提示，不改变本次会话的内存授权。
-  const toolApproval = new ToolApprovalContext(() => renderCoordinator.render(), {
+  const toolApproval = new ToolApprovalPrompt(() => renderCoordinator.render(), {
     getCwd: () => appContext.getCurrentCwd(),
     getSessionId: () => appContext.transcriptContext.getCurrentSessionId(),
     onPersistError(error, operation) {
@@ -137,7 +140,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     },
     store: sessionApprovalsStore
   });
-  appContext.attachToolApprovalContext(toolApproval);
+  appContext.attachToolApprovalPrompt(toolApproval);
   const btwConversation = new BtwConversationController({
     runAgent,
     getParentSession: () => appContext.getAgentSession(),
@@ -178,6 +181,12 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   const localNotices = createLocalNoticeEmitter({
     appContext,
     renderRecords: (records) => renderCoordinator.renderRecords(records, 'main')
+  });
+
+  const statusLinePopover = new StatusLinePopoverController({
+    modelContext: appContext.modelContext,
+    onChange: () => renderCoordinator.render(),
+    onError: (message: string) => localNotices.emit(message, 'error')
   });
 
   notifyBackgroundTaskSettled = (view: BackgroundTaskView): void => {
@@ -285,8 +294,8 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     usageStore
   });
   const sessionTitleGenerator = createSessionTitleGenerator();
-  const userQuestion = new UserQuestionContext(() => renderCoordinator.render());
-  const filePicker = new FilePickerContext(appContext.composerContext.composer, {
+  const userQuestion = new UserQuestionPrompt(() => renderCoordinator.render());
+  const filePicker = new FilePickerController(appContext.composerContext.composer, {
     cwd: () => appContext.getCurrentCwd(),
     onChange: () => renderCoordinator.render(),
     viewPort
@@ -392,6 +401,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     },
     render: renderCoordinator.render,
     subagentView,
+    statusLinePopover,
     toolApproval,
     userQuestion
   });
@@ -424,11 +434,17 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   pointerHandlers.register({
     id: 'composer',
     handlePointer(target, phase) {
-      // 「回到底部」只在激活时生效；hover 由 highlight 语义交给一次重绘。
-      if (phase !== 'activate' || target.kind !== 'composer' || target.control !== 'scroll_bottom') return;
-      renderCoordinator.scrollTranscriptToBottom();
+      // 只在激活时生效；hover 由 highlight 语义交给一次重绘。
+      if (phase !== 'activate' || target.kind !== 'composer') return;
+      if (target.control === 'scroll_bottom') {
+        renderCoordinator.scrollTranscriptToBottom();
+        return;
+      }
+      // modal 或只读子 Agent 视图可能已接管，但上一帧仍有主会话的状态栏区域。
+      if (!subagentView.isActive() && !activeInputResolver.resolve()?.isModal) statusLinePopover.open(target.control);
     }
   });
+  for (const handler of activeInputResolver.createPopoverPointerHandlers()) pointerHandlers.register(handler);
   footerPointer = new PointerRouter({
     registry: pointerHandlers,
     // hover 高亮需要一帧反馈；其余语义由 handler 自行触发重绘。

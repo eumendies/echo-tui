@@ -6,7 +6,7 @@ This repository is a Node.js terminal TUI prototype with a real LLM adapter.
 
 - `bin/echo-tui.ts`: source CLI entry shim; compiled output runs from `dist/bin/echo-tui.js`.
 - `src/cli/`: command-line argument parsing for `echo-tui`, user setup bootstrap, help/version output, TUI startup handoff, and the non-interactive `--once` runner.
-- `src/app/`: application orchestration, runtime state contexts, command host/runtime, tool approval, and user-question flows.
+- `src/app/`: application orchestration; runtime state contexts under `state/`; blocking prompt controllers (tool approval, user question, file picker, auto update, status line popover) under `modal/`, sharing the `ModalPromptPort` input contract; command host/runtime.
 - `src/commands/`: slash command handlers for `/help`, `/config`, `/model`, `/effort`, `/mode`, `/status`, `/context`, `/usage`, `/clear`, `/compact`, `/diff`, `/undo`, `/fork`, `/resume`, `/mcp`, `/skills`, `/init`, `/review`, and direct skill invocation.
 - `src/agent/`: provider-neutral agent loop, context compaction, AGENTS.md instruction loading, reasoning summaries, OpenAI Responses/OpenAI Chat/Anthropic adapters, and fake agent fixture.
 - `src/tools/`: built-in tool registry, executors, risk classification, local shell/file/web tools, web fetch/search, patching, skill loading, and user-question tool support.

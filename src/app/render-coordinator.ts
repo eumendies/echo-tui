@@ -7,7 +7,6 @@ import type {ActiveInputResolver} from './active-input-resolver';
 import type {BtwConversationController} from './btw-conversation-controller';
 import type {PointerRouter} from './pointer/pointer-router';
 import type {AppContext} from './state/app-context';
-import type {ToolApprovalContext} from './state/tool-approval-context';
 import type {SubagentViewController} from './subagent-view-controller';
 import type {SurfaceViewStore} from './command/surface-view-store';
 
@@ -21,7 +20,7 @@ type RenderCoordinatorOptions = {
   renderer: AppRenderer; // 持有终端增量绘制和破坏性恢复的实际 renderer。
   subagentView: SubagentViewController; // 子 Agent 窗口的当前 run 与只读记录。
   terminal: TerminalController; // 读取绘制后的终端尺寸，判断 resize 恢复边界。
-  toolApproval: ToolApprovalContext; // 主会话渲染状态所需的审批投影。
+  toolApproval: {isAllowAllForSession(): boolean}; // 主会话渲染状态所需的审批投影；只需会话级全量授权判定。
   viewStore: SurfaceViewStore; // 当前 command session 的视图态来源。
 };
 

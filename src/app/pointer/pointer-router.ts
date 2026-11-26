@@ -49,7 +49,8 @@ class PointerRouter {
   }
 
   /**
-   * 接收已成功写入终端的帧投影：推导鼠标报告模式、同步校准，并在区域消失后清理 hover。
+   * 接收已成功写入终端的帧投影：先同步鼠标模式和坐标校准，再清理已消失区域的 hover。
+   * 清理高亮可同步重绘；只有仍是当前帧时，才为缺失的 footer 原点请求 CPR。
    */
   update(frame: PointerFrame): void {
     const mode = this.resolveTrackingMode(frame);
@@ -63,25 +64,24 @@ class PointerRouter {
     }
 
     this.frame = frame;
-    if (this.hoveredKey !== null && !frameHasRegionKey(frame, this.hoveredKey)) {
-      this.clearHover();
-    }
-
     if (frame.footerTopRow !== undefined) {
       // fullscreen 每帧都给出 footer 的屏幕绝对首行，无需 CPR 校准。
       this.calibration = {version: frame.version, footerTopRow: frame.footerTopRow};
       this.cancelPendingCalibration();
-      return;
-    }
-
-    if (frame.footerTopStable && this.calibration) {
+    } else if (frame.footerTopStable && this.calibration) {
       // 原位 footer 重绘不改变物理原点，复用已确认坐标但绑定新 frame。
       this.calibration = {...this.calibration, version: frame.version};
-      return;
+    } else {
+      this.calibration = null;
     }
 
-    this.calibration = null;
-    this.requestCalibration();
+    if (this.hoveredKey !== null && !frameHasRegionKey(frame, this.hoveredKey)) {
+      this.clearHover();
+    }
+
+    if (!this.calibration) {
+      this.requestCalibration();
+    }
   }
 
   /** 关闭鼠标模式并丢弃所有可能对应旧帧的定位与 hover 状态。 */

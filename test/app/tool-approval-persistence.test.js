@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {AppContext} = require('../../src/app/state/app-context');
-const {ToolApprovalContext} = require('../../src/app/state/tool-approval-context');
+const {ToolApprovalPrompt} = require('../../src/app/modal/tool-approval-prompt');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {createSessionApprovalsStore} = require('../../src/persistence/session-approvals-store');
@@ -36,13 +36,13 @@ function createSessionWithRecord(context) {
 
 function createToolApproval(context, store, options = {}) {
   const errors = [];
-  const toolApproval = new ToolApprovalContext(() => {}, {
+  const toolApproval = new ToolApprovalPrompt(() => {}, {
     getCwd: () => context.getCurrentCwd(),
     getSessionId: () => context.transcriptContext.getCurrentSessionId(),
     onPersistError: options.onPersistError || ((error, operation) => errors.push({error, operation})),
     store
   });
-  context.attachToolApprovalContext(toolApproval);
+  context.attachToolApprovalPrompt(toolApproval);
   return {errors, toolApproval};
 }
 
@@ -75,7 +75,7 @@ test('session approvals survive a new process for the same session', async (t) =
     }
   });
 
-  // 模拟重启：新的 ToolApprovalContext 在同一会话上没有内存授权，恢复后才命中缓存。
+  // 模拟重启：新的 ToolApprovalPrompt 在同一会话上没有内存授权，恢复后才命中缓存。
   const restarted = createToolApproval(context, store);
   assert.equal(restarted.toolApproval.getCachedDecision(call), null);
   restarted.toolApproval.restoreForSession();
@@ -193,7 +193,7 @@ test('persistence failures keep the in-memory approval for the current session',
   const {context, store} = createHarness(t);
   createSessionWithRecord(context);
   const failures = [];
-  const toolApproval = new ToolApprovalContext(() => {}, {
+  const toolApproval = new ToolApprovalPrompt(() => {}, {
     getCwd: () => context.getCurrentCwd(),
     getSessionId: () => context.transcriptContext.getCurrentSessionId(),
     onPersistError: (error, operation) => failures.push({error, operation}),
@@ -216,12 +216,12 @@ test('clearing the transcript does not attempt to persist an unbound session', (
   const {context, store} = createHarness(t);
   createSessionWithRecord(context);
   const writes = [];
-  const toolApproval = new ToolApprovalContext(() => {}, {
+  const toolApproval = new ToolApprovalPrompt(() => {}, {
     getCwd: () => context.getCurrentCwd(),
     getSessionId: () => context.transcriptContext.getCurrentSessionId(),
     store: {...store, write(cwd, input) { writes.push(input); return null; }}
   });
-  context.attachToolApprovalContext(toolApproval);
+  context.attachToolApprovalPrompt(toolApproval);
 
   toolApproval.toggleAllowAllForSession();
   assert.equal(writes.length, 1);

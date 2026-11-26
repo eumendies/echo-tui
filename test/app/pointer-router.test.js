@@ -295,6 +295,23 @@ test('PointerRouter dispatches the scroll-bottom activation and leaves hover to 
   assert.deepEqual(calls, ['render', 'activate:scroll_bottom']);
 });
 
+test('PointerRouter dispatches status line segment clicks to the composer owner', () => {
+  const {calls, registry, router} = createHarness();
+  registry.register({id: 'composer', handlePointer(target, phase) {
+    if (phase === 'activate' && target.kind === 'composer') calls.push(target.control);
+  }});
+
+  router.update(frame({
+    footerTopRow: 5,
+    regions: [composerRegion({rowStart: 2, rowEnd: 2, target: {kind: 'composer', control: 'model'}})]
+  }));
+
+  router.handleEvent(mouse('down', 7, 12));
+
+  // 按下会先同步 hover 身份（highlight 变化触发一次重绘），再派发激活。
+  assert.deepEqual(calls.filter((call) => call !== 'render'), ['model']);
+});
+
 test('PointerRouter prefers the later region when two overlap', () => {
   const {calls, registry, router} = createHarness();
   registry.register({id: 'outer', handlePointer() { calls.push('outer'); }});

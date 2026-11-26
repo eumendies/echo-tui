@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { FilePickerContext } = require('../../src/app/state/file-picker-context');
+const { FilePickerController } = require('../../src/app/modal/file-picker-controller');
 const composerOps = require('../../src/input/composer');
 const { INPUT_EVENTS } = require('../../src/input/event-types');
 const {renderFilePickerSurface} = require('../../src/render/footer/file-picker-surface');
@@ -20,7 +20,7 @@ function createPicker(composer, options) {
     appContext: {renderContext: {terminal: {getSize: viewport}, theme: DEFAULT_TUI_THEME}},
     store: viewStore
   });
-  const picker = new FilePickerContext(composer, {cwd: options.cwd, onChange: options.onChange, viewPort});
+  const picker = new FilePickerController(composer, {cwd: options.cwd, onChange: options.onChange, viewPort});
   const render = (width, maxLines) => renderFilePickerSurface(picker.getSurface(), width, maxLines, undefined, {
     focusedPane: viewStore.focusedPane(),
     scroll: viewStore.scrollOf('content')
@@ -36,7 +36,7 @@ function createProject() {
   return cwd;
 }
 
-test('FilePickerContext query resegmentation and backspace never consume the existing suffix', (t) => {
+test('FilePickerController query resegmentation and backspace never consume the existing suffix', (t) => {
   const cwd = createProject();
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   const name = 'e\u0301👩‍💻.txt';
@@ -57,7 +57,7 @@ test('FilePickerContext query resegmentation and backspace never consume the exi
   assert.equal(composer.fileMentions[0].path, name);
 });
 
-test('FilePickerContext uses Enter to insert directories without entering them', () => {
+test('FilePickerController uses Enter to insert directories without entering them', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
@@ -74,7 +74,7 @@ test('FilePickerContext uses Enter to insert directories without entering them',
   assert.deepEqual(composer.fileMentions, [{start: 0, end: 4, path: 'app'}]);
 });
 
-test('FilePickerContext uses Right to enter directories and updates absolute cwd', () => {
+test('FilePickerController uses Right to enter directories and updates absolute cwd', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
@@ -88,7 +88,7 @@ test('FilePickerContext uses Right to enter directories and updates absolute cwd
   assert.equal(surface.previewMode, 'code');
 });
 
-test('FilePickerContext previews text without padded line numbers', () => {
+test('FilePickerController previews text without padded line numbers', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
@@ -102,7 +102,7 @@ test('FilePickerContext previews text without padded line numbers', () => {
   assert.equal(surface.previewMode, 'text');
 });
 
-test('FilePickerContext reaches the last preview line without accumulating overflow scroll', () => {
+test('FilePickerController reaches the last preview line without accumulating overflow scroll', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-preview-'));
   // 零填充标记让首尾行互不为子串，避免 1/11/21 这类误匹配。
   fs.writeFileSync(path.join(cwd, 'long.txt'), Array.from({length: 20}, (_, index) => `row-${String(index + 1).padStart(2, '0')}`).join('\n'));
@@ -128,7 +128,7 @@ test('FilePickerContext reaches the last preview line without accumulating overf
   assert.ok(viewStore.scrollOf('content') < atEdge, '反向按键必须回退偏移');
 });
 
-test('FilePickerContext expands text preview window from terminal height', () => {
+test('FilePickerController expands text preview window from terminal height', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-preview-height-'));
   fs.writeFileSync(path.join(cwd, 'long.txt'), Array.from({length: 40}, (_value, index) => `line ${index + 1}`).join('\n'));
   const composer = composerOps.createComposer('@');
@@ -141,7 +141,7 @@ test('FilePickerContext expands text preview window from terminal height', () =>
   assert.equal(surface.previewLines[29], '28 line 28');
 });
 
-test('FilePickerContext inserts trailing space after file mention', () => {
+test('FilePickerController inserts trailing space after file mention', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
@@ -155,7 +155,7 @@ test('FilePickerContext inserts trailing space after file mention', () => {
   assert.equal(composer.cursor, composer.chars.length);
 });
 
-test('FilePickerContext supports selecting directories with files', () => {
+test('FilePickerController supports selecting directories with files', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
@@ -174,7 +174,7 @@ test('FilePickerContext supports selecting directories with files', () => {
   ]);
 });
 
-test('FilePickerContext lazy loads direct children without recursive descendants', () => {
+test('FilePickerController lazy loads direct children without recursive descendants', () => {
   const cwd = createProject();
   fs.mkdirSync(path.join(cwd, 'app', 'nested'));
   fs.writeFileSync(path.join(cwd, 'app', 'nested', 'deep.ts'), 'export const deep = true;\n');
@@ -196,7 +196,7 @@ test('FilePickerContext lazy loads direct children without recursive descendants
   assert.deepEqual(surface.entries.map((entry) => entry.name), ['app', 'README.md']);
 });
 
-test('FilePickerContext filters the loaded directory without scanning descendants', () => {
+test('FilePickerController filters the loaded directory without scanning descendants', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
@@ -212,7 +212,7 @@ test('FilePickerContext filters the loaded directory without scanning descendant
   assert.equal(composerOps.getText(composer), '@main');
 });
 
-test('FilePickerContext shows notice for empty and missing directories', () => {
+test('FilePickerController shows notice for empty and missing directories', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-empty-'));
   const composer = composerOps.createComposer('@');
   const {picker} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
@@ -227,7 +227,7 @@ test('FilePickerContext shows notice for empty and missing directories', () => {
   assert.match(missingPicker.getSurface().notice, /读取目录失败/);
 });
 
-test('FilePickerContext opens large parent directories without full-tree scanning', () => {
+test('FilePickerController opens large parent directories without full-tree scanning', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-large-'));
   fs.mkdirSync(path.join(cwd, 'repo'));
   for (let index = 0; index < 200; index += 1) {
@@ -243,7 +243,7 @@ test('FilePickerContext opens large parent directories without full-tree scannin
   assert.equal(surface.notice, undefined);
 });
 
-test('FilePickerContext consumes Esc by closing the picker surface', () => {
+test('FilePickerController consumes Esc by closing the picker surface', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   let updates = 0;
@@ -261,7 +261,7 @@ test('FilePickerContext consumes Esc by closing the picker surface', () => {
   assert.deepEqual(composer.fileMentions, []);
 });
 
-test('FilePickerContext mouse entry handling focuses entries, enters directories, and never inserts mentions directly', () => {
+test('FilePickerController mouse entry handling focuses entries, enters directories, and never inserts mentions directly', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
@@ -282,7 +282,7 @@ test('FilePickerContext mouse entry handling focuses entries, enters directories
   assert.deepEqual(composer.fileMentions, []);
 });
 
-test('FilePickerContext confirms quoted Unicode paths and preserves existing references outside the query', (t) => {
+test('FilePickerController confirms quoted Unicode paths and preserves existing references outside the query', (t) => {
   const cwd = createProject();
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   const selectedPath = '笔记 e\u0301👩‍💻.md';
@@ -308,7 +308,7 @@ test('FilePickerContext confirms quoted Unicode paths and preserves existing ref
   assert.equal(picker.hasActiveRequest(), false);
 });
 
-test('FilePickerContext query matches, Space selection and Esc cancellation never establish references', (t) => {
+test('FilePickerController query matches, Space selection and Esc cancellation never establish references', (t) => {
   const cwd = createProject();
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   const composer = composerOps.createComposer('@');
@@ -328,7 +328,7 @@ test('FilePickerContext query matches, Space selection and Esc cancellation neve
   assert.equal(picker.hasActiveRequest(), false);
 });
 
-test('FilePickerContext confirms mouse-selected directory and quoted file as separate references only on Enter', (t) => {
+test('FilePickerController confirms mouse-selected directory and quoted file as separate references only on Enter', (t) => {
   const cwd = createProject();
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   fs.writeFileSync(path.join(cwd, 'my note.md'), 'note');
@@ -351,7 +351,7 @@ test('FilePickerContext confirms mouse-selected directory and quoted file as sep
   assert.equal(composer.cursor, 19);
 });
 
-test('FilePickerContext cannot confirm empty, unmatched or unsupported entries', (t) => {
+test('FilePickerController cannot confirm empty, unmatched or unsupported entries', (t) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-no-confirm-'));
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   const composer = composerOps.createComposer('@');
@@ -380,7 +380,7 @@ test('FilePickerContext cannot confirm empty, unmatched or unsupported entries',
   assert.equal(composerOps.getText(composer), '@missing');
 });
 
-test('FilePickerContext ignores unavailable previews without changing selection or composer', () => {
+test('FilePickerController ignores unavailable previews without changing selection or composer', () => {
   const cwd = createProject();
   const composer = composerOps.createComposer('@');
   let updates = 0;
@@ -402,7 +402,7 @@ test('FilePickerContext ignores unavailable previews without changing selection 
   assert.equal(updates, opened + 1);
 });
 
-test('FilePickerContext wheel scrolls only the visible text preview range and preserves list selection', () => {
+test('FilePickerController wheel scrolls only the visible text preview range and preserves list selection', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-wheel-preview-'));
   fs.writeFileSync(path.join(cwd, 'long.txt'), Array.from({length: 14}, (_, index) => `line ${index + 1}`).join('\n'));
   const composer = composerOps.createComposer('@');
@@ -428,7 +428,7 @@ test('FilePickerContext wheel scrolls only the visible text preview range and pr
   assert.equal(composerOps.getText(composer), '@');
 });
 
-test('FilePickerContext wheel reaches file tail after wrapped rows and scrolls within one long line', () => {
+test('FilePickerController wheel reaches file tail after wrapped rows and scrolls within one long line', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-wrap-wheel-'));
   fs.writeFileSync(path.join(cwd, 'long.txt'), [
     ...Array.from({length: 8}, (_, index) => `line ${index + 1}`),
@@ -456,7 +456,7 @@ test('FilePickerContext wheel reaches file tail after wrapped rows and scrolls w
   assert.ok(viewStore.scrollOf('content') > 0);
 });
 
-test('FilePickerContext recalculates wrapped preview bounds after terminal resize', () => {
+test('FilePickerController recalculates wrapped preview bounds after terminal resize', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-wrap-resize-'));
   fs.writeFileSync(path.join(cwd, 'long.txt'), 'X'.repeat(180));
   let columns = 80;
@@ -474,7 +474,7 @@ test('FilePickerContext recalculates wrapped preview bounds after terminal resiz
   assert.ok(updates > 0, '滚动必须触发重绘');
 });
 
-test('FilePickerContext wheel leaves empty and short previews untouched', () => {
+test('FilePickerController wheel leaves empty and short previews untouched', () => {
   const cwd = createProject();
   let updates = 0;
   const {picker, viewStore} = createPicker(composerOps.createComposer('@'), {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});

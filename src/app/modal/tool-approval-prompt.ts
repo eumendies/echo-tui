@@ -47,7 +47,7 @@ const INTERRUPTED_APPROVAL_DECISION: ToolApprovalDecision = {kind: 'deny', messa
 /**
  * 管理 agent 工具执行前的用户授权 modal；只持有授权态，不触碰工具执行或主 composer。
  */
-class ToolApprovalContext {
+class ToolApprovalPrompt {
   activeRequest: ActiveToolApprovalRequest | null;
   private pendingRequests: ActiveToolApprovalRequest[];
   allowAllForSession: boolean;
@@ -500,5 +500,5 @@ function parseBashCommandCall(call: ToolCall): string | null {
 export {
   createSessionApprovalOption,
   parseBashCommandCall,
-  ToolApprovalContext
+  ToolApprovalPrompt
 };

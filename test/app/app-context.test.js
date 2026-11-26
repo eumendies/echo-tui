@@ -7,8 +7,8 @@ const path = require('node:path');
 const composerOps = require('../../src/input/composer');
 const { AppContext } = require('../../src/app/state/app-context');
 const { ComposerContext } = require('../../src/app/state/composer-context');
-const { ToolApprovalContext } = require('../../src/app/state/tool-approval-context');
-const { UserQuestionContext } = require('../../src/app/state/user-question-context');
+const { ToolApprovalPrompt } = require('../../src/app/modal/tool-approval-prompt');
+const { UserQuestionPrompt } = require('../../src/app/modal/user-question-prompt');
 const { ModelContext } = require('../../src/app/state/model-context');
 const { RenderContext } = require('../../src/app/state/render-context');
 const { SlashSuggestionContext } = require('../../src/app/state/slash-suggestion-context');
@@ -831,7 +831,7 @@ test('AppContext skips status-line model cache reads while command surface is op
 
 test('AppContext projects tool approval allow-all state into status line', () => {
   const context = createContext();
-  const toolApproval = new ToolApprovalContext(() => {});
+  const toolApproval = new ToolApprovalPrompt(() => {});
 
   assert.equal(context.createRenderState({ toolApproval }).statusLine.allowAllTools, undefined);
   assert.equal(toolApproval.toggleAllowAllForSession(), true);
@@ -3034,9 +3034,9 @@ test('AppContext interrupts active assistant turn while waiting for provider wit
   assert.equal(result.interruptedToolRecords, undefined);
 });
 
-test('UserQuestionContext Esc closes surface without interrupting assistant turn, then second Esc can interrupt', async () => {
+test('UserQuestionPrompt Esc closes surface without interrupting assistant turn, then second Esc can interrupt', async () => {
   const context = createContext();
-  const userQuestion = new UserQuestionContext(() => {});
+  const userQuestion = new UserQuestionPrompt(() => {});
   const call = {
     callId: 'call_questions',
     toolName: 'ask_user_questions',
@@ -3069,8 +3069,8 @@ test('UserQuestionContext Esc closes surface without interrupting assistant turn
   assert.deepEqual(interrupted.noticeRecord, { role: 'local_notice', text: '已中断模型回答' });
 });
 
-test('UserQuestionContext shows trusted Worker source and exposes one cancellation operation', async () => {
-  const userQuestion = new UserQuestionContext(() => {});
+test('UserQuestionPrompt shows trusted Worker source and exposes one cancellation operation', async () => {
+  const userQuestion = new UserQuestionPrompt(() => {});
   const call = {callId: 'worker-question', toolName: 'ask_user_questions', argumentsText: '{}'};
   const pending = userQuestion.request(call, {
     questions: [{question: 'Proceed?', options: [{label: 'Yes'}, {label: 'No'}]}]
@@ -3082,16 +3082,16 @@ test('UserQuestionContext shows trusted Worker source and exposes one cancellati
   assert.equal(userQuestion.getSurface(), null);
 });
 
-test('UserQuestionContext and status detail format custom and malformed subagent names defensively', () => {
+test('UserQuestionPrompt and status detail format custom and malformed subagent names defensively', () => {
   const call = {callId: 'custom-question', toolName: 'ask_user_questions', argumentsText: '{}'};
-  const customQuestion = new UserQuestionContext(() => {});
+  const customQuestion = new UserQuestionPrompt(() => {});
   customQuestion.request(call, {
     questions: [{question: 'Proceed?', options: [{label: 'Yes'}]}]
   }, {agentName: 'security-reviewer'});
   assert.equal(customQuestion.getSurface().title, 'QUESTION · security-reviewer');
 
   const invalidName = 'safe\u001b[31m\nINJECTED';
-  const invalidQuestion = new UserQuestionContext(() => {});
+  const invalidQuestion = new UserQuestionPrompt(() => {});
   invalidQuestion.request(call, {
     questions: [{question: 'Proceed?', options: [{label: 'Yes'}]}]
   }, {agentName: invalidName});
@@ -3112,10 +3112,10 @@ test('UserQuestionContext and status detail format custom and malformed subagent
   assert.equal(context.createRenderState().statusLine.detail, 'Subagent · grep');
 });
 
-test('UserQuestionContext supports multi-select answers and submits them from the final tab', async () => {
+test('UserQuestionPrompt supports multi-select answers and submits them from the final tab', async () => {
   let userQuestion;
   const surfaces = [];
-  userQuestion = new UserQuestionContext(() => surfaces.push(userQuestion.getSurface()));
+  userQuestion = new UserQuestionPrompt(() => surfaces.push(userQuestion.getSurface()));
   const call = {
     callId: 'call_questions',
     toolName: 'ask_user_questions',
@@ -3209,8 +3209,8 @@ test('UserQuestionContext supports multi-select answers and submits them from th
   assert.ok(surfaces.some((surface) => surface && surface.selectionMode === 'multiple'));
 });
 
-test('UserQuestionContext preserves question drafts across tabs and keeps Other arrow editing local', () => {
-  const userQuestion = new UserQuestionContext(() => {});
+test('UserQuestionPrompt preserves question drafts across tabs and keeps Other arrow editing local', () => {
+  const userQuestion = new UserQuestionPrompt(() => {});
   const call = {
     callId: 'call_questions_tabs',
     toolName: 'ask_user_questions',
@@ -3247,8 +3247,8 @@ test('UserQuestionContext preserves question drafts across tabs and keeps Other 
   assert.equal(userQuestion.getSurface().title, 'Question 2/2');
 });
 
-test('UserQuestionContext blocks incomplete submission and reports missing question tabs', () => {
-  const userQuestion = new UserQuestionContext(() => {});
+test('UserQuestionPrompt blocks incomplete submission and reports missing question tabs', () => {
+  const userQuestion = new UserQuestionPrompt(() => {});
   const call = {
     callId: 'call_questions_validation',
     toolName: 'ask_user_questions',
@@ -3272,9 +3272,9 @@ test('UserQuestionContext blocks incomplete submission and reports missing quest
   assert.equal(userQuestion.hasActiveRequest(), true);
 });
 
-test('ToolApprovalContext Esc denies request without interrupting assistant turn, then next Esc can interrupt', async () => {
+test('ToolApprovalPrompt Esc denies request without interrupting assistant turn, then next Esc can interrupt', async () => {
   const context = createContext();
-  const toolApproval = new ToolApprovalContext(() => {});
+  const toolApproval = new ToolApprovalPrompt(() => {});
   const call = {
     callId: 'call_tool',
     toolName: 'grep',
@@ -3299,9 +3299,9 @@ test('ToolApprovalContext Esc denies request without interrupting assistant turn
   assert.equal(turn.abortSignal.aborted, true);
 });
 
-test('ToolApprovalContext toggles allow-all session state and returns cached decisions', async () => {
+test('ToolApprovalPrompt toggles allow-all session state and returns cached decisions', async () => {
   let updateCount = 0;
-  const toolApproval = new ToolApprovalContext(() => {
+  const toolApproval = new ToolApprovalPrompt(() => {
     updateCount += 1;
   });
   const call = {
@@ -3325,8 +3325,8 @@ test('ToolApprovalContext toggles allow-all session state and returns cached dec
   assert.equal(updateCount, 2);
 });
 
-test('ToolApprovalContext returns synchronous cached tool and command decisions', async () => {
-  const toolApproval = new ToolApprovalContext(() => {});
+test('ToolApprovalPrompt returns synchronous cached tool and command decisions', async () => {
+  const toolApproval = new ToolApprovalPrompt(() => {});
   const toolCall = {
     callId: 'call_patch',
     toolName: 'apply_patch',
@@ -3344,7 +3344,7 @@ test('ToolApprovalContext returns synchronous cached tool and command decisions'
   assert.equal(typeof cachedToolDecision.then, 'undefined');
   assert.equal(toolApproval.hasActiveRequest(), false);
 
-  const commandApproval = new ToolApprovalContext(() => {});
+  const commandApproval = new ToolApprovalPrompt(() => {});
   const commandCall = {
     callId: 'call_bash',
     toolName: 'run_bash_command',

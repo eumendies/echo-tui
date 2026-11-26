@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const {UserQuestionContext} = require('../../src/app/state/user-question-context');
+const {UserQuestionPrompt} = require('../../src/app/modal/user-question-prompt');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {
   ASK_USER_QUESTIONS_TOOL_NAME,
@@ -112,9 +112,9 @@ test('ask_user_questions rejects oversized fields and aggregate definitions', ()
   assert.match(aggregate.message, /definitions/u);
 });
 
-test('UserQuestionContext refuses oversized definitions before opening a surface', async () => {
+test('UserQuestionPrompt refuses oversized definitions before opening a surface', async () => {
   let updates = 0;
-  const context = new UserQuestionContext(() => { updates += 1; });
+  const context = new UserQuestionPrompt(() => { updates += 1; });
   const call = createCall(ASK_USER_QUESTIONS_TOOL_NAME, {});
   const result = await context.request(call, {
     questions: [{question: 'Q'.repeat(MAX_ASK_USER_QUESTION_BYTES + 1), options: [{label: 'A'}]}]
@@ -128,8 +128,8 @@ test('UserQuestionContext refuses oversized definitions before opening a surface
   assert.match(result.text, /must not exceed/u);
 });
 
-test('UserQuestionContext blocks custom answers beyond the UTF-8 limit and returns bounded JSON', async () => {
-  const context = new UserQuestionContext(() => {});
+test('UserQuestionPrompt blocks custom answers beyond the UTF-8 limit and returns bounded JSON', async () => {
+  const context = new UserQuestionPrompt(() => {});
   const call = createCall(ASK_USER_QUESTIONS_TOOL_NAME, {});
   const pending = context.request(call, {
     questions: [{question: '自定义？', options: [{label: '默认'}]}]

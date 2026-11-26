@@ -9,7 +9,7 @@ import type {AgentUserConfigSnapshot, InteractionMode, LlmConfig, ProviderAgent,
 import type {ToolApprovalRequest, ToolCall} from '../../types/tool';
 import type {TranscriptRecord} from '../../types/transcript';
 import type {UsageStore} from '../../types/usage';
-import type {ToolApprovalContext} from '../state/tool-approval-context';
+import type {ToolApprovalPrompt} from '../modal/tool-approval-prompt';
 import type {ToolApprovalActionProjection} from './projection';
 
 const TOOL_APPROVAL_REVIEW_TIMEOUT_MS = 10_000;
@@ -63,7 +63,7 @@ type ToolApprovalResolverDependencies = {
   reviewer?: ToolApprovalReviewer; // auto 模式使用的独立模型判断器。
   settings: ToolApprovalSettings; // assistant turn 启动时固定的审批设置。
   turnUserRecordIndex: number; // 当前 turn user record 在主 transcript 中的稳定索引。
-  toolApproval: Pick<ToolApprovalContext, 'getCachedDecision' | 'requestManual'>; // 会话授权缓存和人工 surface 入口。
+  toolApproval: Pick<ToolApprovalPrompt, 'getCachedDecision' | 'requestManual'>; // 会话授权缓存和人工 surface 入口。
   userConfigSnapshot?: Pick<AgentUserConfigSnapshot, 'resolveLlmConfigForProfile' | 'revision'>; // reviewer 与主 agent 共用的配置 revision。
 };
 

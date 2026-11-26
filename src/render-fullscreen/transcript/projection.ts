@@ -5,11 +5,11 @@
  * 主窗口与 BTW/子 Agent 窗口各自持有一份并行 run 过滤状态。v1 先复制而不是抽公共模块，
  * 以免为第二个后端改动 inline 的私有结构；后续 inline 下线时两处一起删除。
  */
-import { createSubagentAppendRenderState, pruneSubagentAppendState, rebuildSubagentAppendState } from '../render/transcript-renderer';
+import { createSubagentAppendRenderState, pruneSubagentAppendState, rebuildSubagentAppendState } from '../../render/transcript-renderer';
 
-import type { PendingState, RenderState } from '../types/render';
-import type { SubagentAppendRenderState } from '../render/transcript-renderer';
-import type { TranscriptRecord } from '../types/transcript';
+import type { PendingState, RenderState } from '../../types/render';
+import type { SubagentAppendRenderState } from '../../render/transcript-renderer';
+import type { TranscriptRecord } from '../../types/transcript';
 
 export type FullscreenProjectionState = {
   subagent: SubagentAppendRenderState; // 非主 owner（BTW、子 Agent 窗口）的并行 run 过滤与续写状态。

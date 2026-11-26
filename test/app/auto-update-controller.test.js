@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const {AutoUpdateController} = require('../../src/app/auto-update-controller');
+const {AutoUpdateController} = require('../../src/app/modal/auto-update-controller');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 
 const AVAILABLE_RESULT = {status: 'available', currentVersion: '1.2.5', latestVersion: '1.4.5'};

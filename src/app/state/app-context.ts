@@ -34,10 +34,9 @@ import type {SessionModelSettingsStore} from '../../types/session-model-settings
 import type {ChangeCheckpoint, UndoExecuteResult} from '../../types/change-history';
 
 const BACKGROUND_WRITE_UNDO_REASON = '仍有后台命令可能写入文件，请稍后重试。';
-import type {ToolApprovalContext} from './tool-approval-context';
 import type {AssistantTurnHandle, InterruptAssistantTurnResult} from './turn-context';
 
-/** AppContext 在会话生命周期节点需要触发的授权 sidecar 动作；由组合根绑定真实 ToolApprovalContext。 */
+/** AppContext 在会话生命周期节点需要触发的授权 sidecar 动作；由组合根绑定真实 ToolApprovalPrompt。 */
 type SessionApprovalsLifecycle = {
   clearForNewSession: () => void; // 新会话边界清空内存授权。
   discardSession: (sessionId: string) => void; // 尽力删除已删除历史会话的授权 sidecar。
@@ -252,7 +251,7 @@ class AppContext {
   /**
    * 组合渲染层需要的瞬时状态，避免 main.ts 反复散落访问实例字段。
    */
-  createRenderState(options: {commandSurface?: CommandSurface | null; footerInteractionId?: RenderState['footerInteractionId']; toolApproval?: Pick<ToolApprovalContext, 'isAllowAllForSession'> | null} = {}): RenderState {
+  createRenderState(options: {commandSurface?: CommandSurface | null; footerInteractionId?: RenderState['footerInteractionId']; toolApproval?: {isAllowAllForSession(): boolean} | null} = {}): RenderState {
     const appSettings = this.userConfigContext.capture().getAppSettings();
     const commandSurface = options.commandSurface ?? null;
     const modelTuningSnapshot = commandSurface ? null : this.modelTuningContext.getRenderState();
@@ -546,7 +545,7 @@ class AppContext {
       // Sidecar 仅用于恢复，清理失败不得改变已提交的 journal 删除结果。
     }
 
-    // 授权 sidecar 的删除失败由 ToolApprovalContext 内部隔离，这里不重复兜底。
+    // 授权 sidecar 的删除失败由 ToolApprovalPrompt 内部隔离，这里不重复兜底。
     this.toolApprovalLifecycle?.discardSession(result.sessionId);
 
     return result;
@@ -589,7 +588,7 @@ class AppContext {
    * 绑定组合根创建的授权 context，使会话生命周期节点能够驱动 sidecar 的恢复、继承与清空。
    * 该方法只接受生命周期动作，AppContext 不持有审批队列或 surface 状态。
    */
-  attachToolApprovalContext(lifecycle: SessionApprovalsLifecycle): void {
+  attachToolApprovalPrompt(lifecycle: SessionApprovalsLifecycle): void {
     this.toolApprovalLifecycle = lifecycle;
   }
 

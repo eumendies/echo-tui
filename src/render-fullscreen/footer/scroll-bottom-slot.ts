@@ -5,14 +5,14 @@
  * spacer 恒为首行。本模块只替换这一行的文本并自行产出区域，因此 footer 行数、
  * 会话窗口高度与 footer 的屏幕首行位置都不随回看态变化。
  */
-import * as ansi from '../terminal/ansi';
-import {activeBackground, resolveFooterTheme, tokenText} from '../render/colors';
-import {clampPlainText} from '../render/footer/text';
-import {displayWidth, safeRenderWidth} from '../render/layout';
-import {createPointerRegionKey} from '../render/pointer-frame';
+import * as ansi from '../../terminal/ansi';
+import {activeBackground, resolveFooterTheme, tokenText} from '../../render/colors';
+import {clampPlainText} from '../../render/footer/text';
+import {displayWidth, safeRenderWidth} from '../../render/layout';
+import {createPointerRegionKey} from '../../render/pointer-frame';
 
-import type {TuiTheme} from '../render/colors';
-import type {PointerClickTarget, PointerRegion} from '../types/pointer';
+import type {TuiTheme} from '../../render/colors';
+import type {PointerClickTarget, PointerRegion} from '../../types/pointer';
 
 // 控件文本两侧各留一格背景，形成可点击的胶囊；不加箭头，避免窄终端下挤掉文案。
 const SCROLL_BOTTOM_LABEL = ' 回到底部 ';
@@ -46,12 +46,10 @@ export function renderScrollBottomSlot(width: number, options: ScrollBottomSlotO
   }
 
   const theme = resolveFooterTheme(options.theme);
-  // clampPlainText 保证裁剪结果非空且不超过 safeRenderWidth，居中差值因此不会为负；
-  // max(0) 只是防御：raw mode + alternate screen 下若让负值进入 ' '.repeat 抛 RangeError，
-  // 整个 TUI 会当场挂死，宁可控件位置错位也不要在这条渲染路径上崩。
+  // clampPlainText 已把宽度收在 safeRenderWidth 内，居中差值不会为负。
   const label = clampPlainText(SCROLL_BOTTOM_LABEL, width);
   const labelWidth = displayWidth(label);
-  const start = Math.max(0, Math.floor((safeRenderWidth(width) - labelWidth) / 2));
+  const start = Math.floor((safeRenderWidth(width) - labelWidth) / 2);
   const rendered = options.hovered
     ? activeBackground(theme, ansi.bold(tokenText(theme, 'accentStrong', label)))
     : activeBackground(theme, tokenText(theme, 'muted', label));

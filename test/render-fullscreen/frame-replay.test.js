@@ -8,7 +8,7 @@ const { renderBanner } = require('../../src/render/blocks/banner-renderer');
 const { splitRenderedBlock } = require('../../src/render/transcript-renderer');
 const { stripAnsi } = require('../../src/render/layout');
 const { createFullscreenAppRenderer } = require('../../src/render-fullscreen/app-renderer');
-const { renderFullscreenFrameLayout } = require('../../src/render-fullscreen/footer-layout');
+const { renderFullscreenFrameLayout } = require('../../src/render-fullscreen/frame-layout');
 
 const theme = createTuiTheme({});
 const COLUMNS = 80;

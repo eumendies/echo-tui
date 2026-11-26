@@ -1,13 +1,13 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const {UserQuestionContext} = require('../../src/app/state/user-question-context');
-const {ToolApprovalContext} = require('../../src/app/state/tool-approval-context');
+const {UserQuestionPrompt} = require('../../src/app/modal/user-question-prompt');
+const {ToolApprovalPrompt} = require('../../src/app/modal/tool-approval-prompt');
 
 const call = {callId: 'call-1', toolName: 'apply_patch', argumentsText: '{}'};
 
-test('UserQuestionContext mouse option handling confirms single choice and only toggles multi choice', async () => {
-  const single = new UserQuestionContext(() => {});
+test('UserQuestionPrompt mouse option handling confirms single choice and only toggles multi choice', async () => {
+  const single = new UserQuestionPrompt(() => {});
   const singleResult = single.request(call, {
     questions: [{question: '选择', multiSelect: false, options: [{label: 'A'}, {label: 'B'}]}]
   });
@@ -17,7 +17,7 @@ test('UserQuestionContext mouse option handling confirms single choice and only 
   single.handlePointerOption(1, true);
   assert.match((await singleResult).text, /"selected":"B"/);
 
-  const multi = new UserQuestionContext(() => {});
+  const multi = new UserQuestionPrompt(() => {});
   const multiResult = multi.request(call, {
     questions: [{question: '选择', multiSelect: true, options: [{label: 'A'}, {label: 'B'}]}]
   });
@@ -29,8 +29,8 @@ test('UserQuestionContext mouse option handling confirms single choice and only 
   await multiResult;
 });
 
-test('UserQuestionContext and ToolApprovalContext keep inline input clicks as focus-only actions', async () => {
-  const question = new UserQuestionContext(() => {});
+test('UserQuestionPrompt and ToolApprovalPrompt keep inline input clicks as focus-only actions', async () => {
+  const question = new UserQuestionPrompt(() => {});
   const questionResult = question.request(call, {
     questions: [{question: '填写', multiSelect: false, options: [{label: 'A'}]}]
   });
@@ -40,7 +40,7 @@ test('UserQuestionContext and ToolApprovalContext keep inline input clicks as fo
   question.cancelActiveRequest();
   await questionResult;
 
-  const approval = new ToolApprovalContext(() => {});
+  const approval = new ToolApprovalPrompt(() => {});
   const approvalResult = approval.request(call);
   const feedbackIndex = approval.getSurface().options.findIndex((option) => option.inlineInput);
   approval.handlePointerOption(feedbackIndex, true);

@@ -53,6 +53,10 @@ function createPointerRegionKey(region: PointerRegionIdentity): string {
     return `${region.owner}:composer:${target.control}`;
   }
 
+  if (target.kind === 'popover') {
+    return `${region.owner}:popover:${target.action}:${target.action === 'select' ? target.index : ''}`;
+  }
+
   return `${region.owner}:transcript:${target.action}:${target.key || ''}`;
 }
 

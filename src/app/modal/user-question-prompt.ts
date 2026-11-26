@@ -57,7 +57,7 @@ const OTHER_OPTION_PLACEHOLDER = 'Type your answer...';
 /**
  * 管理 ask_user_questions 的题目草稿、tab 导航和结果构造；不执行 agent continuation。
  */
-class UserQuestionContext {
+class UserQuestionPrompt {
   activeRequest: ActiveUserQuestionRequest | null;
   onUpdate: () => void;
   private readonly queuedRequests: ActiveUserQuestionRequest[];
@@ -690,5 +690,5 @@ function formatAnswerSummary(answer: AskUserQuestionsAnswer): string {
 }
 
 export {
-  UserQuestionContext
+  UserQuestionPrompt
 };

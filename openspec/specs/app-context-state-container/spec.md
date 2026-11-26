@@ -18,8 +18,10 @@
 - **THEN** `main.ts` SHALL 只面对单个 `AppContext` 组合根，不应拆箱并长期持有各个子 context 局部变量
 
 #### Scenario: AppContext 模块路径
-- **WHEN** `AppContext` 与相关 app 子 context 参与运行源码构建
-- **THEN** `AppContext`、`ComposerContext`、`ModelContext`、`RenderContext`、`TranscriptContext`、`TurnContext`、slash suggestion context、tool approval context 和 user question context 的运行源码实现路径 SHALL 位于 `src/app/` 下的 app 内部状态职责目录中
+- **WHEN** `AppContext` 与相关 app 模块参与运行源码构建
+- **THEN** `AppContext`、`ComposerContext`、`ModelContext`、`RenderContext`、`TranscriptContext`、`TurnContext`、slash suggestion context 等渲染快照实现的源码路径 SHALL 位于 `src/app/state/`
+- **THEN** 工具审批、用户问题、文件选择、启动更新与 status line 浮层这类独占键盘的提示面板 SHALL 位于 `src/app/modal/`
+- **THEN** `AppContext` SHALL NOT 导入具体提示面板类；其对审批状态的需求 SHALL 以结构化窄端口表达
 - **THEN** 这些模块 SHALL 通过仓库级 TypeScript 编译管线输出 CommonJS JavaScript 到 `dist/`
 
 ### Requirement: ModelContext 缓存模型展示状态
@@ -132,3 +134,4 @@ AppContext SHALL 持有最近一次真实 provider context usage 作为当前进
 - **AND** 新 provider usage 尚未返回
 - **THEN** AppContext MAY 保留并显示上一轮最近一次真实 usage
 - **THEN** 一旦新 provider usage 返回，AppContext SHALL 更新为新的 usage
+

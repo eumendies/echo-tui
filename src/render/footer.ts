@@ -6,13 +6,13 @@ import { constrainLayoutTail } from './footer/window';
 import { DEFAULT_RENDER_PREFERENCES } from '../config/app-settings-config';
 import { DEFAULT_TUI_THEME } from '../config/theme-config';
 import {createPointerFrame} from './pointer-frame';
+import { attachStatusLineActivity } from './footer/status-line-segments';
+import { FOOTER_TOP_PADDING_LINES, calculateFooterMaxLines, offsetCandidates, stampFooterRegions } from './footer-layout-utils';
 
-import type { FooterClickCandidate, FooterLayout, FooterRenderer, FooterWheelCandidate, PendingState, RenderState, StatusLineState, WorkingState } from '../types/render';
-import type { PointerFrame, PointerRect, PointerRegion } from '../types/pointer';
+import type { FooterLayout, FooterRenderer, RenderState } from '../types/render';
+import type { PointerFrame } from '../types/pointer';
 
-// 就地渲染在屏幕顶部保留的安全行数；全屏后端用它把「最大行数」换算成 footer 预算。
-export const FOOTER_TOP_PADDING_LINES = 2;
-const DEFAULT_TERMINAL_ROWS = 24;
+export { FOOTER_TOP_PADDING_LINES, calculateFooterMaxLines, offsetCandidates, stampFooterRegions } from './footer-layout-utils';
 // composer 自带边框；这里保留语义空行，分隔 transcript 与输入区而不画额外实线。
 const TRANSCRIPT_COMPOSER_SPACER_LINE = '';
 const TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT = 1;
@@ -226,8 +226,7 @@ export function createFooterRenderer(output: NodeJS.WriteStream = process.stdout
 /**
  * 选择并渲染 footer 的输入区：command surface / 只读 subagent 视图 / 普通 composer。
  *
- * 两种后端共用这一层——它决定"画哪种输入区"，但不决定 footer 首行与堆叠方式：
- * inline 在前面铺 pending 预览与固定空行，fullscreen 换成自己的槽位行。
+ * inline 在外层补 pending 预览与固定空行，本函数只选择并渲染输入区。
  * `pending` 即使不展示预览也参与 status line 的计时派生，因此照常传入。
  */
 export function renderFooterInputSurface(state: RenderState, maxFooterLines: number): FooterLayout {
@@ -249,8 +248,6 @@ export function renderFooterInputSurface(state: RenderState, maxFooterLines: num
 
 /**
  * inline footer 布局：pending 预览 + 固定空行 + 输入区，再裁剪与盖章。
- *
- * fullscreen 不走这里——它有自己的首行槽位与堆叠方式，只复用 `renderFooterInputSurface`。
  */
 export function renderFooterLayout(
   state: RenderState,
@@ -279,101 +276,12 @@ export function renderFooterLayout(
   return {...clipped, regions: stampFooterRegions(clipped, footerInteractionId || null)};
 }
 
-/**
- * 给可见候选区域补上归属身份与坐标空间，转成路由层可直接使用的完整区域。
- * 没有 pointer consumer 时不产出可执行区域，使"区域集合 == 可执行集合"保持在布局层。
- */
-export function stampFooterRegions(layout: FooterLayout, owner: string | null): PointerRegion[] {
-  if (!owner) {
-    return [];
-  }
-
-  return [
-    ...(layout.clickCandidates || []).map((region): PointerRegion => ({
-      kind: 'click',
-      space: 'footer',
-      owner,
-      target: {kind: 'command', target: region.target},
-      ...boundsOf(region),
-      hover: 'select'
-    })),
-    ...(layout.wheelCandidates || []).map((region): PointerRegion => ({
-      kind: 'wheel',
-      space: 'footer',
-      owner,
-      target: {pane: region.pane},
-      ...boundsOf(region)
-    }))
-  ];
-}
-
-/** 复制区域矩形，确保帧快照与布局对象不共享可写引用。 */
-function boundsOf(region: FooterClickCandidate | FooterWheelCandidate): PointerRect {
-  return {
-    rowStart: region.rowStart,
-    rowEnd: region.rowEnd,
-    columnStart: region.columnStart,
-    columnEnd: region.columnEnd
-  };
-}
-
-/**
- * 把候选区域平移到目标行坐标系（surface 相对行 → footer 相对行）。
- * 空列表或未提供时保持"未提供"，避免下游为无候选的帧处理空数组。
- */
-export function offsetCandidates<T extends FooterClickCandidate | FooterWheelCandidate>(candidates: T[] | undefined, rowOffset: number): T[] | undefined {
-  if (!candidates || candidates.length === 0) {
-    return undefined;
-  }
-
-  return candidates.map((candidate) => ({...candidate, rowStart: candidate.rowStart + rowOffset, rowEnd: candidate.rowEnd + rowOffset}));
-}
-
-/**
- * 计算 command surface 可使用的 footer 行数；需扣除 transcript 与 composer 之间的固定空行。
- */
+/** 从对应后端的终端保留行数推导命令面板高度。 */
 export function calculateCommandSurfaceMaxLines(rows: number | undefined, reservedTopRows = FOOTER_TOP_PADDING_LINES): number {
   return calculateCommandSurfaceMaxLinesForFooter(calculateFooterMaxLines(rows, reservedTopRows));
-}
-
-/**
- * 根据终端总行数与顶部预留计算 footer 可占用高度。
- * inline 预留两行避免局部 footer 写入 scrollback；fullscreen 用「会话窗口保底行数」作为预留。
- */
-export function calculateFooterMaxLines(rows: number | undefined, reservedTopRows = FOOTER_TOP_PADDING_LINES): number {
-  const terminalRows = Number.isFinite(rows) ? Number(rows) : DEFAULT_TERMINAL_ROWS;
-  return Math.max(1, Math.floor(terminalRows) - reservedTopRows);
 }
 
 /** 面板可用行数 = footer 上限减去 transcript/composer 之间的固定空行。 */
 function calculateCommandSurfaceMaxLinesForFooter(maxFooterLines: number): number {
   return Math.max(1, maxFooterLines - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT);
-}
-
-/**
- * 把响应中状态附加到 status line 的 mode 段，替代独立 thinking/working 行。
- */
-function attachStatusLineActivity(statusLine: StatusLineState | undefined, pending: PendingState | null, working: WorkingState | null): StatusLineState | undefined {
-  if (!statusLine) {
-    return undefined;
-  }
-
-  // 主 turn 的计时器优先：子 agent 的 elapsedMs 从它自己的 run 开始计，用它会让本轮累积时间看起来被重置。
-  // 只有在没有主 turn 计时器时才回退到子 agent 的 elapsed。
-  if (working) {
-    return {...statusLine, activity: {kind: 'working', elapsedMs: working.elapsedMs}};
-  }
-
-  if (pending?.kind === 'subagent' || pending?.kind === 'subagents') {
-    const elapsedMs = pending.kind === 'subagent'
-      ? pending.elapsedMs
-      : Math.max(0, ...pending.runs.map((run) => run.elapsedMs));
-    return {...statusLine, activity: {kind: 'working', elapsedMs}};
-  }
-
-  if (pending?.kind === 'thinking') {
-    return {...statusLine, activity: {kind: 'thinking', elapsedMs: pending.elapsedMs}};
-  }
-
-  return statusLine;
 }

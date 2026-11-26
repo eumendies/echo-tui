@@ -1,24 +1,31 @@
 import {INPUT_EVENTS} from '../input/event-types';
 
 import type {CommandSurface} from '../types/command';
+import type {ActiveFullscreenPopover, FullscreenPopoverSnapshot} from '../types/fullscreen-popover';
 import type {InputEvent, MouseWheelDirection} from '../types/input';
+import type {PointerClickTarget, PointerHandler} from '../types/pointer';
 import type {FooterMouseTarget, FooterWheelPane} from '../types/render';
-import type {AutoUpdateController} from './auto-update-controller';
-import type {FilePickerContext} from './state/file-picker-context';
 import type {AppContext} from './state/app-context';
-import type {ToolApprovalContext} from './state/tool-approval-context';
-import type {UserQuestionContext} from './state/user-question-context';
+import type {ModalPromptPort} from './modal/port';
+import type {StatusLinePopoverController} from './modal/status-line-popover-controller';
 import type {SubagentViewController} from './subagent-view-controller';
 
 type FooterRenderOwner = 'view' | 'btw' | 'main';
 
 type InputConsumerResult = boolean | void | Promise<boolean | void>;
 
+type PopoverInput = {
+  getSnapshot(): FullscreenPopoverSnapshot | null; // 当前浮层的绘制快照，不包含输入回调。
+  handleClick(target: Extract<PointerClickTarget, {kind: 'popover'}>): void; // 处理浮层内容和遮罩的激活。
+  handleWheel?(direction: MouseWheelDirection): void; // 仅可滚动的浮层声明此能力。
+};
+
 type InputConsumer = {
   id: string; // 在一次 footer frame 与当前输入仲裁之间关联的稳定身份。
   isActive(): boolean; // 返回该消费者此刻是否应优先接收语义输入。
   handleEvent(event: InputEvent): InputConsumerResult; // 处理键盘语义事件；仅 false 表示继续交给低优先级 fallback。
   getSurface?(owner: FooterRenderOwner): CommandSurface | null; // 按当前可见 owner 返回可投影的 footer surface；无 surface 时省略。
+  popover?: PopoverInput; // 覆盖 fullscreen 帧的浮层，不属于 footer surface 的区域协议。
   isModal?: boolean; // 标识全局 modal 层，供更新提示门控和静态 footer 重绘判断。
   canHandlePointer?(): boolean; // 返回当前 surface 是否实际支持 pointer，false 时不得因候选 region 启用鼠标协议。
   handlePointer?(target: FooterMouseTarget, activate: boolean): InputConsumerResult; // 处理已校准命中的鼠标语义 target；省略表示只支持键盘。
@@ -46,20 +53,43 @@ type LocalInputSurfacePort = {
   getSurface(): CommandSurface | null; // 返回 reference/MCP 等 main 持有的本地 surface。
 };
 
+/** 提示面板接入时由组合根补充的能力；面板本身只实现 ModalPromptPort。 */
+type ModalConsumerExtras = Partial<Pick<InputConsumer, 'isModal' | 'canHandlePointer' | 'canHandleWheel' | 'handlePointer' | 'handleWheel'>>;
+
 type ActiveInputRoutingOptions = {
   appContext: AppContext; // 提供 reference、model tuning、slash suggestion 与普通 app 瞬时状态。
-  autoUpdate: Pick<AutoUpdateController, 'getSurface' | 'handleEvent' | 'hasActiveRequest'>; // 最低优先级更新 modal。
+  autoUpdate: ModalPromptPort; // 最低优先级更新 modal。
   cancelReferencePreparation(): void; // 取消仍在准备中的会话引用总结。
   command: CommandInputPort; // 活跃 slash command session 的输入与 surface 端口。
   dispatchPendingMessage(): Promise<void>; // command session 关闭后重新尝试 queued message。
   exit(): void; // 保留 reference/local surface 对 Exit 的全局退出语义。
-  filePicker: Pick<FilePickerContext, 'getSurface' | 'handleEvent' | 'handlePointerEntry' | 'handleWheel' | 'hasActiveRequest'>; // composer @ 文件选择 surface。
+  filePicker: ModalPromptPort & {
+    handlePointerEntry(id: string, activate: boolean): boolean; // 文件选择条目的点击语义。
+    handleWheel(pane: FooterWheelPane, direction: MouseWheelDirection): boolean; // 列表滚轮。
+  }; // composer @ 文件选择 surface。
   localSurface: LocalInputSurfacePort; // main 持有的 reference error 与 MCP diagnostic surface。
   render(): void; // 需要主动重绘的 model/slash/local 语义入口。
   subagentView: Pick<SubagentViewController, 'handleEvent' | 'isActive'>; // 只读子 Agent窗口输入端口。
-  toolApproval: Pick<ToolApprovalContext, 'getSurface' | 'handleEvent' | 'handlePointerOption' | 'hasActiveRequest'>; // 工具审批 modal。
-  userQuestion: Pick<UserQuestionContext, 'getSurface' | 'handleEvent' | 'handlePointerOption' | 'handlePointerTab' | 'hasActiveRequest'>; // 用户问题 modal。
+  statusLinePopover: Pick<StatusLinePopoverController, 'isActive' | 'handleEvent' | 'getSnapshot' | 'close' | 'activate' | 'handleWheel'>; // 状态栏浮层自己的状态和输入操作，不进 ModalPromptPort。
+  toolApproval: ModalPromptPort & {
+    handlePointerOption(index: number, activate: boolean): boolean; // 审批选项的点击语义。
+  }; // 工具审批 modal。
+  userQuestion: ModalPromptPort & {
+    handlePointerOption(index: number, activate: boolean): boolean; // 问题选项的点击语义。
+    handlePointerTab(index: number): boolean; // 多问题之间的页签切换。
+  }; // 用户问题 modal。
 };
+
+/** 把提示面板映射成消费者条目；id 与 modal 标记由组合根决定，面板不感知链路位置。 */
+function withModal(id: string, prompt: ModalPromptPort, extras: ModalConsumerExtras = {}): InputConsumer {
+  return {
+    id,
+    isActive: () => prompt.hasActiveRequest(),
+    getSurface: () => prompt.getSurface(),
+    handleEvent: (event) => prompt.handleEvent(event),
+    ...extras
+  };
+}
 
 /**
  * 按组合根给定的固定顺序解析当前有效输入消费者；不缓存 active 状态，避免异步 modal 关闭后需要手工恢复下层。
@@ -79,6 +109,35 @@ class ActiveInputResolver {
   /** 返回当前有效消费者可展示的 footer surface；owner 边界由消费者自身保持。 */
   getSurface(owner: FooterRenderOwner): CommandSurface | null {
     return this.resolve()?.getSurface?.(owner) || null;
+  }
+
+  /** 只投影当前接管输入的浮层；更高层接管时不向下找仍打开的菜单。 */
+  getActivePopover(): ActiveFullscreenPopover | null {
+    const consumer = this.resolve();
+    const snapshot = consumer?.popover?.getSnapshot();
+    return consumer && snapshot ? {owner: consumer.id, snapshot} : null;
+  }
+
+  /** 绑定帧区域的固定 owner；旧区域可以拦住点击，但只有当前消费者能接收它。 */
+  createPopoverPointerHandlers(): PointerHandler[] {
+    return this.consumers.flatMap<PointerHandler>((consumer) => {
+      const popover = consumer.popover;
+      if (!popover) return [];
+
+      return [{
+        id: consumer.id,
+        handlePointer: (target, phase) => {
+          if (phase === 'activate' && target.kind === 'popover' && this.resolve() === consumer) {
+            popover.handleClick(target);
+          }
+        },
+        handleWheel: (target, direction) => {
+          if (target.pane === 'popover' && this.resolve() === consumer) {
+            popover.handleWheel?.(direction);
+          }
+        }
+      }];
+    });
   }
 
   /** 返回当前 active modal 的 surface，供不应周期重绘静态卡片的调用点判断。 */
@@ -111,53 +170,39 @@ class ActiveInputResolver {
  */
 function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInputResolver {
   return new ActiveInputResolver([
-    {
-      id: 'user-question',
-      isActive: () => options.userQuestion.hasActiveRequest(),
-      handleEvent: (event) => options.userQuestion.handleEvent(event),
-      getSurface: () => options.userQuestion.getSurface(),
+    withModal('user-question', options.userQuestion, {
       isModal: true,
-      handlePointer(target, activate) {
-        if (target.kind === 'choice_option') {
-          return options.userQuestion.handlePointerOption(target.index, activate && !target.inlineInput);
-        }
-        return target.kind === 'choice_tab' ? options.userQuestion.handlePointerTab(target.index) : false;
-      }
-    },
-    {
-      id: 'tool-approval',
-      isActive: () => options.toolApproval.hasActiveRequest(),
-      handleEvent: (event) => options.toolApproval.handleEvent(event),
-      getSurface: () => options.toolApproval.getSurface(),
+      handlePointer: (target, activate) => target.kind === 'choice_option'
+        ? options.userQuestion.handlePointerOption(target.index, activate && !target.inlineInput)
+        : target.kind === 'choice_tab' ? options.userQuestion.handlePointerTab(target.index) : false
+    }),
+    withModal('tool-approval', options.toolApproval, {
       isModal: true,
-      handlePointer(target, activate) {
-        return target.kind === 'choice_option'
-          ? options.toolApproval.handlePointerOption(target.index, activate && !target.inlineInput)
-          : false;
-      }
-    },
-    {
-      id: 'file-picker',
-      isActive: () => options.filePicker.hasActiveRequest(),
-      handleEvent(event) {
-        options.filePicker.handleEvent(event);
-        return true;
-      },
-      getSurface: () => options.filePicker.getSurface(),
+      handlePointer: (target, activate) => target.kind === 'choice_option'
+        ? options.toolApproval.handlePointerOption(target.index, activate && !target.inlineInput)
+        : false
+    }),
+    withModal('file-picker', options.filePicker, {
       isModal: true,
-      handlePointer(target, activate) {
-        return target.kind === 'file_picker_entry'
-          ? options.filePicker.handlePointerEntry(target.id, activate)
-          : false;
-      },
+      handlePointer: (target, activate) => target.kind === 'file_picker_entry'
+        ? options.filePicker.handlePointerEntry(target.id, activate)
+        : false,
       handleWheel: (pane, direction) => options.filePicker.handleWheel(pane, direction)
-    },
+    }),
+    withModal('auto-update', options.autoUpdate, {isModal: true}),
     {
-      id: 'auto-update',
-      isActive: () => options.autoUpdate.hasActiveRequest(),
-      handleEvent: (event) => options.autoUpdate.handleEvent(event),
-      getSurface: () => options.autoUpdate.getSurface(),
-      isModal: true
+      id: 'status-line-popover',
+      isActive: () => options.statusLinePopover.isActive(),
+      // 非导航键由菜单先关闭并返回 false，交回 composer fallback 继续处理。
+      handleEvent: (event) => options.statusLinePopover.handleEvent(event),
+      popover: {
+        getSnapshot: () => options.statusLinePopover.getSnapshot(),
+        handleClick(target) {
+          if (target.action === 'dismiss') options.statusLinePopover.close();
+          else options.statusLinePopover.activate(target.index);
+        },
+        handleWheel: (direction) => options.statusLinePopover.handleWheel(direction)
+      }
     },
     {
       id: 'subagent-view',
@@ -255,7 +300,8 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
 
 export {
   ActiveInputResolver,
-  createActiveInputRouting
+  createActiveInputRouting,
+  withModal
 };
 
 export type {

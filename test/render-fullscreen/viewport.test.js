@@ -9,8 +9,8 @@ const {
   isFollowing,
   resetViewport,
   scrollViewport
-} = require('../../src/render-fullscreen/viewport');
-const { appendLines, createLineBuffer, getBufferLineCount, getBufferWindow } = require('../../src/render-fullscreen/line-buffer');
+} = require('../../src/render-fullscreen/transcript/viewport');
+const { appendLines, createLineBuffer, getBufferLineCount, getBufferWindow } = require('../../src/render-fullscreen/transcript/line-buffer');
 
 test('viewport starts in follow mode and resets back to it', () => {
   const viewport = createTranscriptViewport();

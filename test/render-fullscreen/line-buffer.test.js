@@ -10,7 +10,7 @@ const {
   replaceBuffer,
   resolveLineBufferLimit,
   setBufferLimit
-} = require('../../src/render-fullscreen/line-buffer');
+} = require('../../src/render-fullscreen/transcript/line-buffer');
 
 test('line buffer appends projected content by physical line and drops the trailing boundary newline', () => {
   const buffer = createLineBuffer(100);

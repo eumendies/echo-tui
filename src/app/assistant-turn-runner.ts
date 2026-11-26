@@ -8,15 +8,15 @@ import type {ToolApprovalRequest, ToolCall, ToolResultAttachment} from '../types
 import type {SubagentTranscriptRecord, TranscriptRecord, UserTranscriptMetadata} from '../types/transcript';
 import type {AppContext} from './state/app-context';
 import type {SessionTitleGenerator} from './session-title-generator';
-import type {ToolApprovalContext} from './state/tool-approval-context';
+import type {ToolApprovalPrompt} from './modal/tool-approval-prompt';
 import type {ToolApprovalReviewer} from './tool-approval/resolver';
-import type {UserQuestionContext} from './state/user-question-context';
+import type {UserQuestionPrompt} from './modal/user-question-prompt';
 
 type AssistantTurnRunnerInput = {
   appContext: AppContext;
   runAgent: RunAgent;
-  toolApproval: ToolApprovalContext;
-  userQuestion: UserQuestionContext;
+  toolApproval: ToolApprovalPrompt;
+  userQuestion: UserQuestionPrompt;
   userText: string;
   userRequestText: string; // 展开前的用户原始输入，不能退化为 provider-facing 展开文本。
   displayText?: string;

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 
 const {SubagentRunContext} = require('../../src/app/state/subagent-run-context');
-const {ToolApprovalContext} = require('../../src/app/state/tool-approval-context');
+const {ToolApprovalPrompt} = require('../../src/app/modal/tool-approval-prompt');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 
 function createRecord(event, overrides = {}) {
@@ -171,7 +171,7 @@ test('SubagentRunContext accepts one cancelled terminal per parent-cancelled run
 });
 
 test('explorer permission reuses allow-all session grants without opening a surface', () => {
-  const context = new ToolApprovalContext(() => {});
+  const context = new ToolApprovalPrompt(() => {});
   context.allowAllForSession = true;
   const call = {
     callId: 'inner-bash',
@@ -190,7 +190,7 @@ test('explorer permission reuses allow-all session grants without opening a surf
 });
 
 test('explorer permission can cache and reuse the same Bash command grant as primary approval', async () => {
-  const context = new ToolApprovalContext(() => {});
+  const context = new ToolApprovalPrompt(() => {});
   const call = {
     callId: 'inner-bash-feedback',
     toolName: 'run_bash_command',
@@ -229,17 +229,17 @@ test('explorer permission can cache and reuse the same Bash command grant as pri
 
 test('custom and malformed subagent permission titles use safe directory identities', () => {
   const call = {callId: 'custom-approval', toolName: 'apply_patch', argumentsText: '{}'};
-  const custom = new ToolApprovalContext(() => {});
+  const custom = new ToolApprovalPrompt(() => {});
   custom.request(call, {origin: {kind: 'subagent', agentName: 'security-reviewer', runId: 'custom-run'}});
   assert.equal(custom.getSurface().title, 'PERMISSION · security-reviewer');
 
-  const malformed = new ToolApprovalContext(() => {});
+  const malformed = new ToolApprovalPrompt(() => {});
   malformed.request(call, {origin: {kind: 'subagent', agentName: 'safe\u001b[31m\nINJECTED', runId: 'bad-run'}});
   assert.equal(malformed.getSurface().title, 'PERMISSION · Subagent');
 });
 
 test('tool approval queues concurrent subagent requests and promotes them in FIFO order', async () => {
-  const context = new ToolApprovalContext(() => {});
+  const context = new ToolApprovalPrompt(() => {});
   const callA = {callId: 'bash-a', toolName: 'run_bash_command', argumentsText: JSON.stringify({command: 'node a.js'})};
   const callB = {callId: 'bash-b', toolName: 'run_bash_command', argumentsText: JSON.stringify({command: 'node b.js'})};
   const decisionA = context.request(callA, {preview: 'node a.js', origin: {kind: 'subagent', agentName: 'explorer', runId: 'run-1'}});
@@ -260,7 +260,7 @@ test('tool approval queues concurrent subagent requests and promotes them in FIF
 });
 
 test('tool approval resolves all active and queued requests on cancellation', async () => {
-  const context = new ToolApprovalContext(() => {});
+  const context = new ToolApprovalPrompt(() => {});
   const decisionA = context.request({callId: 'a', toolName: 'apply_patch', argumentsText: '{}'}, {preview: 'patch a'});
   const decisionB = context.request({callId: 'b', toolName: 'apply_patch', argumentsText: '{}'}, {preview: 'patch b'});
 

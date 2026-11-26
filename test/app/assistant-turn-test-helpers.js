@@ -1,6 +1,6 @@
 const {AppContext} = require('../../src/app/state/app-context');
-const {ToolApprovalContext} = require('../../src/app/state/tool-approval-context');
-const {UserQuestionContext} = require('../../src/app/state/user-question-context');
+const {ToolApprovalPrompt} = require('../../src/app/modal/tool-approval-prompt');
+const {UserQuestionPrompt} = require('../../src/app/modal/user-question-prompt');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {createObservation} = require('../../src/observation/observation-projector');
 
@@ -156,8 +156,8 @@ function createHarness(options = {}) {
     hookEvents,
     input: {
       appContext,
-      toolApproval: new ToolApprovalContext(() => {}),
-      userQuestion: new UserQuestionContext(() => {}),
+      toolApproval: new ToolApprovalPrompt(() => {}),
+      userQuestion: new UserQuestionPrompt(() => {}),
       userText: 'hello',
       userRequestText: 'hello',
       renderRecords(records) {

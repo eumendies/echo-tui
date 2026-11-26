@@ -256,7 +256,7 @@ export type FooterLayout = {
   showCursor: boolean;
   clickCandidates?: FooterClickCandidate[]; // surface 产出的可点候选（footer 相对、无身份）。
   wheelCandidates?: FooterWheelCandidate[]; // surface 产出的可滚候选，独立于可点候选。
-  regions?: PointerRegion[]; // 完整指针区域；仅 footer 组合层填充，surface 级布局留空。
+  regions?: PointerRegion[]; // 已绑定 owner 的区域；footer 相对行以当前布局的首行为原点。
 };
 
 export type ComposerLayout = Omit<FooterLayout, 'showCursor' | 'regions'>;
