@@ -167,10 +167,8 @@ async function confirmCopy(session: CommandSession<CopyCommandData>, host: Comma
   }
 
   host.session.close();
-  host.transcript.append({
-    role: 'local_notice',
-    text: `已复制 ${selectedCount} 条消息到剪贴板。`
-  });
+  // 复制结果是「刚才那一下」的反馈：不进 transcript，避免污染会话与 resume 后的历史。
+  host.notice.notify({level: 'success', text: `已复制 ${selectedCount} 条消息`});
 }
 
 function findLastIndex<T>(items: T[], predicate: (item: T) => boolean): number {

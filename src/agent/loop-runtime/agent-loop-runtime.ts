@@ -345,7 +345,8 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
     }
 
     function commitProviderRetry(retry: ProviderRetry): void {
-      recordRegion.push({role: 'local_notice', text: retry.message});
+      // 重试只是本轮内的瞬时状态：不写入运行记录区，否则会与 app 记录区产生下标错位，
+      // 让 compact 边界在两边指向不同记录。提示本身由 app 侧以瞬时通知呈现。
       callbacks.onProviderRetry?.(retry);
     }
 

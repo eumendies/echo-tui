@@ -179,6 +179,7 @@ function createHostHarness(options = {}) {
     },
     appContext,
     renderRecords() {},
+    notifyNotice() {},
     exit() {},
     // CommandHostApp['assistant'] 要求该端口可用；缺失会让 fake host 不满足真实协议。
     submitUserMessage: async () => true,
@@ -243,8 +244,8 @@ test('createCommandHost composes the complete command protocol from domain ports
   // 端口集合是运行时协议：每个域都必须存在；插入顺序不是契约。
   assert.deepEqual(Object.keys(host).sort(), [
     'agents', 'assistant', 'background', 'btw', 'clipboard', 'config', 'context', 'diff', 'hooks',
-    'mcp', 'memory', 'mode', 'model', 'reference', 'skills', 'status', 'theme', 'transcript', 'ui',
-    'undo', 'usage', 'view'
+    'mcp', 'memory', 'mode', 'model', 'notice', 'reference', 'skills', 'status', 'theme', 'transcript',
+    'ui', 'undo', 'usage', 'view'
   ]);
   for (const method of ['listSessionSummaries', 'loadSessionPreview', 'cancelPreparation', 'prepare', 'prepareForSubmission']) {
     assert.equal(typeof host.reference[method], 'function', method);

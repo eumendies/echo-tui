@@ -287,7 +287,9 @@ class FullscreenAppRenderer implements AppRenderer {
     if (resyncSelection) {
       this.selection.resyncDragged();
     }
-    const windowLines = layout.overlay
+    // 只有遮挡型浮层抑制选区高亮；瞬态通知卡片只是显示层叠加，选区照常绘制。
+    const blockingOverlay = layout.overlay?.kind === 'blocking';
+    const windowLines = blockingOverlay
       ? window.lines
       : this.selection.highlight(window.lines, backgroundSgrParam(resolveFooterTheme(state.theme).colors.selectionBackground));
     const frame = composeFullscreenFrame(windowLines, layout);
@@ -310,6 +312,8 @@ class FullscreenAppRenderer implements AppRenderer {
   private rememberFrame(layout: FullscreenFrameLayout): PointerFrame {
     const footerHeight = layout.footer.lines.length;
     const footerTopStable = footerHeight === this.lastFooterHeight;
+    // 遮挡型浮层独占会话窗口的指针语义；瞬态通知只覆盖显示，底层交互照常发布。
+    const blockingOverlay = layout.overlay?.kind === 'blocking';
     this.lastFooterHeight = footerHeight;
     this.lastWindowRows = layout.windowRows;
     this.renderVersion += 1;
@@ -324,8 +328,8 @@ class FullscreenAppRenderer implements AppRenderer {
       regions: [
         ...(layout.footer.regions || []),
         ...layout.overlayRegions,
-        ...(layout.overlay ? [] : createTranscriptSelectionRegions(layout, this.lastPreparedState)),
-        ...(layout.overlay ? [] : createViewportWheelRegions(layout, this.lastPreparedState))
+        ...(blockingOverlay ? [] : createTranscriptSelectionRegions(layout, this.lastPreparedState)),
+        ...(blockingOverlay ? [] : createViewportWheelRegions(layout, this.lastPreparedState))
       ]
     });
   }

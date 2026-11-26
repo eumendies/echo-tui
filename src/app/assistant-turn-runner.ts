@@ -11,6 +11,7 @@ import type {SessionTitleGenerator} from './session-title-generator';
 import type {ToolApprovalPrompt} from './modal/tool-approval-prompt';
 import type {ToolApprovalReviewer} from './tool-approval/resolver';
 import type {UserQuestionPrompt} from './modal/user-question-prompt';
+import type {TransientNotice} from '../types/notice';
 
 type AssistantTurnRunnerInput = {
   appContext: AppContext;
@@ -30,6 +31,7 @@ type AssistantTurnRunnerInput = {
   observationScope: AssistantTurnScope;
   renderRecords: (records: TranscriptRecord[]) => void;
   render: (finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>) => void;
+  notifyNotice: (notice: TransientNotice) => void; // 瞬时反馈出口；provider 重试等一次性状态不进 transcript。
   toolApprovalReviewer?: ToolApprovalReviewer; // 仅交互式 auto 审批使用的独立模型判断器。
   sessionTitleGenerator?: SessionTitleGenerator; // 会话标题生成器；未提供时完全不发起标题请求。
 };
@@ -56,7 +58,8 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
     observation,
     observationScope: initialObservationScope,
     renderRecords,
-    render
+    render,
+    notifyNotice
   } = input;
   appContext.beginChangeCheckpoint();
   let interactionMode = metadata?.interactionMode ?? appContext.getInteractionMode();
@@ -179,11 +182,8 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
           return;
         }
 
-        render();
-        renderRecords([appContext.transcriptContext.appendRecord({
-          role: 'local_notice',
-          text: retry.message
-        })]);
+        // 重试是本轮内的瞬时状态：只提示、不落盘，避免污染会话历史与压缩边界。
+        notifyNotice({level: 'warning', text: retry.message});
       },
       onContextUsage(usage) {
         if (!isCurrentTurn()) {

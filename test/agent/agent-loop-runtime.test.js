@@ -2055,7 +2055,7 @@ test('createAgentLoopRuntime keeps active todo suffix after compaction removes o
   assert.match(providerRecords[1].at(-1).text, /\[todo_1\] survive compaction/);
 });
 
-test('createAgentLoopRuntime records provider retry notices across tool continuation', async () => {
+test('createAgentLoopRuntime reports provider retries without recording them', async () => {
   const providerRecords = [];
   const retries = [];
   const retry = {
@@ -2096,7 +2096,10 @@ test('createAgentLoopRuntime records provider retry notices across tool continua
   assert.equal(result, 'done');
   assert.deepEqual(retries, [retry]);
   assert.equal(providerRecords.length, 2);
-  assert.ok(providerRecords[1].some((record) => record.role === 'local_notice' && record.text === retry.message));
+  // 重试通知不进入运行记录区：两个记录区（runtime / app）必须保持同构，压缩边界才不会错位。
+  for (const records of providerRecords) {
+    assert.equal(records.some((record) => record.role === 'local_notice' && record.text === retry.message), false);
+  }
 });
 
 test('createAgentLoopRuntime emits tool lifecycle hooks without changing continuation', async () => {

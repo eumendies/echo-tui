@@ -1,0 +1,161 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {createTuiTheme} = require('../../src/config/theme-config');
+const {createComposer} = require('../../src/input/composer');
+const {DEFAULT_RENDER_PREFERENCES} = require('../../src/config/app-settings-config');
+const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
+const {renderFullscreenFrameLayout, composeFullscreenFrame} = require('../../src/render-fullscreen/frame-layout');
+const {renderNoticePopover} = require('../../src/render-fullscreen/overlay/notice-popover');
+
+const theme = createTuiTheme({});
+
+function createState(overrides = {}) {
+  return {
+    composer: createComposer('draft'),
+    commandSurface: null,
+    pending: null,
+    working: null,
+    statusLine: {projectName: 'echo_tui', model: {kind: 'default', label: 'gpt-4o', effort: 'medium'}, mode: 'idle'},
+    theme,
+    renderPreferences: DEFAULT_RENDER_PREFERENCES,
+    mouseInteractionEnabled: true,
+    rows: 20,
+    width: 80,
+    ...overrides
+  };
+}
+
+const NOTICE = {kind: 'notice', level: 'success', text: '已复制 2 条消息', detail: '已写入剪贴板。'};
+// 卡片正文行预算：标题最多 2 行 + 说明最多 3 行；这里只用于长文本截断的边界断言。
+const MAX_CONTENT_ROWS = 5;
+
+function renderFrame(state, snapshot = NOTICE) {
+  const layout = renderFullscreenFrameLayout(state, {popover: snapshot ? {owner: 'notice-popover', snapshot} : null});
+  const windowLines = Array.from({length: layout.windowRows}, () => 'left-content-padding'.padEnd(79, '.'));
+  return {frame: composeFullscreenFrame(windowLines, layout), layout, windowLines};
+}
+
+test('the card sits in the bottom-right corner of the transcript window', () => {
+  const state = createState();
+  const {layout, frame} = renderFrame(state);
+  const {overlay} = layout;
+
+  assert.equal(overlay.kind, 'floating');
+  assert.equal(overlay.topRow + overlay.lines.length, layout.windowRows);
+  assert.equal(overlay.columnStart + displayWidth(overlay.lines[0]) - 1, safeRenderWidth(state.width));
+  // 卡片不改变 footer 行数、窗口高度与光标可见性。
+  assert.equal(layout.windowRows + layout.footer.lines.length, layout.rows);
+  assert.equal(layout.overlayRegions.length, 0);
+  assert.equal(layout.transcriptDim, undefined);
+  assert.equal(layout.footer.showCursor, true);
+  // 卡片上下各留一行底色，正文不贴边。
+  assert.match(stripAnsi(overlay.lines[0]), /^ +$/);
+  assert.match(stripAnsi(overlay.lines[1]), /▌ ✓ 已复制 2 条消息/);
+  assert.match(stripAnsi(overlay.lines[2]), /▌   已写入剪贴板。/);
+  assert.match(stripAnsi(overlay.lines[3]), /^ +$/);
+  // 帧里卡片左侧仍是会话内容。
+  assert.match(stripAnsi(frame[overlay.topRow + 1]), /^left-content-padding/);
+});
+
+test('the notice card never dims, moves or rewrites the surrounding transcript', () => {
+  const state = createState();
+  const without = renderFrame(state, null);
+  const withCard = renderFrame(state);
+  const {overlay} = withCard.layout;
+
+  assert.equal(withCard.layout.windowRows, without.layout.windowRows);
+  assert.deepEqual(withCard.layout.footer.lines, without.layout.footer.lines);
+  for (let row = 0; row < without.layout.windowRows; row += 1) {
+    const covered = row >= overlay.topRow && row < overlay.topRow + overlay.lines.length;
+    assert.equal(withCard.frame[row], covered ? withCard.frame[row] : without.frame[row], `row ${row}`);
+    assert.ok(stripAnsi(withCard.frame[row]).startsWith('left-content-padding'), `row ${row}`);
+  }
+});
+
+test('short windows drop the padding instead of cutting the title', () => {
+  const state = createState({rows: 8});
+  const {layout} = renderFrame(state);
+  const {overlay} = layout;
+
+  // 矮窗口优先保住正文：标题与说明都在，省略的是上下留白。
+  assert.ok(overlay.lines.length <= layout.windowRows);
+  assert.match(stripAnsi(overlay.lines[0]), /已复制 2 条消息/);
+  assert.match(stripAnsi(overlay.lines[1]), /已写入剪贴板。/);
+});
+
+test('a single remaining window row keeps the title and drops the detail', () => {
+  const render = renderNoticePopover({state: createState(), snapshot: NOTICE, windowRows: 1});
+
+  assert.equal(render.overlay.lines.length, 1);
+  assert.match(stripAnsi(render.overlay.lines[0]), /已复制 2 条消息/);
+});
+
+test('a long title never pushes the card above the window', () => {
+  const render = renderNoticePopover({
+    state: createState(),
+    snapshot: {kind: 'notice', level: 'info', text: '提示'.repeat(80)},
+    windowRows: 2
+  });
+
+  assert.equal(render.overlay.lines.length, 2);
+  assert.equal(render.overlay.topRow, 0);
+});
+
+test('no window rows means no card', () => {
+  assert.equal(renderNoticePopover({state: createState(), snapshot: NOTICE, windowRows: 0}), null);
+  assert.equal(renderNoticePopover({state: createState({width: 6}), snapshot: NOTICE, windowRows: 4}), null);
+});
+
+test('narrow terminals shrink the card to the safe render width and wrap the text', () => {
+  const state = createState({width: 28});
+  const {layout} = renderFrame(state, {...NOTICE, text: '剪贴板不可用', detail: '复制选区失败：未找到可用的剪贴板命令'});
+  const {overlay} = layout;
+
+  assert.equal(displayWidth(overlay.lines[0]), safeRenderWidth(28));
+  assert.equal(overlay.columnStart, 1);
+  const text = stripAnsi(overlay.lines.join('\n'));
+  assert.match(text, /剪贴板不可用/);
+  assert.match(text, /复制选区失败/);
+});
+
+test('long text is truncated with an ellipsis instead of pushing the card wider', () => {
+  const state = createState();
+  const {overlay} = renderNoticePopover({
+    state,
+    snapshot: {kind: 'notice', level: 'error', text: '失败'.repeat(200)},
+    windowRows: 6
+  });
+  const content = overlay.lines.filter((line) => stripAnsi(line).trim() !== '');
+
+  assert.ok(content.length <= MAX_CONTENT_ROWS);
+  for (const line of overlay.lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(state.width));
+  }
+  assert.match(stripAnsi(content.at(-1)), /…/);
+});
+
+test('levels pick their own accent without changing the card background', () => {
+  const backgrounds = new Set();
+
+  for (const [level, icon] of [['success', '✓'], ['info', '●'], ['warning', '!'], ['error', '✕']]) {
+    const {overlay} = renderNoticePopover({state: createState(), snapshot: {kind: 'notice', level, text: '提示'}, windowRows: 6});
+    const body = overlay.lines[1];
+    assert.match(stripAnsi(body), new RegExp(`▌ ${icon} 提示`));
+    backgrounds.add(body.slice(body.lastIndexOf('\x1b[48;5;'), body.lastIndexOf('\x1b[48;5;') + 12));
+  }
+  assert.equal(backgrounds.size, 1);
+});
+
+test('control characters are stripped before rendering', () => {
+  const {overlay} = renderNoticePopover({
+    state: createState(),
+    snapshot: {kind: 'notice', level: 'info', text: '\x1b[31m红\x07色\x1b[0m'},
+    windowRows: 6
+  });
+
+  assert.doesNotMatch(overlay.lines.join(''), /\x07/);
+  // 通知文本自带的 SGR 不能改写卡片样式：净化后只剩字面文本。
+  assert.equal((overlay.lines.join('').match(/\x1b\[31m/g) || []).length, 0);
+  assert.match(stripAnsi(overlay.lines[1]), /红色/);
+});

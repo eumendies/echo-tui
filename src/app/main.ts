@@ -44,7 +44,8 @@ import {PointerRouter} from './pointer/pointer-router';
 import {createSelectionAutoscroll, type SelectionAutoscroll} from './pointer/selection-autoscroll';
 import {createRenderCoordinator} from './render-coordinator';
 import {StatusLinePopoverController} from './modal/status-line-popover-controller';
-import {createLocalNoticeEmitter} from './local-notice-emitter';
+import {NoticePopoverController} from './notice-popover-controller';
+import {createNoticeEmitter} from './notice-emitter';
 import {writeClipboardText} from './clipboard';
 
 /** 指针 handler 返回的 Promise 只做失败吞掉，避免未处理拒绝影响终端协议事件。 */
@@ -92,8 +93,12 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   const fullscreenBackend = renderMode === 'fullscreen' && Boolean(input.isTTY && output.isTTY);
   const terminal = setupTerminal(input, output, {fullscreen: fullscreenBackend});
   // 输出后端在启动时固定：inline 就地追加 scrollback，fullscreen 使用 alternate screen 与行缓冲。
+  // 一帧至多一个浮层：接管输入的菜单优先，其次是只覆盖显示的瞬态通知。
   const renderer = fullscreenBackend
-    ? createFullscreenAppRenderer(output, {getActivePopover: () => activeInputResolver.getActivePopover()})
+    ? createFullscreenAppRenderer(output, {
+      getActivePopover: () => activeInputResolver.getActivePopover()
+        ?? (noticeVisible() ? noticePopover.getSnapshot() : null)
+    })
     : createAppRenderer(output);
   const transcriptStore = createTranscriptStore();
   const sessionApprovalsStore = createSessionApprovalsStore(transcriptStore);
@@ -140,7 +145,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     getSessionId: () => appContext.transcriptContext.getCurrentSessionId(),
     onPersistError(error, operation) {
       observation.sessionApprovalsStoreFailed({error, operation});
-      localNotices.emit('会话工具授权读写失败：本次会话仍生效，重启后可能需要重新审批。', 'error');
+      notices.record('会话工具授权读写失败：本次会话仍生效，重启后可能需要重新审批。', 'error');
     },
     store: sessionApprovalsStore
   });
@@ -153,6 +158,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
       pending: appContext.turnContext.getPending(),
       responding: appContext.turnContext.responding
     }),
+    notifyNotice: (notice) => notices.notify(notice),
     render: (finalizeRecord) => renderCoordinator.render(finalizeRecord, 'btw'),
     renderRecords: (records) => renderCoordinator.renderRecords(records, 'btw'),
     repaint: () => renderCoordinator.renderResizeRecovery()
@@ -181,16 +187,21 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     viewStore
   });
 
+  // 瞬时通知：只覆盖显示，不参与输入仲裁、不落盘；计时统一由 activity tick 推进。
+  const noticePopover = new NoticePopoverController({onChange: () => renderCoordinator.render()});
+
   // 终态通知只在当前会话身份下写入,清理期间与迟到回调都不得污染新会话。
-  const localNotices = createLocalNoticeEmitter({
+  const notices = createNoticeEmitter({
     appContext,
-    renderRecords: (records) => renderCoordinator.renderRecords(records, 'main')
+    renderRecords: (records) => renderCoordinator.renderRecords(records, 'main'),
+    // inline 后端没有浮层出口，notify 侧会自动退化为可追溯记录。
+    noticeSink: fullscreenBackend ? noticePopover : null
   });
 
   const statusLinePopover = new StatusLinePopoverController({
     modelContext: appContext.modelContext,
     onChange: () => renderCoordinator.render(),
-    onError: (message: string) => localNotices.emit(message, 'error')
+    onError: (message: string) => notices.notify({level: 'error', text: message})
   });
 
   notifyBackgroundTaskSettled = (view: BackgroundTaskView): void => {
@@ -198,14 +209,14 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     if (view.reference.sessionId !== appContext.transcriptContext.getCurrentSessionId()) return;
 
     // 子进程退出是任意时刻的异步事件:turn 进行中排队,到安全边界再落盘。
-    localNotices.emit(formatBackgroundTaskNotice(view));
+    notices.record(formatBackgroundTaskNotice(view));
   };
   notifyBackgroundTaskRuntimeError = (message: string, sessionId: string): void => {
     if (lifecycle === 'stopped') return;
     // 归属会话来自任务本身:切换到新会话后,旧会话的故障不得写进新会话。
     if (sessionId !== appContext.transcriptContext.getCurrentSessionId()) return;
 
-    localNotices.emit(message, 'error');
+    notices.record(message, 'error');
   };
 
   /**
@@ -288,10 +299,21 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   /** 先推进自动更新的空闲提示，再由渲染协调器决定当前 owner 是否需要计时重绘。 */
   function tickActivity(): void {
     if (lifecycle === 'stopped') return;
+    // 通知被别的消费者压住时冻结计时：用户回到普通输入态后继续显示剩余时长。
+    if (noticePopover.tick(ACTIVITY_REDRAW_INTERVAL_MS, noticeVisible())) renderCoordinator.render();
     // 响应占用结束后统一提交积压的异步通知;drain 自身在忙碌时保持排队。
-    localNotices.drain();
+    notices.drain();
     autoUpdate.tick();
     renderCoordinator.renderTimedActivity();
+  }
+
+  /**
+   * 瞬时通知只在普通输入态可见：任何接管输入的消费者（审批、提问、文件选择、命令会话、
+   * 子 Agent 视图、遮挡型浮层、模型调节、本地提示 surface、斜杠补全）活跃时都要隐藏并冻结计时。
+   * 单一布尔是有意取舍——宁可多让，也不在竞争界面上叠加卡片。
+   */
+  function noticeVisible(): boolean {
+    return activeInputResolver.resolve() === null;
   }
 
   // 其余交互状态在命令与提交控制器之前建立；组装期间不处理输入。
@@ -311,6 +333,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   const commandHost = createCommandHost({
     appContext,
     renderRecords: (records) => renderCoordinator.renderRecords(records, 'main'),
+    notifyNotice: (notice) => notices.notify(notice),
     btw: {
       open: (initialQuestion) => {
         // /btw 与 subagent 会话窗口互斥；打开临时会话前先静默关闭窗口。
@@ -468,9 +491,11 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
       renderCoordinator.render();
       if (!text) return;
 
-      // 复制失败是本地事实，必须让用户看到；成功则由保留的选区高亮本身作为反馈。
+      // 复制结果是"刚才那一下"的反馈，不进入 transcript；成功与否都走瞬时通知。
       void writeClipboardText(text).then((result) => {
-        if (!result.ok) localNotices.emit(`复制选区失败：${result.error}`, 'error');
+        notices.notify(result.ok
+          ? {level: 'success', text: '已复制选区', detail: `${text.split('\n').length} 行已写入剪贴板。`}
+          : {level: 'warning', text: '剪贴板不可用', detail: `复制选区失败：${result.error}`});
       });
     }
   });
@@ -535,6 +560,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
         sessionTitleGenerator,
         userQuestion,
         ...submission,
+        notifyNotice: (notice) => notices.notify(notice),
         observation,
         observationScope: turnObservationScope,
         renderRecords: (records) => renderCoordinator.renderRecords(records, 'main'),
@@ -543,7 +569,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     } finally {
       if (activeTurnObservationScope === turnObservationScope) activeTurnObservationScope = null;
       // 正常完成、失败与中断都在此收尾:派发下一条消息前先提交积压通知。
-      localNotices.drain();
+      notices.drain();
     }
   }
 
@@ -578,7 +604,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
         activeShellController = null;
       }
       // shell 已释放响应锁:在回到 composer 之前提交积压通知。
-      localNotices.drain();
+      notices.drain();
     }
   }
 
@@ -622,7 +648,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     if (activeTurnObservationScope) observation.assistantTurnCancelled({scope: activeTurnObservationScope});
     activeTurnObservationScope = null;
     // Esc 已释放响应锁:在下一条消息派发前提交,避免被下一轮挤到更晚的安全边界。
-    localNotices.drain();
+    notices.drain();
     void submissionController.dispatchPendingMessage();
 
     return true;

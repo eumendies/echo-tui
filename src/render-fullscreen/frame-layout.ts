@@ -2,27 +2,34 @@ import { calculateFooterMaxLines, offsetCandidates, stampFooterRegions } from '.
 import { renderCommandSurface } from '../render/footer/command-surfaces';
 import { constrainLayoutTail } from '../render/footer/window';
 import { renderPendingAssistantLines } from '../render/blocks/pending-preview-renderer';
-import { colorToRgb, resolveFooterTheme } from '../render/colors';
 import * as ansi from '../terminal/ansi';
 import { renderFullscreenComposerSurface } from './footer/composer-surface';
 import { renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY } from './footer/scroll-bottom-slot';
-import { renderStatusLinePopover } from './footer/status-line-popover';
-import { dimTranscriptLine, type TranscriptDimPalette } from './transcript/dim';
+import { renderNoticePopover } from './overlay/notice-popover';
+import { renderStatusLinePopover } from './overlay/status-line-popover';
+import { createTranscriptDimPalette, dimTranscriptLine, type TranscriptDimPalette } from './transcript/dim';
+import { truncateStyledLine } from './overlay/line-slice';
 
 import type { FooterLayout, RenderState } from '../types/render';
 import type { PointerRegion } from '../types/pointer';
-import type { ActiveFullscreenPopover } from '../types/fullscreen-popover';
+import type { ActiveFullscreenPopover, NoticePopoverSnapshot, StatusLinePopoverSnapshot } from '../types/fullscreen-popover';
 
 /** 会话窗口在任意终端高度下至少保留的行数；footer 与面板预算都用它推导。 */
 export const MIN_TRANSCRIPT_ROWS = 3;
 
 const DEFAULT_TERMINAL_ROWS = 24;
 
-/** 通栏浮层：屏幕内 0-based 起始行与逐行内容；每行恰好覆盖安全渲染宽度。 */
-export type FullscreenOverlay = {
-  topRow: number; // 屏幕内 0-based 起始行。
-  lines: string[]; // 每行占满安全渲染宽度，从第 1 列开始。
-};
+/**
+ * 浮层矩形：屏幕内 0-based 起始行与逐行内容；瞬态型另带 1-based 起始列。
+ *
+ * 遮挡型（菜单）从第 1 列起整行覆盖，接管交互；瞬态型（通知卡片）只占右侧列区间，
+ * 左侧会话片段由帧层按显示列截断后保留，且不发布任何指针区域。
+ */
+export type FullscreenOverlay =
+  // 遮挡型：从第 1 列起整行覆盖，接管交互并降焦会话。
+  | {kind: 'blocking'; topRow: number; lines: string[]}
+  // 瞬态型：只占 columnStart 起的列区间，左侧会话片段保留，不参与交互。
+  | {kind: 'floating'; topRow: number; columnStart: number; lines: string[]};
 
 export type FullscreenFrameLayout = {
   footer: FooterLayout; // footer 区域的逐行布局，坐标仍相对 footer 自身。
@@ -35,8 +42,66 @@ export type FullscreenFrameLayout = {
 
 export type FullscreenFrameLayoutOptions = {
   scrollBack?: boolean; // 视口是否处于回看态；true 时 footer 首行显示「回到底部」控件。
-  popover?: ActiveFullscreenPopover | null; // 由输入仲裁选定的一份快照，供整帧布局和命中投影共用。
+  popover?: ActiveFullscreenPopover | null; // 组合根选定的唯一浮层（菜单优先，其次通知），供整帧布局与命中投影共用。
 };
+
+/** 本帧要绘制的浮层种类：遮挡型菜单接管交互，瞬态型通知只覆盖显示。 */
+type FramePopover =
+  | {kind: 'menu'; owner: string; snapshot: StatusLinePopoverSnapshot} // 需要 owner 标记它的点击与遮罩区域。
+  | {kind: 'notice'; snapshot: NoticePopoverSnapshot}; // 不发布任何指针区域，因此不需要 owner。
+
+/** 浮层的渲染结果：矩形供帧合成，区域供指针命中（通知没有区域）。 */
+type FramePopoverRender = {
+  overlay: FullscreenOverlay; // 本帧要合成的浮层矩形。
+  regions: PointerRegion[]; // 菜单的遮罩与选项区域；通知恒为空。
+};
+
+/**
+ * 选出本帧唯一的浮层，只做门控、不碰几何。
+ *
+ * 菜单绑定输入消费者，命令面板打开时 footer 自带提示行，不再叠加菜单；
+ * 通知只覆盖会话窗口，因此不受命令面板影响。`rows` 为 1 时窗口行数为 0，两类浮层都无处安放。
+ */
+function selectFramePopover(
+  popover: ActiveFullscreenPopover | null,
+  context: {rows: number; hasCommandSurface: boolean}
+): FramePopover | null {
+  if (popover === null || context.rows <= 1) {
+    return null;
+  }
+
+  const {snapshot} = popover;
+
+  if (snapshot.kind === 'status-line-picker') {
+    // 空列表没有可选项，画出来只会挡住会话。
+    return snapshot.items.length > 0 && !context.hasCommandSurface
+      ? {kind: 'menu', owner: popover.owner, snapshot}
+      : null;
+  }
+
+  return {kind: 'notice', snapshot};
+}
+
+/** 按种类把浮层渲染成矩形与区域；渲染器自身判空（例如没有会话窗口行）时返回 null。 */
+function renderFramePopover(
+  popover: FramePopover,
+  geometry: {state: RenderState; rows: number; windowRows: number; anchorRow: number}
+): FramePopoverRender | null {
+  if (popover.kind === 'menu') {
+    const menu = renderStatusLinePopover({
+      state: geometry.state,
+      snapshot: popover.snapshot,
+      owner: popover.owner,
+      rows: geometry.rows,
+      windowRows: geometry.windowRows,
+      anchorRow: geometry.anchorRow
+    });
+    return menu === null ? null : {overlay: menu.overlay, regions: menu.regions};
+  }
+
+  const card = renderNoticePopover({state: geometry.state, snapshot: popover.snapshot, windowRows: geometry.windowRows});
+  return card === null ? null : {overlay: card.overlay, regions: []};
+}
 
 /**
  * 全屏垂直预算：先给会话窗口保留保底行数，其余高度交给 footer。
@@ -52,56 +117,56 @@ export function renderFullscreenFrameLayout(state: RenderState, options: Fullscr
   const rows = resolveRows(state.rows);
   // 与 view-command-port 共用同一份预算推导，避免面板滚动上界与实际可见高度差一行。
   const footerBudget = calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS);
-  // 浮层只在普通输入态出现：command surface 自带提示行，其余两种 surface 都有 status line。
-  // rows 为 1 时窗口行数为 0，浮层无处安放，提前短路。
-  const activePopover = options.popover;
-  const picker = activePopover?.snapshot.kind === 'status-line-picker' && activePopover.snapshot.items.length && !state.commandSurface && rows > 1
-    ? activePopover
-    : null;
+  const framePopover = selectFramePopover(options.popover ?? null, {
+    rows,
+    hasCommandSurface: Boolean(state.commandSurface)
+  });
   const inputRows = footerBudget - 1;
   const surface: FooterLayout & {composerTopRow?: number} = state.commandSurface
     ? renderCommandSurface(state.commandSurface, state.width || 80, {maxLines: Math.max(1, inputRows), theme: state.theme, view: state.commandView})
-    : renderFullscreenComposerSurface(state, inputRows, picker !== null);
-  const slot = renderScrollBottomSlot(state.width, {
+    : renderFullscreenComposerSurface(state, inputRows, framePopover?.kind === 'menu');
+  const headSlot = renderScrollBottomSlot(state.width, {
     scrollBack: options.scrollBack === true,
     hovered: state.hoveredRegionId === SCROLL_BOTTOM_REGION_KEY,
     mouseInteractionEnabled: state.mouseInteractionEnabled === true,
     theme: state.theme
   });
   // 首行是本层自己的槽位：回看态只换文本，不增删行，会话窗口高度与 footer 屏幕首行因此不动。
-  const layout = {
-    lines: [slot?.line ?? '', ...surface.lines],
+  const rawFooter = {
+    lines: [headSlot?.line ?? '', ...surface.lines],
     cursorRow: 1 + surface.cursorRow,
     cursorColumn: surface.cursorColumn,
     showCursor: surface.showCursor,
     clickCandidates: offsetCandidates(surface.clickCandidates, 1),
     wheelCandidates: offsetCandidates(surface.wheelCandidates, 1),
-    regions: [...(slot?.region ? [slot.region] : []), ...(offsetCandidates(surface.regions, 1) ?? [])]
+    regions: [...(headSlot?.region ? [headSlot.region] : []), ...(offsetCandidates(surface.regions, 1) ?? [])]
   };
-  const clipped = constrainLayoutTail(layout, footerBudget);
-  const clippedHeadRows = layout.lines.length - clipped.lines.length;
-  const windowRows = Math.max(0, rows - clipped.lines.length);
+  const footerLayout = constrainLayoutTail(rawFooter, footerBudget);
+  // 极矮终端会从头部丢弃 footer 上沿，窗口高度与锚点都要按丢弃的行数换算。
+  const droppedHeadRows = rawFooter.lines.length - footerLayout.lines.length;
+  const windowRows = Math.max(0, rows - footerLayout.lines.length);
   // 覆盖 spacer 及输入框上方的附属提示，而不改变窗口高度或压住输入框。
   const composerTopRow = surface.composerTopRow;
-  const anchorRow = composerTopRow === undefined
+  const composerAnchorRow = composerTopRow === undefined
     ? windowRows
-    : windowRows + Math.max(0, 1 + composerTopRow - clippedHeadRows);
-  const popover = picker ? renderStatusLinePopover({state, snapshot: picker.snapshot, owner: picker.owner, rows, windowRows, anchorRow}) : null;
-  const colors = resolveFooterTheme(state.theme).colors;
+    : windowRows + Math.max(0, 1 + composerTopRow - droppedHeadRows);
+  const popoverRender = framePopover === null
+    ? null
+    : renderFramePopover(framePopover, {state, rows, windowRows, anchorRow: composerAnchorRow});
+  // 只有遮挡型接管焦点与指针；瞬态通知不改变光标可见性，也不降焦会话。
+  const blocking = popoverRender?.overlay.kind === 'blocking';
 
   return {
     footer: {
-      ...clipped,
-      regions: [...stampFooterRegions(clipped, state.footerInteractionId || null), ...(clipped.regions ?? [])],
-      showCursor: clipped.showCursor && !popover
+      ...footerLayout,
+      regions: [...stampFooterRegions(footerLayout, state.footerInteractionId || null), ...(footerLayout.regions ?? [])],
+      showCursor: footerLayout.showCursor && !blocking
     },
     rows,
     windowRows,
-    ...(popover ? {
-      overlay: popover.overlay,
-      transcriptDim: {foreground: colorToRgb(colors.text), background: colorToRgb(colors.codeBackground)}
-    } : {}),
-    overlayRegions: popover ? popover.regions : []
+    ...(popoverRender ? {overlay: popoverRender.overlay} : {}),
+    ...(blocking ? {transcriptDim: createTranscriptDimPalette(state.theme)} : {}),
+    overlayRegions: popoverRender?.regions ?? []
   };
 }
 
@@ -150,12 +215,18 @@ export function composeFullscreenFrame(windowLines: string[], layout: Fullscreen
 }
 
 /**
- * 把通栏浮层覆盖到屏幕对应行：每行占满安全渲染宽度，整行替换。
- * 两端复位以隔离底层会话的样式，避免上一行残留的着色串进面板；
+ * 把浮层覆盖到屏幕对应行。
+ *
+ * 遮挡型整行替换；瞬态型只替换右侧列区间，左侧会话片段按显示列截断后保留。
+ * 两端复位以隔离底层会话的样式，避免上一行残留的着色串进浮层；
  * 矩形容量按 windowRows 推导、锚点取 composer 行，因此始终落在整帧范围内。
  */
 function applyOverlay(frame: string[], overlay: FullscreenOverlay): void {
   overlay.lines.forEach((line, index) => {
-    frame[overlay.topRow + index] = `${ansi.reset()}${line}${ansi.reset()}`;
+    const row = overlay.topRow + index;
+    frame[row] = overlay.kind === 'blocking'
+      ? `${ansi.reset()}${line}${ansi.reset()}`
+      // 瞬态型只替换右侧列区间：左侧会话片段按显示列截断并补齐，样式在卡片前复位。
+      : `${truncateStyledLine(frame[row], overlay.columnStart - 1)}${ansi.reset()}${line}${ansi.reset()}`;
   });
 }

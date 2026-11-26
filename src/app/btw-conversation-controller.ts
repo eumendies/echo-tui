@@ -9,6 +9,7 @@ import type {InputEvent} from '../types/input';
 import type {PendingMessageRenderState, PendingState, RenderState, StatusLineState, WorkingState} from '../types/render';
 import type {CompactionState, TodoState, TranscriptRecord} from '../types/transcript';
 import type {ToolCall} from '../types/tool';
+import type {TransientNotice} from '../types/notice';
 
 const BTW_BOUNDARY = [
   '[BTW SIDE CONVERSATION]',
@@ -56,6 +57,7 @@ type BtwConversationDependencies = {
   getParentTurnState(): BtwParentTurnState; // 读取主 turn 的最小活动状态，不把 BTW 展示文案放进 main 编排层。
   renderRecords(records: TranscriptRecord[]): void; // 成组渲染已经写入 side 会话状态的普通 records。
   render(finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>): void; // 提交流式稳定前缀、按需完成流式 record 并重绘 footer。
+  notifyNotice(notice: TransientNotice): void; // 瞬时反馈出口；side turn 的一次性状态不进 transcript。
   repaint(): void; // 进入、退出和终端尺寸变化时清屏重绘。
 };
 
@@ -313,8 +315,8 @@ class BtwConversationController {
       },
       onProviderRetry: (retry) => {
         if (!isCurrent()) return;
-        this.dependencies.render();
-        append([{role: 'local_notice', text: retry.message}]);
+        // 重试是 side turn 内的瞬时状态：只提示、不落 record，避免污染旁路会话与压缩边界。
+        this.dependencies.notifyNotice({level: 'warning', text: retry.message});
       },
       onProviderRecords: (records) => append(records),
       onAssistantSegment: (text) => {
