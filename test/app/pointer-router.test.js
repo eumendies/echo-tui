@@ -82,6 +82,20 @@ function viewportWheelRegion(overrides = {}) {
   };
 }
 
+function transcriptSelectRegion(overrides = {}) {
+  return {
+    kind: 'click',
+    space: 'screen',
+    owner: 'transcript-selection',
+    target: {kind: 'transcript', action: 'select'},
+    rowStart: 1,
+    rowEnd: 5,
+    columnStart: 1,
+    columnEnd: 80,
+    ...overrides
+  };
+}
+
 function createHarness(options = {}) {
   const calls = [];
   const terminal = {
@@ -327,4 +341,68 @@ test('PointerRouter prefers the later region when two overlap', () => {
 
   router.handleEvent(mouse('down', 6, 7));
   assert.deepEqual(calls, ['inner']);
+});
+
+test('PointerRouter dispatches drag phases to a selection region without activating it', () => {
+  const {registry, router} = createHarness();
+  const calls = [];
+  registry.register({
+    id: 'transcript-selection',
+    handlePointer(target, phase) { calls.push(`point:${phase}`); },
+    handleSelection(phase, point) { calls.push(`${phase}:${point.row}:${point.column}`); }
+  });
+
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+  router.handleEvent(mouse('down', 2, 3));
+  router.handleEvent(mouse('move', 4, 5));
+  router.handleEvent(mouse('up', 6, 7));
+
+  // 按下即开始拖拽，绝不派发 activate 或 hover：窗口内没有可点击控件。
+  assert.deepEqual(calls, ['start:2:3', 'move:4:5', 'end:6:7']);
+});
+
+test('PointerRouter keeps dragging outside the window and ignores modifiers mid-drag', () => {
+  const {registry, router} = createHarness();
+  const calls = [];
+  registry.register({
+    id: 'transcript-selection',
+    handleSelection(phase, point) { calls.push(`${phase}:${point.row}:${point.column}`); }
+  });
+
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+  router.handleEvent(mouse('down', 2, 3));
+  // 拖到窗口之外：坐标原样透传，由目标自己钳制。
+  router.handleEvent(mouse('move', 40, 300));
+  // 拖拽中按下修饰键不应中断选区（用户可能想用 Shift 加速移动）。
+  router.handleEvent({...mouse('move', 5, 9), shift: true});
+  router.handleEvent(mouse('up', 40, 300));
+
+  assert.deepEqual(calls, ['start:2:3', 'move:40:300', 'move:5:9', 'end:40:300']);
+});
+
+test('PointerRouter requests move tracking for a selection region without click handlers', () => {
+  const {registry, router, terminal} = createHarness();
+  registry.register({id: 'transcript-selection', handleSelection() {}});
+
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+
+  // 基础按钮上报拿不到按键期间的移动，拖选必须要求移动追踪。
+  assert.deepEqual(terminal.mouse, ['move']);
+});
+
+test('PointerRouter drops an in-flight drag when the frame stops being interactive', () => {
+  const {registry, router} = createHarness();
+  const calls = [];
+  registry.register({
+    id: 'transcript-selection',
+    handleSelection(phase) { calls.push(phase); }
+  });
+
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+  router.handleEvent(mouse('down', 2, 3));
+  // 浮层接管后窗口区域消失：拖拽随之作废，释放事件不再派发。
+  router.update(frame({version: 2, regions: []}));
+  router.handleEvent(mouse('up', 4, 5));
+
+  assert.deepEqual(calls, ['start']);
 });

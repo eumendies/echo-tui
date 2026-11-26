@@ -10,7 +10,7 @@ const {
   resetViewport,
   scrollViewport
 } = require('../../src/render-fullscreen/transcript/viewport');
-const { appendLines, createLineBuffer, getBufferLineCount, getBufferWindow } = require('../../src/render-fullscreen/transcript/line-buffer');
+const { appendLines, createLineBuffer, getBufferLineCount, getBufferWindowWithIndex } = require('../../src/render-fullscreen/transcript/line-buffer');
 
 test('viewport starts in follow mode and resets back to it', () => {
   const viewport = createTranscriptViewport();
@@ -59,12 +59,12 @@ test('append delta keeps the viewed content stable when the buffer is saturated'
   const viewport = createTranscriptViewport();
   viewport.offset = 2;
 
-  const before = getBufferWindow(buffer, 2, viewport.offset);
+  const before = getBufferWindowWithIndex(buffer, 2, viewport.offset).lines;
   const { added } = appendLines(buffer, ['7']);
   applyAppendDelta(viewport, added, getBufferLineCount(buffer), 2);
 
   // 头部丢弃 1 行、尾部新增 1 行：净变化为 0，但窗口必须仍停在原来的内容上。
-  assert.deepEqual(getBufferWindow(buffer, 2, viewport.offset), before);
+  assert.deepEqual(getBufferWindowWithIndex(buffer, 2, viewport.offset).lines, before);
 });
 
 test('append delta does not disturb follow mode', () => {

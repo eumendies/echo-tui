@@ -83,14 +83,15 @@ test('scroll-back state only replaces the footer slot line and keeps rows and cu
   assert.equal(composerRegion.hover, 'highlight');
 });
 
-test('the footer slot stays visible but inert when mouse interaction is off', () => {
+test('the footer slot stays blank when mouse interaction is off', () => {
   const layout = renderFullscreenFrameLayout(
     createState({ rows: 24, mouseInteractionEnabled: false }),
     { scrollBack: true }
   );
 
-  assert.equal(stripAnsi(layout.footer.lines[0]).trim(), '回到底部');
-  assert.equal(layout.footer.regions.some((region) => region.target.kind === 'composer' && region.target.control === 'scroll_bottom'), false);
+  // 「回到底部」是可点击控件：关闭设置时整行保持空槽位，footer 行数与窗口中高度不变。
+  assert.equal(stripAnsi(layout.footer.lines[0]).trim(), '');
+  assert.equal(layout.footer.regions.some((region) => region.target.kind === 'composer'), false);
 });
 
 test('a terminal too short to keep the slot line drops the control region with it', () => {

@@ -57,11 +57,9 @@ test('hover changes only styling and keeps text and hit range unchanged', () => 
   assert.deepEqual(normal.region, hovered.region);
 });
 
-test('mouse interaction off keeps the label visible without a hit region', () => {
-  const slot = render({ mouseInteractionEnabled: false });
-
-  assert.equal(stripAnsi(slot.line).trim(), '回到底部');
-  assert.equal(slot.region, null);
+test('mouse interaction off hides the control so the spacer stays blank', () => {
+  // 控件是可点击 UI：关闭设置时整体隐藏，而不是显示成点不动的死按钮。
+  assert.equal(render({ mouseInteractionEnabled: false }), null);
 });
 
 test('the slot shares the region key derivation with the router', () => {

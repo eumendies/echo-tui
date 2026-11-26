@@ -15,6 +15,7 @@ type InputEventControllerOptions = {
   openFilePicker(triggerStart: number): void; // 普通 composer 输入 @ 后打开文件选择器。
   openSubagentView(): void; // Ctrl+O 在没有 active surface 时尝试打开子 Agent窗口。
   toggleAllowAllForSession(): void; // 普通输入态 Shift+Tab 的工具授权快捷键。
+  clearTranscriptSelection(): boolean; // 清除会话窗口选区；返回是否存在被清除的选区。
   submitComposer(): Promise<void>; // 提交或排队 live composer。
   interruptActiveShellCommand(): boolean; // 尝试中断当前 shell mode 进程。
   interruptActiveTurn(): boolean; // 尝试中断当前 assistant turn。
@@ -32,6 +33,7 @@ class InputEventController {
   private readonly openFilePicker: (triggerStart: number) => void;
   private readonly openSubagentView: () => void;
   private readonly toggleAllowAllForSession: () => void;
+  private readonly clearTranscriptSelection: () => boolean;
   private readonly submitComposer: () => Promise<void>;
   private readonly interruptActiveShellCommand: () => boolean;
   private readonly interruptActiveTurn: () => boolean;
@@ -51,6 +53,7 @@ class InputEventController {
     this.openFilePicker = options.openFilePicker;
     this.openSubagentView = options.openSubagentView;
     this.toggleAllowAllForSession = options.toggleAllowAllForSession;
+    this.clearTranscriptSelection = options.clearTranscriptSelection;
     this.submitComposer = options.submitComposer;
     this.interruptActiveShellCommand = options.interruptActiveShellCommand;
     this.interruptActiveTurn = options.interruptActiveTurn;
@@ -205,6 +208,11 @@ class InputEventController {
         }
         if (this.appContext.conversationReferenceContext.getPending()) {
           this.appContext.conversationReferenceContext.clearPending();
+          this.render();
+          return undefined;
+        }
+        // 选区是最轻的可见状态：先撤掉它，再把 Esc 交给中断语义。
+        if (this.clearTranscriptSelection()) {
           this.render();
           return undefined;
         }

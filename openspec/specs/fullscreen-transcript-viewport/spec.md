@@ -77,10 +77,10 @@ fullscreen 模式 SHALL 为会话窗口提供屏幕绝对坐标的视口滚轮�
 - **THEN** 系统 SHALL 消费该报告且 SHALL NOT 改变视口、surface 或会话状态
 
 ### Requirement: fullscreen 鼠标 tracking 模式
-fullscreen 模式在 `ui.mouseInteractionEnabled` 为 true 且 stdin/stdout 均为 TTY 时 SHALL 保持基础鼠标报告能力以接收垂直滚轮与按键事件；仅当当前帧存在与 active pointer consumer 匹配的可点击命中区域时，系统 SHALL 升级为包含移动追踪的报告模式。`ui.mouseInteractionEnabled` 为 false、非 TTY、应用退出或信号清理时，系统 SHALL 停用鼠标报告并清除滚轮区域与定位状态。
+fullscreen 模式在 stdin/stdout 均为 TTY 时 SHALL 始终启用终端鼠标报告，SHALL NOT 因 `ui.mouseInteractionEnabled` 为 false 而停用：会话窗口的垂直滚轮与文本拖选是基础能力，与状态栏这类可选交互分开。报告模式 SHALL 由当前帧区域推导：存在可拖拽或可点击区域时使用包含移动追踪的模式；仅存在滚轮区域时使用不含移动追踪的基础模式。非 TTY、应用退出或信号清理时，系统 SHALL 停用鼠标报告并清除滚轮区域、footer 命中区域与定位状态。
 
 #### Scenario: 普通输入态仍可滚动会话
-- **WHEN** fullscreen 模式、鼠标交互开启且当前 footer 没有任何可点击区域
+- **WHEN** fullscreen 模式且当前 footer 没有任何可点击区域
 - **THEN** 系统 SHALL 保持基础鼠标报告能力
 - **THEN** 会话窗口滚轮区域 SHALL 可被命中
 
@@ -89,8 +89,14 @@ fullscreen 模式在 `ui.mouseInteractionEnabled` 为 true 且 stdin/stdout 均�
 - **THEN** 系统 SHALL 升级为包含移动追踪的报告模式以支持 hover
 - **THEN** 离开该 surface 后 SHALL 降级回基础报告模式
 
-#### Scenario: 关闭设置或退出
-- **WHEN** 用户关闭 UI 鼠标交互，或应用退出/收到信号
+#### Scenario: 关闭 UI 鼠标交互仍保留滚轮与拖选
+- **WHEN** `ui.mouseInteractionEnabled` 为 false，且 stdin/stdout 均为 TTY
+- **THEN** 会话窗口滚轮区域与选区区域 SHALL 照常产出
+- **THEN** 系统 SHALL 保持鼠标报告，SHALL NOT 回落到宿主终端的原生选择
+- **THEN** 状态栏等可选交互 SHALL NOT 产出区域，系统 SHALL 保持键盘交互
+
+#### Scenario: 退出或信号清理
+- **WHEN** 应用退出或收到信号
 - **THEN** 系统 SHALL 停用鼠标报告
 - **THEN** 系统 SHALL 清除视口滚轮区域、footer 命中区域与定位状态
 
@@ -108,7 +114,7 @@ fullscreen 模式在 `ui.mouseInteractionEnabled` 为 true 且 stdin/stdout 均�
 - **THEN** 返回后的视口 SHALL 处于跟随尾部状态
 
 ### Requirement: 回看态的「回到底部」控件
-fullscreen 模式 SHALL 在回看态（视口偏移大于 0）于 footer 首行槽位显示「回到底部」控件，在跟随态（视口偏移为 0）显示该槽位原有的空行。该控件 SHALL 恰好占用一行，SHALL NOT 改变 footer 行数、会话窗口高度或 footer 首行的屏幕位置。控件可命中范围 SHALL 只覆盖其可见文本区间；hover SHALL 只改变视觉表现；激活 SHALL 使视口恢复跟随并重绘。`ui.mouseInteractionEnabled` 为 false 时控件 SHALL 仍然显示，但 SHALL NOT 产出可命中区域。
+fullscreen 模式 SHALL 在回看态（视口偏移大于 0）于 footer 首行槽位显示「回到底部」控件，在跟随态（视口偏移为 0）显示该槽位原有的空行。该控件 SHALL 恰好占用一行，SHALL NOT 改变 footer 行数、会话窗口高度或 footer 首行的屏幕位置。控件可命中范围 SHALL 只覆盖其可见文本区间；hover SHALL 只改变视觉表现；激活 SHALL 使视口恢复跟随并重绘。该控件属于可点击 UI：`ui.mouseInteractionEnabled` 为 false 时 SHALL 整体隐藏（首行槽位保持空行、footer 行数不变），SHALL NOT 显示成不可点的文本；滚轮与拖选 SHALL 仍然可用，用户可继续滚动回看或以滚轮回到跟随态。
 
 #### Scenario: 回看态显示控件
 - **WHEN** fullscreen 模式下用户向上滚动，使视口偏移大于 0
@@ -136,10 +142,11 @@ fullscreen 模式 SHALL 在回看态（视口偏移大于 0）于 footer 首行�
 - **THEN** 系统 SHALL 把该位置视为未命中任何区域
 - **THEN** 系统 SHALL NOT 改变视口偏移
 
-#### Scenario: 关闭鼠标交互
+#### Scenario: 关闭鼠标交互时隐藏控件
 - **WHEN** `ui.mouseInteractionEnabled` 为 false 且处于回看态
-- **THEN** 控件文本 SHALL 仍然显示
-- **THEN** 系统 SHALL NOT 产出可命中区域，且 SHALL NOT 因该控件启用鼠标报告
+- **THEN** footer 首行 SHALL 保持空槽位，SHALL NOT 显示控件文本
+- **THEN** 系统 SHALL NOT 产出该控件的可命中区域
+- **THEN** 滚轮与拖选 SHALL 仍然可用
 
 #### Scenario: 内容不足一屏
 - **WHEN** 行缓冲行数不足以产生非零视口偏移

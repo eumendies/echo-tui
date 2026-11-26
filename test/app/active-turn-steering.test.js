@@ -49,7 +49,7 @@ function inputController(harness, submit, resolver = new ActiveInputResolver([])
     submitComposer: () => submit.submitComposer(),
     interruptActiveTurn: () => harness.appContext.turnContext.interruptActiveAssistantTurn().interrupted,
     interruptActiveShellCommand: () => false,
-    openFilePicker() {}, openSubagentView() {}, toggleAllowAllForSession() {}, exit() {}, render() {}
+    openFilePicker() {}, openSubagentView() {}, toggleAllowAllForSession() {}, clearTranscriptSelection: () => false, exit() {}, render() {}
   });
 }
 function beginSteer(harness) {

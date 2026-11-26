@@ -275,6 +275,23 @@ export type RenderDestructiveOptions = RenderState & {
   skipParallelSubagentFilter?: boolean; // subagent 会话窗口 body 专用：调用方已按 runId 选定记录，跳过主窗口的并行 run 过滤，否则窗口内容会被自己的过滤规则滤空。
 };
 
+/** 拖拽指针相对会话窗口的越界意图；null 表示指针仍在窗口内。 */
+export type TranscriptSelectionEdge = 'up' | 'down' | null;
+
+/**
+ * 会话窗口文本选区端口：只有 fullscreen 后端实现。
+ *
+ * 坐标一律是屏幕 1-based 行列，renderer 自己换算成缓冲行与显示列，
+ * 因此调用方不需要知道滚动位置、缓冲结构或列宽。
+ */
+export type TranscriptSelectionPort = {
+  beginSelection: (row: number, column: number) => void; // 开始拖拽；落点不可选时清除既有选区。
+  updateSelection: (row: number, column: number) => TranscriptSelectionEdge; // 更新终点并回报越界意图；越界坐标钳制到最近可选位置。
+  endSelection: (row: number, column: number) => string | null; // 结束拖拽并返回纯文本；空选区返回 null。
+  clearSelection: () => void; // 清除选区；不改变视口与内容。
+  hasSelection: () => boolean; // 是否存在可复制的非空选区。
+};
+
 export type AppRenderer = {
   syncMainTranscript: (snapshot: MainTranscriptRenderState, pending: PendingState | null) => void; // coordinator 每帧统一同步主会话驻留状态；后台逐出也不写终端。
   renderRecords: (options: RenderRecordsOptions) => PointerFrame;
@@ -282,8 +299,9 @@ export type AppRenderer = {
   clearFooter: () => void;
   renderDestructive: (options: RenderDestructiveOptions) => PointerFrame;
   renderInitial: (options: RenderInitialOptions) => PointerFrame;
-  scrollViewport?: (direction: 'up' | 'down') => PointerFrame | null; // 仅 fullscreen 后端实现：移动会话视口并返回重绘后的新帧；已到边界时返回 null。
+  scrollViewport?: (direction: 'up' | 'down', step?: number) => PointerFrame | null; // 仅 fullscreen 后端实现：移动会话视口并返回重绘后的新帧；已到边界时返回 null。`step` 只给拖拽边界自动滚动用（单行），滚轮走默认步长。
   scrollViewportToBottom?: () => PointerFrame | null; // 仅 fullscreen 后端实现：回到跟随态并返回重绘后的新帧；已跟随时返回 null。
+  selection?: TranscriptSelectionPort; // 仅 fullscreen 后端实现：会话窗口鼠标拖选与复制出口。
 };
 
 export type FooterRenderer = {

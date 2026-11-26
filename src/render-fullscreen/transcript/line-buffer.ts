@@ -21,6 +21,18 @@ export type BufferAppendResult = {
   trimmed: number; // 因超限从头部丢弃的行数。
 };
 
+/**
+ * 带索引的窗口切片。
+ *
+ * 选区用「缓冲绝对行」表达，屏幕行只是它在本帧的位置，
+ * 因此窗口必须同时给出每行的缓冲下标，不能只给行内容。
+ */
+export type IndexedWindow = {
+  lines: string[]; // 窗口行，按屏幕从上到下排列。
+  firstIndex: number; // 首行在已提交缓冲中的绝对下标；窗口为空时等于缓冲行数。
+  committedCount: number; // 窗口前多少行属于已提交缓冲；其后是流式尾部，不可选。
+};
+
 // 缓冲硬上限只约束可回看范围，不参与 destructive 投影预算。
 const MAX_LINE_BUFFER_LINES = 20_000;
 const MIN_LINE_BUFFER_LINES = 2_000;
@@ -104,35 +116,44 @@ export function getBufferLineCount(buffer: LineBuffer): number {
 /**
  * 取窗口切片：`offset` 为距底部行数，0 表示跟随尾部。
  * 内容不足一屏时从首行开始，由调用方在窗口尾部补空行。
+ *
+ * 行内容与缓冲下标必须来自同一次计算：屏幕行到缓冲行的映射只能用这份索引，
+ * 分别取一次会让滚动中的窗口与选区错位。
  */
-export function getBufferWindow(buffer: LineBuffer, height: number, offset = 0): string[] {
+export function getBufferWindowWithIndex(buffer: LineBuffer, height: number, offset = 0): IndexedWindow {
   const normalizedHeight = Math.max(0, Math.floor(height));
   if (normalizedHeight === 0) {
-    return [];
+    return {lines: [], firstIndex: buffer.lines.length, committedCount: 0};
   }
 
   // 偏移可能来自更早的窗口高度；这里再钳制一次，避免超出内容时返回空窗口。
   const maxOffset = Math.max(0, buffer.lines.length - normalizedHeight);
   const end = Math.max(0, buffer.lines.length - Math.min(Math.max(0, Math.floor(offset)), maxOffset));
   const start = Math.max(0, end - normalizedHeight);
-  return buffer.lines.slice(start, end);
+  const lines = buffer.lines.slice(start, end);
+
+  return {lines, firstIndex: start, committedCount: lines.length};
 }
 
 /**
  * 取「已提交 + 未提交尾部」的最后若干行；跟随态用它把 pending 当作会话流的一部分。
- * 只切片需要的部分，不复制整个缓冲。
+ * 只切片需要的部分，不复制整个缓冲，并标出哪些行属于已提交缓冲（只有它们可选）。
  */
-export function takeConversationTail(committed: string[], pending: string[], height: number): string[] {
+export function takeConversationTailWithIndex(committed: string[], pending: string[], height: number): IndexedWindow {
   const normalizedHeight = Math.max(0, Math.floor(height));
   if (normalizedHeight === 0) {
-    return [];
+    return {lines: [], firstIndex: committed.length, committedCount: 0};
   }
 
   const pendingTail = pending.length >= normalizedHeight ? pending.slice(pending.length - normalizedHeight) : pending;
   const remaining = normalizedHeight - pendingTail.length;
   const committedTail = remaining === 0 ? [] : committed.slice(Math.max(0, committed.length - remaining));
 
-  return [...committedTail, ...pendingTail];
+  return {
+    lines: [...committedTail, ...pendingTail],
+    firstIndex: committed.length - committedTail.length,
+    committedCount: committedTail.length
+  };
 }
 
 function trimBuffer(buffer: LineBuffer): number {

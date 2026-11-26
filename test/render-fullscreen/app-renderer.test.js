@@ -40,6 +40,34 @@ function createState(overrides = {}) {
   };
 }
 
+// 从整段绘制序列里逐行还原「最后一次写出的行内容」，用于断言选区高亮落在哪一行。
+function frameRows(writes) {
+  const rows = new Map();
+  for (const [, row, text] of writes.join('').matchAll(/\x1b\[(\d+);1H\x1b\[0m(.*?)\x1b\[K/g)) {
+    rows.set(Number(row), text);
+  }
+  return rows;
+}
+
+// 选区底色来自主题，不硬编码调色板索引。
+const selectionColor = theme.footer.colors.selectionBackground;
+const SELECTION_BACKGROUND = selectionColor.kind === 'ansi256'
+  ? `\x1b[48;5;${selectionColor.ansi256}m`
+  : `\x1b[48;2;${selectionColor.value.join(';')}m`;
+
+// 屏幕上当前带选区底色的行号：整帧绘制跳过未变行，累积映射等价于屏幕现状。
+function selectionRows(writes) {
+  const rows = frameRows(writes);
+  return [...rows.keys()].filter((row) => rows.get(row).includes(SELECTION_BACKGROUND)).sort((left, right) => left - right);
+}
+
+function renderInFullscreen(renderer, state) {
+  return renderer.renderInitial({
+    bannerContext: { cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: { columns: state.width, rows: state.rows }, mode: 'current terminal' },
+    ...state
+  });
+}
+
 test('fullscreen renderer paints exactly rows lines on the initial frame', () => {
   const output = createOutput();
   const renderer = createFullscreenAppRenderer(output);
@@ -59,7 +87,7 @@ test('fullscreen renderer paints exactly rows lines on the initial frame', () =>
   assert.ok(snapshot.footerTopRow + snapshot.footerCursorRow <= 10);
   assert.deepEqual(
     snapshot.regions.filter((region) => region.space === 'screen').map((region) => region.target),
-    [{pane: 'transcript'}]
+    [{kind: 'transcript', action: 'select'}, {pane: 'transcript'}]
   );
 });
 
@@ -133,7 +161,7 @@ test('fullscreen renderer scrolls the viewport and returns to follow mode', () =
   assert.equal(output.writes.length, writesAtBottom);
 });
 
-test('fullscreen renderer does not expose viewport wheel regions when mouse interaction is off', () => {
+test('transcript scrolling and selection ignore the UI mouse interaction setting', () => {
   const output = createOutput();
   const renderer = createFullscreenAppRenderer(output);
   const snapshot = renderer.renderInitial({
@@ -141,7 +169,11 @@ test('fullscreen renderer does not expose viewport wheel regions when mouse inte
     ...createState({ rows: 10, mouseInteractionEnabled: false })
   });
 
-  assert.deepEqual(snapshot.regions.filter((region) => region.space === 'screen'), []);
+  // 滚轮与拖选是基础能力：关闭设置只收走状态栏这类可选交互，其余区域照常产出。
+  assert.deepEqual(
+    snapshot.regions.map((region) => region.target),
+    [{ kind: 'transcript', action: 'select' }, { pane: 'transcript' }]
+  );
 });
 
 test('wheel events navigate the open popover across visible pages without scrolling the transcript', () => {
@@ -333,7 +365,7 @@ test('fullscreen renderer swaps the footer spacer for the scroll-bottom control 
   assert.equal(renderer.scrollViewportToBottom(), null);
 });
 
-test('fullscreen renderer keeps the scroll-bottom control visible but inert when mouse interaction is off', () => {
+test('the scroll-bottom control is hidden when mouse interaction is off', () => {
   const output = createOutput();
   const renderer = createFullscreenAppRenderer(output);
   const state = createState({ rows: 10, mouseInteractionEnabled: false });
@@ -343,9 +375,175 @@ test('fullscreen renderer keeps the scroll-bottom control visible but inert when
   });
   const records = Array.from({ length: 40 }, (_, index) => ({ role: 'user', text: `message-${index}` }));
   renderer.renderRecords({ records, ...state });
+  // 滚轮不受设置限制，仍然可以进入回看态。
   const scrollFrame = renderer.scrollViewport('up');
 
   assert.ok(scrollFrame);
-  assert.equal(stripAnsi(output.writes.join('')).includes('回到底部'), true);
-  assert.equal(scrollFrame.regions.some((region) => region.owner === 'composer'), false);
+  // 但「回到底部」是可点击控件，按设置整体隐藏。
+  assert.equal(stripAnsi(output.writes.join('')).includes('回到底部'), false);
+  assert.equal(scrollFrame.regions.some((region) => region.target.kind === 'composer'), false);
+});
+
+test('fullscreen selection copies the dragged row and highlights exactly that row', () => {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({ rows: 12 });
+  renderInFullscreen(renderer, state);
+  const records = Array.from({ length: 20 }, (_, index) => ({ role: 'user', text: `message-${index}` }));
+  const snapshot = renderer.renderRecords({ records, ...state });
+
+  const windowRows = snapshot.regions.find((region) => region.target.action === 'select').rowEnd;
+  const rows = frameRows(output.writes);
+  const targetRow = [...rows.keys()].find((row) => row <= windowRows && stripAnsi(rows.get(row)).includes('message-19'));
+  assert.ok(targetRow);
+  const expected = stripAnsi(rows.get(targetRow)).trimEnd();
+
+  renderer.selection.beginSelection(targetRow, 1);
+  // 按下只是定位锚点：单击本身不构成可复制的选区。
+  assert.equal(renderer.selection.hasSelection(), false);
+  // 列号超出宽度时钳制到窗口最后一列，复制整行。
+  assert.equal(renderer.selection.endSelection(targetRow, 200), expected);
+  assert.equal(renderer.selection.hasSelection(), true);
+
+  renderer.render(state);
+  const painted = frameRows(output.writes).get(targetRow);
+  assert.ok(painted.includes(SELECTION_BACKGROUND));
+  // 高亮只加背景，不改动文本与行尾。
+  assert.equal(stripAnsi(painted).trimEnd(), expected);
+});
+
+test('fullscreen selection keeps covering the same text after scrolling back', () => {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({ rows: 20 });
+  const initial = renderInFullscreen(renderer, state);
+  renderer.renderRecords({ records: Array.from({ length: 40 }, (_, index) => ({ role: 'user', text: `message-${index}` })), ...state });
+  const windowRows = initial.regions.find((region) => region.target.action === 'select').rowEnd;
+  const rows = frameRows(output.writes);
+  // 选一条离窗口底部至少 4 行的消息行：向上滚 3 行后它仍留在窗口内。
+  // 只选非空行：空行滚动后内容不变，整帧 diff 不会重写它。
+  const targetRow = [...rows.keys()]
+    .filter((row) => row <= windowRows - 4 && /message-\d+/.test(stripAnsi(rows.get(row))))
+    .pop();
+  assert.ok(targetRow);
+  const expected = stripAnsi(rows.get(targetRow)).trimEnd();
+
+  renderer.selection.beginSelection(targetRow, 1);
+  renderer.selection.endSelection(targetRow, 200);
+  renderer.render(state);
+
+  assert.ok(renderer.scrollViewport('up'));
+  const moved = [...frameRows(output.writes).entries()].filter(([, text]) => stripAnsi(text).trimEnd() === expected);
+  // 选区绑定缓冲行：视口上移 3 行后同一段文本下移 3 行，高亮跟着它走。
+  assert.equal(moved.length, 1);
+  assert.equal(moved[0][0], targetRow + 3);
+  assert.ok(moved[0][1].includes(SELECTION_BACKGROUND));
+  assert.equal(renderer.selection.hasSelection(), true);
+});
+
+test('fullscreen selection cannot start inside the streaming pending tail', () => {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({
+    rows: 10,
+    pending: { kind: 'streaming', text: Array.from({ length: 12 }, (_, index) => `pending-${index}`).join('\n') }
+  });
+  const snapshot = renderInFullscreen(renderer, state);
+  const windowRows = snapshot.regions.find((region) => region.target.action === 'select').rowEnd;
+  assert.ok(windowRows > 0);
+
+  // 窗口已被未提交尾部占满：按下不建立锚点，松开也没有可复制内容。
+  renderer.selection.beginSelection(1, 1);
+  assert.equal(renderer.selection.hasSelection(), false);
+  assert.equal(renderer.selection.endSelection(windowRows, 20), null);
+  assert.equal(frameRows(output.writes).get(1).includes(SELECTION_BACKGROUND), false);
+});
+
+test('fullscreen selection is hidden while an overlay is open and restored with it', () => {
+  const output = createOutput();
+  let popoverActive = false;
+  const renderer = createFullscreenAppRenderer(output, {getActivePopover: () => popoverActive ? {
+    owner: 'status-line-popover',
+    snapshot: { kind: 'status-line-picker', menu: 'model', selectedIndex: 0, items: [{ label: 'picker-option' }] }
+  } : null});
+  const state = createState({ rows: 14 });
+  renderInFullscreen(renderer, state);
+  renderer.renderRecords({ records: Array.from({ length: 20 }, (_, index) => ({ role: 'user', text: `message-${index}` })), ...state });
+  renderer.selection.beginSelection(1, 1);
+  renderer.selection.endSelection(1, 200);
+  // 只检查本帧新写出的行：面板自身的选中项也用同一个主题背景色。
+  let marked = output.writes.length;
+  renderer.render(state);
+  assert.ok((frameRows(output.writes.slice(marked)).get(1) ?? '').includes(SELECTION_BACKGROUND));
+
+  popoverActive = true;
+  marked = output.writes.length;
+  const coveredFrame = renderer.render(state);
+  assert.ok(coveredFrame.regions.some((region) => region.owner === 'status-line-popover'));
+  // 浮层打开：窗口行按原样重绘，选区高亮全部撤掉。
+  assert.equal((frameRows(output.writes.slice(marked)).get(1) ?? '').includes(SELECTION_BACKGROUND), false);
+
+  popoverActive = false;
+  marked = output.writes.length;
+  renderer.render(state);
+  assert.ok((frameRows(output.writes.slice(marked)).get(1) ?? '').includes(SELECTION_BACKGROUND));
+});
+
+test('destructive rebuild clears the selection so stale buffer lines cannot be copied', () => {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({ rows: 12 });
+  const bannerContext = { cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: { columns: 80, rows: 12 }, mode: 'current terminal' };
+  renderInFullscreen(renderer, state);
+  const records = Array.from({ length: 10 }, (_, index) => ({ role: 'user', text: `message-${index}` }));
+  renderer.renderRecords({ records, ...state });
+  renderer.selection.beginSelection(1, 1);
+  renderer.selection.endSelection(1, 200);
+  assert.equal(renderer.selection.hasSelection(), true);
+
+  renderer.renderDestructive({ bannerContext, records, ...state });
+  assert.equal(renderer.selection.hasSelection(), false);
+  assert.equal(frameRows(output.writes).get(1).includes(SELECTION_BACKGROUND), false);
+});
+
+test('scrolling while the pointer is outside re-clamps the selection head to the new edge', () => {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({ rows: 16 });
+  const initial = renderInFullscreen(renderer, state);
+  renderer.renderRecords({ records: Array.from({ length: 40 }, (_, index) => ({ role: 'user', text: `message-${index}` })), ...state });
+  const windowRows = initial.regions.find((region) => region.target.action === 'select').rowEnd;
+
+  // 从窗口底部拖到顶部之外：选区覆盖整个窗口。
+  renderer.selection.beginSelection(windowRows, 1);
+  assert.equal(renderer.selection.updateSelection(0, 1), 'up');
+  renderer.render(state);
+  const beforeTop = stripAnsi(frameRows(output.writes).get(1)).trimEnd();
+  assert.equal(selectionRows(output.writes)[0], 1);
+
+  // 自动滚动一行：新的窗口首行此前在窗口之外，未参与选区；重钳制后它必须被选中。
+  assert.ok(renderer.scrollViewport('up', 1));
+  assert.notEqual(stripAnsi(frameRows(output.writes).get(1)).trimEnd(), beforeTop);
+  assert.equal(selectionRows(output.writes)[0], 1);
+});
+
+test('selection stops following the window once the drag is released', () => {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({ rows: 16 });
+  const initial = renderInFullscreen(renderer, state);
+  renderer.renderRecords({ records: Array.from({ length: 40 }, (_, index) => ({ role: 'user', text: `message-${index}` })), ...state });
+  const windowRows = initial.regions.find((region) => region.target.action === 'select').rowEnd;
+
+  renderer.selection.beginSelection(windowRows, 1);
+  renderer.selection.updateSelection(0, 1);
+  const copied = renderer.selection.endSelection(0, 1);
+  assert.ok(copied.split('\n').length > 1);
+
+  renderer.render(state);
+  assert.equal(selectionRows(output.writes)[0], 1);
+  assert.ok(renderer.scrollViewport('up', 1));
+
+  // 释放后高亮仍按缓冲行跟随文本，整体下移一行，但不再把头部拉到新的窗口首行。
+  assert.equal(selectionRows(output.writes)[0], 2);
 });

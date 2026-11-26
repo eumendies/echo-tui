@@ -69,7 +69,7 @@ For interactive TUI changes, also do targeted manual verification:
 3. Colored role prefixes, Markdown/table/code rendering, tool call/result rendering, footer status line, footer redraw, resize behavior, and `Ctrl+C` / `Ctrl+D` cleanup
 4. Slash commands and surfaces: `/help`, `/config`, `/model`, `/effort`, `/mode`, `/status`, `/context`, `/usage`, `/clear`, `/compact`, `/diff`, `/undo`, `/fork`, `/resume`, `/mcp`, `/skills`, `/init`, `/review`, slash suggestions, Tab completion, direct `/<skill-name>` invocation, and theme switching through `/config` → 外观；对 `/fork` 额外验证空会话提示、session id 切换、新旧分支独立恢复，以及共享工作目录边界
 5. Interaction modes and local flows: Tab mode cycling, `/mode normal|plan|shell|shell-local`, shell/shell-local execution, `@` file picker selection, and Esc cancellation/interruption where supported
-6. Tool/user interaction flows: apply-patch approval, high-risk bash approval, MCP approval where configured, `ask_user_questions` choice/inline input, `/skills` checkbox state changes, and Esc cancellation where supported
+6. Tool/user interaction flows: apply-patch approval, high-risk bash approval, MCP approval where configured, `ask_user_questions` choice/inline input, `/skills` checkbox state changes, fullscreen transcript drag selection with clipboard copy (including scroll-following, edge auto-scroll and Esc clearing), and Esc cancellation where supported
 7. Response lifecycle edges: response lock blocking Enter, Esc interrupting an active assistant turn, partial assistant persistence, local notices, and late callback isolation
 8. Headless CLI: `echo-tui --once "..."` with fake agent, non-TTY stdout, provider/config failure exit codes, default tool denial, and explicit `--full-access`
 

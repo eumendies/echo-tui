@@ -3,7 +3,7 @@ import {createPointerRegionKey} from '../../render/pointer-frame';
 
 import type {TerminalController} from '../../types/app';
 import type {InputEvent, MouseWheelDirection} from '../../types/input';
-import type {PointerFrame, PointerRegion, PointerRegionHover, PointerSpace} from '../../types/pointer';
+import type {PointerDragPhase, PointerFrame, PointerRegion, PointerRegionHover, PointerSpace} from '../../types/pointer';
 import type {PointerHandlerRegistry} from './handler-registry';
 
 type PointerRouterOptions = {
@@ -36,6 +36,7 @@ class PointerRouter {
   private calibrationTimeout: NodeJS.Timeout | null = null;
   private hoveredKey: string | null = null;
   private hoveredSemantics: PointerRegionHover | null = null;
+  private dragOwner: string | null = null;
 
   constructor(options: PointerRouterOptions) {
     this.registry = options.registry;
@@ -121,12 +122,34 @@ class PointerRouter {
       return false;
     }
 
+    // ----------------------------
+    // 处理鼠标拖拽
+    // ----------------------------
+    const frame = this.frame;
+    if (!frame) {
+      return true;
+    }
+
+    // 拖拽中忽略按钮判定、修饰键与命中：坐标可能已经离开窗口，
+    // 选区要继续跟随手指，不能因为一次越界就中断。
+    if (this.dragOwner !== null) {
+      if (event.phase !== 'down') {
+        this.routeSelection(this.dragOwner, event.phase === 'up' ? 'end' : 'move', event.row, event.column);
+        if (event.phase === 'up') {
+          this.dragOwner = null;
+        }
+        return true;
+      }
+
+      // 上一次释放被终端吞掉时，新的按下必须重新开始一次选区。
+      this.dragOwner = null;
+    }
+
     // SGR 无按键移动用 button=other 报告；仅允许无按键 hover、左键拖动与左键按下。
     const acceptedButton = event.phase === 'move'
       ? event.button === 'other' || event.button === 'left'
       : event.button === 'left';
-    const frame = this.frame;
-    if (!acceptedButton || event.shift || event.alt || event.ctrl || !frame) {
+    if (!acceptedButton || event.shift || event.alt || event.ctrl) {
       return true;
     }
 
@@ -149,6 +172,14 @@ class PointerRouter {
     }
 
     if (event.phase === 'down') {
+      if (region.target.kind === 'transcript' && region.target.action === 'select') {
+        // 按下即建立锚点：拖选不派发 activate，避免窗口内控件语义被拖拽吞掉。
+        this.dragOwner = region.owner;
+        this.routeSelection(region.owner, 'start', event.row, event.column);
+        this.clearHover();
+        return true;
+      }
+
       // 按下只同步 hover 身份，不重复派发 hover。
       this.setHover(region, key, false);
       this.routePointer(region, 'activate');
@@ -263,6 +294,12 @@ class PointerRouter {
     settleAsync(handler.handleWheel(region.target, direction));
   }
 
+  /** 派发拖拽阶段；坐标原样透传，钳制由目标自己按窗口边界处理。 */
+  private routeSelection(owner: string, phase: PointerDragPhase, row: number, column: number): void {
+    const handler = this.registry.resolve(owner);
+    handler?.handleSelection?.(phase, {row, column});
+  }
+
   /**
    * 把终端报告的屏幕绝对行换算成 footer 相对行。
    * 校准缺失或不属于当前帧时返回 null，调用方据此让 footer 相对区域不可命中。
@@ -319,7 +356,8 @@ class PointerRouter {
         continue;
       }
 
-      if (handler.handlePointer) {
+      // 拖拽同样依赖移动上报：只用滚轮的基础报告拿不到按键期间的移动。
+      if (handler.handlePointer || handler.handleSelection) {
         return 'move';
       }
     }
@@ -333,6 +371,7 @@ class PointerRouter {
     this.calibration = null;
     this.hoveredKey = null;
     this.hoveredSemantics = null;
+    this.dragOwner = null;
   }
 
   /** 结束当前在途 CPR 并释放 timer；仅 shutdown 或回复/超时结算调用。 */

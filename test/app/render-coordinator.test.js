@@ -199,19 +199,20 @@ test('render coordinator publishes the frame produced by transcript scrolling', 
   coordinator.renderInitial();
   const before = pointerFrames.length;
 
-  coordinator.scrollTranscript('up');
+  // 返回值即「是否真的滚动了」，拖拽边界自动滚动靠它判断是否已经到缓冲边界。
+  assert.equal(coordinator.scrollTranscript('up'), true);
   assert.equal(pointerFrames.length, before + 1);
   // 发布的是滚动重绘的帧，而不是上一条普通绘制留下的帧。
   assert.equal(pointerFrames.at(-1).kind, 'scroll');
 
   // 已到边界时 renderer 不重绘，协调器也不得发布空帧。
   harness.setScrollReturnsNull(true);
-  coordinator.scrollTranscript('up');
+  assert.equal(coordinator.scrollTranscript('up'), false);
   assert.equal(pointerFrames.length, before + 1);
 
   harness.setScrollReturnsNull(false);
   harness.stop();
-  coordinator.scrollTranscript('down');
+  assert.equal(coordinator.scrollTranscript('down'), false);
   assert.equal(pointerFrames.length, before + 1);
 });
 

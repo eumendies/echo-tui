@@ -5,7 +5,7 @@ import type {FooterMouseTarget} from './render';
 export type ComposerControlId = 'scroll_bottom' | 'model' | 'effort';
 
 /** 会话窗口内控件可表达的动作。 */
-export type TranscriptAction = 'toggle_collapse' | 'copy_record';
+export type TranscriptAction = 'toggle_collapse' | 'copy_record' | 'select';
 
 /** 滚轮作用的栏位：footer 右栏预览、会话窗口或状态栏浮层。 */
 export type PointerWheelPane = 'secondary' | 'transcript' | 'popover';
@@ -39,6 +39,15 @@ export type PointerRect = {
 
 /** hover 语义：select 会派发处理器（沿用列表跟随），highlight 只改视觉。 */
 export type PointerRegionHover = 'select' | 'highlight';
+
+/** 拖拽阶段：按下、移动、松开；与 hover/点击共用坐标，但语义与目标区域不同。 */
+export type PointerDragPhase = 'start' | 'move' | 'end';
+
+/** 拖拽坐标：屏幕绝对 1-based 行列，由路由层原样透传，钳制交给目标自己。 */
+export type PointerDragPoint = {
+  row: number; // 屏幕绝对行，1-based。
+  column: number; // 屏幕绝对列，1-based。
+};
 
 /**
  * 一个可鼠标交互的矩形区域：只有「可点」与「可滚」两类。
@@ -86,4 +95,5 @@ export type PointerHandler = {
   matches?: (owner: string) => boolean; // 按规则匹配动态 owner；精确 id 匹配优先于它。
   handlePointer?: (target: PointerClickTarget, phase: 'hover' | 'activate') => void | Promise<void>; // 点击与 hover 入口。
   handleWheel?: (target: PointerWheelTarget, direction: MouseWheelDirection) => void | Promise<void>; // 滚轮入口；命中已由身份解析决定，无需回报是否接受。
+  handleSelection?: (phase: PointerDragPhase, point: PointerDragPoint) => void; // 拖拽入口；只在命中可拖拽区域后按阶段派发。
 };

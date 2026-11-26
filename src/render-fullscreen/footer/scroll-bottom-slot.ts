@@ -25,7 +25,7 @@ export const SCROLL_BOTTOM_REGION_KEY = createPointerRegionKey({owner: SCROLL_BO
 export type ScrollBottomSlotOptions = {
   scrollBack: boolean; // 是否处于回看态（视口偏移大于 0）。
   hovered: boolean; // 指针是否停在该控件上；只影响视觉，不改变任何业务状态。
-  mouseInteractionEnabled: boolean; // 关闭时只显示文本，不产出可命中区域。
+  mouseInteractionEnabled: boolean; // 关闭时整体隐藏：可点击控件不显示，而不是显示成不可点的死按钮。
   theme: TuiTheme; // 终端主题，决定背景与前景色。
 };
 
@@ -35,13 +35,13 @@ export type ScrollBottomSlot = {
 };
 
 /**
- * 生成 footer 首行槽位；跟随态返回 null，表示沿用共享布局的空行。
+ * 生成 footer 首行槽位；跟随态或关闭鼠标交互时返回 null，表示沿用共享布局的空行。
  *
  * 先按安全宽度裁剪纯文本再套样式：全屏关闭了自动换行，超宽行会被终端截断，
  * 因此命中区间必须由裁剪后的可见文本推导，才能与用户看到的内容一致。
  */
 export function renderScrollBottomSlot(width: number, options: ScrollBottomSlotOptions): ScrollBottomSlot | null {
-  if (!options.scrollBack) {
+  if (!options.scrollBack || !options.mouseInteractionEnabled) {
     return null;
   }
 
@@ -56,18 +56,16 @@ export function renderScrollBottomSlot(width: number, options: ScrollBottomSlotO
 
   return {
     line: `${' '.repeat(start)}${rendered}`,
-    region: options.mouseInteractionEnabled
-      ? {
-        kind: 'click',
-        space: 'footer',
-        owner: SCROLL_BOTTOM_OWNER,
-        target: SCROLL_BOTTOM_TARGET,
-        rowStart: 0,
-        rowEnd: 0,
-        columnStart: start + 1,
-        columnEnd: start + labelWidth,
-        hover: 'highlight'
-      }
-      : null
+    region: {
+      kind: 'click',
+      space: 'footer',
+      owner: SCROLL_BOTTOM_OWNER,
+      target: SCROLL_BOTTOM_TARGET,
+      rowStart: 0,
+      rowEnd: 0,
+      columnStart: start + 1,
+      columnEnd: start + labelWidth,
+      hover: 'highlight'
+    }
   };
 }

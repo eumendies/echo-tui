@@ -489,7 +489,7 @@ TUI 有两个输出后端，由启动时读取的 `ui.renderMode` 选择一次�
 
 hover 两种语义：`select` 转发处理器（现有列表"hover 即移动选中"），`highlight` 只记录由 `owner` 与语义目标派生的去重键并请求重绘；离开 `highlight` 进入 `select` 时重绘同样发出，渲染层据 `hoveredRegionId` 加高亮。
 
-鼠标报告模式由区域推导：存在可执行点击区域 → `1003+1006`；仅滚轮区域 → `1000+1006`；都没有 → 关闭。
+鼠标报告模式由区域推导：存在可执行点击区域或拖拽入口 → `1003+1006`；仅滚轮区域 → `1000+1006`；都没有 → 关闭。fullscreen 的会话窗口**始终**产出滚轮与选区区域，因此恒定上报，不受 `ui.mouseInteractionEnabled` 影响——滚轮与拖选是基础能力（alternate screen 没有终端 scrollback，鼠标一关历史就不可访问）。该开关只决定要不要可点击控件：状态栏的模型/推理强度段与「回到底部」在关闭时都不产出区域，其中「回到底部」直接隐藏、首行保持空槽位。需要宿主终端的原生选择时按 Shift 拖拽，路由层在按下阶段就拒绝带 Shift 的事件。
 
 command 语义通过一个常驻适配器保持既有行为：command 区域的 owner 是当前 command session 身份，只有与 live pointer consumer 一致时才派发，适配器本身不解释业务。
 
@@ -504,6 +504,10 @@ footer 与 inline 的逐行等价是 v1 的一致性目标，已经退休：full
 fullscreen 的模型与推理强度面板都由 `render-fullscreen/footer/status-line-popover.ts` 产出通栏矩形，由帧层合成，不占 footer 行数。面板紧贴 composer 上沿，可覆盖 spacer 以及其上的引用或排队提示，不改变 composer 配色，仅隐藏输入光标。`transcript/dim.ts` 降低会话前景对比度，不改原有底色；合成时矩形内的行被整行替换（前后各复位一次），**面板完全不透明**，矩形上下方的会话行仍可见。主题竖条和色带随焦点移动，方向键和滚轮都不提交。面板不改变窗口高度与视口偏移，其区域用屏幕绝对行表达，按「不可见的点击拦截区、菜单项」追加；倒序命中时优先选择菜单项，框外点击不会穿透。浮层打开时不暴露视口滚轮区域，仅在列表溢出时发布浮层内的滚轮区域；每次滚动复用方向键的单步焦点移动。
 
 控制器持有候选项、焦点和提交逻辑，`ActiveInputResolver` 从当前优先级最高的输入消费者取得至多一份浮层快照。`main.ts` 只向 fullscreen 注入一个 `getActivePopover()`；renderer 每帧读取一次，布局和鼠标区域共用快照，`RenderState`、两个 context 和 inline 不透传该数据。浮层区域的 owner 是该消费者的身份；点击和滚轮派发前会再验证它仍接管输入，因此审批或提问接管后，即使屏幕还未刷新也不会误触旧浮层。其它 fullscreen 浮层可以新增快照种类、输入消费者和布局，不需要改 renderer 入口或实现浮层栈。
+
+会话窗口的拖选复用同一套区域机制：窗口发布覆盖整个窗口的 `transcript/select` 点击区域（浮层打开时不发布），路由层在按下时建立拖拽会话，此后绕过命中、按钮与修饰键判定持续派发 `start/move/end`，释放即结束，单击不复制；拖拽阶段是 `PointerHandler` 的可选入口，与 hover/点击分开，既有 handler 无需处理新阶段。选区身份是「行缓冲绝对行 + 显示列」而非屏幕行，窗口切片因此同时返回首行下标与已提交行数。职责分三层：`transcript/selection.ts` 只做纯计算（按显示列切片、宽字符整字保留、提取纯文本、给单行叠加选中背景——区间内每遇 SGR 重压一次、离开时恢复该位置本应有的背景，解析要整段跳过 `38`/`48`/`58` 的扩展色参数，`38;2;0;…` 里的 0 不是 reset）；`transcript/selection-controller.ts` 持有选区与拖拽状态、做屏幕坐标↔缓冲行换算，并直接实现 `AppRenderer.selection` 端口；renderer 只负责在绘帧前同步几何、把高亮合进帧，以及在滚动后触发重钳制。高亮在会话行合成前叠加，浮层打开时不绘制，流式尾部不参与。选中文本由 `main.ts` 调 `writeClipboardText` 写剪贴板，inline 后端没有该端口；Esc 先清选区再走中断链，启动、resize 恢复与投影重建一并清空。
+
+指针到达窗口边界时由 `pointer/selection-autoscroll.ts` 按 50ms 一行继续滚动，`scrollTranscript` 的单行步长与「是否真的滚动」返回值是它的节奏与停止信号——滚到缓冲头/尾、指针回到窗口内、释放、Esc 与退出都会停表。上下边界不对称：窗口下方有 footer，`row > windowRows` 就是越界；窗口首行就是屏幕首行，终端最小只报到第 1 行，向上越界只能用「停在首行且本次拖拽到过更下方」推断。滚动会换掉整个窗口，因此那一帧在重建窗口之后、合成之前按记录的原始指针重算选区头；越界期间鼠标列不生效，边界行整行选中。释放后原始指针被丢弃，高亮只按缓冲行跟随文本。
 
 alternate screen 的生命周期收敛在 `setupTerminal` / `cleanup`：进入发生在首帧之前，退出按「停鼠标 → 停 bracketed paste → 离开 alternate screen → 显示光标 → 复位样式」顺序执行，正常退出、`Ctrl+C`/`Ctrl+D`、信号与前台更新前的收尾共用该路径。headless `--once` 不创建 terminal，因此不受影响。
 

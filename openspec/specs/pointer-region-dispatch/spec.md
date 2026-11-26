@@ -44,10 +44,10 @@ TBD - created by archiving change generalize-pointer-regions. Update Purpose aft
 - **THEN** 系统 SHALL 按新可见范围重新产出区域
 - **THEN** 已移出可见范围或已裁剪的区域 SHALL NOT 可命中
 
-#### Scenario: 关闭鼠标交互不产出区域
+#### Scenario: 关闭鼠标交互只收走可选交互
 - **WHEN** `ui.mouseInteractionEnabled` 为 false
-- **THEN** 渲染层 SHALL NOT 产出任何区域
-- **THEN** 系统 SHALL 关闭终端鼠标报告
+- **THEN** 渲染层 SHALL NOT 为状态栏等可选交互产出区域
+- **THEN** fullscreen 会话窗口的滚轮与选区区域 SHALL 照常产出，终端鼠标报告 SHALL 保持启用
 
 ### Requirement: 命中与按 owner 派发
 系统 SHALL 先做坐标命中，再按区域的归属处理器身份派发：命中区域的 owner SHALL 能被注册表解析为处理器，解析 SHALL 先尝试精确 id、再按注册顺序尝试匹配规则（用于无法枚举的稳定身份，例如当前 command session）。系统 SHALL 把该区域的语义目标与 `hover` 或 `activate` 阶段交给该处理器。系统 SHALL NOT 在路由层解释选择、确认、审批、文件操作、折叠等业务语义。未命中的鼠标事件 SHALL 被消费且 SHALL NOT 派发，SHALL NOT 回落到键盘输入或应用级滚动。

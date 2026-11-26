@@ -41,9 +41,11 @@ import {AutoUpdateController} from './modal/auto-update-controller';
 import {createActiveInputRouting} from './active-input-resolver';
 import {createPointerHandlerRegistry} from './pointer/handler-registry';
 import {PointerRouter} from './pointer/pointer-router';
+import {createSelectionAutoscroll, type SelectionAutoscroll} from './pointer/selection-autoscroll';
 import {createRenderCoordinator} from './render-coordinator';
 import {StatusLinePopoverController} from './modal/status-line-popover-controller';
 import {createLocalNoticeEmitter} from './local-notice-emitter';
+import {writeClipboardText} from './clipboard';
 
 /** 指针 handler 返回的 Promise 只做失败吞掉，避免未处理拒绝影响终端协议事件。 */
 function settlePointerResult(result: unknown): void {
@@ -130,6 +132,8 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   let referenceErrorSurface: CommandSurface | null = null;
   let activeTurnObservationScope: AssistantTurnScope | null = null;
   let footerPointer: PointerRouter | null = null;
+  // 边界自动滚动的计时器随拖拽起停；退出与 Esc 都必须停表，否则会继续写终端。
+  let selectionAutoscroll: SelectionAutoscroll | null = null;
   // 授权 sidecar 跟随会话；写盘失败只提示，不改变本次会话的内存授权。
   const toolApproval = new ToolApprovalPrompt(() => renderCoordinator.render(), {
     getCwd: () => appContext.getCurrentCwd(),
@@ -256,6 +260,8 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     // bootstrap 可能在 close 后才接入新 server；完成时再关闭一次，避免遗留连接。
     if (mcpBootstrapTask) void mcpBootstrapTask.then(() => mcpManager.close());
     appContext.turnContext.stopSpinner();
+    selectionAutoscroll?.stop();
+    selectionAutoscroll = null;
     footerPointer?.dispose();
 
     try {
@@ -431,6 +437,43 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
       renderCoordinator.scrollTranscript(direction);
     }
   });
+  selectionAutoscroll = createSelectionAutoscroll({
+    // 自动滚动一行一步：滚轮的 3 行/次在持续拖动时跳得太快。
+    scroll: (direction) => renderCoordinator.scrollTranscript(direction, 1)
+  });
+  pointerHandlers.register({
+    id: 'transcript-selection',
+    handleSelection(phase, point) {
+      const selection = renderer.selection; // 只有fullscreen renderer有
+      if (!selection) return;
+
+      if (phase === 'start') {
+        // 落点不可选时 renderer 只清除旧选区，重绘负责擦掉旧高亮。
+        selection.beginSelection(point.row, point.column);
+        renderCoordinator.render();
+        return;
+      }
+
+      if (phase === 'move') {
+        const edge = selection.updateSelection(point.row, point.column);
+        // 拖出窗口边界时起停节奏：首次滚动由定时器触发，本次重绘只负责选区本身。
+        selectionAutoscroll?.pump(edge);
+        renderCoordinator.render();
+        return;
+      }
+
+      selectionAutoscroll?.stop();
+      const text = selection.endSelection(point.row, point.column);
+      // 释放后重绘一次：终点可能停在上次 move 之后，高亮必须与最终选区一致。
+      renderCoordinator.render();
+      if (!text) return;
+
+      // 复制失败是本地事实，必须让用户看到；成功则由保留的选区高亮本身作为反馈。
+      void writeClipboardText(text).then((result) => {
+        if (!result.ok) localNotices.emit(`复制选区失败：${result.error}`, 'error');
+      });
+    }
+  });
   pointerHandlers.register({
     id: 'composer',
     handlePointer(target, phase) {
@@ -462,6 +505,13 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     exit,
     render: renderCoordinator.render,
     toggleAllowAllForSession: () => toolApproval.toggleAllowAllForSession(),
+    clearTranscriptSelection: () => {
+      const selection = renderer.selection;
+      if (!selection?.hasSelection()) return false;
+      selectionAutoscroll?.stop();
+      selection.clearSelection();
+      return true;
+    },
     pointer: footerPointer
   });
 

@@ -124,7 +124,8 @@ function createHarness(overrides = {}) {
     }),
     exit: () => calls.push('exit'),
     render: () => calls.push('render'),
-    toggleAllowAllForSession: () => toolApproval.toggleAllowAllForSession()
+    toggleAllowAllForSession: () => toolApproval.toggleAllowAllForSession(),
+    clearTranscriptSelection: overrides.clearTranscriptSelection || (() => false)
   });
 
   return {appContext, calls, controller};
@@ -176,6 +177,7 @@ test('InputEventController consumes terminal pointer reports before modal or com
     exit() {},
     render() {},
     toggleAllowAllForSession() {},
+    clearTranscriptSelection: () => false,
     pointer: {handleEvent(event) { pointerEvents.push(event.type); return true; }}
   });
 
@@ -312,6 +314,29 @@ test('InputEventController preserves pending, reference, shell, and assistant Es
   harness.controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
 
   assert.deepEqual(harness.calls, ['render', 'render', 'interrupt-shell']);
+});
+
+test('InputEventController clears a transcript selection before interrupting the turn', () => {
+  const harness = createHarness({
+    clearTranscriptSelection: () => {
+      harness.calls.push('clear-selection');
+      return true;
+    }
+  });
+
+  harness.controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
+
+  // 选区是最轻的可见状态：Esc 先撤掉它，assistant turn 不受影响。
+  assert.deepEqual(harness.calls, ['clear-selection', 'render']);
+});
+
+test('InputEventController ignores an empty transcript selection when routing Esc', () => {
+  const harness = createHarness();
+
+  harness.controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
+
+  // 没有选区时 Esc 继续走原有的中断链，不被选区拦住。
+  assert.deepEqual(harness.calls, ['interrupt-shell', 'interrupt-turn']);
 });
 
 test('InputEventController routes picker, composer editing, mode, submit, and exit', async () => {

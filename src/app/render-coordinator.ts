@@ -140,11 +140,16 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
     finishFrame(snapshot);
   }
 
-  /** 会话窗口滚动：滚动重绘同样产生新帧，必须经 finishFrame 发布，否则命中区域会落后于屏幕。 */
-  function scrollTranscript(direction: 'up' | 'down'): void {
-    if (options.isStopped()) return;
-    const snapshot = renderer.scrollViewport?.(direction);
-    if (snapshot) finishFrame(snapshot);
+  /**
+   * 会话窗口滚动：滚动重绘同样产生新帧，必须经 finishFrame 发布，否则命中区域会落后于屏幕。
+   * 返回是否真的滚动，调用方（拖拽边界自动滚动）据此判定是否已经到缓冲边界。
+   */
+  function scrollTranscript(direction: 'up' | 'down', step?: number): boolean {
+    if (options.isStopped()) return false;
+    const snapshot = renderer.scrollViewport?.(direction, step);
+    if (!snapshot) return false;
+    finishFrame(snapshot);
+    return true;
   }
 
   /** 会话窗口回到尾部：同样产生新帧，必须经 finishFrame 发布，使「回到底部」控件立即失效。 */

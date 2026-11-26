@@ -6,10 +6,11 @@ const {
   appendLines,
   createLineBuffer,
   getBufferLineCount,
-  getBufferWindow,
+  getBufferWindowWithIndex,
   replaceBuffer,
   resolveLineBufferLimit,
-  setBufferLimit
+  setBufferLimit,
+  takeConversationTailWithIndex
 } = require('../../src/render-fullscreen/transcript/line-buffer');
 
 test('line buffer appends projected content by physical line and drops the trailing boundary newline', () => {
@@ -40,15 +41,28 @@ test('line buffer trims the earliest lines and reports appended and trimmed coun
   assert.deepEqual(result, {added: 3, trimmed: 2});
 });
 
-test('line buffer window is anchored to the tail and honours the offset', () => {
+test('window slice is anchored to the tail and reports the buffer position of every row', () => {
   const buffer = createLineBuffer(100);
   appendLines(buffer, ['1', '2', '3', '4', '5']);
 
-  assert.deepEqual(getBufferWindow(buffer, 2), ['4', '5']);
-  assert.deepEqual(getBufferWindow(buffer, 2, 2), ['2', '3']);
+  assert.deepEqual(getBufferWindowWithIndex(buffer, 2), {lines: ['4', '5'], firstIndex: 3, committedCount: 2});
+  assert.deepEqual(getBufferWindowWithIndex(buffer, 2, 2), {lines: ['2', '3'], firstIndex: 1, committedCount: 2});
   // 偏移超过内容时从首行开始，不产生负索引。
-  assert.deepEqual(getBufferWindow(buffer, 2, 99), ['1', '2']);
-  assert.deepEqual(getBufferWindow(buffer, 0), []);
+  assert.deepEqual(getBufferWindowWithIndex(buffer, 2, 99), {lines: ['1', '2'], firstIndex: 0, committedCount: 2});
+  // 空窗口没有可选行，下标停在缓冲尾部，避免调用方映射出 -1。
+  assert.deepEqual(getBufferWindowWithIndex(buffer, 0), {lines: [], firstIndex: 5, committedCount: 0});
+});
+
+test('conversation tail marks which window rows are committed and therefore selectable', () => {
+  assert.deepEqual(
+    takeConversationTailWithIndex(['a', 'b', 'c'], ['p'], 2),
+    {lines: ['c', 'p'], firstIndex: 2, committedCount: 1}
+  );
+  // pending 占满窗口时窗口内没有已提交行，选区不能落在任何一行上。
+  assert.deepEqual(
+    takeConversationTailWithIndex(['a'], ['p', 'q'], 2),
+    {lines: ['p', 'q'], firstIndex: 1, committedCount: 0}
+  );
 });
 
 test('line buffer rebuild applies the limit and can shrink it without a rebuild', () => {

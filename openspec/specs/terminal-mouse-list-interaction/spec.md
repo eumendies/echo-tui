@@ -4,7 +4,7 @@
 TBD - created by archiving change add-mouse-list-interactions. Update Purpose after archive.
 ## Requirements
 ### Requirement: 鼠标能力按交互列表生命周期启停
-系统 SHALL 仅在 `ui.mouseInteractionEnabled` 为 `true`、stdin 与 stdout 均为 TTY 时启用终端鼠标报告，并由当前帧区域推导报告模式：存在可执行点击区域（slash suggestion、用户问题 choice、工具审批 choice、file picker、handler 显式声明 pointer 能力的 `select`、`/resume`、`/copy`、`/diff` command session surface，或 fullscreen 的会话窗口控件）时启用含移动追踪的模式；仅存在滚轮区域时启用不含移动追踪的基础模式。系统 SHALL 使用支持移动、按下、释放和垂直滚轮报告的 SGR 扩展格式。在设置关闭、可点击区域消失、owner 切换、应用退出、信号清理或终端初始化失败时 SHALL 相应降级或禁用鼠标模式。系统 SHALL NOT 在 headless `--once`、非 TTY 路径或用户关闭 UI 鼠标交互时启用该模式。
+系统 SHALL 在 stdin 与 stdout 均为 TTY 且满足任一条件时启用终端鼠标报告：`ui.mouseInteractionEnabled` 为 `true`，或当前处于 fullscreen 模式（会话窗口的滚轮与拖选是基础能力，不受该设置限制）。报告模式 SHALL 由当前帧区域推导：存在可执行点击区域（slash suggestion、用户问题 choice、工具审批 choice、file picker、handler 显式声明 pointer 能力的 `select`、`/resume`、`/copy`、`/diff` command session surface，或 fullscreen 的会话窗口控件与选区）时启用含移动追踪的模式；仅存在滚轮区域时启用不含移动追踪的基础模式。系统 SHALL 使用支持移动、按下、释放和垂直滚轮报告的 SGR 扩展格式。在可点击区域消失、owner 切换、应用退出、信号清理或终端初始化失败时 SHALL 相应降级或禁用鼠标模式。系统 SHALL NOT 在 headless `--once`、非 TTY 路径，或非 fullscreen 且用户关闭 UI 鼠标交互时启用该模式。
 
 #### Scenario: 开启 UI 鼠标交互后打开支持的交互列表
 - **WHEN** `ui.mouseInteractionEnabled` 为 true
@@ -19,25 +19,27 @@ TBD - created by archiving change add-mouse-list-interactions. Update Purpose af
 - **THEN** 系统 SHALL NOT 因滚轮区域而生成可点击数据项
 
 #### Scenario: fullscreen 模式无列表时保留滚轮能力
-- **WHEN** fullscreen 模式、`ui.mouseInteractionEnabled` 为 true 且当前帧没有任何可执行点击区域
-- **THEN** 系统 SHALL 保持基础鼠标报告能力以接收垂直滚轮
-- **THEN** 系统 SHALL NOT 启用移动追踪，也 SHALL NOT 因缺少可点击区域而请求 CPR
+- **WHEN** fullscreen 模式且当前帧没有任何可执行点击区域
+- **THEN** 系统 SHALL 保持鼠标报告能力以接收垂直滚轮
+- **THEN** 系统 SHALL NOT 因缺少可点击区域而请求 CPR
 
 #### Scenario: 关闭 UI 鼠标交互时保持终端原生滚动路径
 - **WHEN** `ui.mouseInteractionEnabled` 为 false
+- **AND** 应用处于 inline 模式
 - **AND** 当前 footer 是支持鼠标的交互列表
 - **THEN** 系统 SHALL NOT 输出鼠标模式 ANSI 序列或请求用于鼠标命中的 CPR
 - **THEN** 系统 SHALL 保持键盘交互，并将终端原生鼠标与 scrollback 行为留给宿主终端
 
+#### Scenario: fullscreen 关闭设置仍保留滚轮与拖选
+- **WHEN** fullscreen 模式、stdin 与 stdout 均为 TTY，且 `ui.mouseInteractionEnabled` 为 false
+- **THEN** 系统 SHALL 保持鼠标报告以接收垂直滚轮与左键拖拽
+- **THEN** 系统 SHALL 因选区区域存在而使用含移动追踪的模式
+- **THEN** 系统 SHALL NOT 为状态栏等可选交互产出区域
+
 #### Scenario: 关闭或替换列表时恢复鼠标模式
 - **WHEN** 已启用鼠标的当前支持列表关闭、被更高优先级 surface 替换或应用退出
-- **THEN** 系统 SHALL 禁用其先前启用的鼠标报告；fullscreen 模式 SHALL 降级为基础滚轮报告能力而非完全关闭
+- **THEN** 系统 SHALL 禁用其先前启用的鼠标报告；fullscreen 模式 SHALL 降级为基础滚轮与拖选能力而非完全关闭
 - **THEN** 后续普通 composer 输入 SHALL NOT 因该列表残留终端鼠标模式而接收鼠标报告
-
-#### Scenario: 非交互终端保持既有行为
-- **WHEN** stdin 或 stdout 不是 TTY，或运行 headless `--once`
-- **THEN** 系统 SHALL NOT 输出鼠标模式 ANSI 序列
-- **THEN** 系统 SHALL 保持既有非交互输入、输出和退出语义
 
 ### Requirement: 鼠标与终端位置报告安全地解析为输入事件
 系统 SHALL 将 SGR 鼠标报告作为状态化 stdin 字节流解析的一部分，并 SHALL 支持报告跨多个 chunk 到达。完整且合法的普通鼠标报告 SHALL 产生包含阶段、按键、修饰键及 1-based 屏幕行列的鼠标事件；合法且无修饰符的垂直滚轮上/下报告 SHALL 产生可区分方向和坐标的滚轮输入。水平滚轮、滚轮释放帧、未知扩展键、非法坐标与修饰键滚轮 SHALL NOT 被误判为可执行业务滚轮。系统 SHALL 仅在存在匹配的位置查询时消费终端 cursor position report；鼠标残片、未知控制序列、过长报告、无效坐标与未匹配的位置报告 SHALL NOT 变成 composer 文本或触发业务动作。
