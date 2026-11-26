@@ -50,6 +50,7 @@ function createBaseRenderState() {
 
 function createHarness(runAgent) {
   const appended = [];
+  const notified = [];
   const calls = {render: 0, repaint: 0, pendingAtRecord: []};
   const parentTurnState = {pending: {kind: 'streaming', text: 'main draft'}, responding: true};
   const parent = {
@@ -73,6 +74,7 @@ function createHarness(runAgent) {
     },
     getParentTurnState: () => structuredClone(parentTurnState),
     renderRecords: (records) => appended.push(...structuredClone(records)),
+    notifyNotice: (notice) => notified.push(structuredClone(notice)),
     render: (finalizeRecord) => {
       calls.render += 1;
       if (!finalizeRecord) return;
@@ -82,6 +84,7 @@ function createHarness(runAgent) {
     repaint: () => { calls.repaint += 1; }
   });
   return {
+    notified,
     appended,
     calls,
     controller,
@@ -320,8 +323,8 @@ test('BTW keeps multiple pending tool calls isolated and pairs results by call i
   controller.close();
 });
 
-test('BTW flushes retry and compaction notices through activity rendering', async () => {
-  const {controller, calls} = createHarness(async (_session, callbacks) => {
+test('BTW renders compaction records and reports retry as a transient notice', async () => {
+  const {controller, calls, notified, appended} = createHarness(async (_session, callbacks) => {
     callbacks.onToken?.('x', 'segment');
     callbacks.onProviderRetry?.({retryCount: 1, maxRetries: 2, delayMs: 10, message: 'retry'});
     callbacks.onCompacted?.({summaryText: 'side summary', activeStartIndex: 1, createdAt: 'side'});
@@ -331,7 +334,10 @@ test('BTW flushes retry and compaction notices through activity rendering', asyn
   controller.open('stream');
   await flush();
 
-  assert.equal(calls.render, 5);
+  // 重试只发瞬时通知、不落 record，因此不再额外触发一次 record 渲染。
+  assert.equal(calls.render, 4);
+  assert.deepEqual(notified, [{level: 'warning', text: 'retry'}]);
+  assert.equal(appended.some((record) => record.role === 'local_notice'), false);
   controller.close();
 });
 

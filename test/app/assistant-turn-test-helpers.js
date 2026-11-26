@@ -130,6 +130,7 @@ function createHarness(options = {}) {
   );
   const appended = [];
   const appendedProjections = [];
+  const notifiedNotices = [];
   const hookEvents = [];
   const debugEvents = [];
   const hooks = {
@@ -152,6 +153,7 @@ function createHarness(options = {}) {
     appContext,
     appended,
     appendedProjections,
+    notifiedNotices,
     debugEvents,
     hookEvents,
     input: {
@@ -162,6 +164,9 @@ function createHarness(options = {}) {
       userRequestText: 'hello',
       renderRecords(records) {
         appended.push(...records);
+      },
+      notifyNotice(notice) {
+        notifiedNotices.push(notice);
       },
       render(finalizeRecord) {
         if (!finalizeRecord) return;

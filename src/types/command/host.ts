@@ -9,6 +9,7 @@ import type {UndoExecuteResult, UndoSummary} from '../change-history';
 import type {DiffSourceResult} from '../diff';
 import type {LifecycleHookConfigDraft, LifecycleHookDraftEntry, LifecycleHookEventName, LifecycleHookTestResult} from '../hooks';
 import type {InputEvent} from '../input';
+import type {TransientNotice} from '../notice';
 import type {McpConfigEditDraft, McpConfigEditIssue, McpPromptMessage} from '../mcp';
 import type {AgentMemoryCatalogListResult, AgentMemoryCatalogReadResult, AgentMemoryMutationResult, AgentMemoryScope, UserMemoryMutationResult, UserMemoryReadResult} from '../memory';
 import type {CompactionState, PendingConversationReference, PreparedConversationReference, TranscriptForkResult, TranscriptRecord, TranscriptSessionDeleteResult, TranscriptSessionSummary, TranscriptSessionPreview, UserTranscriptMetadata} from '../transcript';
@@ -169,6 +170,9 @@ export type CommandHostApp = {
     listCopyableRecords(): CopyableMessageRecord[] | null; // 完整有效历史的可复制消息；历史读取失败时为 null。
     listSessionSummaries(): TranscriptSessionSummary[];
     loadSessionPreview(candidate: TranscriptSessionSummary): Promise<TranscriptSessionPreview | null>;
+  };
+  notice: {
+    notify(notice: TransientNotice): void; // 瞬时通知：只显示、不落盘；命令完成后的一次性反馈用它。
   };
   background: {
     list(): BackgroundTaskView[]; // 当前会话的管理器条目 ∪ transcript 引用,按三元身份去重且受管条目优先。

@@ -153,7 +153,7 @@ export function renderStatusLinePopover(options: {
     });
   }
 
-  return {overlay: {topRow, lines}, regions};
+  return {overlay: {kind: 'blocking', topRow, lines}, regions};
 }
 
 /** 当前被 hover 的菜单项绝对下标；未命中菜单项时返回 -1。 */

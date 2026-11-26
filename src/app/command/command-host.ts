@@ -14,6 +14,7 @@ import {createStatusCommandPorts, createStatusSnapshot} from './status-command-p
 import {createConfigCommandPorts} from './config-command-port';
 import {createCopyableRecords, createTranscriptCommandPort} from './transcript-command-ports';
 import type {CommandHostApp} from '../../types/command';
+import type {TransientNotice} from '../../types/notice';
 import type {UserConfigContext} from '../../config/user-config-context';
 import type {LifecycleHookDispatcher} from '../../types/hooks';
 import type {TranscriptRecord} from '../../types/transcript';
@@ -26,6 +27,7 @@ import type {CommandViewPort} from '../../types/command';
 type CommandHostOptions = {
   appContext: AppContext;
   renderRecords: (records: TranscriptRecord[]) => void;
+  notifyNotice: (notice: TransientNotice) => void; // 瞬时通知出口；命令 handler 的即时反馈不进 transcript。
   exit: () => void;
   hooks: LifecycleHookDispatcher;
   mcpManager: McpManager;
@@ -46,7 +48,7 @@ type CommandHostOptions = {
  * 在 app 组合根装配 command handler 可用的受控领域端口。
  */
 function createCommandHost(options: CommandHostOptions): CommandHostApp {
-  const {appContext, renderRecords, btw, exit, hooks, mcpManager, render, renderResizeRecovery, usageStore} = options;
+  const {appContext, notifyNotice, renderRecords, btw, exit, hooks, mcpManager, render, renderResizeRecovery, usageStore} = options;
   const userConfigContext = options.userConfigContext;
   if (appContext.captureUserConfigSnapshot() !== userConfigContext.capture()) {
     throw new Error('CommandHost 与 AppContext 必须共享同一个 UserConfigContext');
@@ -64,6 +66,7 @@ function createCommandHost(options: CommandHostOptions): CommandHostApp {
 
   return {
     btw,
+    notice: {notify: notifyNotice},
     transcript: createTranscriptCommandPort({appContext, renderRecords, renderResizeRecovery}),
     background: createBackgroundCommandPort(appContext),
     reference: createConversationReferenceCommandPort({appContext, render, usageStore, userConfigContext}),

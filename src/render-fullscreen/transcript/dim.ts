@@ -1,4 +1,4 @@
-import { colorToRgb, mixRgb, type RgbColor } from '../../render/colors';
+import { colorToRgb, mixRgb, resolveFooterTheme, type RgbColor, type TuiTheme } from '../../render/colors';
 
 const SGR_PATTERN = /\x1b\[([0-9;]*)m/g;
 const DIM_RATIO = 0.30;
@@ -7,6 +7,15 @@ export type TranscriptDimPalette = {
   foreground: RgbColor; // 未指定前景时，用主题正文色估算终端默认前景。
   background: RgbColor; // 未指定背景时，用主题局部底色估算，不实际重绘终端底色。
 };
+
+/**
+ * 按主题生成退焦投影端点：正文色与局部代码底色，都不新增主题字段。
+ * 由本模块拥有这份取值策略，帧布局只决定何时投影。
+ */
+export function createTranscriptDimPalette(theme: TuiTheme): TranscriptDimPalette {
+  const colors = resolveFooterTheme(theme).colors;
+  return {foreground: colorToRgb(colors.text), background: colorToRgb(colors.codeBackground)};
+}
 
 /**
  * 在选择器背后降低文字对比度：按当前 SGR 颜色混合，而不是用色块覆盖行。

@@ -1363,7 +1363,7 @@ test('runAssistantTurn emits a local model-switch notice and restores the global
   assert.equal(harness.appContext.transcriptContext.getResidentRecords()[1].role, 'local_notice');
 });
 
-test('runAssistantTurn appends a local notice for provider retry callbacks', async () => {
+test('runAssistantTurn reports provider retry as a transient notice without a record', async () => {
   const harness = createHarness();
 
   await runAssistantTurn({
@@ -1380,9 +1380,39 @@ test('runAssistantTurn appends a local notice for provider retry callbacks', asy
     }
   });
 
-  assert.deepEqual(harness.appended.map((record) => record.role), ['user', 'local_notice', 'assistant']);
-  assert.equal(harness.appended[1].text, '模型响应临时失败，正在重试第 1/7 次。');
-  assert.equal(harness.appContext.transcriptContext.getResidentRecords()[1].role, 'local_notice');
+  // 重试是瞬时状态：不落 transcript，也不改变记录序列。
+  assert.deepEqual(harness.appended.map((record) => record.role), ['user', 'assistant']);
+  assert.deepEqual(harness.notifiedNotices, [{level: 'warning', text: '模型响应临时失败，正在重试第 1/7 次。'}]);
+  assert.equal(harness.appContext.transcriptContext.getResidentRecords().length, 2);
+});
+
+test('repeated provider retries leave the committed records identical to a clean turn', async () => {
+  const retried = createHarness();
+  const clean = createHarness();
+  const retry = (retryCount) => ({retryCount, maxRetries: 7, delayMs: 500, message: `重试第 ${retryCount}/7 次`});
+
+  await runAssistantTurn({
+    ...retried.input,
+    async runAgent(_session, callbacks) {
+      callbacks.onProviderRetry(retry(1));
+      callbacks.onProviderRetry(retry(2));
+      callbacks.onProviderRetry(retry(3));
+      callbacks.onComplete('done');
+      return 'done';
+    }
+  });
+  await runAssistantTurn({
+    ...clean.input,
+    async runAgent(_session, callbacks) {
+      callbacks.onComplete('done');
+      return 'done';
+    }
+  });
+
+  // 三次重试不得在会话里留下任何记录，也不得改变本轮提交的 records 序列。
+  assert.deepEqual(retried.appended.map((record) => record.role), clean.appended.map((record) => record.role));
+  assert.deepEqual(retried.appContext.transcriptContext.getResidentRecords(), clean.appContext.transcriptContext.getResidentRecords());
+  assert.deepEqual(retried.notifiedNotices.map((notice) => notice.text), ['重试第 1/7 次', '重试第 2/7 次', '重试第 3/7 次']);
 });
 
 test('runAssistantTurn does not emit a model-switch notice when a stale override falls back', async () => {

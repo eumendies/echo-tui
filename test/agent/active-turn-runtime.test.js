@@ -689,6 +689,7 @@ test('Responses retry backoff is request-preempted without retrying original his
   const app = recorder();
   const waiting = deferred();
   let requests = 0;
+  let retries = 0;
   let retrySignal;
   const providerConfig = {...config, agentType: 'openai'};
   const agent = createOpenAiAgent(providerConfig, createToolRegistry(), {createClient: () => ({responses: {async create(request, options) {
@@ -701,14 +702,16 @@ test('Responses retry backoff is request-preempted without retrying original his
     return (async function* () { for (const event of providers[0].complete) yield event; })();
   }}})});
   await runtime(agent, async (run) => {
-    const promise = run({records: app.records, steeringInput: input}, {...app.callbacks, onProviderRetry(retry) { app.records.push({role: 'local_notice', text: retry.message}); waiting.resolve(); }});
+    // 重试通知不再进入记录区（app 侧只发瞬时通知），这里只统计回调次数。
+    const promise = run({records: app.records, steeringInput: input}, {...app.callbacks, onProviderRetry() { retries += 1; waiting.resolve(); }});
     await waiting.promise;
     input.ready();
     assert.equal(retrySignal.aborted, true);
     assert.equal(await promise, 'done');
   });
   assert.equal(requests, 2);
-  assert.equal(app.records.filter((r) => r.role === 'local_notice').length, 1);
+  assert.equal(retries, 1);
+  assert.equal(app.records.some((record) => record.role === 'local_notice'), false);
   assert.equal(input.listeners.size, 0);
 });
 

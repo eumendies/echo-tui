@@ -176,6 +176,42 @@ test('transcript scrolling and selection ignore the UI mouse interaction setting
   );
 });
 
+test('a floating notice keeps transcript regions, selection highlight and the cursor', () => {
+  const output = createOutput();
+  let notice = null;
+  const renderer = createFullscreenAppRenderer(output, {getActivePopover() {
+    return notice ? {owner: 'notice-popover', snapshot: notice} : null;
+  }});
+  const state = createState({rows: 20});
+  renderer.renderInitial({bannerContext: {cwd: '/tmp', nodeVersion: 'v20', appVersion: '1', terminalSize: {columns: 80, rows: 20}, mode: 'x'}, ...state});
+  renderer.renderRecords({records: Array.from({length: 12}, (_value, index) => ({role: 'assistant', text: `line ${index}`})), ...state});
+
+  // 选中一段已提交文本，作为「通知不得抑制选区」的基线。
+  const selection = renderer.selection;
+  selection.beginSelection(1, 1);
+  selection.endSelection(3, 5);
+  const withSelection = renderer.render(state);
+  const highlightedRow = frameRows(output.writes).get(2);
+  assert.ok(highlightedRow.includes(SELECTION_BACKGROUND));
+
+  notice = {kind: 'notice', level: 'success', text: '已复制 2 条消息', detail: '已写入剪贴板。'};
+  const withNotice = renderer.render(state);
+
+  // 瞬态通知不发布区域，底层拖选与视口滚轮继续可用，输入光标保持可见。
+  assert.deepEqual(
+    withNotice.regions.filter((region) => region.owner === 'transcript-selection' || region.target.pane === 'transcript').length,
+    withSelection.regions.filter((region) => region.owner === 'transcript-selection' || region.target.pane === 'transcript').length
+  );
+  assert.equal(withNotice.regions.some((region) => region.target.kind === 'popover'), false);
+
+  // 选区高亮仍然绘制：卡片之外的行保持选中底色。
+  const rows = frameRows(output.writes);
+  assert.ok(rows.get(2).includes(SELECTION_BACKGROUND));
+  assert.equal([...rows.values()].filter((line) => /draft/.test(stripAnsi(line))).length, 1);
+  // 帧高始终等于终端行数，卡片不增删行。
+  assert.equal(Math.max(...[...rows.keys()]), 20);
+});
+
 test('wheel events navigate the open popover across visible pages without scrolling the transcript', () => {
   const output = createOutput();
   const renderer = createFullscreenAppRenderer(output, {getActivePopover: () => controller.isActive() ? {owner: 'popover', snapshot: controller.getSnapshot()} : null});

@@ -120,6 +120,7 @@ function createFakeHost(options = {}) {
     statusQueries: 0,
     opencodeUsageQueries: 0,
     clipboardWrites: [],
+    notices: [],
     transcriptAppends: [],
     themeSelections: [],
     undoExecutes: 0,
@@ -245,6 +246,11 @@ function createFakeHost(options = {}) {
       writeText(text) {
         calls.clipboardWrites.push(text);
         return Promise.resolve(options.clipboardResult || {ok: true});
+      }
+    },
+    notice: {
+      notify(notice) {
+        calls.notices.push(notice);
       }
     },
     model: {
@@ -963,8 +969,9 @@ test('copyCommandHandler opens copy surface, toggles selection, and copies forma
   await copyCommandHandler.handleEvent(session, {type: INPUT_EVENTS.SUBMIT}, host.host);
   assert.deepEqual(host.calls.clipboardWrites, ['Assistant:\nanswer\n\nUser:\nfollow up']);
   assert.equal(host.calls.sessionCloses, 1);
-  assert.equal(host.calls.transcriptAppends[0].role, 'local_notice');
-  assert.match(host.calls.transcriptAppends[0].text, /已复制 2 条消息/);
+  // 复制结果是瞬时反馈：只发通知，不写 transcript。
+  assert.deepEqual(host.calls.notices, [{level: 'success', text: '已复制 2 条消息'}]);
+  assert.deepEqual(host.calls.transcriptAppends, []);
 });
 
 test('copyCommandHandler handles empty, no selection, and clipboard failure states', async () => {

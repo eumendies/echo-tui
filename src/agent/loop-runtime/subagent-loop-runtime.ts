@@ -300,6 +300,8 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
     }
 
     function commitProviderRetry(retry: ProviderRetry): void {
+      // 子 Agent 没有独立通知出口，也不把过程记录发布给父 transcript；这条 notice 只参与本运行
+      // 自己的上下文与压缩账（provider 转换器会过滤它），因此保持现状而不是跟随主运行改成瞬时通知。
       recordRegion.push({role: 'local_notice', text: retry.message});
     }
 

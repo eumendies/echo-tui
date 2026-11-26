@@ -1,11 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createLocalNoticeEmitter } = require('../../src/app/local-notice-emitter');
+const { createNoticeEmitter } = require('../../src/app/notice-emitter');
 
 function createHarness(options = {}) {
   const appended = [];
   const renderCalls = [];
+  const shown = [];
   const context = {
     transcriptContext: {
       appendRecord(record) {
@@ -22,19 +23,22 @@ function createHarness(options = {}) {
     },
     turnContext: { responding: false }
   };
-  const emitter = createLocalNoticeEmitter({
+  const emitter = createNoticeEmitter({
     appContext: context,
     renderRecords(records) {
       renderCalls.push(records.map((record) => record.text));
-    }
+    },
+    noticeSink: options.noticeSink === undefined
+      ? {show: (notice) => shown.push(notice)}
+      : options.noticeSink
   });
 
-  return { appended, context, emitter, renderCalls };
+  return { appended, context, emitter, renderCalls, shown };
 }
 
 test('notice is written immediately when the response lock is free', () => {
   const harness = createHarness();
-  harness.emitter.emit('后台任务 bash-1 已完成 (exit 0)。');
+  harness.emitter.record('后台任务 bash-1 已完成 (exit 0)。');
 
   assert.deepEqual(harness.appended, [{ role: 'local_notice', text: '后台任务 bash-1 已完成 (exit 0)。' }]);
   assert.equal(harness.renderCalls.length, 1);
@@ -46,7 +50,7 @@ test('notice is queued while any response consumer holds the lock', () => {
     const harness = createHarness();
     harness.context.turnContext.responding = true;
 
-    harness.emitter.emit(`通知 ${owner}`);
+    harness.emitter.record(`通知 ${owner}`);
 
     assert.deepEqual(harness.appended, [], owner);
     assert.equal(harness.renderCalls.length, 0, owner);
@@ -56,7 +60,7 @@ test('notice is queued while any response consumer holds the lock', () => {
 test('drain stays queued while the lock is still held', () => {
   const harness = createHarness();
   harness.context.turnContext.responding = true;
-  harness.emitter.emit('通知');
+  harness.emitter.record('通知');
 
   harness.emitter.drain();
 
@@ -66,8 +70,8 @@ test('drain stays queued while the lock is still held', () => {
 test('drain flushes queued notices in order as one batch once the lock is released', () => {
   const harness = createHarness();
   harness.context.turnContext.responding = true;
-  harness.emitter.emit('第一条');
-  harness.emitter.emit('第二条');
+  harness.emitter.record('第一条');
+  harness.emitter.record('第二条');
   harness.context.turnContext.responding = false;
 
   harness.emitter.drain();
@@ -79,11 +83,11 @@ test('drain flushes queued notices in order as one batch once the lock is releas
 test('a new notice never jumps ahead of notices queued earlier', () => {
   const harness = createHarness();
   harness.context.turnContext.responding = true;
-  harness.emitter.emit('积压通知');
+  harness.emitter.record('积压通知');
 
   // 响应锁释放后直接来一条新通知:必须排在积压通知之后。
   harness.context.turnContext.responding = false;
-  harness.emitter.emit('新通知');
+  harness.emitter.record('新通知');
 
   assert.deepEqual(harness.appended.map((record) => record.text), ['积压通知', '新通知']);
 });
@@ -101,9 +105,9 @@ test('notice detail is never collapsed away, including error text', () => {
   harness.context.turnContext.responding = true;
 
   for (let index = 1; index <= 12; index += 1) {
-    harness.emitter.emit(`通知 ${index}`);
+    harness.emitter.record(`通知 ${index}`);
   }
-  harness.emitter.emit('写入失败: EACCES /path/status.json', 'error');
+  harness.emitter.record('写入失败: EACCES /path/status.json', 'error');
   harness.context.turnContext.responding = false;
   harness.emitter.drain();
 
@@ -115,7 +119,7 @@ test('notice detail is never collapsed away, including error text', () => {
 test('queued notices from an abandoned session never enter the new session', () => {
   const harness = createHarness({ sessionId: 'session-a' });
   harness.context.turnContext.responding = true;
-  harness.emitter.emit('旧会话通知');
+  harness.emitter.record('旧会话通知');
 
   // 会话切换:旧任务已被清理,它的迟到通知不得写进新会话。
   harness.context.transcriptContext.getCurrentSessionId = () => 'session-b';
@@ -124,6 +128,55 @@ test('queued notices from an abandoned session never enter the new session', () 
 
   assert.deepEqual(harness.appended, []);
 
-  harness.emitter.emit('新会话通知');
+  harness.emitter.record('新会话通知');
   assert.deepEqual(harness.appended.map((record) => record.text), ['新会话通知']);
+});
+
+test('transient notice goes to the popover sink and never enters the transcript', () => {
+  const harness = createHarness();
+  harness.context.turnContext.responding = true;
+
+  // 瞬时通知不参与排队：响应占用期间也必须立即投影。
+  harness.emitter.notify({level: 'success', text: '已复制 2 条消息', detail: '已写入剪贴板。'});
+
+  assert.deepEqual(harness.shown, [{level: 'success', text: '已复制 2 条消息', detail: '已写入剪贴板。'}]);
+  assert.deepEqual(harness.appended, []);
+  assert.equal(harness.renderCalls.length, 0);
+});
+
+test('transient notice falls back to a durable record without a popover sink', () => {
+  const harness = createHarness({noticeSink: null});
+
+  harness.emitter.notify({level: 'success', text: '已复制 2 条消息'});
+  assert.deepEqual(harness.appended, [{role: 'local_notice', text: '已复制 2 条消息'}]);
+  assert.deepEqual(harness.shown, []);
+});
+
+test('failed transient notice keeps error semantics when it falls back', () => {
+  const harness = createHarness({noticeSink: null});
+
+  harness.emitter.notify({level: 'error', text: '切换模型失败'});
+
+  assert.deepEqual(harness.appended, [{role: 'error', text: '切换模型失败'}]);
+});
+
+test('fallback keeps the detail text and never downgrades a warning', () => {
+  const harness = createHarness({noticeSink: null});
+
+  harness.emitter.notify({level: 'warning', text: '剪贴板不可用', detail: '复制选区失败：未找到可用的剪贴板命令'});
+
+  // detail 是失败原因的主要载体；warning 也必须按错误语义落盘。
+  assert.deepEqual(harness.appended, [{role: 'error', text: '剪贴板不可用：复制选区失败：未找到可用的剪贴板命令'}]);
+});
+
+test('fallback notices from an abandoned session still respect session ownership', () => {
+  const harness = createHarness({sessionId: 'session-a', noticeSink: null});
+  harness.context.turnContext.responding = true;
+  harness.emitter.notify({level: 'warning', text: '剪贴板不可用'});
+
+  harness.context.transcriptContext.getCurrentSessionId = () => 'session-b';
+  harness.context.turnContext.responding = false;
+  harness.emitter.drain();
+
+  assert.deepEqual(harness.appended, []);
 });
