@@ -15,7 +15,7 @@ import { renderScaleSurface } from './scale-surface';
 import { renderSkillsSurface } from './skills-surface';
 import { renderTasksSurface } from './tasks-surface';
 import { renderStatusSurface } from './status-surface';
-import { renderUsageSurface } from './usage-surface';
+import { renderUsageSurface } from './usage-surface/renderer';
 import { activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type TuiTheme, type FooterTheme } from '../colors';
 import { clampPlainText, formatSelectOptionText, padVisibleText } from './text';
 import { constrainLayoutTail, createSelectedWindowRows } from './window';

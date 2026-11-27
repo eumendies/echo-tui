@@ -1,13 +1,19 @@
-import * as ansi from '../../terminal/ansi';
-import {colorText, tokenText, type FooterTheme} from '../colors';
-import {displayWidth, safeRenderWidth, stripAnsi} from '../layout';
-import {clampPlainText, padVisibleText} from './text';
-import {constrainLayoutTail} from './window';
-import {surfaceHint, usageHintFor} from './surface-hints';
+/**
+ * `/usage` 命令面板的渲染模块（inline 后端的 boxed 卡片）。
+ *
+ * 面板一次只画一个视图（日期列表或当日模型明细），并导出列降级与表投影给整屏页面复用；
+ * 双栏同屏、当日摘要行与两栏窗口只在 `page-windows.ts` 与 fullscreen 页面里出现。
+ */
+import * as ansi from '../../../terminal/ansi';
+import {colorText, tokenText, type FooterTheme} from '../../colors';
+import {displayWidth, safeRenderWidth, stripAnsi} from '../../layout';
+import {clampPlainText, padVisibleText} from '../text';
+import {constrainLayoutTail} from '../window';
+import {surfaceHint, usageHintFor} from '../surface-hints';
 
-import type {UsageCommandSurface} from '../../types/command';
-import type {FooterLayout} from '../../types/render';
-import type {UsageDailyAggregate, UsageModelAggregate} from '../../types/usage';
+import type {UsageCommandSurface} from '../../../types/command';
+import type {FooterLayout} from '../../../types/render';
+import type {UsageDailyAggregate, UsageModelAggregate} from '../../../types/usage';
 
 const FILL = '█';
 const TRACK = '░';
@@ -311,6 +317,22 @@ function tableLines(visibleDays: UsageDailyAggregate[], offset: number, selected
 }
 
 /**
+ * 日期表的共享投影：面板与整屏页面共用同一份列降级与单元格渲染。
+ *
+ * `selectedIndex` 传 -1 时不写 `›` 标记——页面的焦点由竖条与高亮行表达；
+ * 列宽是固定常量，因此去掉标记不改变列对齐。
+ */
+function projectUsageDayTable(
+  visibleDays: UsageDailyAggregate[],
+  inner: number,
+  theme: FooterTheme,
+  options: {offset?: number; selectedIndex?: number} = {}
+): {header: string; rows: string[]} {
+  const [header, ...rows] = tableLines(visibleDays, options.offset ?? 0, options.selectedIndex ?? -1, inner, theme);
+  return {header, rows};
+}
+
+/**
  * 把选中日期内的可见模型聚合项渲染为表头和数据行。
  */
 function modelTableLines(visibleModels: UsageModelAggregate[], inner: number, theme: FooterTheme): string[] {
@@ -336,6 +358,12 @@ function modelTableLines(visibleModels: UsageModelAggregate[], inner: number, th
   }
 
   return lines;
+}
+
+/** 当日模型表的共享投影；列降级与单元格渲染与面板完全同一份实现。 */
+function projectUsageModelTable(models: UsageModelAggregate[], inner: number, theme: FooterTheme): {header: string; rows: string[]} {
+  const [header, ...rows] = modelTableLines(models, inner, theme);
+  return {header, rows};
 }
 
 function resolveTableColumns(days: UsageDailyAggregate[], inner: number): UsageColumn[] {
@@ -536,6 +564,7 @@ function resolveWindowSize(dayCount: number, viewportWidth: number, maxLines: nu
   return clamp(widthLimit, Math.min(3, upper), upper);
 }
 
+/** 日期短标签 `MM/DD`；面板与页面栏头共用。 */
 function formatDayLabel(day: string): string {
   return `${day.slice(5, 7)}/${day.slice(8, 10)}`;
 }
@@ -562,6 +591,10 @@ function clamp(value: number, lower: number, upper: number): number {
 
 export {
   calculateUsageNavigation,
+  formatDayLabel as formatUsageDayLabel,
   humanizeTokens,
-  renderUsageSurface
+  projectUsageDayTable,
+  projectUsageModelTable,
+  renderUsageSurface,
+  sumTokenEntries as sumUsageEntries
 };

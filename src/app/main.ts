@@ -22,6 +22,7 @@ import {checkForUpdate} from '../update/update-check';
 import {runUpdateAndRestart} from '../update/update-runner';
 import {getDefaultUpdateStatePath, readUpdateState, writeUpdateState} from '../update/update-state';
 import {setupTerminal} from '../terminal/tty';
+import {createFullscreenCommandHandlers} from '../commands/fullscreen';
 import {createDefaultSlashCommandHandlers, createSlashCommandDescriptors, resolveSlashCommand} from '../commands/resolve-slash-command';
 import {runAssistantTurn} from './assistant-turn-runner';
 import {ComposerSubmissionController} from './composer-submission-controller';
@@ -368,10 +369,14 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     userConfigContext,
     view: viewPort
   });
-  const slashCommandHandlers = createDefaultSlashCommandHandlers(
+  const defaultSlashCommandHandlers = createDefaultSlashCommandHandlers(
     () => userConfigContext.capture().getAppSettings().agentInstructionFileName,
     () => commandHost.mcp.listPrompts()
   );
+  // 整屏页面改变了操作逻辑的命令换成 fullscreen 实现；选择只发生在这里，handler 不检查后端。
+  const slashCommandHandlers = fullscreenBackend
+    ? createFullscreenCommandHandlers(defaultSlashCommandHandlers)
+    : defaultSlashCommandHandlers;
   const commandRuntime = createCommandRuntime({
     resolveSlashCommand: (text: string) => resolveSlashCommand(text, slashCommandHandlers),
     host: commandHost,

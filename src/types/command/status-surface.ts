@@ -12,11 +12,12 @@ export type ContextUsageCommandSurface = {
 export type UsageCommandSurface = {
   dailyUsage: UsageDailyAggregate[]; // 全部按日聚合数据；日期列表与当日明细共享其选中日期上下文。
   kind: 'usage'; // footer command surface 的稳定分派标识。
+  modelOffset?: number; // 双栏页面里当日模型列表的窗口起点；单栏面板沿用 offset，因此可缺省。
   modelUsage: UsageModelAggregate[]; // 选中日期内 provider/模型组合的聚合；按日视图为空。
-  offset: number; // 当前视图可见窗口在完整日期或当日模型列表中的起始索引。
+  offset: number; // 当前可见窗口在完整日期（或单栏模型明细）列表中的起始索引。
   selectedIndex: number; // 当前选中日期在 dailyUsage 中的绝对索引；模型明细中仅保留该上下文。
-  title: string; // 当前视图显示的面板标题。
-  view: 'daily' | 'dayModels'; // 可选择的按日列表或选中日期的模型明细。
+  title: string; // 当前呈现使用的标题：面板卡片标题或整屏页面标题，由 command 层给出。
+  view: 'daily' | 'dayModels'; // 当前活动栏位：面板据此选卡片，页面据此决定焦点与窄屏可见栏。
 };
 
 export type StatusCommandPage = 'overview' | 'compaction' | 'todos';

@@ -227,6 +227,10 @@ export type FooterMouseTarget =
   | {
       kind: 'command_diff_file'; // /diff 左栏中当前可见的文件。
       id: string; // 文件的 path；重新读取 diff 后不复用位置。
+    }
+  | {
+      kind: 'command_usage_day'; // /usage 日期列表中当前可见的一天。
+      id: string; // 该日的 localDay；账本变化后可失效，失效命中不改变选择。
     };
 
 /** footer 空间的可点候选：还没有归属身份与坐标空间标签，由 footer 组合层盖章成 PointerRegion。 */
