@@ -1,7 +1,7 @@
 import {INPUT_EVENTS} from '../input/event-types';
 
 import type {CommandSurface} from '../types/command';
-import type {ActiveFullscreenPopover, FullscreenPopoverSnapshot, ListPopoverSnapshot} from '../types/fullscreen-popover';
+import type {ActiveFullscreenPopover, ContextUsagePopoverSnapshot, FullscreenPopoverSnapshot, ListPopoverSnapshot} from '../types/fullscreen-popover';
 import type {InputEvent, MouseWheelDirection} from '../types/input';
 import type {PointerClickTarget, PointerHandler} from '../types/pointer';
 import type {FooterMouseTarget, FooterWheelPane} from '../types/render';
@@ -62,6 +62,14 @@ type ListPopoverInputPort = {
   handleWheel(direction: MouseWheelDirection): void; // 浮层内滚轮只移动焦点。
 };
 
+/** 只读浮层端口：没有选项与提交，「关闭」是唯一动作。 */
+type InfoPopoverInputPort = {
+  isActive(): boolean; // 浮层此刻是否接管输入。
+  handleEvent(event: InputEvent): boolean; // `Esc` 关闭并消费；其余按键先关闭再交回下层。
+  getSnapshot(): ContextUsagePopoverSnapshot | null; // 未打开或内容失效时返回 null。
+  close(): void; // 遮罩或卡片本体的关闭语义。
+};
+
 /** 提示面板接入时由组合根补充的能力；面板本身只实现 ModalPromptPort。 */
 type ModalConsumerExtras = Partial<Pick<InputConsumer, 'isModal' | 'canHandlePointer' | 'canHandleWheel' | 'handlePointer' | 'handleWheel'>>;
 
@@ -117,6 +125,24 @@ function createListPopoverConsumer(id: string, port: ListPopoverInputPort): Inpu
         else port.activate(target.index);
       },
       handleWheel: (direction) => port.handleWheel(direction)
+    }
+  };
+}
+
+/**
+ * 把只读浮层映射成输入消费者：不声明滚轮能力，任何弹出层点击都等价于关闭。
+ *
+ * 与列表消费者的差别只在没有选项下标，因此不共用端口——避免为只读卡片实现
+ * 两个永远不被调用的 `activate` / `handleWheel`。
+ */
+function createInfoPopoverConsumer(id: string, port: InfoPopoverInputPort): InputConsumer {
+  return {
+    id,
+    isActive: () => port.isActive(),
+    handleEvent: (event) => port.handleEvent(event),
+    popover: {
+      getSnapshot: () => port.getSnapshot(),
+      handleClick: () => port.close()
     }
   };
 }
@@ -319,6 +345,7 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
 export {
   ActiveInputResolver,
   createActiveInputRouting,
+  createInfoPopoverConsumer,
   createListPopoverConsumer,
   withModal
 };
@@ -326,6 +353,7 @@ export {
 export type {
   ActiveInputRoutingOptions,
   FooterRenderOwner,
+  InfoPopoverInputPort,
   InputConsumer,
   InputConsumerResult,
   ListPopoverInputPort,

@@ -23,10 +23,12 @@ function createFullscreenHarness(options = {}) {
     candidates: options.candidates || [],
     popoverHandlers: [],
     subagentActive: false,
-    modalActive: false
+    modalActive: false,
+    usage: options.usage || null
   };
   const ui = createFullscreenUi({
     appContext: {
+      getContextUsage: () => state.usage,
       modelContext: {},
       transcriptContext: {
         getCurrentSessionId: () => 'session-a',
@@ -57,7 +59,15 @@ function createFullscreenHarness(options = {}) {
 /** 用真实 resolver 装配共享优先级，验证模式消费者被插在固定位置。 */
 function createRouting(popoverConsumers, state) {
   return createActiveInputRouting({
-    appContext: {},
+    appContext: {
+      conversationReferenceContext: {isPreparing: () => false},
+      modelTuningContext: {isActive: () => false},
+      getMcpBootstrapStatus: () => 'idle',
+      getSlashSuggestionState: () => null,
+      handleModelTuningEvent: () => false,
+      handleSlashSuggestionEvent: () => false,
+      handleSlashSuggestionPointer: () => false
+    },
     autoUpdate: {getSurface: () => null, handleEvent: () => true, hasActiveRequest: () => state.autoUpdateActive},
     cancelReferencePreparation() {},
     command: {getSurface: () => null, handleEvent: () => undefined, hasActiveSession: () => false},
@@ -126,7 +136,7 @@ test('fullscreen 装配提供专属交互、命令覆盖与页面预算', () => 
   assert.equal(typeof ui.renderer.selection.hasSelection, 'function');
   assert.equal(ui.exit.writeFinalNewline, false);
   assert.notEqual(ui.noticeSink, null);
-  assert.deepEqual(ui.inputConsumers.map((consumer) => consumer.id), ['status-line-popover', 'session-picker']);
+  assert.deepEqual(ui.inputConsumers.map((consumer) => consumer.id), ['status-line-popover', 'context-popover', 'session-picker']);
 
   // 呈现形态与可用高度都来自 fullscreen 自己的判定：页面用整屏主体，面板让出会话窗口预留行。
   assert.equal(ui.surfacePolicy.presentation(PAGE_SURFACE), 'page');
@@ -168,6 +178,44 @@ test('fullscreen 输入被接管时冻结通知计时，回到普通输入态后
   state.activeConsumer = null;
   ui.tickNotices(2_800);
   assert.equal(calls.renders, 2);
+});
+
+test('fullscreen context 卡片由 ctx 段打开，任意弹出层点击关闭且不越过更高优先级消费者', () => {
+  const usage = {usedTokens: 48000, contextWindow: 128000, source: 'provider', segments: []};
+  const {ui, state} = createFullscreenHarness({usage});
+  const {handlers, registry} = createRegistry();
+  ui.registerPointerHandlers(registry);
+  const routing = createRouting(ui.inputConsumers, state);
+
+  // ctx 段只在有 provider usage 时可打开；快照走只读浮层端口。
+  handlers.get('composer').handlePointer({kind: 'composer', control: 'context'}, 'activate');
+  assert.equal(routing.resolve().id, 'context-popover');
+  assert.deepEqual(routing.getActivePopover(), {
+    owner: 'context-popover',
+    snapshot: {kind: 'context-usage', title: '上下文占用', usage}
+  });
+
+  // 更高优先级提示接管：键盘交给模态，旧区域不可执行也未穿透。
+  state.modalActive = true;
+  state.activeConsumer = {id: 'user-question', isModal: true};
+  assert.equal(routing.resolve().id, 'user-question');
+  assert.equal(routing.getActivePopover(), null);
+  const popoverHandler = routing.createPopoverPointerHandlers().find((handler) => handler.id === 'context-popover');
+  popoverHandler.handlePointer({kind: 'popover', action: 'dismiss'}, 'activate');
+  popoverHandler.handleWheel({pane: 'popover'}, 'down');
+  assert.equal(routing.resolve().id, 'user-question');
+
+  // 回到普通输入态：只读卡片没有选项，任何弹出层点击都只表示关闭。
+  state.modalActive = false;
+  state.activeConsumer = null;
+  assert.equal(routing.resolve().id, 'context-popover');
+  popoverHandler.handlePointer({kind: 'popover', action: 'dismiss'}, 'activate');
+  assert.equal(routing.resolve(), null);
+
+  // 没有 provider usage 时点击不进入输入链。
+  state.usage = null;
+  handlers.get('composer').handlePointer({kind: 'composer', control: 'context'}, 'activate');
+  assert.equal(routing.resolve(), null);
 });
 
 test('fullscreen 浮层接管固定优先级位置，被更高层接管时不可操作', () => {

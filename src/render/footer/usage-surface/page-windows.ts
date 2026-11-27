@@ -8,7 +8,7 @@
  */
 import {displayWidth} from '../../layout';
 import {calculatePageColumns} from '../page-columns';
-import {humanizeTokens} from './renderer';
+import {humanizeTokens} from '../context-surface/shape';
 
 import type {UsageDailyAggregate} from '../../../types/usage';
 

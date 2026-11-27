@@ -9,6 +9,7 @@ import {colorText, tokenText, type FooterTheme} from '../../colors';
 import {displayWidth, safeRenderWidth, stripAnsi} from '../../layout';
 import {clampPlainText, padVisibleText} from '../text';
 import {constrainLayoutTail} from '../window';
+import {humanizeTokens} from '../context-surface/shape';
 import {surfaceHint, usageHintFor} from '../surface-hints';
 
 import type {UsageCommandSurface} from '../../../types/command';
@@ -567,22 +568,6 @@ function resolveWindowSize(dayCount: number, viewportWidth: number, maxLines: nu
 /** 日期短标签 `MM/DD`；面板与页面栏头共用。 */
 function formatDayLabel(day: string): string {
   return `${day.slice(5, 7)}/${day.slice(8, 10)}`;
-}
-
-function humanizeTokens(tokens: number): string {
-  const value = Math.max(0, Math.round(Number.isFinite(tokens) ? tokens : 0));
-
-  if (value < 1000) {
-    return String(value);
-  }
-
-  if (value < 1_000_000) {
-    const compact = value / 1000;
-    return compact >= 100 || Number.isInteger(compact) ? `${compact.toFixed(0)}K` : `${compact.toFixed(1)}K`;
-  }
-
-  const compact = value / 1_000_000;
-  return Number.isInteger(compact) ? `${compact.toFixed(0)}M` : `${compact.toFixed(1)}M`;
 }
 
 function clamp(value: number, lower: number, upper: number): number {

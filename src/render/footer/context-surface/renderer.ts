@@ -1,33 +1,25 @@
-import * as ansi from '../../terminal/ansi';
-import {displayWidth, safeRenderWidth, splitGraphemes} from '../layout';
-import {colorText, tokenText, type FooterTheme} from '../colors';
-import {clampPlainText, padVisibleText} from './text';
-import {surfaceHint} from './surface-hints';
+/**
+ * `/context` 命令面板的渲染模块（inline 后端的 boxed 卡片）。
+ *
+ * 分类投影与 token 紧凑格式化在同目录的 `shape.ts`，fullscreen `ctx` 浮层与
+ * `/usage` 家族复用同一份口径，本模块只负责卡片排版。
+ */
+import * as ansi from '../../../terminal/ansi';
+import {displayWidth, safeRenderWidth, splitGraphemes} from '../../layout';
+import {colorText, tokenText, type FooterTheme} from '../../colors';
+import {clampPlainText, padVisibleText} from '../text';
+import {SEGMENT_LABELS, contextSegmentToken, createContextUsageProjection, humanizeTokens} from './shape';
+import {surfaceHint} from '../surface-hints';
 
-import type {ContextUsage, ContextUsageSegment, ContextUsageSegmentCategory} from '../../types/agent';
-import type {ContextUsageCommandSurface} from '../../types/command';
-import type {FooterLayout} from '../../types/render';
-
-const SEGMENT_LABELS: Record<ContextUsageSegmentCategory, string> = {
-  system: '系统提示词',
-  memory: 'Memory',
-  skills: 'Skills',
-  tools: '工具',
-  messages: '消息',
-  reasoning: '推理'
-};
+import type {ContextUsage, ContextUsageSegment, ContextUsageSegmentCategory} from '../../../types/agent';
+import type {ContextUsageCommandSurface} from '../../../types/command';
+import type {ContextUsageProjection} from './shape';
+import type {FooterLayout} from '../../../types/render';
 
 const FILL = '█';
 const TRACK = '░';
 const DOT = '●';
 const ANSI_SEQUENCE_PATTERN = /^\x1b\[[0-9;?]*[A-Za-z]/;
-const TOP_LEVEL_CATEGORIES: ContextUsageSegmentCategory[] = ['system', 'tools', 'messages', 'reasoning'];
-const SYSTEM_PROMPT_CHILD_CATEGORIES: ContextUsageSegmentCategory[] = ['memory', 'skills'];
-
-type ContextSurfaceProjection = {
-  topLevelSegments: ContextUsageSegment[];
-  systemPromptChildren: ContextUsageSegment[];
-};
 
 type ContextBreakdownRow =
   | {kind: 'topLevel'; segment: ContextUsageSegment}
@@ -42,7 +34,7 @@ function renderContextSurface(surface: ContextUsageCommandSurface, width: number
   const cardWidth = Math.min(clamp(safeWidth - 2, 50, 78), Math.max(1, safeWidth - 1));
   const contentWidth = rowContentWidth(cardWidth);
   const usage = surface.usage;
-  const projection = createContextSurfaceProjection(usage);
+  const projection = createContextUsageProjection(usage);
   const breakdownRows = createContextBreakdownRows(projection);
   const overviewLines = [
     topLine(cardWidth, surface.title, theme),
@@ -82,33 +74,9 @@ function renderContextSurface(surface: ContextUsageCommandSurface, width: number
 }
 
 /**
- * 将校准后的互斥 segment 转为 surface 使用的层级数据；聚合值只存在于渲染投影中，不回写 usage。
- */
-function createContextSurfaceProjection(usage: ContextUsage): ContextSurfaceProjection {
-  const tokensByCategory = new Map<ContextUsageSegmentCategory, number>();
-
-  for (const segment of usage.segments || []) {
-    tokensByCategory.set(segment.category, (tokensByCategory.get(segment.category) || 0) + Math.max(0, segment.tokens));
-  }
-
-  const tokenCount = (category: ContextUsageSegmentCategory): number => tokensByCategory.get(category) || 0;
-  const systemPromptTokens = tokenCount('system') + tokenCount('memory') + tokenCount('skills');
-  const systemPromptSegment: ContextUsageSegment = {category: 'system', tokens: systemPromptTokens};
-  const topLevelSegments = [
-    systemPromptSegment,
-    ...TOP_LEVEL_CATEGORIES.slice(1).map((category): ContextUsageSegment => ({category, tokens: tokenCount(category)}))
-  ].filter((segment) => segment.tokens > 0);
-  const systemPromptChildren = SYSTEM_PROMPT_CHILD_CATEGORIES
-    .map((category): ContextUsageSegment => ({category, tokens: tokenCount(category)}))
-    .filter((segment) => segment.tokens > 0);
-
-  return {topLevelSegments, systemPromptChildren};
-}
-
-/**
  * 按固定语义顺序组织分类行，使 system prompt 子项紧随父项且不会作为独立顶层分类出现。
  */
-function createContextBreakdownRows(projection: ContextSurfaceProjection): ContextBreakdownRow[] {
+function createContextBreakdownRows(projection: ContextUsageProjection): ContextBreakdownRow[] {
   const rows: ContextBreakdownRow[] = [];
 
   for (const segment of projection.topLevelSegments) {
@@ -313,43 +281,7 @@ function frameLine(width: number, theme: FooterTheme): string {
 }
 
 function segmentColor(category: ContextUsageSegmentCategory, theme: FooterTheme) {
-  if (category === 'system') {
-    return theme.colors.accent;
-  }
-
-  if (category === 'memory') {
-    return theme.colors.warning;
-  }
-
-  if (category === 'skills') {
-    return theme.colors.plan;
-  }
-
-  if (category === 'tools') {
-    return theme.colors.success;
-  }
-
-  if (category === 'messages') {
-    return theme.colors.accentStrong;
-  }
-
-  return theme.colors.warning;
-}
-
-function humanizeTokens(tokens: number): string {
-  const value = Math.max(0, Math.round(Number.isFinite(tokens) ? tokens : 0));
-
-  if (value < 1000) {
-    return String(value);
-  }
-
-  if (value < 1_000_000) {
-    const compact = value / 1000;
-    return compact >= 100 || Number.isInteger(compact) ? `${compact.toFixed(0)}K` : `${compact.toFixed(1)}K`;
-  }
-
-  const compact = value / 1_000_000;
-  return Number.isInteger(compact) ? `${compact.toFixed(0)}M` : `${compact.toFixed(1)}M`;
+  return theme.colors[contextSegmentToken(category)];
 }
 
 function clamp(value: number, lower: number, upper: number): number {

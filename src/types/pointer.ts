@@ -1,8 +1,8 @@
 import type {MouseWheelDirection} from './input';
 import type {FooterMouseTarget} from './render';
 
-/** composer 区域的可交互控件：回到底部按钮与 status line 的三个可点段。 */
-export type ComposerControlId = 'scroll_bottom' | 'model' | 'effort' | 'session';
+/** composer 区域的可交互控件：回到底部按钮与 status line 的四个可点段。 */
+export type ComposerControlId = 'scroll_bottom' | 'model' | 'effort' | 'session' | 'context';
 
 /** 会话窗口内控件可表达的动作。 */
 export type TranscriptAction = 'toggle_collapse' | 'copy_record' | 'select';

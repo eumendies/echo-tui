@@ -2,7 +2,7 @@ import * as ansi from '../../terminal/ansi';
 import { wrapText } from '../layout';
 import { renderChoiceSurface } from './choice-surface';
 import { renderConfigSurface } from './config-surface';
-import { renderContextSurface } from './context-surface';
+import { renderContextSurface } from './context-surface/renderer';
 import { renderCopySurface } from './copy-surface';
 import { renderDiffSurface } from './diff-surface';
 import { renderFilePickerSurface } from './file-picker-surface';

@@ -1,7 +1,7 @@
 /**
  * fullscreen 装配：alternate screen 后端、整屏页面预算、命令覆盖与全部专属交互。
  *
- * 专属对象（状态栏浮层、会话切换浮层、瞬时通知浮层、选区自动滚动）只在这里创建；
+ * 专属对象（状态栏浮层、context 用量卡、会话切换浮层、瞬时通知浮层、选区自动滚动）只在这里创建；
  * 它们仍接入共享的输入仲裁、帧发布与终端清理，因此共享装配看不到这些具体控制器。
  */
 import {createFullscreenCommandHandlers} from '../../commands/fullscreen';
@@ -9,9 +9,10 @@ import {calculateCommandSurfaceMaxLines} from '../../render/footer';
 import {MIN_TRANSCRIPT_ROWS} from '../../render-fullscreen/frame-layout';
 import {isPageSurface, pageSurfaceBodyHeight} from '../../render-fullscreen/surfaces';
 import {createFullscreenAppRenderer} from '../../render-fullscreen/app-renderer';
-import {createListPopoverConsumer} from '../active-input-resolver';
+import {createInfoPopoverConsumer, createListPopoverConsumer} from '../active-input-resolver';
 import {writeClipboardText} from '../clipboard';
 import {NoticePopoverController} from '../notice-popover-controller';
+import {ContextPopoverController} from '../modal/context-popover-controller';
 import {SessionPickerController} from '../modal/session-picker-controller';
 import {StatusLinePopoverController} from '../modal/status-line-popover-controller';
 import {createSelectionAutoscroll} from '../pointer/selection-autoscroll';
@@ -24,7 +25,7 @@ import type {AppContext} from '../state/app-context';
 import type {UiMode} from './mode';
 
 type FullscreenUiOptions = {
-  appContext: Pick<AppContext, 'modelContext' | 'transcriptContext' | 'turnContext'>; // 浮层候选、会话身份与响应占用状态。
+  appContext: Pick<AppContext, 'getContextUsage' | 'modelContext' | 'transcriptContext' | 'turnContext'>; // 浮层候选、会话身份、用量与响应占用状态。
   getActiveInput: () => Pick<ActiveInputResolver, 'createPopoverPointerHandlers' | 'getActivePopover' | 'resolve'>; // 输入仲裁稍后组装，绘制与命中时才读取。
   notify: (notice: TransientNotice) => void; // 瞬时反馈出口，复用共享通知分发器。
   output: NodeJS.WriteStream; // alternate screen 后端的唯一输出目标。
@@ -50,6 +51,11 @@ function createFullscreenUi(options: FullscreenUiOptions): UiMode {
     modelContext: appContext.modelContext,
     onChange: render,
     onError: (message: string) => options.notify({level: 'error', text: message})
+  });
+  // 只读卡片：内容每帧从当前 provider usage 读取，不缓存也不落盘。
+  const contextPopover = new ContextPopoverController({
+    getUsage: () => appContext.getContextUsage(),
+    onChange: render
   });
   // 只持有候选与焦点；加载事务由 `switchSession` 复用 `/resume` 的同一份端口。
   const sessionPicker = new SessionPickerController({
@@ -138,6 +144,13 @@ function createFullscreenUi(options: FullscreenUiOptions): UiMode {
           return;
         }
 
+        // context 用量卡是只读信息：运行中允许查看，不中断当前回合。
+        if (target.control === 'context') {
+          if (blocked) return;
+          contextPopover.open();
+          return;
+        }
+
         if (!blocked) statusLinePopover.open(target.control);
       }
     });
@@ -158,9 +171,10 @@ function createFullscreenUi(options: FullscreenUiOptions): UiMode {
     selectCommandHandlers: (defaults) => createFullscreenCommandHandlers(defaults),
     exit: {writeFinalNewline: false},
     noticeSink: noticePopover,
-    // 固定顺序：状态栏浮层先于会话切换浮层，与两者的打开时机和视觉层叠一致。
+    // 固定顺序：状态栏列表浮层、context 用量卡、会话切换浮层；三者互斥，顺序只用于稳定优先级链。
     inputConsumers: [
       createListPopoverConsumer('status-line-popover', statusLinePopover),
+      createInfoPopoverConsumer('context-popover', contextPopover),
       createListPopoverConsumer('session-picker', sessionPicker)
     ],
     viewport: {

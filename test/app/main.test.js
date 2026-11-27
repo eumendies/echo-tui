@@ -123,10 +123,10 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
     };
     const fullscreenResult = {
       backend: 'fullscreen',
-      controllers: ['NoticePopoverController', 'StatusLinePopoverController', 'SessionPickerController'],
+      controllers: ['NoticePopoverController', 'StatusLinePopoverController', 'ContextPopoverController', 'SessionPickerController'],
       // fullscreen 已离开 alternate screen，回到宿主屏幕后不再补空行。
       newlineWrites: 0,
-      pointerOwners: ['command', 'viewport', 'transcript-selection', 'composer', 'status-line-popover', 'session-picker'],
+      pointerOwners: ['command', 'viewport', 'transcript-selection', 'composer', 'status-line-popover', 'context-popover', 'session-picker'],
       policy: {
         bodyHeight: {
           page24: pageSurfaceBodyHeight(pageSurface, 24),

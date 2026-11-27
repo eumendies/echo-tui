@@ -26,7 +26,9 @@ const STATUS_SEPARATOR = '│';
 const STATUS_LINE_TARGETS = {
   model: {kind: 'composer', control: 'model'},
   effort: {kind: 'composer', control: 'effort'},
-  // 会话标题段是会话切换浮层的唯一入口；区域与另外两段共用同一条鼠标门控。
+  // `ctx` 段是 context 用量卡的入口，会话标题段是会话切换浮层的入口；
+  // 区域与模型段共用同一条鼠标门控。
+  ctx: {kind: 'composer', control: 'context'},
   title: {kind: 'composer', control: 'session'}
 } as const satisfies Partial<Record<StatusSegmentKey, PointerClickTarget>>;
 const STATUS_LINE_OWNER = 'composer';
@@ -80,8 +82,8 @@ type JoinedStatusText = {
 };
 
 // 宽度不足时依次放弃的展示段：模型、推理强度、运行状态与中断提示永不丢弃。
-// 会话标题段是会话切换浮层的唯一入口，因此排在最后——宁可先收起目录与占用信息，
-// 也不让可点控制在 agent loop 期间无声消失。
+// 两个浮层入口排在最后：`ctx` 是信息入口，会话标题段是导航入口，
+// 宁可先收起目录与速率，也不让可点控制在 agent loop 期间无声消失。
 const STATUS_SEGMENT_DROP_ORDER: readonly StatusSegmentKey[] = ['rate', 'approval', 'dir', 'ctx', 'title'];
 
 /**
@@ -101,17 +103,20 @@ function renderStatusLineText(
   }
 
   const safeWidth = safeRenderWidth(width);
-  const leftSegments = createLeftStatusSegments(statusLine, theme, visible).map((segment) => {
-    if (pickerOpen && (segment.key === 'model' || segment.key === 'effort' || segment.key === 'title')) {
-      return {...segment, rendered: tokenText(theme, 'muted', segment.plain)};
+  /** hover 只换字色：model 段保持自身粗体，其余段整段转白；`ctx` 位于右栏，同样适用。 */
+  const highlightSegment = (segment: StatusSegment): StatusSegment => {
+    if (segment.key !== highlight) {
+      return segment;
     }
-    if (segment.key === highlight) {
-      const text = segment.key === 'model' ? ansi.bold(segment.plain) : segment.plain;
-      return {...segment, rendered: tokenText(theme, 'white', text)};
-    }
-    return segment;
-  });
-  const rightSegments = createRightStatusSegments(statusLine, theme, visible);
+
+    const text = segment.key === 'model' ? ansi.bold(segment.plain) : segment.plain;
+    return {...segment, rendered: tokenText(theme, 'white', text)};
+  };
+  const leftSegments = createLeftStatusSegments(statusLine, theme, visible).map((segment) =>
+    pickerOpen && (segment.key === 'model' || segment.key === 'effort' || segment.key === 'title')
+      ? {...segment, rendered: tokenText(theme, 'muted', segment.plain)}
+      : highlightSegment(segment));
+  const rightSegments = createRightStatusSegments(statusLine, theme, visible).map(highlightSegment);
   let leftOnlyFallback: JoinedStatusText | null = null;
 
   // 宽度不足时按优先级逐段放弃展示信息，而不是把整行压成单色：

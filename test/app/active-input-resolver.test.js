@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const {ActiveInputResolver, createActiveInputRouting, createListPopoverConsumer} = require('../../src/app/active-input-resolver');
+const {ActiveInputResolver, createActiveInputRouting, createInfoPopoverConsumer, createListPopoverConsumer} = require('../../src/app/active-input-resolver');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 
 test('ActiveInputResolver returns the first active consumer and restores the next one', () => {
@@ -99,6 +99,34 @@ test('ActiveInputResolver exposes wheel-only consumers independently of click op
   assert.equal(resolver.getPointerConsumer().id, 'preview');
   assert.deepEqual(calls, ['secondary:up']);
   assert.equal(new ActiveInputResolver([{id: 'keyboard', isActive: () => true, handleEvent: () => true}]).getPointerConsumer(), null);
+});
+
+test('createInfoPopoverConsumer maps any popover click to close and never declares wheel', () => {
+  const calls = [];
+  let opened = true;
+  const consumer = createInfoPopoverConsumer('context-popover', {
+    isActive: () => opened,
+    handleEvent: (event) => {
+      calls.push(`key:${event.type}`);
+      return true;
+    },
+    getSnapshot: () => (opened ? {kind: 'context-usage', title: '上下文占用', usage: {usedTokens: 1, contextWindow: 2, source: 'provider'}} : null),
+    close: () => {
+      opened = false;
+      calls.push('close');
+    }
+  });
+  const resolver = new ActiveInputResolver([consumer]);
+
+  assert.equal(consumer.id, 'context-popover');
+  assert.equal(resolver.getActivePopover().snapshot.kind, 'context-usage');
+  assert.equal(resolver.resolve().handleEvent({type: INPUT_EVENTS.ESCAPE}), true);
+
+  // 只读卡片没有选项：select 与 dismiss 都只表示关闭，且不声明滚轮能力。
+  resolver.createPopoverPointerHandlers()[0].handlePointer({kind: 'popover', action: 'select', index: 0}, 'activate');
+  assert.equal(opened, false);
+  assert.equal(resolver.getPointerConsumer(), null);
+  assert.deepEqual(calls, [`key:${INPUT_EVENTS.ESCAPE}`, 'close']);
 });
 
 test('createActiveInputRouting keeps modal priority and exposes modal pointer semantics', () => {

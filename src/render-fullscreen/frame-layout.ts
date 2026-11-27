@@ -5,6 +5,7 @@ import { renderPendingAssistantLines } from '../render/blocks/pending-preview-re
 import * as ansi from '../terminal/ansi';
 import { renderFullscreenComposerSurface } from './footer/composer-surface';
 import { renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY } from './footer/scroll-bottom-slot';
+import { renderContextPopover } from './overlay/context-popover';
 import { renderNoticePopover } from './overlay/notice-popover';
 import { renderStatusLinePopover } from './overlay/status-line-popover';
 import { renderPageSurface } from './surfaces';
@@ -13,7 +14,7 @@ import { truncateStyledLine } from './overlay/line-slice';
 
 import type { FooterLayout, RenderState } from '../types/render';
 import type { PointerRegion } from '../types/pointer';
-import type { ActiveFullscreenPopover, ListPopoverSnapshot, NoticePopoverSnapshot } from '../types/fullscreen-popover';
+import type { ActiveFullscreenPopover, ContextUsagePopoverSnapshot, ListPopoverSnapshot, NoticePopoverSnapshot } from '../types/fullscreen-popover';
 
 /** 会话窗口在任意终端高度下至少保留的行数；footer 与面板预算都用它推导。 */
 export const MIN_TRANSCRIPT_ROWS = 3;
@@ -49,12 +50,13 @@ export type FullscreenFrameLayoutOptions = {
 /** 本帧要绘制的浮层种类：遮挡型菜单接管交互，瞬态型通知只覆盖显示。 */
 type FramePopover =
   | {kind: 'menu'; owner: string; snapshot: ListPopoverSnapshot} // 需要 owner 标记它的点击与遮罩区域。
+  | {kind: 'context'; owner: string; snapshot: ContextUsagePopoverSnapshot} // 只读卡片：遮挡型但只有遮罩区域。
   | {kind: 'notice'; snapshot: NoticePopoverSnapshot}; // 不发布任何指针区域，因此不需要 owner。
 
 /** 浮层的渲染结果：矩形供帧合成，区域供指针命中（通知没有区域）。 */
 type FramePopoverRender = {
   overlay: FullscreenOverlay; // 本帧要合成的浮层矩形。
-  regions: PointerRegion[]; // 菜单的遮罩与选项区域；通知恒为空。
+  regions: PointerRegion[]; // 菜单的遮罩与选项、用量卡的遮罩；通知恒为空。
 };
 
 /**
@@ -80,6 +82,11 @@ function selectFramePopover(
       : null;
   }
 
+  // 只读用量卡没有选项，command surface 接管 footer 时 status line 已不存在，同样不画。
+  if (snapshot.kind === 'context-usage') {
+    return context.hasCommandSurface ? null : {kind: 'context', owner: popover.owner, snapshot};
+  }
+
   return {kind: 'notice', snapshot};
 }
 
@@ -98,6 +105,18 @@ function renderFramePopover(
       anchorRow: geometry.anchorRow
     });
     return menu === null ? null : {overlay: menu.overlay, regions: menu.regions};
+  }
+
+  if (popover.kind === 'context') {
+    const card = renderContextPopover({
+      state: geometry.state,
+      snapshot: popover.snapshot,
+      owner: popover.owner,
+      rows: geometry.rows,
+      windowRows: geometry.windowRows,
+      anchorRow: geometry.anchorRow
+    });
+    return card === null ? null : {overlay: card.overlay, regions: card.regions};
   }
 
   const card = renderNoticePopover({state: geometry.state, snapshot: popover.snapshot, windowRows: geometry.windowRows});
@@ -147,7 +166,8 @@ export function renderFullscreenFrameLayout(state: RenderState, options: Fullscr
   const inputRows = footerBudget - 1;
   const surface: FooterLayout & {composerTopRow?: number} = state.commandSurface
     ? renderCommandSurface(state.commandSurface, state.width || 80, {maxLines: Math.max(1, inputRows), theme: state.theme, view: state.commandView})
-    : renderFullscreenComposerSurface(state, inputRows, framePopover?.kind === 'menu');
+    // 菜单与用量卡都会让可选段退焦；瞬态通知只是显示层叠加，不改变 status line 配色。
+    : renderFullscreenComposerSurface(state, inputRows, framePopover !== null && framePopover.kind !== 'notice');
   const headSlot = renderScrollBottomSlot(state.width, {
     scrollBack: options.scrollBack === true,
     hovered: state.hoveredRegionId === SCROLL_BOTTOM_REGION_KEY,

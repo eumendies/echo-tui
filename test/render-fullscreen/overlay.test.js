@@ -375,6 +375,24 @@ test('status line hover uses the default white foreground on clipped model and e
   }
 });
 
+test('hovering the ctx segment uses theme white like the other status controls', () => {
+  const state = createState({
+    theme: createTuiTheme({footer: {colors: {white: [17, 34, 51]}}}),
+    statusLine: {...createState().statusLine, contextUsage: {usedTokens: 12000, contextWindow: 200000}}
+  });
+  const plain = renderFullscreenFrameLayout(state);
+  const hovered = renderFullscreenFrameLayout({...state, hoveredRegionId: 'composer:composer:context'});
+  const plainLine = plain.footer.lines.at(-1);
+
+  // `ctx` 段在右栏，悬停必须与模型段共用同一条 highlight 路径。
+  assert.ok(plain.footer.regions.some((region) => region.target.control === 'context'));
+  const normal = '\x1b[2mctx\x1b[22m \x1b[38;2;130;150;168m12k/200k\x1b[39m';
+  const highlighted = '\x1b[38;2;17;34;51mctx 12k/200k\x1b[39m';
+  assert.ok(plainLine.includes(normal));
+  assert.equal(hovered.footer.lines.at(-1), plainLine.replace(normal, highlighted));
+  assert.deepEqual(hovered.footer.regions, plain.footer.regions);
+});
+
 test('a command surface hides the popover because it has no status line', () => {
   const layout = renderFullscreenFrameLayout(createState({
     statusLine: undefined,

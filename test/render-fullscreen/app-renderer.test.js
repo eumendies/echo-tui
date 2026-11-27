@@ -10,6 +10,7 @@ const { ActiveInputResolver } = require('../../src/app/active-input-resolver');
 const { createPointerHandlerRegistry } = require('../../src/app/pointer/handler-registry');
 const { PointerRouter } = require('../../src/app/pointer/pointer-router');
 const { StatusLinePopoverController } = require('../../src/app/modal/status-line-popover-controller');
+const { ContextPopoverController } = require('../../src/app/modal/context-popover-controller');
 const { INPUT_EVENTS } = require('../../src/input/event-types');
 
 const theme = createTuiTheme({});
@@ -312,6 +313,66 @@ test('clicking the model status segment immediately reopens the picker after sel
   click(modelSegment());
   assert.equal(controller.getSnapshot()?.title, '选择模型');
   assert.equal(controller.getSnapshot()?.selectedIndex, 1);
+});
+
+test('clicking the ctx segment opens the read-only card and any click on it closes it', () => {
+  const output = createOutput();
+  const usage = {
+    usedTokens: 48000,
+    contextWindow: 128000,
+    source: 'provider',
+    segments: [{ category: 'messages', tokens: 48000 }]
+  };
+  const registry = createPointerHandlerRegistry();
+  let snapshot;
+  const controller = new ContextPopoverController({ getUsage: () => usage, onChange: render });
+  const renderer = createFullscreenAppRenderer(output, {
+    getActivePopover() {
+      const card = controller.getSnapshot();
+      return card ? { owner: 'context-popover', snapshot: card } : null;
+    }
+  });
+  const router = new PointerRouter({ registry, requestRender: render, terminal: { setMouseTracking() {} } });
+
+  function render() {
+    snapshot = renderer.render(createState({
+      statusLine: { ...STATUS_LINE, contextUsage: { usedTokens: 48000, contextWindow: 128000 } },
+      hoveredRegionId: router.hoveredRegionKey()
+    }));
+    router.update(snapshot);
+  }
+
+  registry.register({ id: 'composer', handlePointer(target, phase) {
+    if (phase === 'activate' && target.control === 'context') controller.open();
+  } });
+  registry.register({ id: 'context-popover', handlePointer(_target, phase) {
+    if (phase === 'activate') controller.close();
+  } });
+  const click = (region) => {
+    assert.ok(region);
+    const row = region.rowStart + (region.space === 'footer' ? snapshot.footerTopRow : 0);
+    router.handleEvent({ type: INPUT_EVENTS.MOUSE, phase: 'down', button: 'left', row, column: region.columnStart });
+  };
+  const ctxRegion = () => snapshot.regions.find((region) => region.target.kind === 'composer' && region.target.control === 'context');
+  const cardRegion = () => snapshot.regions.find((region) => region.owner === 'context-popover');
+
+  render();
+  assert.ok(ctxRegion());
+  assert.equal(cardRegion(), undefined);
+
+  click(ctxRegion());
+  assert.equal(controller.isActive(), true);
+  assert.match(stripAnsi(output.writes.at(-1)), /上下文占用/);
+  // 遮挡型：遮罩排在 footer 控件之后，倒序命中时优先，点击因此不会落到底层控件。
+  assert.deepEqual(cardRegion().target, { kind: 'popover', action: 'dismiss' });
+  const dismissIndex = snapshot.regions.indexOf(cardRegion());
+  const lastComposerIndex = snapshot.regions.map((region) => region.target.kind).lastIndexOf('composer');
+  assert.ok(dismissIndex > lastComposerIndex);
+
+  click(cardRegion());
+  assert.equal(controller.isActive(), false);
+  assert.equal(cardRegion(), undefined);
+  assert.ok(ctxRegion());
 });
 
 test('fullscreen reads one active popover per frame and a modal blocks stale popover clicks and wheel events', () => {

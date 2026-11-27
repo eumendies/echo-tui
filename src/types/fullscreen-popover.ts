@@ -1,3 +1,4 @@
+import type {ContextUsage} from './agent';
 import type {NoticeLevel} from './notice';
 
 export type ListPopoverItem = {
@@ -26,8 +27,17 @@ export type NoticePopoverSnapshot = {
   detail?: string; // 可选补充说明；只有在卡片还有行数时才绘制。
 };
 
+/**
+ * 只读信息卡片：遮挡型但没有选项、提交与滚轮，整卡与遮罩共用同一个关闭语义。
+ */
+export type ContextUsagePopoverSnapshot = {
+  kind: 'context-usage'; // 供 fullscreen 帧布局选择浮层实现。
+  title: string; // 卡片标题，例如「上下文占用」。
+  usage: ContextUsage; // 当前生效的 provider usage；渲染层只读，不缓存。
+};
+
 /** 一帧至多投影一个浮层；新的布局只需在此增加快照变体。 */
-export type FullscreenPopoverSnapshot = ListPopoverSnapshot | NoticePopoverSnapshot;
+export type FullscreenPopoverSnapshot = ListPopoverSnapshot | NoticePopoverSnapshot | ContextUsagePopoverSnapshot;
 
 export type ActiveFullscreenPopover = {
   owner: string; // 输入仲裁选中的消费者身份，也用于标记本帧的浮层命中区域。

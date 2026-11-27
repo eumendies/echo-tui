@@ -99,6 +99,7 @@ function recordController(modulePath, name) {
 }
 recordController('src/app/notice-popover-controller', 'NoticePopoverController');
 recordController('src/app/modal/status-line-popover-controller', 'StatusLinePopoverController');
+recordController('src/app/modal/context-popover-controller', 'ContextPopoverController');
 recordController('src/app/modal/session-picker-controller', 'SessionPickerController');
 
 const pointerOwners = [];
