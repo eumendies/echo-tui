@@ -6,9 +6,11 @@
 import { surfaceScrollDomain } from '../../render/footer/surface-metrics';
 import { resumePageBodyHeight } from '../../render/footer/resume-surface/preview';
 import { filePickerPageHasNotice, filePickerPagePreviewHeight } from '../../render/footer/file-picker-surface';
+import { usagePageBodyHeight } from '../../render/footer/usage-surface/page-windows';
 import { renderConfirmPage } from './confirm-page';
 import { renderFilePickerPage } from './file-picker-page';
 import { renderResumePage } from './resume-page';
+import { renderUsagePage } from './usage-page';
 
 import type { CommandSurface, SurfaceContentView, SurfaceViewSnapshot } from '../../types/command';
 import type { FooterLayout } from '../../types/render';
@@ -23,7 +25,7 @@ export type RenderPageSurfaceOptions = {
 
 /** 是否已有整屏页面实现；供组合根推导页面预算与断言分派一致。 */
 export function isPageSurface(kind: CommandSurface['kind']): boolean {
-  return kind === 'resume' || kind === 'confirm' || kind === 'file_picker';
+  return kind === 'resume' || kind === 'confirm' || kind === 'file_picker' || kind === 'usage';
 }
 
 /** 页面呈现下内容区的可用行数；提示行会再让出一行，与渲染器的切片保持同源。 */
@@ -35,6 +37,11 @@ export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): nu
   if (surface.kind === 'file_picker') {
     // 预算与渲染共用 `filePickerPageHasNotice`：空列表时 notice 落在左栏说明里，不占正文行。
     return filePickerPagePreviewHeight(rows, filePickerPageHasNotice(surface));
+  }
+
+  if (surface.kind === 'usage') {
+    // 页面主体是「表头 + 数据行」；右栏摘要与表头由同一份页面预算扣减。
+    return usagePageBodyHeight(rows);
   }
 
   // 确认页既不滚动也不分页，可用高度只用于端口类型完整；给整屏高度，避免再引入一个魔法数。
@@ -62,6 +69,8 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
       return renderConfirmPage(surface, renderOptions);
     case 'file_picker':
       return renderFilePickerPage(surface, renderOptions);
+    case 'usage':
+      return renderUsagePage(surface, renderOptions);
     default:
       return null;
   }

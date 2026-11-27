@@ -8,8 +8,10 @@ import {calculateHooksDetailMaxScroll} from './hooks-surface';
 import {calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePagePreviewWidth} from './resume-surface/preview';
 import {calculateResumePanelPreviewMaxScroll} from './resume-surface/renderer';
 import {calculateStatusNavigation} from './status-surface';
-import {calculateUsageNavigation} from './usage-surface';
+import {resolveUsagePageWindows} from './usage-surface/page-windows';
+import {calculateUsageNavigation} from './usage-surface/renderer';
 import {projectSystemPromptRead} from './system-prompt-surface';
+import {clampIndex} from './window';
 
 import type {CommandSurface, SurfaceScrollDomain, SurfaceScrollMetrics, SurfaceViewport} from '../../types/command';
 import type {TuiTheme} from '../../config/theme-config';
@@ -40,6 +42,20 @@ function surfaceScrollDomain(surface: CommandSurface): SurfaceScrollDomain {
  */
 function surfacePageMetrics(surface: CommandSurface, viewport: SurfaceViewport): {pageSize: number; maxOffset: number} {
   if (surface.kind === 'usage') {
+    // 页面同屏两栏：先按页面行预算算出两侧窗口，再取 surface 声明的当前活动栏。
+    if (viewport.presentation === 'page') {
+      const windows = resolveUsagePageWindows({
+        bodyHeight: viewport.bodyHeight,
+        dayCount: surface.dailyUsage.length,
+        modelCount: surface.modelUsage.length,
+        selectedDay: surface.dailyUsage[clampIndex(surface.selectedIndex, surface.dailyUsage.length)],
+        width: viewport.width
+      });
+      return surface.view === 'dayModels'
+        ? {pageSize: windows.modelWindowSize, maxOffset: windows.modelMaxOffset}
+        : {pageSize: windows.dayWindowSize, maxOffset: windows.dayMaxOffset};
+    }
+
     const navigation = calculateUsageNavigation(surface, viewport.width, viewport.bodyHeight);
     return {pageSize: Math.max(1, navigation.windowSize), maxOffset: navigation.maxOffset};
   }

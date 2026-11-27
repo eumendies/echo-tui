@@ -464,7 +464,7 @@ TUI 有两个输出后端，由启动时读取的 `ui.renderMode` 选择一次�
 | `src/render-fullscreen/` | fullscreen 后端 + 未来 fullscreen UI | 第二个渲染层；后续逐个 surface 重做都落在这里 |
 | `src/render/` 中的共享部件 | 纯计算底座（文本布局、颜色、Markdown、transcript 投影，以及 `footer/composer-parts.ts`、`footer/status-line-segments.ts`、`footer-layout-utils.ts`） | 两个后端共用；不得引入输出目标假设 |
 
-**为什么物理分叉**：fullscreen 的 UI 后续会与 inline 明显不同。如果共享一个 `ui/` 层，inline 的视觉决策会变成 fullscreen 的隐性约束，最终演变成「改一处要保证两种布局都不破」。Fullscreen 的顶层保留渲染入口、整帧布局和绘制器；`footer/` 放 footer 逐行内容的产出（composer、状态栏、回到底部槽位），`overlay/` 放浮层矩形族（状态栏菜单与瞬态通知，都不占 footer 行），`transcript/` 放会话行缓冲、视口、投影与退焦配色。`render-fullscreen/frame-layout.ts` 仍是选择和组合 surface 的入口。
+**为什么物理分叉**：fullscreen 的 UI 后续会与 inline 明显不同。如果共享一个 `ui/` 层，inline 的视觉决策会变成 fullscreen 的隐性约束，最终演变成「改一处要保证两种布局都不破」。Fullscreen 的顶层保留渲染入口、整帧布局和绘制器；`footer/` 放 footer 逐行内容的产出（composer、状态栏、回到底部槽位），`overlay/` 放浮层矩形族（状态栏菜单与瞬态通知，都不占 footer 行），`transcript/` 放会话行缓冲、视口、投影与退焦配色。`render-fullscreen/frame-layout.ts` 仍是选择和组合 surface 的入口。同一条边界也适用于命令层：某个命令在整屏下的**操作逻辑**真的变了（例如 `/usage` 的双栏同屏需要两栏窗口与活动栏），实现落在 `src/commands/fullscreen/`，由组合根按 `ui.renderMode` 选择装配哪一套 handler；handler 自身不读后端，其余命令继续使用共用实现。
 
 `fullscreen` 后端的工作方式：
 
@@ -513,7 +513,9 @@ fullscreen 的模型、推理强度与会话切换浮层都由 `render-fullscree
 
 会话窗口的拖选复用同一套区域机制：窗口发布覆盖整个窗口的 `transcript/select` 点击区域（遮挡型浮层打开时不发布，瞬态通知仍发布），路由层在按下时建立拖拽会话，此后绕过命中、按钮与修饰键判定持续派发 `start/move/end`，释放即结束，单击不复制；拖拽阶段是 `PointerHandler` 的可选入口，与 hover/点击分开，既有 handler 无需处理新阶段。选区身份是「行缓冲绝对行 + 显示列」而非屏幕行，窗口切片因此同时返回首行下标与已提交行数。职责分三层：`transcript/selection.ts` 只做纯计算（按显示列切片、宽字符整字保留、提取纯文本、给单行叠加选中背景——区间内每遇 SGR 重压一次、离开时恢复该位置本应有的背景，解析要整段跳过 `38`/`48`/`58` 的扩展色参数，`38;2;0;…` 里的 0 不是 reset）；`transcript/selection-controller.ts` 持有选区与拖拽状态、做屏幕坐标↔缓冲行换算，并直接实现 `AppRenderer.selection` 端口；renderer 只负责在绘帧前同步几何、把高亮合进帧，以及在滚动后触发重钳制。高亮在会话行合成前叠加，遮挡型浮层打开时不绘制，流式尾部不参与。选中文本由 `main.ts` 调 `writeClipboardText` 写剪贴板，inline 后端没有该端口；Esc 先清选区再走中断链，启动、resize 恢复与投影重建一并清空。
 
-fullscreen 还支持**整屏页面**：`src/render-fullscreen/surfaces/` 以 surface kind 分派页面渲染器，页面返回恰好 `rows` 行并把布局的 `windowRows` 置为 0，因此同屏没有会话窗口、footer 首行槽位与浮层，关闭后由下一次绘制恢复。呈现方式是后端的决定，surface 数据与 command handler 都不携带该信息；未迁移的 kind 继续复用共享面板渲染器。页面内容区的可用行数由 `pageSurfaceBodyHeight()` 推导，视图端口用同一份预算与同一份投影计算滚动上界——`src/render/footer/resume-surface/preview.ts` 提供面板的「单行摘要」与页面的「角色行 + 折行正文」两种投影，两者与滚动上界共用同一实现。`/resume` 是第一个迁移的 surface：标题、宽终端双栏（窄终端单栏按焦点切换）、按「今天 / 昨天 / 更早」分组的会话列表、折行预览与可见行区间、翻页与首尾键位；删除确认仍使用独立 `confirm` surface，只改由通用确认页呈现，因此 `src/commands/` 的删除状态机不变。页面外壳不渲染页眉：三个整屏页面（`/resume`、确认页、文件选择器）都在首行显示标题，产品名与命令面包屑不再占行，省下的行全部交给主体，`RESUME_PAGE_CHROME_ROWS` 因此是 10。
+fullscreen 还支持**整屏页面**：`src/render-fullscreen/surfaces/` 以 surface kind 分派页面渲染器，页面返回恰好 `rows` 行并把布局的 `windowRows` 置为 0，因此同屏没有会话窗口、footer 首行槽位与浮层，关闭后由下一次绘制恢复。呈现方式是后端的决定，surface 数据与 command handler 都不携带该信息；未迁移的 kind 继续复用共享面板渲染器。页面内容区的可用行数由 `pageSurfaceBodyHeight()` 推导，视图端口用同一份预算与同一份投影计算滚动上界——`src/render/footer/resume-surface/preview.ts` 提供面板的「单行摘要」与页面的「角色行 + 折行正文」两种投影，两者与滚动上界共用同一实现。`/resume` 是第一个迁移的 surface：标题、宽终端双栏（窄终端单栏按焦点切换）、按「今天 / 昨天 / 更早」分组的会话列表、折行预览与可见行区间、翻页与首尾键位；删除确认仍使用独立 `confirm` surface，只改由通用确认页呈现，因此 `src/commands/` 的删除状态机不变。页面外壳不渲染页眉：四个整屏页面（`/resume`、确认页、文件选择器、`/usage`）都在首行显示标题，产品名与命令面包屑不再占行，省下的行全部交给主体，`RESUME_PAGE_CHROME_ROWS` 因此是 10。
+
+`/usage` 也落在同一条页面分派上，但它是**第一个「交互方式也跟着变」的命令**：整屏宽终端同屏两栏（`按日总览` / `<MM/DD> · 模型明细`），移动选中日期时右栏立即跟随，因此不需要「进入明细 / 返回列表」的往返。这类差异不是纯布局，双栏同屏要求两栏各有窗口、活动栏决定方向键归属、当日模型必须随日期预取，所以它没有塞进共用 handler：`src/commands/fullscreen/` 单独提供 `FullscreenUsageCommandHandler`，由组合根按 `ui.renderMode`（`fullscreenBackend`）决定装配哪一套 handler 集合（`createFullscreenCommandHandlers` 按命令名替换，未列出的命令原样保留）。选择只发生在组合根，handler 自身不读后端；inline 的 `/usage` 仍是原来的「日期视图 / 当日模型视图」两张卡片，一行代码都没改。两栏高度不同（右栏要先让出当日摘要与表头），窗口与滚动上界由 `src/render/footer/usage-surface/page-windows.ts` 单点推导，`surfacePageMetrics` 按 `surface.view` 选栏，页面渲染器按 `surface.view` 决定焦点与窄屏可见栏——surface 不新增视图字段，`modelOffset` 是唯一的增量（单栏面板继续用 `offset`）。日期行按 footer 相对行发布 `command_usage_day`，模型栏发布 `secondary` 滚轮区域。
 
 `@` 文件选择器是第二个迁移的 surface（`surfaces/file-picker-page.ts`），数据仍然只有 `FilePickerCommandSurface`：标题、绝对 `currentDir` 路径行、`@` 过滤行、栏头、双栏主体、已选路径托盘与键位行都从 `entries` / `previewLines` / `selectedPaths` / `query` 派生，控制器与 surface 类型没有为页面新增字段（唯一的改动是 `surface.title` 由 `Paths` 改为 `选择文件`，inline 面板标题随之本地化）。它首行即标题、不渲染页眉，外壳比 `/resume` 多两行（路径行、查询行）与一行托盘，所以在页面模块内自带行号常量，不复用假设「页眉 + 底部只有规则与键位」的 `rowBodyBottom` / `rowRuleBottom`；预览正文高度 `rows - 13`（有 notice 时再让一行）同时是 `pageSurfaceBodyHeight()` 的返回值与 `calculateFilePickerPagePreviewMaxScroll()` 的分母，正文折行由面板与页面共用的 `createPreviewBodyRows()` 提供。列表与预览的主体高度不同（列表从预览标题那一行就开始铺条目），因此两个 pane 各自按真实可用行数投影。notice 在条目为空时改由左栏说明承担，避免同一句失败原因出现两次。
 
@@ -617,7 +619,7 @@ flowchart TB
 | `confirm` | 确认型命令，例如 `/clear`、`/compact`、`/undo` | 渲染标题、正文和确认/取消提示，Enter 确认操作高亮，隐藏光标 |
 | `config` | `/config` 五 Tab 配置中心（常规、模型与 Provider、工具、沙箱、外观） | 统一渲染常规设置、provider/header/model 分层页面、主 Agent 工具开关、沙箱设置、内置主题、按域错误、保存反馈和共享未保存确认，隐藏光标 |
 | `context` | `/context` 上下文占用详情 | 渲染最近一次真实 provider usage 与分类占用，隐藏光标 |
-| `usage` | `/usage` 每日 token 用量面板 | 渲染累计输入/输出/缓存命中、日期窗口、每日堆叠柱状图、图例和导航提示，隐藏光标 |
+| `usage` | `/usage` 每日 token 用量与当日模型明细 | 渲染累计输入/输出/缓存命中、日期窗口、每日趋势列与导航提示，隐藏光标；`view` 决定面板画哪张卡片（日期 / 当日模型），fullscreen 页面用同一个字段决定活动栏并同屏渲染两栏 |
 | `status` | `/status` 运行状态与 Codex 配额面板 | 渲染本地运行状态；以进度条展示 Codex OAuth 5 小时/每周配额、百分比和重置时间，隐藏光标 |
 | `copy` | `/copy` 消息复制面板 | 渲染消息列表、多选状态与预览，隐藏光标 |
 | `file_picker` | composer `@` 文件选择器 | 左侧渲染当前目录条目与多选状态，右侧渲染文本/代码预览，隐藏光标 |
@@ -647,7 +649,8 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/commands/mode-command-handler.ts` | `ModeCommandHandler`、`parseModeArgument` | `/mode` 选择或直接切换 normal/plan/shell/shell-local |
 | `src/commands/status-command-handler.ts` | `StatusCommandHandler`、`createStatusSurface` | `/status` 同步打开本地状态，异步查询 Codex 配额并隔离迟到结果 |
 | `src/commands/context-command-handler.ts` | `ContextCommandHandler`、`createContextUsageSurface` | `/context` 只读上下文占用面板 |
-| `src/commands/usage-command-handler.ts` | `UsageCommandHandler`、`createUsageSurface` | `/usage` 只读每日 token 用量面板，支持日期窗口平移和关闭 |
+| `src/commands/usage-command-handler.ts` | `UsageCommandHandler`、`createUsageSurface` | `/usage` 只读每日 token 用量面板（inline 实现），支持日期窗口平移、下钻当日模型和关闭 |
+| `src/commands/fullscreen/index.ts`、`src/commands/fullscreen/usage-command-handler.ts` | `createFullscreenCommandHandlers`、`FullscreenUsageCommandHandler` | **操作逻辑随整屏呈现变动的命令**：日期栏与当日模型栏同屏、两栏各自窗口、`Tab`/`Enter`/`Esc` 换栏与下钻、日期变化时刷新当日聚合；由组合根按渲染后端选实例 |
 | `src/types/command/item.ts` | `SurfaceContent`、`surfaceFocusIds` | command surface 的内容协议：事实/开关/条目/动作四类语义条目，以及可聚焦 id 序列 |
 | `src/types/command/selection.ts` | `resolveFocusId`、`moveFocusId`、`resolveSelectionIndex`、`selectionIdAt` | 选中标识与内容集合的互相解析；焦点失效时回落到首项，command 与 render 共用同一口径 |
 | `src/app/command/view-command-port.ts` | `createViewCommandPort` | 唯一把渲染层尺寸度量接到 command 层意图上的装配点：只暴露「滚动/翻页/归零」等意图，不向 handler 暴露行列数 |
@@ -729,7 +732,7 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/render/footer.ts` | `DefaultFooterRenderer`、`createFooterRenderer`、`renderFooterLayout`、`calculateCommandSurfaceMaxLines` | 有状态地管理 footer 上一帧形状，并生成 pending/working/divider/composer/status line 或 command surface 布局 |
 | `src/render/footer/command-surfaces.ts` | `renderCommandSurface` | 按 surface kind 路由到各 footer surface renderer |
 | `src/render/footer/system-prompt-surface.ts` | `renderSystemPromptSurface` | `/config` 常规 Tab 系统提示词子视图：menu 按钮列表、只读行号阅读态、多行编辑光标投影与写删确认布局 |
-| `src/render/footer/usage-surface.ts` | `renderUsageSurface`、`humanizeTokens` | `/usage` footer surface 的累计 header、日期窗口、堆叠柱状图和图例渲染 |
+| `src/render/footer/usage-surface/{renderer,page-windows}.ts` | `renderUsageSurface`、`projectUsageDayTable`、`projectUsageModelTable`、`sumUsageEntries`、`humanizeTokens`、`usagePageBodyHeight`、`resolveUsagePageWindows`、`usageDaySummaryLines` | `/usage` 的共享投影与预算：面板卡片与页面表格共用同一份列降级，页面主体高度、当日摘要行与两栏窗口只有一份推导 |
 | `src/render/blocks/banner-renderer.ts` | `renderBanner` | 启动 banner：大字标题、紧凑 box、BTW 变体与宽度收缩 |
 | `src/render/blocks/message-renderer.ts` | `renderUserBlock`、`renderConversationReferenceBlock`、`renderAssistantBlock`、`renderShellBlock(Lines)`、`renderErrorBlock`、`renderCompactionNoticeBlock`、`renderLocalNoticeBlock`、`renderReasoningSummaryBlock`、各 `*MessageLines`、`renderShellMessageLines` | 各 role 的消息行与 block 渲染；shell 行/block primitive 供运行期投影复用 |
 | `src/render/blocks/pending-preview-renderer.ts` | `renderPendingAssistantLines` 与各 pending 子渲染 | thinking、tool call、并行子 Agent、streaming、reasoning 与 shell 输出的有界预览 |

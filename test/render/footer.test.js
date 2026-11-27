@@ -8,7 +8,7 @@ const { ECHO_SPINNER_ACTIVE_FRAME_COUNT, ECHO_SPINNER_FRAME_INTERVAL_MS, getEcho
 const { colorToRgb } = require('../../src/render/colors');
 const { renderDiffSurface } = require('../../src/render/footer/diff-surface');
 const { createFooterRenderer, renderFooterLayout: renderRuntimeFooterLayout } = require('../../src/render/footer');
-const { humanizeTokens } = require('../../src/render/footer/usage-surface');
+const { humanizeTokens } = require('../../src/render/footer/usage-surface/renderer');
 const { renderStatusSurface: renderRuntimeStatusSurface } = require('../../src/render/footer/status-surface');
 const { displayWidth, safeRenderWidth, stripAnsi } = require('../../src/render/layout');
 const ansi = require('../../src/terminal/ansi');
