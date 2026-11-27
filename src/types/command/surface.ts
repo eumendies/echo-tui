@@ -58,6 +58,7 @@ export type SelectCommandSurface = {
 export type ResumeCommandSurfaceSession = {
   id: SurfaceEntityId; // 领域标识（会话 id）；刷新或删除后仍指向同一会话。
   label: string;
+  group: string; // 会话所属的可读分组标签（今天 / 昨天 / 更早），由 command 层按更新时间计算。
 };
 
 export type ResumeCommandSurfacePreviewRecord = {

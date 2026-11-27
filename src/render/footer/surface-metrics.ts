@@ -5,7 +5,8 @@ import {calculateCopyPreviewMaxScroll} from './copy-surface';
 import {calculateDiffDetailMaxScroll} from './diff-surface';
 import {calculateFilePickerPreviewMaxScroll} from './file-picker-surface';
 import {calculateHooksDetailMaxScroll} from './hooks-surface';
-import {calculateResumePreviewMaxScroll} from './resume-surface';
+import {calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePagePreviewWidth} from './resume-surface/preview';
+import {calculateResumePanelPreviewMaxScroll} from './resume-surface/renderer';
 import {calculateStatusNavigation} from './status-surface';
 import {calculateUsageNavigation} from './usage-surface';
 import {projectSystemPromptRead} from './system-prompt-surface';
@@ -67,7 +68,14 @@ function surfaceScrollMetrics(surface: CommandSurface, viewport: SurfaceViewport
   }
 
   if (surface.kind === 'resume') {
-    const maxScroll = calculateResumePreviewMaxScroll(surface, width, maxLines);
+    if (viewport.presentation === 'page') {
+      // 页面：折行投影 + 页面主体高度，两者与渲染器共用同一份推导。
+      const records = (surface.previewStatus || 'ready') === 'ready' ? surface.previewRecords : [];
+      const rows = projectResumePreviewRows(records, {width: resumePagePreviewWidth(width), mode: 'wrapped'}).length;
+      return {domain, maxScroll: calculateResumePreviewMaxScroll(rows, maxLines), windowSize: Math.max(1, maxLines)};
+    }
+
+    const maxScroll = calculateResumePanelPreviewMaxScroll(surface, width, maxLines);
     return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
   }
 

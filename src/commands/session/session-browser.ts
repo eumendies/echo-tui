@@ -64,6 +64,27 @@ function formatSessionUpdatedAt(updatedAt: string): string {
 }
 
 /**
+ * 会话分组标签：只按本地自然日切「今天 / 昨天 / 更早」，用于页面左栏的分组标题。
+ * 渲染层不解析时间，分组语义完全由 command 层决定。
+ */
+function formatSessionGroup(updatedAt: string, now: Date): string {
+  const date = new Date(updatedAt);
+
+  if (Number.isNaN(date.getTime())) {
+    return '更早';
+  }
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const timestamp = date.getTime();
+
+  if (timestamp >= startOfToday) {
+    return '今天';
+  }
+
+  return timestamp >= startOfToday - 24 * 60 * 60 * 1000 ? '昨天' : '更早';
+}
+
+/**
  * 归一化会话浏览状态，统一选中项和预览滚动下界；可见窗口与预览上界由渲染层投影。
  */
 function normalizeSessionBrowserData<TSession extends SessionBrowserSession>(data: Partial<SessionBrowserData<TSession>> | null | undefined): SessionBrowserData<TSession> {
@@ -85,6 +106,8 @@ function normalizeSessionBrowserData<TSession extends SessionBrowserSession>(dat
  */
 function createSessionBrowserSurface<TSession extends SessionBrowserSession>(data: SessionBrowserData<TSession>, options: SessionBrowserSurfaceOptions<TSession>): ResumeCommandSurface {
   const normalized = normalizeSessionBrowserData(data);
+  // 一次构建只取一次「现在」，避免跨零点时同一份 surface 里出现两种分组基准。
+  const now = new Date();
 
   const selectedIndex = resolveSelectionIndex(normalized.sessions, sessionIdOf, normalized.selectedId);
   const selectedSession = normalized.sessions[selectedIndex];
@@ -96,7 +119,11 @@ function createSessionBrowserSurface<TSession extends SessionBrowserSession>(dat
     kind: 'resume',
     action: options.action,
     title: options.title,
-    sessions: normalized.sessions.map((session) => ({id: sessionIdOf(session), label: options.createSessionItem(session)})),
+    sessions: normalized.sessions.map((session) => ({
+      id: sessionIdOf(session),
+      label: options.createSessionItem(session),
+      group: formatSessionGroup(session.updatedAt, now)
+    })),
     // 左栏只保留会话标题；选中项的更新时间与消息数移到右栏标题，避免挤占标题宽度。
     ...(selectedSession
       ? {selectedMeta: `${formatSessionUpdatedAt(selectedSession.updatedAt)} · ${selectedSession.messageCount} 条`}
@@ -159,6 +186,7 @@ export {
   createLoadingSessionPreviewState,
   createSessionBrowserSurface,
   formatSessionUpdatedAt,
+  formatSessionGroup,
   navigateSessionBrowser,
   normalizeSessionBrowserData,
   sessionIdOf

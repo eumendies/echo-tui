@@ -1,12 +1,13 @@
-import * as ansi from '../../terminal/ansi';
-import { displayWidth, safeRenderWidth, stripAnsi } from '../layout';
-import { activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme } from '../colors';
-import { clampPlainText, padVisibleText } from './text';
-import { createSelectedWindowRows } from './window';
-import { surfaceHint } from './surface-hints';
-import { resolveSelectionIndex } from '../../types/command';
-import type { ResumeCommandSurface, ResumeCommandSurfacePreviewRecord, ResumeCommandSurfaceSession, SurfaceContentView } from '../../types/command';
-import type { FooterClickCandidate, FooterLayout } from '../../types/render';
+import * as ansi from '../../../terminal/ansi';
+import { displayWidth, safeRenderWidth } from '../../layout';
+import { activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme } from '../../colors';
+import { clampPlainText, padVisibleText } from '../text';
+import { createSelectedWindowRows } from '../window';
+import { surfaceHint } from '../surface-hints';
+import { calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePreviewRoleToken, type ResumePreviewRow } from './preview';
+import { resolveSelectionIndex } from '../../../types/command';
+import type { ResumeCommandSurface, ResumeCommandSurfacePreviewRecord, ResumeCommandSurfaceSession, SurfaceContentView } from '../../../types/command';
+import type { FooterClickCandidate, FooterLayout } from '../../../types/render';
 
 type PreviewRowsOptions = {
   height: number;
@@ -181,10 +182,11 @@ function createResumePanelMetrics(commandSurface: ResumeCommandSurface, safeWidt
 /**
  * 按 renderer 的实际宽高约束计算预览最大滚动位置，供滚轮 handler 提前钳制。
  */
-export function calculateResumePreviewMaxScroll(commandSurface: ResumeCommandSurface, width: number, maxLines: number | undefined = Number.POSITIVE_INFINITY): number {
+export function calculateResumePanelPreviewMaxScroll(commandSurface: ResumeCommandSurface, width: number, maxLines: number | undefined = Number.POSITIVE_INFINITY): number {
   const {bodyHeight, rightWidth} = createResumePanelMetrics(commandSurface, safeRenderWidth(width), maxLines);
   const records = (commandSurface.previewStatus || 'ready') === 'ready' ? commandSurface.previewRecords : [];
-  return Math.max(0, projectPreviewRows(records, rightWidth, resolveFooterTheme(undefined)).length - bodyHeight);
+  const rows = projectResumePreviewRows(records, {width: rightWidth, mode: 'single-line'}).length;
+  return calculateResumePreviewMaxScroll(rows, bodyHeight);
 }
 
 /**
@@ -242,26 +244,34 @@ function renderSessionListRow(row: SessionListRow | undefined, width: number, th
 }
 
 /**
- * 把 preview records 投影为可见单行摘要并过滤空行；窗口裁剪与滚动上限共用同一投影。
+ * 把预览行渲染为带角色配色的可见行；投影本身由 `resume-preview` 提供，两个后端共用。
  */
-function projectPreviewRows(records: ResumeCommandSurfacePreviewRecord[], width: number, theme: FooterTheme): string[] {
-  return records
-    .map((record) => renderPreviewRecord(record, width, theme))
-    .filter((line) => displayWidth(line) > 0);
+function renderPreviewRow(row: ResumePreviewRow, theme: FooterTheme): string {
+  if (row.kind === 'blank') {
+    return '';
+  }
+
+  if (row.kind === 'role') {
+    return styleRole(row.role, row.label, theme);
+  }
+
+  return `${styleRole(row.role, `${row.label} `, theme)}${row.text}`;
 }
 
 /**
- * 把 preview records 投影为单行摘要，再按 scroll 裁剪到右栏窗口内。
+ * 把预览记录投影为单行摘要，再按 scroll 裁剪到右栏窗口内。
  */
 function createPreviewRows(records: ResumeCommandSurfacePreviewRecord[], emptyPreviewHint: string, options: PreviewRowsOptions, theme: FooterTheme): string[] {
   const {height, scroll, width} = options;
-  const rows = projectPreviewRows(records, width, theme);
+  // 投影已在源头跳过空正文，渲染行必然非空，不需要二次过滤。
+  const rows = projectResumePreviewRows(records, {width, mode: 'single-line'})
+    .map((row) => renderPreviewRow(row, theme));
 
   if (rows.length === 0) {
     return [ansi.dim(clampPlainText(emptyPreviewHint, width))];
   }
 
-  const maxScroll = Math.max(0, rows.length - height);
+  const maxScroll = calculateResumePreviewMaxScroll(rows.length, height);
   const start = Math.min(Math.max(0, Number.isInteger(scroll) ? Number(scroll) : 0), maxScroll);
   const visibleRows = rows.slice(start, start + height);
 
@@ -277,59 +287,10 @@ function createPreviewRows(records: ResumeCommandSurfacePreviewRecord[], emptyPr
 }
 
 /**
- * 渲染单条消息预览：role 高亮，正文去掉 ANSI 序列后按右栏宽度截断为单行。
- */
-function renderPreviewRecord(record: ResumeCommandSurfacePreviewRecord, width: number, theme: FooterTheme): string {
-  const role = formatRole(record.role);
-  const roleLabel = clampPlainText(role, Math.max(1, width - 2));
-  const prefix = `${roleLabel} `;
-  const text = clampPlainText(stripAnsi(record.text || ''), Math.max(1, width - displayWidth(prefix)));
-
-  if (!text) {
-    return '';
-  }
-
-  return `${styleRole(role, prefix, theme)}${text}`;
-}
-
-/**
- * 将 transcript role 压成预览里可读的短标签。
- */
-function formatRole(role: string): string {
-  const normalized = String(role || 'message').toLowerCase();
-
-  if (normalized === 'tool_call') {
-    return 'TOOL';
-  }
-
-  if (normalized === 'tool_result') {
-    return 'RESULT';
-  }
-
-  if (normalized === 'local_notice') {
-    return 'NOTICE';
-  }
-
-  return normalized.slice(0, 9).toUpperCase();
-}
-
-/**
  * 根据 role 选择预览前缀色，保持 cyan 主视觉。
  */
 function styleRole(role: string, text: string, theme: FooterTheme): string {
-  if (role === 'USER') {
-    return tokenText(theme, 'accent', ansi.bold(text));
-  }
-
-  if (role === 'ASSISTANT') {
-    return tokenText(theme, 'success', ansi.bold(text));
-  }
-
-  if (role === 'ERROR') {
-    return tokenText(theme, 'danger', ansi.bold(text));
-  }
-
-  return tokenText(theme, 'accentStrong', ansi.bold(text));
+  return tokenText(theme, resumePreviewRoleToken(role), ansi.bold(text));
 }
 
 /**

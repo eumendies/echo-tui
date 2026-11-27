@@ -11,6 +11,7 @@ import {createObservation} from '../observation/observation-projector';
 import {McpManager, sanitizeMcpError} from '../mcp/manager';
 import {createAppRenderer} from '../render/app-renderer';
 import {createFullscreenAppRenderer} from '../render-fullscreen/app-renderer';
+import {isPageSurface, pageSurfaceBodyHeight} from '../render-fullscreen/surfaces';
 import {FOOTER_TOP_PADDING_LINES, calculateCommandSurfaceMaxLines} from '../render/footer';
 import {MIN_TRANSCRIPT_ROWS} from '../render-fullscreen/frame-layout';
 import {runBashCommand} from '../tools/bash-command-runner';
@@ -119,10 +120,15 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   const appContext = new AppContext(terminal, transcriptStore, process.cwd, process.version, theme, undefined, userConfigContext, backgroundTasks);
   // 视图态（焦点区域与内容偏移）由单一实例持有，渲染与 command handler 共享同一份快照。
   const viewStore = new SurfaceViewStore();
+  // 页面呈现只属于 fullscreen 后端；面板预算与呈现方式必须来自同一个判断。
+  const usesPagePresentation = (surface: CommandSurface): boolean => fullscreenBackend && isPageSurface(surface.kind);
   const viewPort = createViewCommandPort({
     appContext,
     // 面板可用高度必须与当前后端的 footer 预算一致，否则全屏下面板末行差一行滚不到。
-    surfaceBodyHeight: (rows) => calculateCommandSurfaceMaxLines(rows, fullscreenBackend ? MIN_TRANSCRIPT_ROWS : FOOTER_TOP_PADDING_LINES),
+    surfaceBodyHeight: (rows, surface) => usesPagePresentation(surface)
+      ? pageSurfaceBodyHeight(surface, rows)
+      : calculateCommandSurfaceMaxLines(rows, fullscreenBackend ? MIN_TRANSCRIPT_ROWS : FOOTER_TOP_PADDING_LINES),
+    surfacePresentation: (surface) => usesPagePresentation(surface) ? 'page' : 'panel',
     store: viewStore
   });
   const toolResultStore = createToolResultStore({cwd: () => appContext.getCurrentCwd()});

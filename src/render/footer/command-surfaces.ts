@@ -10,7 +10,7 @@ import { renderHooksSurface } from './hooks-surface';
 import { renderAgentsSurface } from './agents-surface';
 import { renderMcpSurface } from './mcp-surface';
 import { renderMemorySurface } from './memory-surface';
-import { renderResumeSurface } from './resume-surface';
+import { renderResumeSurface } from './resume-surface/renderer';
 import { renderScaleSurface } from './scale-surface';
 import { renderSkillsSurface } from './skills-surface';
 import { renderTasksSurface } from './tasks-surface';

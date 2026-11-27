@@ -7,6 +7,7 @@ import { renderFullscreenComposerSurface } from './footer/composer-surface';
 import { renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY } from './footer/scroll-bottom-slot';
 import { renderNoticePopover } from './overlay/notice-popover';
 import { renderStatusLinePopover } from './overlay/status-line-popover';
+import { renderPageSurface } from './surfaces';
 import { createTranscriptDimPalette, dimTranscriptLine, type TranscriptDimPalette } from './transcript/dim';
 import { truncateStyledLine } from './overlay/line-slice';
 
@@ -115,6 +116,29 @@ function renderFramePopover(
  */
 export function renderFullscreenFrameLayout(state: RenderState, options: FullscreenFrameLayoutOptions = {}): FullscreenFrameLayout {
   const rows = resolveRows(state.rows);
+  // 整屏页面独占整帧：没有会话窗口、没有 footer 首行槽位，也不投影浮层。
+  const page = state.commandSurface
+    ? renderPageSurface(state.commandSurface, {
+      width: state.width || 80,
+      rows,
+      theme: state.theme,
+      view: state.commandView,
+      projectName: state.statusLine?.projectName
+    })
+    : null;
+
+  if (page !== null) {
+    return {
+      footer: {
+        ...page,
+        regions: stampFooterRegions(page, state.footerInteractionId || null)
+      },
+      rows,
+      windowRows: 0,
+      overlayRegions: []
+    };
+  }
+
   // 与 view-command-port 共用同一份预算推导，避免面板滚动上界与实际可见高度差一行。
   const footerBudget = calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS);
   const framePopover = selectFramePopover(options.popover ?? null, {

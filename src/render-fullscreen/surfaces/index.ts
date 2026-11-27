@@ -1,0 +1,61 @@
+/**
+ * 整屏页面的渲染分派：按 surface kind 选择页面渲染器，未迁移的种类继续走共享面板渲染器。
+ *
+ * 呈现方式是渲染后端的决定，surface 数据与 command handler 都不携带该信息。
+ */
+import { surfaceScrollDomain } from '../../render/footer/surface-metrics';
+import { resumePageBodyHeight } from '../../render/footer/resume-surface/preview';
+import { renderConfirmPage } from './confirm-page';
+import { renderResumePage } from './resume-page';
+
+import type { CommandSurface, SurfaceContentView, SurfaceViewSnapshot } from '../../types/command';
+import type { FooterLayout } from '../../types/render';
+import type { PageSurfaceRenderOptions } from './page';
+
+export type RenderPageSurfaceOptions = {
+  width: number; // 终端列数。
+  rows: number; // 终端行数；页面恒占满。
+  projectName?: string; // 页眉右侧的项目名。
+  theme: PageSurfaceRenderOptions['theme']; // 完整主题。
+  view?: SurfaceViewSnapshot; // 当前 command session 的视图态。
+};
+
+/** 是否已有整屏页面实现；供组合根推导页面预算与断言分派一致。 */
+export function isPageSurface(kind: CommandSurface['kind']): boolean {
+  return kind === 'resume' || kind === 'confirm';
+}
+
+/** 页面呈现下内容区的可用行数；提示行会再让出一行，与渲染器的切片保持同源。 */
+export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): number {
+  if (surface.kind === 'resume') {
+    return resumePageBodyHeight(rows, Boolean(surface.notice));
+  }
+
+  // 确认页既不滚动也不分页，可用高度只用于端口类型完整；给整屏高度，避免再引入一个魔法数。
+  return Math.max(1, rows);
+}
+
+/** 渲染页面；没有页面实现时返回 null，由调用方回落到面板渲染器。 */
+export function renderPageSurface(surface: CommandSurface, options: RenderPageSurfaceOptions): FooterLayout | null {
+  const domain = surfaceScrollDomain(surface);
+  const view: SurfaceContentView = {
+    focusedPane: options.view?.focusedPane || 'list',
+    scroll: Math.max(0, Math.floor(Number(options.view?.scroll?.[domain]) || 0))
+  };
+  const renderOptions: PageSurfaceRenderOptions = {
+    width: options.width,
+    rows: options.rows,
+    theme: options.theme,
+    view,
+    ...(options.projectName ? {projectName: options.projectName} : {})
+  };
+
+  switch (surface.kind) {
+    case 'resume':
+      return renderResumePage(surface, renderOptions);
+    case 'confirm':
+      return renderConfirmPage(surface, renderOptions);
+    default:
+      return null;
+  }
+}

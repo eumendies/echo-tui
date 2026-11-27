@@ -52,7 +52,9 @@ function createDiffFile(index) {
 function createSessions(count) {
   return Array.from({length: count}, (_value, index) => ({
     id: `session-${index + 1}`,
-    label: `2026-05-${String(index + 10).padStart(2, '0')} 会话标题 ${index + 1}`
+    label: `2026-05-${String(index + 10).padStart(2, '0')} 会话标题 ${index + 1}`,
+    // 页面渲染器按分组标题投影；面板忽略该字段，因此内联基线不变。
+    group: index < Math.ceil(count / 2) ? '今天' : '更早'
   }));
 }
 
