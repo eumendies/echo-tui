@@ -275,7 +275,12 @@ class FullscreenAppRenderer implements AppRenderer {
       full = true;
     }
 
-    clampViewport(this.viewport, getBufferLineCount(this.buffer), layout.windowRows);
+    if (layout.windowRows === 0) {
+      // 整屏页面没有会话窗口：偏移归零，否则 clampViewport 会按最小 1 行推出非零上界。
+      resetViewport(this.viewport);
+    } else {
+      clampViewport(this.viewport, getBufferLineCount(this.buffer), layout.windowRows);
+    }
     const window = this.buildWindow(state, layout.windowRows);
     // 拖拽事件发生在两帧之间：先同步本帧几何，选区换算才会跟着窗口走。
     this.selection.syncGeometry({

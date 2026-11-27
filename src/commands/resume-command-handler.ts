@@ -21,6 +21,10 @@ type ResumeData = SessionBrowserData<TranscriptSessionSummary> & {
   deleteTarget?: TranscriptSessionSummary; // 进入确认时冻结的删除目标，禁止确认期间跟随列表变化漂移。
 };
 
+// 列表每行一个会话，PageUp/PageDown 按「一屏的量级」移动选中项；真实窗口高度由渲染层决定，
+// handler 不读取终端尺寸。
+const RESUME_LIST_PAGE_STEP = 10;
+
 /** 在共享浏览器归一化结果上保留仅属于 /resume 删除确认的命令状态。 */
 function normalizeResumeData(data: Partial<ResumeData> | null | undefined): ResumeData {
   const source = data || {};
@@ -180,6 +184,12 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
       return;
     }
 
+    if (event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+      || event.type === INPUT_EVENTS.MOVE_HOME || event.type === INPUT_EVENTS.MOVE_END) {
+      this.handlePaging(current, event, session, host);
+      return;
+    }
+
     // 内容焦点下方向键只滚动右栏，不移动左侧选中项。
     if ((event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN)
       && host.view.focusedPane() === 'content') {
@@ -258,6 +268,51 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
       this.previewController.invalidate();
       confirmResumeData(next, host);
     }
+  }
+
+  /**
+   * 翻页与首尾：预览焦点滚动内容，列表焦点移动选中项。
+   * 滚动一律经视图端口；选中项变化后重置预览偏移并重新拉取预览。
+   */
+  private handlePaging(data: ResumeData, event: InputEvent, session: CommandSession<ResumeData>, host: CommandHost): void {
+    if (host.view.focusedPane() === 'content') {
+      const changed = event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+        ? host.view.scrollContentByPage(session.surface, event.type === INPUT_EVENTS.PAGE_UP ? -1 : 1)
+        : host.view.scrollContentToEdge(session.surface, event.type === INPUT_EVENTS.MOVE_HOME ? 'start' : 'end');
+
+      if (changed) {
+        host.ui.render();
+      }
+      return;
+    }
+
+    const lastIndex = data.sessions.length - 1;
+    if (lastIndex < 0) {
+      return;
+    }
+
+    const currentIndex = resolveSelectionIndex(data.sessions, sessionIdOf, data.selectedId);
+    const step = event.type === INPUT_EVENTS.PAGE_UP ? -RESUME_LIST_PAGE_STEP : RESUME_LIST_PAGE_STEP;
+    const targetIndex = event.type === INPUT_EVENTS.MOVE_HOME
+      ? 0
+      : event.type === INPUT_EVENTS.MOVE_END
+        ? lastIndex
+        : Math.min(Math.max(0, currentIndex + step), lastIndex);
+
+    if (targetIndex === currentIndex) {
+      return;
+    }
+
+    const selected = data.sessions[targetIndex];
+    const next: ResumeData = {
+      ...data,
+      selectedId: sessionIdOf(selected),
+      previewState: createLoadingSessionPreviewState(selected.sessionId)
+    };
+    delete next.notice;
+    host.view.resetContentScroll(session.surface);
+    host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
+    this.schedulePreview(next, host, 120);
   }
 
   /** 仅右侧预览接受滚轮；无需预先聚焦，边界不改变会话或预览请求。 */

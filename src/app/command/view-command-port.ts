@@ -10,7 +10,8 @@ import type {CommandSurface, CommandViewPort, SurfaceScrollMetrics, SurfaceViewp
 
 type ViewCommandPortOptions = {
   appContext: Pick<AppContext, 'renderContext'>; // 终端尺寸的唯一读取来源。
-  surfaceBodyHeight?: (rows: number) => number; // 面板可用高度推导；缺省按 inline 预算。
+  surfaceBodyHeight?: (rows: number, surface: CommandSurface) => number; // 内容区可用高度推导；按呈现方式区分。
+  surfacePresentation?: (surface: CommandSurface) => 'panel' | 'page'; // 该 surface 在当前后端以页面还是面板呈现。
   store: SurfaceViewStore; // 视图态持有者；与渲染读取的是同一实例。
 };
 
@@ -20,20 +21,22 @@ type ViewCommandPortOptions = {
 function createViewCommandPort(options: ViewCommandPortOptions): CommandViewPort {
   const {appContext, store} = options;
   // 全屏后端的 footer 预算更小，端口必须与 renderer 用同一份推导，否则面板末行滚不到。
-  const surfaceBodyHeight = options.surfaceBodyHeight ?? calculateCommandSurfaceMaxLines;
+  const surfaceBodyHeight = options.surfaceBodyHeight ?? ((rows: number) => calculateCommandSurfaceMaxLines(rows));
+  const surfacePresentation = options.surfacePresentation ?? (() => 'panel' as const);
 
   /** 读取当前终端对应的内容视口。 */
-  function viewport(): SurfaceViewport {
+  function viewport(surface: CommandSurface): SurfaceViewport {
     const size = appContext.renderContext.terminal.getSize();
     return {
       width: size.columns,
-      bodyHeight: surfaceBodyHeight(size.rows)
+      bodyHeight: surfaceBodyHeight(size.rows, surface),
+      presentation: surfacePresentation(surface)
     };
   }
 
   /** 按当前视口计算指定 surface 的滚动边界。 */
   function metrics(surface: CommandSurface): SurfaceScrollMetrics {
-    return surfaceScrollMetrics(surface, viewport(), {theme: appContext.renderContext.theme});
+    return surfaceScrollMetrics(surface, viewport(surface), {theme: appContext.renderContext.theme});
   }
 
   return {
@@ -71,7 +74,7 @@ function createViewCommandPort(options: ViewCommandPortOptions): CommandViewPort
     },
 
     pageMetrics(surface) {
-      return surfacePageMetrics(surface, viewport());
+      return surfacePageMetrics(surface, viewport(surface));
     },
 
     resetView() {

@@ -29,6 +29,7 @@ export type SurfaceScrollDomain = string;
 export type SurfaceViewport = {
   width: number; // 内容可用列数。
   bodyHeight: number; // 内容区域可用行数。
+  presentation?: 'panel' | 'page'; // 渲染后端选定的呈现方式；缺省按 footer 面板处理。
 };
 
 /**

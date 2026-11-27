@@ -3971,6 +3971,61 @@ test('resumeCommandHandler switches focus and scrolls preview without moving ses
   resumeCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, selectable.host);
 });
 
+test('resumeCommandHandler pages and jumps in both panes through the view port', async () => {
+  const sessions = createSessionSummarys(30);
+  const selectable = createFakeHost({
+    sessions,
+    statusViewport: {width: 100, maxLines: 8},
+    loadSessionPreview(candidate) {
+      return Promise.resolve({
+        sessionId: candidate.sessionId,
+        previewRecords: Array.from({length: 40}, (_value, index) => ({role: 'assistant', text: `preview ${index}`}))
+      });
+    }
+  });
+  const handler = new ResumeCommandHandler();
+  let session = startCommand(handler, '/resume', selectable.host);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  session = selectable.host.session.getActive();
+  const initialId = session.data.selectedId;
+
+  // 列表焦点：翻页按固定步长移动选中项，首尾键直达两端。
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_DOWN}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(session.data.selectedId, sessions[10].sessionId);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_END}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(session.data.selectedId, sessions[29].sessionId);
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_UP}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(session.data.selectedId, sessions[19].sessionId);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_HOME}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(session.data.selectedId, initialId);
+  // 翻页不改变列表焦点：选中项变化只重置预览偏移。
+  assert.equal(selectable.view.focusedPane(), 'list');
+
+  await new Promise((resolve) => setTimeout(resolve, 140));
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(selectable.view.focusedPane(), 'content');
+  assert.equal(selectable.view.scrollOf('content'), 0);
+
+  // 预览焦点：翻页按一屏滚动，首尾键落在 0 与上界，且不移动选中项。
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_DOWN}, selectable.host);
+  const afterPage = selectable.view.scrollOf('content');
+  assert.ok(afterPage > 0);
+  assert.equal(session.data.selectedId, initialId);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_END}, selectable.host);
+  const atEdge = selectable.view.scrollOf('content');
+  assert.ok(atEdge > afterPage);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_HOME}, selectable.host);
+  assert.equal(selectable.view.scrollOf('content'), 0);
+  handler.handleEvent(selectable.host.session.getActive(), {type: INPUT_EVENTS.PAGE_UP}, selectable.host);
+  assert.equal(selectable.view.scrollOf('content'), 0);
+  handler.handleEvent(selectable.host.session.getActive(), {type: INPUT_EVENTS.ESCAPE}, selectable.host);
+});
+
 test('resumeCommandHandler debounces rapid selection and isolates out-of-order previews', async () => {
   const sessions = createSessionSummarys(3);
   const resolvers = new Map();
