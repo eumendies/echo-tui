@@ -34,6 +34,7 @@ type FullscreenUiOptions = {
   scrollTranscriptToBottom: () => void; // 回到跟随态的共享帧发布入口。
   subagentView: Pick<SubagentViewController, 'isActive'>; // 只读窗口的接管状态，用于拦截被上一帧覆盖的点击。
   switchSession: (sessionId: string) => void; // 会话切换事务留在组合根，浮层只表达提交意图。
+  startNewSession: () => void; // 新建会话事务同样留在组合根；浮层只表达清空当前视图的意图。
 };
 
 /**
@@ -57,13 +58,14 @@ function createFullscreenUi(options: FullscreenUiOptions): UiMode {
     getUsage: () => appContext.getContextUsage(),
     onChange: render
   });
-  // 只持有候选与焦点；加载事务由 `switchSession` 复用 `/resume` 的同一份端口。
+  // 只持有候选与焦点；加载事务由 `switchSession` 复用 `/resume` 的同一份端口，
+  // 新建事务由 `startNewSession` 复用 `/clear` 的清理步骤。
   const sessionPicker = new SessionPickerController({
     candidates: () => appContext.transcriptContext.listSessionSummaries(),
     currentSessionId: () => appContext.transcriptContext.getCurrentSessionId(),
     onSwitch: options.switchSession,
-    onChange: render,
-    onError: (message: string) => options.notify({level: 'warning', text: message})
+    onNewSession: options.startNewSession,
+    onChange: render
   });
   const renderer = createFullscreenAppRenderer(output, {
     // 一帧至多一个浮层：接管输入的菜单优先，其次是只覆盖显示的瞬态通知。

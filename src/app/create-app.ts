@@ -163,7 +163,8 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
       scrollTranscript: (direction, step) => renderCoordinator.scrollTranscript(direction, step),
       scrollTranscriptToBottom: () => renderCoordinator.scrollTranscriptToBottom(),
       subagentView,
-      switchSession: (sessionId) => switchSession(sessionId)
+      switchSession: (sessionId) => switchSession(sessionId),
+      startNewSession: () => startNewSession()
     })
     : createInlineUi({output});
 
@@ -594,6 +595,19 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
       return;
     }
 
+    void commandHost.transcript.stopSessionTasks(leavingSessionId).catch(() => {});
+  }
+
+  /**
+   * 新建会话事务：复用 `/clear` 的清理步骤，时序对齐 `switchSession`——清空先行、停止任务不阻塞重绘。
+   *
+   * 必须先取离开会话身份再清空：`transcript.clear()` 会解绑 session 指针，之后再也查不到
+   * 后台任务的归属。清空后仍保留旧会话的 journal，用户可以在同一个浮层里切回。
+   */
+  function startNewSession(): void {
+    const leavingSessionId = commandHost.transcript.getCurrentSessionId();
+
+    commandHost.transcript.clear();
     void commandHost.transcript.stopSessionTasks(leavingSessionId).catch(() => {});
   }
 

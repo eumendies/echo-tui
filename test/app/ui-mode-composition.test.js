@@ -16,7 +16,7 @@ const PANEL_SURFACE = {kind: 'info'};
  * 输入仲裁、通知与视口都是真实对象，因此断言的是装配结果而不是替身行为。
  */
 function createFullscreenHarness(options = {}) {
-  const calls = {notices: [], renders: 0, scrolls: [], switched: [], toBottom: 0};
+  const calls = {notices: [], newSessions: 0, renders: 0, scrolls: [], switched: [], toBottom: 0};
   const state = {
     activeConsumer: null,
     autoUpdateActive: false,
@@ -50,7 +50,8 @@ function createFullscreenHarness(options = {}) {
     },
     scrollTranscriptToBottom: () => { calls.toBottom += 1; },
     subagentView: {isActive: () => state.subagentActive},
-    switchSession: (sessionId) => calls.switched.push(sessionId)
+    switchSession: (sessionId) => calls.switched.push(sessionId),
+    startNewSession: () => { calls.newSessions += 1; }
   });
 
   return {calls, state, ui};
@@ -232,6 +233,8 @@ test('fullscreen 浮层接管固定优先级位置，被更高层接管时不可
   handlers.get('composer').handlePointer({kind: 'composer', control: 'session'}, 'activate');
   assert.equal(routing.resolve().id, 'session-picker');
   assert.equal(routing.getActivePopover().snapshot.title, '切换会话');
+  // 首行固定是新建动作行，其后才是会话行；快照下标与会话行偏移一位。
+  assert.equal(routing.getActivePopover().snapshot.items[0].label, '＋ 新建会话');
 
   // 位置固定在更新提示之后：更低的更新 modal 与子 Agent 视图都不能越过它。
   state.autoUpdateActive = true;
@@ -248,18 +251,27 @@ test('fullscreen 浮层接管固定优先级位置，被更高层接管时不可
   assert.equal(routing.getActivePopover(), null);
   const rendersBeforeClick = calls.renders;
   const popoverHandler = routing.createPopoverPointerHandlers().find((handler) => handler.id === 'session-picker');
-  popoverHandler.handlePointer({kind: 'popover', action: 'select', index: 1}, 'activate');
+  popoverHandler.handlePointer({kind: 'popover', action: 'select', index: 2}, 'activate');
   popoverHandler.handlePointer({kind: 'popover', action: 'dismiss'}, 'activate');
+  popoverHandler.handlePointer({kind: 'popover', action: 'select', index: 0}, 'activate');
   popoverHandler.handleWheel({pane: 'popover'}, 'down');
   handlers.get('composer').handlePointer({kind: 'composer', control: 'session'}, 'activate');
   assert.deepEqual(calls.switched, []);
+  assert.equal(calls.newSessions, 0);
   assert.equal(calls.renders, rendersBeforeClick);
 
-  // 回到普通输入态后浮层恢复可操作：提交仍必须走组合根的会话切换事务。
+  // 回到普通输入态后浮层恢复可操作：会话行走组合根的切换事务，动作行走新建事务。
   state.modalActive = false;
   state.activeConsumer = null;
   routing.createPopoverPointerHandlers()
     .find((handler) => handler.id === 'session-picker')
-    .handlePointer({kind: 'popover', action: 'select', index: 1}, 'activate');
+    .handlePointer({kind: 'popover', action: 'select', index: 2}, 'activate');
+  assert.deepEqual(calls.switched, ['session-b']);
+
+  handlers.get('composer').handlePointer({kind: 'composer', control: 'session'}, 'activate');
+  routing.createPopoverPointerHandlers()
+    .find((handler) => handler.id === 'session-picker')
+    .handlePointer({kind: 'popover', action: 'select', index: 0}, 'activate');
+  assert.equal(calls.newSessions, 1);
   assert.deepEqual(calls.switched, ['session-b']);
 });

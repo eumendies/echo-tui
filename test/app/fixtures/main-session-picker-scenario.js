@@ -26,6 +26,7 @@ require(path.join(root, 'dist/src/terminal/tty')).setupTerminal = () => terminal
 const loadedSessionIds = [];
 let loadResult = true;
 let currentSessionId = null;
+let clearCalls = 0;
 const {TranscriptContext} = require(path.join(root, 'dist/src/app/state/transcript-context'));
 const {AppContext} = require(path.join(root, 'dist/src/app/state/app-context'));
 const summary = (sessionId, title) => ({
@@ -44,6 +45,12 @@ TranscriptContext.prototype.listSessionSummaries = function listSessionSummaries
 AppContext.prototype.loadTranscriptSession = function loadTranscriptSession(sessionId) {
   loadedSessionIds.push(sessionId);
   return loadResult;
+};
+// 新建会话复用 `transcript.clear()`；这里只观察它是否恰好被提交一次，清理细节属于状态层测试。
+const clearTranscriptRecords = AppContext.prototype.clearTranscriptRecords;
+AppContext.prototype.clearTranscriptRecords = function clearAndCount() {
+  clearCalls += 1;
+  return clearTranscriptRecords.call(this);
 };
 
 const frames = [];
@@ -66,6 +73,7 @@ function capture(options) {
   frames.push({
     pending: options.pending?.kind || null,
     popoverKind: popover?.snapshot?.kind || null,
+    popoverRows: popover?.snapshot?.items?.map((item) => item.label) || null,
     popoverTitle: popover?.snapshot?.title || null,
     popoverText: popover?.snapshot?.text || null
   });
@@ -189,6 +197,15 @@ function mark() {
   await delay(20);
   const failureFrames = frames.slice(cursor);
 
+  // 新建会话：Home 跳到动作行，提交后清空当前视图且不加载任何历史会话。
+  clickSessionTitle();
+  await delay(20);
+  app.handleEvent({type: INPUT_EVENTS.MOVE_HOME});
+  cursor = mark();
+  app.handleEvent({type: INPUT_EVENTS.SUBMIT});
+  await delay(20);
+  const newSessionFrames = frames.slice(cursor);
+
   process.stdout.write(JSON.stringify({
     duringTurn: {
       opened: duringTurn.some((frame) => frame.popoverKind === 'list-picker'),
@@ -196,6 +213,7 @@ function mark() {
     },
     idle: {
       opened: idleClick.some((frame) => frame.popoverKind === 'list-picker'),
+      firstRow: idleClick.map((frame) => frame.popoverRows?.[0]).filter(Boolean).at(-1) || null,
       title: idleClick.map((frame) => frame.popoverTitle).filter(Boolean).at(-1) || null
     },
     submittedSessionId,
@@ -204,6 +222,11 @@ function mark() {
       loadedLast: loadedSessionIds.at(-1) || null,
       notice: failureFrames.map((frame) => frame.popoverText).filter(Boolean).at(-1) || null,
       closed: !failureFrames.some((frame) => frame.popoverKind === 'list-picker')
+    },
+    newSession: {
+      clearCalls,
+      closed: !newSessionFrames.some((frame) => frame.popoverKind === 'list-picker'),
+      loadedLast: loadedSessionIds.at(-1) || null
     }
   }), () => process.exit(0));
 })().catch((error) => {

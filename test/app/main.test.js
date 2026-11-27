@@ -198,6 +198,8 @@ test('createApp gates the session picker on the assistant loop and reuses the tr
     // 空闲点击打开会话列表，标题由快照给出。
     assert.equal(result.idle.opened, true);
     assert.equal(result.idle.title, '切换会话');
+    // 首行固定是新建动作行，会话行整体后移一位。
+    assert.equal(result.idle.firstRow, '＋ 新建会话');
     // Enter 走组合根的切换事务：复用 transcript 端口的 loadSession，提交后浮层关闭。
     assert.equal(result.submittedSessionId, 'session-b');
     assert.equal(result.submitClosed, true);
@@ -205,6 +207,10 @@ test('createApp gates the session picker on the assistant loop and reuses the tr
     assert.equal(result.failure.loadedLast, 'session-b');
     assert.match(result.failure.notice, /无法恢复该会话/u);
     assert.equal(result.failure.closed, true);
+    // 动作行提交走新建事务：清空一次且不加载任何历史会话。
+    assert.equal(result.newSession.clearCalls, 1);
+    assert.equal(result.newSession.loadedLast, 'session-b');
+    assert.equal(result.newSession.closed, true);
   } finally {
     fs.rmSync(home, {recursive: true, force: true});
   }

@@ -11,27 +11,28 @@ const CANDIDATES = [
   {sessionId: 's2', title: '统一 composer 与状态栏样式', updatedAt: at(11, 26, 13, 18)},
   {sessionId: 's3', title: '命令面板：键盘焦点与返回', updatedAt: at(11, 25, 10, 7)}
 ];
+// 动作行恒在首位，只带主文本：没有更新时间，也没有「当前」徽标。
+const NEW_SESSION_ROW = {label: '＋ 新建会话'};
 
 function createHarness(options = {}) {
   const calls = [];
-  const errors = [];
   const candidates = options.candidates || CANDIDATES;
   const controller = new SessionPickerController({
     candidates: () => candidates,
     currentSessionId: () => (options.currentSessionId === undefined ? 's2' : options.currentSessionId),
     onSwitch: (sessionId) => calls.push(`switch:${sessionId}`),
-    onChange: () => calls.push('render'),
-    onError: (message) => errors.push(message)
+    onNewSession: () => calls.push('new-session'),
+    onChange: () => calls.push('render')
   });
 
-  return {calls, controller, errors};
+  return {calls, controller};
 }
 
 function key(type) {
   return {type};
 }
 
-test('opening exposes the session list with the current badge and update times', () => {
+test('opening exposes the new-session action row and the session list with the current badge', () => {
   const {calls, controller} = createHarness();
 
   assert.equal(controller.isActive(), false);
@@ -43,8 +44,10 @@ test('opening exposes the session list with the current badge and update times',
   const snapshot = controller.getSnapshot();
   assert.equal(snapshot.kind, 'list-picker');
   assert.equal(snapshot.title, '切换会话');
-  assert.equal(snapshot.selectedIndex, 1);
+  // 动作行占据下标 0，当前会话 s2 因此落在下标 2。
+  assert.equal(snapshot.selectedIndex, 2);
   assert.deepEqual(snapshot.items, [
+    NEW_SESSION_ROW,
     {label: 'Fullscreen transcript 滚动与锚点', meta: '11-26 15:42'},
     {label: '统一 composer 与状态栏样式', meta: '11-26 13:18', badge: '当前'},
     {label: '命令面板：键盘焦点与返回', meta: '11-25 10:07'}
@@ -52,13 +55,13 @@ test('opening exposes the session list with the current badge and update times',
   assert.deepEqual(calls, ['render']);
 });
 
-test('a session that has not been persisted yet lands on the first candidate without a badge', () => {
+test('a session that has not been persisted yet lands on the first session row without a badge', () => {
   const {controller} = createHarness({currentSessionId: null});
 
   controller.open();
 
   const snapshot = controller.getSnapshot();
-  assert.equal(snapshot.selectedIndex, 0);
+  assert.equal(snapshot.selectedIndex, 1);
   assert.equal(snapshot.items.some((item) => item.badge), false);
 });
 
@@ -70,42 +73,44 @@ test('an invalid update time drops the side column instead of showing a placehol
   controller.open();
 
   // 无效时间不产出右栏列；当前会话是 s2，因此也没有徽标。
-  assert.deepEqual(controller.getSnapshot().items, [{label: '会话一'}]);
+  assert.deepEqual(controller.getSnapshot().items, [NEW_SESSION_ROW, {label: '会话一'}]);
 });
 
-test('opening without candidates is refused with a notice', () => {
-  const {calls, controller, errors} = createHarness({candidates: []});
+test('opening without persisted sessions still shows the action row', () => {
+  const {calls, controller} = createHarness({candidates: [], currentSessionId: null});
 
   controller.open();
 
-  assert.equal(controller.isActive(), false);
-  assert.deepEqual(calls, []);
-  assert.deepEqual(errors, ['当前目录没有可切换的会话']);
+  assert.equal(controller.isActive(), true);
+  assert.deepEqual(controller.getSnapshot().items, [NEW_SESSION_ROW]);
+  assert.equal(controller.getSnapshot().selectedIndex, 0);
+  assert.deepEqual(calls, ['render']);
 });
 
-test('arrow keys move the focus, stop at the boundaries and never switch by themselves', () => {
+test('arrow keys move the focus, stop at the boundaries and never submit by themselves', () => {
   const {calls, controller} = createHarness();
   controller.open();
   calls.length = 0;
 
   assert.equal(controller.handleEvent(key(INPUT_EVENTS.MOVE_DOWN)), true);
-  assert.equal(controller.getSnapshot().selectedIndex, 2);
+  assert.equal(controller.getSnapshot().selectedIndex, 3);
   assert.equal(controller.handleEvent(key(INPUT_EVENTS.MOVE_DOWN)), true);
-  assert.equal(controller.getSnapshot().selectedIndex, 2);
+  assert.equal(controller.getSnapshot().selectedIndex, 3);
   assert.equal(controller.handleEvent(key(INPUT_EVENTS.MOVE_UP)), true);
-  assert.equal(controller.getSnapshot().selectedIndex, 1);
+  assert.equal(controller.getSnapshot().selectedIndex, 2);
   assert.deepEqual(calls, ['render', 'render']);
   assert.equal(controller.isActive(), true);
 });
 
-test('Home and End jump to the ends of the list', () => {
+test('Home lands on the action row and End lands on the last session', () => {
   const {controller} = createHarness();
   controller.open();
 
   controller.handleEvent(key(INPUT_EVENTS.MOVE_END));
-  assert.equal(controller.getSnapshot().selectedIndex, 2);
+  assert.equal(controller.getSnapshot().selectedIndex, 3);
   controller.handleEvent(key(INPUT_EVENTS.MOVE_HOME));
   assert.equal(controller.getSnapshot().selectedIndex, 0);
+  assert.deepEqual(controller.getSnapshot().items[0], NEW_SESSION_ROW);
 });
 
 test('Enter switches to the focused session and closes the picker', () => {
@@ -121,7 +126,20 @@ test('Enter switches to the focused session and closes the picker', () => {
   assert.equal(controller.getSnapshot(), null);
 });
 
-test('Escape closes without switching', () => {
+test('Enter on the action row asks for a new session and never loads an existing one', () => {
+  const {calls, controller} = createHarness();
+  controller.open();
+  calls.length = 0;
+
+  controller.handleEvent(key(INPUT_EVENTS.MOVE_HOME));
+  controller.handleEvent(key(INPUT_EVENTS.SUBMIT));
+
+  assert.deepEqual(calls, ['render', 'render', 'new-session']);
+  assert.equal(controller.isActive(), false);
+  assert.equal(controller.getSnapshot(), null);
+});
+
+test('Escape closes without switching or creating a session', () => {
   const {calls, controller} = createHarness();
   controller.open();
   calls.length = 0;
@@ -140,17 +158,24 @@ test('any other key closes the picker and passes through to the composer', () =>
   assert.equal(controller.isActive(), false);
 });
 
-test('clicking a row switches and clicking outside or while closed does nothing', () => {
+test('clicking a session row switches, clicking the action row creates, clicking outside does nothing', () => {
   const {calls, controller} = createHarness();
 
-  controller.activate(2);
+  controller.activate(3);
   assert.deepEqual(calls, []);
 
   controller.open();
   calls.length = 0;
-  controller.activate(2);
+  controller.activate(3);
 
   assert.deepEqual(calls, ['render', 'switch:s3']);
+  assert.equal(controller.isActive(), false);
+
+  controller.open();
+  calls.length = 0;
+  controller.activate(0);
+
+  assert.deepEqual(calls, ['render', 'new-session']);
   assert.equal(controller.isActive(), false);
 });
 
@@ -160,11 +185,16 @@ test('the wheel moves the focus one item per step and never submits', () => {
   calls.length = 0;
 
   controller.handleWheel('down');
-  assert.equal(controller.getSnapshot().selectedIndex, 2);
+  assert.equal(controller.getSnapshot().selectedIndex, 3);
   controller.handleWheel('down');
+  assert.equal(controller.getSnapshot().selectedIndex, 3);
+  controller.handleWheel('up');
   assert.equal(controller.getSnapshot().selectedIndex, 2);
   controller.handleWheel('up');
-  assert.equal(controller.getSnapshot().selectedIndex, 1);
-  assert.deepEqual(calls, ['render', 'render']);
+  controller.handleWheel('up');
+  assert.equal(controller.getSnapshot().selectedIndex, 0);
+  controller.handleWheel('up');
+  assert.equal(controller.getSnapshot().selectedIndex, 0);
+  assert.deepEqual(calls, ['render', 'render', 'render', 'render']);
   assert.equal(controller.isActive(), true);
 });
