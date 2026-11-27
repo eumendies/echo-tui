@@ -44,6 +44,7 @@ import {createPointerHandlerRegistry} from './pointer/handler-registry';
 import {PointerRouter} from './pointer/pointer-router';
 import {createSelectionAutoscroll, type SelectionAutoscroll} from './pointer/selection-autoscroll';
 import {createRenderCoordinator} from './render-coordinator';
+import {SessionPickerController} from './modal/session-picker-controller';
 import {StatusLinePopoverController} from './modal/status-line-popover-controller';
 import {NoticePopoverController} from './notice-popover-controller';
 import {createNoticeEmitter} from './notice-emitter';
@@ -208,6 +209,14 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     modelContext: appContext.modelContext,
     onChange: () => renderCoordinator.render(),
     onError: (message: string) => notices.notify({level: 'error', text: message})
+  });
+  // 会话切换浮层只持有候选与焦点；加载事务留在下方 switchSession。
+  const sessionPicker = new SessionPickerController({
+    candidates: () => appContext.transcriptContext.listSessionSummaries(),
+    currentSessionId: () => appContext.transcriptContext.getCurrentSessionId(),
+    onSwitch: (sessionId: string) => switchSession(sessionId),
+    onChange: () => renderCoordinator.render(),
+    onError: (message: string) => notices.notify({level: 'warning', text: message})
   });
 
   notifyBackgroundTaskSettled = (view: BackgroundTaskView): void => {
@@ -435,6 +444,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
       getSurface: () => referenceErrorSurface || mcpDiagnosticSurface
     },
     render: renderCoordinator.render,
+    sessionPicker,
     subagentView,
     statusLinePopover,
     toolApproval,
@@ -515,7 +525,18 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
         return;
       }
       // modal 或只读子 Agent 视图可能已接管，但上一帧仍有主会话的状态栏区域。
-      if (!subagentView.isActive() && !activeInputResolver.resolve()?.isModal) statusLinePopover.open(target.control);
+      const blocked = subagentView.isActive() || activeInputResolver.resolve()?.isModal === true;
+      // 会话切换只在空闲态发生：运行中点击只给一条提示，不排队、不中断。
+      if (target.control === 'session') {
+        if (blocked) return;
+        if (appContext.turnContext.responding) {
+          notices.notify({level: 'warning', text: '正在生成回答，稍后再切换会话'});
+          return;
+        }
+        sessionPicker.open();
+        return;
+      }
+      if (!blocked) statusLinePopover.open(target.control);
     }
   });
   for (const handler of activeInputResolver.createPopoverPointerHandlers()) pointerHandlers.register(handler);
@@ -658,6 +679,24 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     void submissionController.dispatchPendingMessage();
 
     return true;
+  }
+
+  /**
+   * 会话切换事务：复用 `/resume` 用的同一份 transcript 端口。
+   *
+   * 加载、清 context usage、整屏重建与「先加载成功再停旧会话任务」的顺序都由端口保证；
+   * 端口内部也已处理空 sessionId 与无后台管理器两种空情形，这里只补一条失败提示。
+   * 运行中切换已在指针处理器里被挡掉，因此不需要任何中断逻辑。
+   */
+  function switchSession(sessionId: string): void {
+    const leavingSessionId = commandHost.transcript.getCurrentSessionId();
+
+    if (!commandHost.transcript.loadSession(sessionId)) {
+      notices.notify({level: 'error', text: '无法恢复该会话，已保持当前会话'});
+      return;
+    }
+
+    void commandHost.transcript.stopSessionTasks(leavingSessionId).catch(() => {});
   }
 
   /**

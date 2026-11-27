@@ -105,7 +105,7 @@ test('createActiveInputRouting keeps modal priority and exposes modal pointer se
   const calls = [];
   let approvalActive = true;
   let questionActive = true;
-  const snapshot = {kind: 'status-line-picker', menu: 'effort', items: [{label: 'low'}], selectedIndex: 0};
+  const snapshot = {kind: 'list-picker', title: '推理强度', items: [{label: 'low'}], selectedIndex: 0};
   const routing = createActiveInputRouting({
     appContext: {},
     autoUpdate: {getSurface: () => null, handleEvent: () => false, hasActiveRequest: () => false},
@@ -116,6 +116,14 @@ test('createActiveInputRouting keeps modal priority and exposes modal pointer se
     filePicker: {getSurface: () => null, handleEvent() {}, handlePointerEntry: () => false, hasActiveRequest: () => false},
     localSurface: {dismiss() {}, getSurface: () => null},
     render() {},
+    sessionPicker: {
+      isActive: () => false,
+      handleEvent: () => false,
+      getSnapshot: () => null,
+      close() {},
+      activate() {},
+      handleWheel() {}
+    },
     subagentView: {handleEvent: () => false, isActive: () => false},
     statusLinePopover: {
       isActive: () => true,

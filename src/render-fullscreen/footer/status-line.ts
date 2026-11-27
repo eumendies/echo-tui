@@ -25,7 +25,9 @@ type StatusLineOptions = {
 const STATUS_SEPARATOR = '│';
 const STATUS_LINE_TARGETS = {
   model: {kind: 'composer', control: 'model'},
-  effort: {kind: 'composer', control: 'effort'}
+  effort: {kind: 'composer', control: 'effort'},
+  // 会话标题段是会话切换浮层的唯一入口；区域与另外两段共用同一条鼠标门控。
+  title: {kind: 'composer', control: 'session'}
 } as const satisfies Partial<Record<StatusSegmentKey, PointerClickTarget>>;
 const STATUS_LINE_OWNER = 'composer';
 const STATUS_LINE_CONTROLS = Object.entries(STATUS_LINE_TARGETS).map(([key, target]) => ({
@@ -78,7 +80,9 @@ type JoinedStatusText = {
 };
 
 // 宽度不足时依次放弃的展示段：模型、推理强度、运行状态与中断提示永不丢弃。
-const STATUS_SEGMENT_DROP_ORDER: readonly StatusSegmentKey[] = ['rate', 'title', 'approval', 'dir', 'ctx'];
+// 会话标题段是会话切换浮层的唯一入口，因此排在最后——宁可先收起目录与占用信息，
+// 也不让可点控制在 agent loop 期间无声消失。
+const STATUS_SEGMENT_DROP_ORDER: readonly StatusSegmentKey[] = ['rate', 'approval', 'dir', 'ctx', 'title'];
 
 /**
  * 将结构化状态栏压平成单行文本，并在加样式前按安全宽度裁剪。
@@ -98,7 +102,7 @@ function renderStatusLineText(
 
   const safeWidth = safeRenderWidth(width);
   const leftSegments = createLeftStatusSegments(statusLine, theme, visible).map((segment) => {
-    if (pickerOpen && (segment.key === 'model' || segment.key === 'effort')) {
+    if (pickerOpen && (segment.key === 'model' || segment.key === 'effort' || segment.key === 'title')) {
       return {...segment, rendered: tokenText(theme, 'muted', segment.plain)};
     }
     if (segment.key === highlight) {

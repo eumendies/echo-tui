@@ -124,6 +124,37 @@ test('createApp gates UI mouse interaction by the saved setting and applies chan
   }
 });
 
+test('createApp gates the session picker on the assistant loop and reuses the transcript port', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-session-picker-'));
+
+  try {
+    const fixturePath = path.join(__dirname, 'fixtures/main-session-picker-scenario.js');
+    const output = childProcess.execFileSync(process.execPath, [fixturePath], {
+      cwd: path.resolve(__dirname, '../../..'),
+      encoding: 'utf8',
+      env: {...process.env, HOME: home},
+      timeout: 15_000
+    });
+    const result = JSON.parse(output);
+
+    // 运行中点击只提示，不打开浮层。
+    assert.equal(result.duringTurn.opened, false);
+    assert.match(result.duringTurn.notice, /正在生成回答/u);
+    // 空闲点击打开会话列表，标题由快照给出。
+    assert.equal(result.idle.opened, true);
+    assert.equal(result.idle.title, '切换会话');
+    // Enter 走组合根的切换事务：复用 transcript 端口的 loadSession，提交后浮层关闭。
+    assert.equal(result.submittedSessionId, 'session-b');
+    assert.equal(result.submitClosed, true);
+    // 加载失败保持原会话并提示。
+    assert.equal(result.failure.loadedLast, 'session-b');
+    assert.match(result.failure.notice, /无法恢复该会话/u);
+    assert.equal(result.failure.closed, true);
+  } finally {
+    fs.rmSync(home, {recursive: true, force: true});
+  }
+});
+
 test('createApp gates command pointer sessions, recovers calibration after resize, and disables tracking on close', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-command-pointer-'));
 

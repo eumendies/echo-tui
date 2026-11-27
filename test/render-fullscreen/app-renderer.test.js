@@ -310,7 +310,7 @@ test('clicking the model status segment immediately reopens the picker after sel
 
   // 不发送移动事件，也不补一次重绘：选项消失触发的嵌套重绘必须保留最新命中坐标。
   click(modelSegment());
-  assert.equal(controller.getSnapshot()?.menu, 'model');
+  assert.equal(controller.getSnapshot()?.title, '选择模型');
   assert.equal(controller.getSnapshot()?.selectedIndex, 1);
 });
 
@@ -328,7 +328,7 @@ test('fullscreen reads one active popover per frame and a modal blocks stale pop
       handleEvent: () => true,
       popover: {
         getSnapshot: () => ({
-          kind: 'status-line-picker', menu: 'model', selectedIndex: 0,
+          kind: 'list-picker', title: '选择模型', selectedIndex: 0,
           items: Array.from({length: 12}, (_, index) => ({label: `picker-option-${index}`}))
         }),
         handleClick: (target) => calls.push(target.action),
@@ -500,7 +500,7 @@ test('fullscreen selection is hidden while an overlay is open and restored with 
   let popoverActive = false;
   const renderer = createFullscreenAppRenderer(output, {getActivePopover: () => popoverActive ? {
     owner: 'status-line-popover',
-    snapshot: { kind: 'status-line-picker', menu: 'model', selectedIndex: 0, items: [{ label: 'picker-option' }] }
+    snapshot: { kind: 'list-picker', title: '选择模型', selectedIndex: 0, items: [{ label: 'picker-option' }] }
   } : null});
   const state = createState({ rows: 14 });
   renderInFullscreen(renderer, state);

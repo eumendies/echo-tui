@@ -1,5 +1,8 @@
 /**
- * status line 的模型与推理强度选择器：用通栏布局贴住输入区。
+ * status line 浮层族的通用列表渲染器：用通栏布局贴住输入区。
+ *
+ * 模型、推理强度与会话切换共用同一份实现；标题、右栏信息与「当前」徽标由快照给出，
+ * 渲染器不感知菜单语义。
  */
 import * as ansi from '../../terminal/ansi';
 import { colorBackground, colorToRgb, mixRgb, renderFocusBar, resolveFooterTheme, tokenText, type ThemeColor } from '../../render/colors';
@@ -10,7 +13,7 @@ import { createPointerRegionKey } from '../../render/pointer-frame';
 
 import type { PointerRegion } from '../../types/pointer';
 import type { RenderState } from '../../types/render';
-import type { StatusLinePopoverSnapshot } from '../../types/fullscreen-popover';
+import type { ListPopoverSnapshot } from '../../types/fullscreen-popover';
 import type { FullscreenOverlay } from '../frame-layout';
 
 export type StatusLinePopoverRender = {
@@ -19,6 +22,7 @@ export type StatusLinePopoverRender = {
 };
 
 const PROVIDER_GAP = 3;
+const BADGE_GAP = 2;
 const MAX_POPOVER_ROWS = 12;
 
 /**
@@ -27,7 +31,7 @@ const MAX_POPOVER_ROWS = 12;
  */
 export function renderStatusLinePopover(options: {
   state: Pick<RenderState, 'theme' | 'width' | 'hoveredRegionId' | 'mouseInteractionEnabled'>; // 只读终端宽度、主题和鼠标渲染态。
-  snapshot: StatusLinePopoverSnapshot; // 仲裁选定的一份菜单快照。
+  snapshot: ListPopoverSnapshot; // 仲裁选定的一份列表快照。
   owner: string; // 命中区域所属的输入消费者。
   rows: number; // 屏幕总行数，用于遮罩命中。
   windowRows: number; // 会话窗口高度，用于维持列表容量。
@@ -41,13 +45,14 @@ export function renderStatusLinePopover(options: {
   const theme = resolveFooterTheme(options.state.theme);
   const width = Math.max(1, options.state.width);
   const boxWidth = safeRenderWidth(width);
-  const isModel = popover.menu === 'model';
-  const title = isModel ? '选择模型' : '推理强度';
-  const items = popover.items.map(({label, provider}) => ({
+  const title = collapseToSingleLine(sanitizeTerminalText(popover.title));
+  const items = popover.items.map(({label, meta, badge}) => ({
     label: collapseToSingleLine(sanitizeTerminalText(label)),
-    provider: provider ? collapseToSingleLine(sanitizeTerminalText(provider)) : ''
+    meta: meta ? collapseToSingleLine(sanitizeTerminalText(meta)) : '',
+    badge: badge ? collapseToSingleLine(sanitizeTerminalText(badge)) : ''
   }));
-  const showProviders = isModel && boxWidth >= 44;
+  // 右栏信息（provider / 更新时间）只在够宽时出现，窄卡片优先保全主文本。
+  const showMeta = boxWidth >= 44;
   const gutter = boxWidth >= 18 ? '  ' : boxWidth >= 8 ? ' ' : '';
   const innerWidth = boxWidth - 2 * gutter.length;
   // 焦点行与普通行占用同样的前缀列；极窄时留至少一列给选项文本。
@@ -68,8 +73,9 @@ export function renderStatusLinePopover(options: {
   const hasHeader = innerWidth >= 12 && (capacity >= 5 || items.length < capacity);
   const hasPadding = hasHeader && capacity >= 8;
   const optionCapacity = capacity - Number(hasHeader) - (hasPadding ? 3 : 0);
-  const hasRemainingHint = items.length > optionCapacity && optionCapacity > 1;
-  const visibleRows = Math.min(items.length, optionCapacity - Number(hasRemainingHint));
+  // 列表溢出时底部换成一整行可见区间，替代只报剩余数量的旧提示。
+  const hasRange = items.length > optionCapacity && optionCapacity > 1;
+  const visibleRows = Math.min(items.length, optionCapacity - Number(hasRange));
   const start = Math.min(Math.max(0, selectedIndex - visibleRows + 1), Math.max(0, popover.items.length - visibleRows));
   const visibleItems = items.slice(start, start + visibleRows);
   const hoveredIndex = hoveredPopoverIndex(options.state.hoveredRegionId, owner, start, visibleRows);
@@ -92,11 +98,13 @@ export function renderStatusLinePopover(options: {
     const label = clampPlainText(item.label, innerWidth - markerWidth + 1);
     const labelToken = selected ? 'white' : 'text';
     const styledLabel = tokenText(theme, labelToken, selected ? ansi.bold(label) : label);
-    // 同一行先保全模型名，再把剩余列给右对齐的 provider；长模型名不挤压其它行。
-    const providerBudget = innerWidth - markerWidth - displayWidth(label) - PROVIDER_GAP;
-    const provider = showProviders && providerBudget > 0 ? clampPlainText(item.provider, providerBudget + 1) : '';
-    const inner = provider
-      ? `${padVisibleText(`${marker}${styledLabel}`, innerWidth - displayWidth(provider))}${tokenText(theme, selected ? 'text' : 'muted', provider)}`
+    // 同一行先保全主文本，再把剩余列给右对齐的徽标与次要信息；长标题不挤压其它行。
+    const badgeWidth = item.badge ? displayWidth(item.badge) + BADGE_GAP : 0;
+    const metaBudget = innerWidth - markerWidth - displayWidth(label) - PROVIDER_GAP - badgeWidth;
+    const meta = showMeta && metaBudget > 0 ? clampPlainText(item.meta, metaBudget + 1) : '';
+    const tailWidth = badgeWidth + (meta ? displayWidth(meta) : 0);
+    const inner = tailWidth > 0
+      ? `${padVisibleText(`${marker}${styledLabel}`, Math.max(1, innerWidth - tailWidth))}${item.badge ? `${tokenText(theme, 'success', item.badge)}${' '.repeat(BADGE_GAP)}` : ''}${meta ? tokenText(theme, selected ? 'text' : 'muted', meta) : ''}`
       : `${marker}${styledLabel}`;
 
     if (selected) {
@@ -106,9 +114,9 @@ export function renderStatusLinePopover(options: {
     lines.push(paintRow(inner, hovered ? hoverBackground : background));
   });
 
-  if (hasRemainingHint) {
-    const remaining = items.length - visibleItems.length;
-    lines.push(paintRow(tokenText(theme, 'muted', clampPlainText(`还有 ${remaining} 项`, innerWidth + 1))));
+  if (hasRange) {
+    const range = `${start + 1}–${start + visibleItems.length} / ${items.length}`;
+    lines.push(paintRow(tokenText(theme, 'muted', clampPlainText(range, innerWidth + 1))));
   }
   if (hasPadding) lines.push(paintRow(''));
 
