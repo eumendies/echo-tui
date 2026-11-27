@@ -4,7 +4,7 @@
 TBD - created by archiving change add-fullscreen-resume-page. Update Purpose after archive.
 ## Requirements
 ### Requirement: /resume 页面布局
-fullscreen 的 `/resume` SHALL 以整屏页面呈现：第 2 行显示页眉（产品名与 `/resume` 面包屑在左、当前工作目录在右），第 4 行显示页面标题（command 层已把可恢复会话总数写进标题），第 5 行与倒数第 2 行显示分隔线，末行显示键位提示，其余行用于双栏主体。页边距 SHALL 随安全宽度分档收紧（≥70 列 3 列、≥45 列 2 列、其余 1 列），预览列宽 SHALL 设上限以免超宽终端一行过长。
+fullscreen 的 `/resume` SHALL 以整屏页面呈现：首行显示页面标题（command 层已把可恢复会话总数写进标题），第 2 行显示上分隔线，第 3 行显示双栏栏头，倒数第 2 行显示下分隔线，末行显示键位提示，其余行用于双栏主体。页面 SHALL NOT 渲染页眉、产品名行或 `/resume` 面包屑。页边距 SHALL 随安全宽度分档收紧（≥70 列 3 列、≥45 列 2 列、其余 1 列），预览列宽 SHALL 设上限以免超宽终端一行过长。
 
 #### Scenario: 宽终端双栏
 - **WHEN** 安全宽度不小于 82 列
@@ -16,10 +16,15 @@ fullscreen 的 `/resume` SHALL 以整屏页面呈现：第 2 行显示页眉（�
 - **THEN** 页面 SHALL 只显示当前焦点栏，并允许在列表与预览之间切换
 - **THEN** 任一渲染行 SHALL NOT 超出安全渲染宽度
 
+#### Scenario: 首行即标题
+- **WHEN** 页面渲染第一行
+- **THEN** 该行 SHALL 显示 command 层给出的页面标题
+- **THEN** 页面 SHALL NOT 出现产品名行、`/resume` 面包屑或标题之前的空行
+
 #### Scenario: 页边距随宽度收紧
 - **WHEN** 安全宽度落在不同档位
 - **THEN** 页面左右边距 SHALL 按 3 / 2 / 1 列逐档收紧
-- **THEN** 页眉右侧的工作目录 SHALL 在放不下时省略，而不是挤压左侧面包屑
+- **THEN** 标题 SHALL 在放不下时按安全宽度裁剪，而不是挤压其他固定行
 
 ### Requirement: 分组会话列表
 页面左栏 SHALL 按 command 层提供的分组标签对候选会话分组，组与组之间 SHALL 以空行分隔并显示分组标题；当前选中项 SHALL 使用 `▌` 标记，列表获得焦点时另以 active 背景与高亮文本表达。列表窗口 SHALL 以选中项为中心投影，溢出时 SHALL 提示仍有未显示项，SHALL NOT 另行存储隐藏数量。

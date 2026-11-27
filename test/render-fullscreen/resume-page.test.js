@@ -47,25 +47,24 @@ function render(surface, options = {}) {
     rows: 26,
     theme,
     view: {focusedPane: 'list', scroll: {}},
-    projectName: 'echo_tui',
     ...options
   });
   assert.notEqual(layout, null);
   return layout;
 }
 
-test('the resume page fills the frame and shows header, title, rules and hints', () => {
+test('the resume page fills the frame and shows title, rules and hints', () => {
   const layout = render(createSurface());
   const text = layout.lines.map(stripAnsi);
 
   assert.equal(layout.lines.length, 26);
   assert.equal(layout.showCursor, false);
-  assert.match(text[1], /echo {2}\/resume/);
-  assert.match(text[1], /echo_tui\s*$/);
-  assert.match(text[3], /\/resume 恢复会话 \(6\)/);
-  assert.match(text[4], /^ {3}─+$/);
+  // 没有页眉：首行即页面标题。
+  assert.match(text[0], /^ {3}\/resume 恢复会话 \(6\)$/);
+  assert.match(text[1], /^ {3}─+$/);
   assert.match(text[24], /^ {3}─+$/);
   assert.match(text[25], /Enter 恢复 .*Esc 退出/);
+  assert.equal(text.some((line) => /^\s*echo\b/.test(line)), false);
   for (const line of layout.lines) {
     assert.ok(displayWidth(line) <= safeRenderWidth(100), `line exceeds safe width: ${JSON.stringify(stripAnsi(line))}`);
   }
@@ -132,7 +131,7 @@ test('only visible session rows publish click targets', () => {
   }
   // 列表溢出时首行是「更多」提示，不能再作为点击目标。
   if (candidates.length < 15) {
-    assert.equal(candidates.some((candidate) => candidate.rowStart === 8), false);
+    assert.equal(candidates.some((candidate) => candidate.rowStart === 5), false);
   }
 });
 

@@ -7,6 +7,7 @@ import {createSelectedWindowRows, normalizeLineLimit} from './window';
 import {renderStyledLine} from '../markdown/styled-line';
 import {highlightCodeBlock} from '../markdown/syntax-highlight';
 import {surfaceHint} from './surface-hints';
+import {calculatePageColumns} from './page-columns';
 import {resolveSelectionIndex} from '../../types/command';
 
 import type {FilePickerCommandSurface, FilePickerSurfaceEntry, SurfaceContentView, SurfacePane} from '../../types/command';
@@ -19,6 +20,9 @@ const WIDE_BOX_HORIZONTAL_MARGIN = 4;
 const LIST_WIDTH_RATIO = 0.34;
 const MIN_LIST_WIDTH = 12;
 const MIN_PREVIEW_WIDTH = 12;
+// 页面版式下预览正文之外的固定行数：标题、路径、上规则、查询行、空行、栏头、空行，
+// 再加预览标题、元信息、空行，以及底部规则、托盘与键位行。页面渲染器按同一份常量排位。
+const FILE_PICKER_PAGE_PREVIEW_CHROME_ROWS = 13;
 
 /**
  * 渲染 @ 文件选择器，两栏展示文件列表和当前项 preview。
@@ -201,6 +205,38 @@ function calculateFilePickerPreviewMaxScroll(surface: FilePickerCommandSurface, 
   return Math.max(0, rows.length - (bodyHeight - 3));
 }
 
+/** 页面预览正文的可用列宽：分栏取右栏，单栏取内容宽度，与页面渲染器的列宽同源。 */
+function filePickerPagePreviewWidth(columns: number): number {
+  const {split, rightWidth, contentWidth} = calculatePageColumns(columns);
+  return Math.max(1, split ? rightWidth : contentWidth);
+}
+
+/**
+ * 页面预览正文高度：整屏行数减去固定外壳行数。
+ * `hasNotice` 由 `filePickerPageHasNotice` 给出，与页面渲染器对 `bodyBottom` 的推导同源。
+ */
+function filePickerPagePreviewHeight(rows: number, hasNotice = false): number {
+  return Math.max(1, Math.floor(rows) - FILE_PICKER_PAGE_PREVIEW_CHROME_ROWS - (hasNotice ? 1 : 0));
+}
+
+/**
+ * 页面是否让 notice 独占下分隔线上方一行。
+ *
+ * 条目为空时 notice 直接作为左栏说明，不再占用正文行；视图端口的预算推导与页面渲染器
+ * 必须使用同一判据，否则钳制出的滚动上界会比实际可滚行数多一行。
+ */
+function filePickerPageHasNotice(surface: FilePickerCommandSurface): boolean {
+  return Boolean(surface.notice) && surface.entries.length > 0;
+}
+
+/** 页面预览正文的滚动上界；页面渲染器按同一份物理行投影切片。 */
+function calculateFilePickerPagePreviewMaxScroll(surface: FilePickerCommandSurface, width: number, bodyHeight: number, tuiTheme: TuiTheme = DEFAULT_TUI_THEME): number {
+  const lines = surface.previewLines.slice(2);
+  if (lines.length === 0) return 0;
+  const rows = createPreviewBodyRows(lines, filePickerPagePreviewWidth(width), surface.previewMode, tuiTheme);
+  return Math.max(0, rows.length - Math.max(1, Math.floor(bodyHeight)));
+}
+
 /**
  * 将 preview 内容按可见宽度换行，保留首行行号前缀并让续行对齐正文。
  */
@@ -221,13 +257,13 @@ function createPreviewBodyRows(lines: string[], width: number, mode: FilePickerC
   }
 
   const parsed = lines.map(parsePreviewLine);
-    const highlightedLines = highlightCodeBlock(parsed.map((line) => line.body), theme.syntax);
+  const highlightedLines = highlightCodeBlock(parsed.map((line) => line.body), theme.syntax);
   return highlightedLines.flatMap((spans, index) => renderStyledLine({
     prefix: '',
     contentPrefix: parsed[index].firstPrefix,
     continuationPrefix: parsed[index].continuationPrefix,
-      spans,
-      theme,
+    spans,
+    theme,
     width: width + 1
   }).map((row) => fitCell(row, width)));
 }
@@ -302,4 +338,12 @@ function contentWidth(boxWidth: number): number {
   return Math.max(0, boxWidth - 4);
 }
 
-export {renderFilePickerSurface, calculateFilePickerPreviewMaxScroll};
+export {
+  renderFilePickerSurface,
+  calculateFilePickerPreviewMaxScroll,
+  calculateFilePickerPagePreviewMaxScroll,
+  createPreviewBodyRows,
+  filePickerPageHasNotice,
+  filePickerPagePreviewHeight,
+  filePickerPagePreviewWidth
+};

@@ -26,11 +26,11 @@ export type ResumePreviewRow =
 export const RESUME_PAGE_PREVIEW_INDENT = 2; // 正文相对角色行的悬挂缩进列数。
 
 /**
- * 页面固定行数：页眉、标题、上分隔线、栏头、预览标题与说明、下分隔线、键位行。
+ * 页面固定行数：标题、上分隔线、栏头、预览标题与说明、下分隔线、键位行（无页眉）。
  * 它必须等于 `rowBodyBottom(rows) - ROW_PREVIEW_BODY + 1` 的补集；
  * `resume-page.test.js` 的「chrome 行常量与页面行号一致」用例守住这条推导。
  */
-export const RESUME_PAGE_CHROME_ROWS = 13;
+export const RESUME_PAGE_CHROME_ROWS = 10;
 
 /**
  * 把 transcript role 压成预览里可读的短标签；面板与页面共用同一口径。

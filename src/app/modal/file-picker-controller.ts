@@ -263,7 +263,7 @@ class FilePickerController {
       query: this.state.query,
       selectedId: current?.path ?? '',
       selectedPaths: [...this.state.selectedPaths],
-      title: 'Paths'
+      title: '选择文件'
     };
   }
 

@@ -122,8 +122,7 @@ export function renderFullscreenFrameLayout(state: RenderState, options: Fullscr
       width: state.width || 80,
       rows,
       theme: state.theme,
-      view: state.commandView,
-      projectName: state.statusLine?.projectName
+      view: state.commandView
     })
     : null;
 

@@ -3,7 +3,7 @@
 
 import {calculateCopyPreviewMaxScroll} from './copy-surface';
 import {calculateDiffDetailMaxScroll} from './diff-surface';
-import {calculateFilePickerPreviewMaxScroll} from './file-picker-surface';
+import {calculateFilePickerPagePreviewMaxScroll, calculateFilePickerPreviewMaxScroll} from './file-picker-surface';
 import {calculateHooksDetailMaxScroll} from './hooks-surface';
 import {calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePagePreviewWidth} from './resume-surface/preview';
 import {calculateResumePanelPreviewMaxScroll} from './resume-surface/renderer';
@@ -80,7 +80,10 @@ function surfaceScrollMetrics(surface: CommandSurface, viewport: SurfaceViewport
   }
 
   if (surface.kind === 'file_picker') {
-    const maxScroll = calculateFilePickerPreviewMaxScroll(surface, width, maxLines, theme);
+    // 页面按页面列宽与主体高度取上界，面板沿用 box 宽度与面板主体高度。
+    const maxScroll = viewport.presentation === 'page'
+      ? calculateFilePickerPagePreviewMaxScroll(surface, width, maxLines, theme)
+      : calculateFilePickerPreviewMaxScroll(surface, width, maxLines, theme);
     return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
   }
 

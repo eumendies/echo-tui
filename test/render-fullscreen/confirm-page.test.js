@@ -26,8 +26,9 @@ test('confirm surfaces render as a full page with title, body and hints', () => 
 
   assert.equal(layout.lines.length, 20);
   assert.equal(layout.showCursor, false);
-  assert.match(text[1], /echo/);
-  assert.match(text[3], /\/resume 删除会话/);
+  // 没有页眉：首行即页面标题。
+  assert.match(text[0], /^ {3}\/resume 删除会话$/);
+  assert.match(text[1], /^ {3}─+$/);
   assert.match(text.join('\n'), /将永久删除：主题预览与对比度/);
   assert.match(text.join('\n'), /删除后不可恢复。/);
   assert.match(text[19], /Enter 删除/);

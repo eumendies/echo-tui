@@ -84,9 +84,11 @@ test('page columns tighten margins and split only on wide terminals', () => {
 });
 
 test('page body height and preview width stay inside the frame', () => {
-  assert.equal(resumePageBodyHeight(26), 13);
-  assert.equal(resumePageBodyHeight(14), 1);
+  // 页面外壳 10 行（无页眉）：26 行终端给 16 行预览正文，矮终端收敛到至少 1 行。
+  assert.equal(resumePageBodyHeight(26), 16);
+  assert.equal(resumePageBodyHeight(14), 4);
   assert.equal(resumePageBodyHeight(10), 1);
+  assert.equal(resumePageBodyHeight(26, true), 15);
   // 预览正文宽度跟随栏位：不额外钉固定上限，否则宽终端右栏会留下大片空白。
   assert.equal(resumePagePreviewWidth(200), calculatePageColumns(200).rightWidth - 2);
   assert.equal(resumePagePreviewWidth(100), calculatePageColumns(100).rightWidth - 2);
