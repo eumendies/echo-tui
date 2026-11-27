@@ -27,12 +27,26 @@ function createState(overrides = {}) {
 }
 
 const POPOVER = {
-  kind: 'status-line-picker',
-  menu: 'model',
-  items: [{label: 'gpt-4o', provider: 'openai'}, {label: 'gpt-4o-mini', provider: 'openai'}, {label: 'o3', provider: 'proxy'}],
+  kind: 'list-picker',
+  title: '选择模型',
+  items: [{label: 'gpt-4o', meta: 'openai'}, {label: 'gpt-4o-mini', meta: 'openai'}, {label: 'o3', meta: 'proxy'}],
   selectedIndex: 1
 };
-const EFFORT_POPOVER = {...POPOVER, menu: 'effort', items: ['low', 'medium', 'high'].map((label) => ({label}))};
+const EFFORT_POPOVER = {...POPOVER, title: '推理强度', items: ['low', 'medium', 'high'].map((label) => ({label}))};
+
+const SESSION_TITLE = '命令面板：键盘焦点与返回';
+
+function stateWithTitle(overrides = {}) {
+  return createState({
+    statusLine: {
+      projectName: 'echo_tui',
+      sessionTitle: SESSION_TITLE,
+      model: {kind: 'default', label: 'gpt-4o', effort: 'medium'},
+      mode: 'idle'
+    },
+    ...overrides
+  });
+}
 
 function activePopover(snapshot, owner = 'status-line-popover') {
   return snapshot ? {owner, snapshot} : null;
@@ -151,21 +165,21 @@ test('both panels use the full safe width and the model drops its provider colum
     for (const snapshot of [POPOVER, EFFORT_POPOVER]) {
       const { overlay } = renderFullscreenFrameLayout(createState({width}), {popover: activePopover(snapshot)});
       assert.ok(overlay.lines.every((line) => displayWidth(line) === safeRenderWidth(width)));
-      assert.equal(overlay.lines.some((line) => stripAnsi(line).includes('openai')), width > 30 && snapshot.menu === 'model');
+      assert.equal(overlay.lines.some((line) => stripAnsi(line).includes('openai')), width > 30 && snapshot.title === '选择模型');
     }
   }
 });
 
 test('long provider names reuse empty space without widening the model panel', () => {
   const items = [
-    {label: 'gpt-6.2-sol', provider: 'openai-responses-api'},
-    {label: 'deepseek-v4.1-flash', provider: 'openai-chat-compatible-api'}
+    {label: 'gpt-6.2-sol', meta: 'openai-responses-api'},
+    {label: 'deepseek-v4.1-flash', meta: 'openai-chat-compatible-api'}
   ];
   const { overlay } = renderFullscreenFrameLayout(createState({width: 96}), {popover: activePopover({...POPOVER, items})});
   assert.ok(overlay.lines.every((line) => displayWidth(line) === safeRenderWidth(96)));
-  for (const {label, provider} of items) {
+  for (const {label, meta} of items) {
     const row = overlay.lines.map(stripAnsi).find((line) => line.includes(label));
-    assert.ok(row.endsWith(`${provider}  `));
+    assert.ok(row.endsWith(`${meta}  `));
     assert.equal(displayWidth(row.trimEnd()), safeRenderWidth(96) - 2);
   }
 });
@@ -173,7 +187,7 @@ test('long provider names reuse empty space without widening the model panel', (
 test('a tight row reduces its provider before shortening its model name', () => {
   const label = '中英-deepseek-v4.1-flash';
   const provider = 'openai-chat-compatible-api';
-  const items = [{label, provider}, {label: 'o3', provider}];
+  const items = [{label, meta: provider}, {label: 'o3', meta: provider}];
   const { overlay } = renderFullscreenFrameLayout(createState({width: 48}), {popover: activePopover({...POPOVER, items})});
   assert.ok(overlay.lines.every((line) => displayWidth(line) === safeRenderWidth(48)));
   const [longModel, shortModel] = overlay.lines.map(stripAnsi).slice(1);
@@ -214,8 +228,24 @@ test('a menu taller than the window keeps the selection visible and hints the re
   const plain = layout.overlay.lines.map((line) => stripAnsi(line).trimEnd());
 
   assert.ok(layout.overlay.lines.length <= layout.windowRows);
-  assert.equal(plain.some((line) => line.includes('还有')), true);
+  // 溢出提示统一为可见区间，替代只报剩余数量的旧文案。
+  assert.equal(plain.some((line) => /^\s*\d+–\d+ \/ \d+$/.test(line)), true);
   assert.equal(plain.some((line) => line.includes('▌ item-7')), true);
+});
+
+test('the session list shows the current badge, the update time and the visible range', () => {
+  const items = Array.from({length: 20}, (_value, index) => ({
+    label: `session-${index}`,
+    meta: '11-26 15:42',
+    ...(index === 3 ? {badge: '当前'} : {})
+  }));
+  const {layout} = renderFrame(createState({rows: 16}), {kind: 'list-picker', title: '切换会话', items, selectedIndex: 3});
+  const plain = layout.overlay.lines.map((line) => stripAnsi(line).trimEnd());
+
+  assert.equal(plain.some((line) => /切换会话/.test(line)), true);
+  assert.equal(plain.some((line) => /▌ session-3\s+当前\s+11-26 15:42$/.test(line)), true);
+  assert.equal(plain.some((line) => /^\d+–\d+ \/ 20$/.test(line.trim())), true);
+  assert.equal(layout.overlay.lines.every((line) => displayWidth(line) <= safeRenderWidth(80)), true);
 });
 
 test('only an overflowing menu with mouse enabled exposes a wheel region for the whole panel', () => {
@@ -260,6 +290,56 @@ test('status line segments become clickable composer controls', () => {
     .map((region) => `${region.target.control}@${region.rowStart}:${region.columnStart}-${region.columnEnd}`);
 
   assert.deepEqual(controls, ['model@4:1-6', 'effort@4:10-22']);
+});
+
+test('the session title segment opens the session picker and honours the same gates', () => {
+  const control = (state) => renderFullscreenFrameLayout(state).footer.regions
+    .find((region) => region.target.kind === 'composer' && region.target.control === 'session');
+
+  const session = control(stateWithTitle({statusLine: {...stateWithTitle().statusLine, sessionTitle: '会话标题'}}));
+  assert.ok(session);
+  assert.equal(session.hover, 'highlight');
+  // 标题段紧跟 model/effort 之后，命中范围只覆盖它的可见文本。
+  assert.equal(session.rowStart, 4);
+  assert.ok(session.columnStart > 22);
+  assert.equal(session.columnEnd - session.columnStart + 1, 8);
+
+  // 关闭该段配置、关闭鼠标交互或命令面板接管时不产出区域。
+  const noTitleSegment = stateWithTitle({
+    renderPreferences: {...DEFAULT_RENDER_PREFERENCES, statusLineSegments: {...DEFAULT_RENDER_PREFERENCES.statusLineSegments, title: false}}
+  });
+  assert.equal(control(noTitleSegment), undefined);
+  assert.equal(control(stateWithTitle({mouseInteractionEnabled: false})), undefined);
+  assert.equal(control(stateWithTitle({commandSurface: {kind: 'info', title: '面板', lines: ['正文'], dismissal: 'esc'}})), undefined);
+
+  // 模型调节态用专用交互行，标题段同样收起。
+  assert.equal(control(stateWithTitle({statusLine: {
+    projectName: 'echo_tui',
+    sessionTitle: '会话标题',
+    model: {kind: 'tuning', label: 'gpt-4o', effort: 'medium', activeField: 'model'},
+    mode: 'idle'
+  }})), undefined);
+});
+
+test('the session title stays visible and clickable while the agent loop runs', () => {
+  const running = (width) => stateWithTitle({
+    width,
+    pending: {kind: 'streaming', text: ''},
+    working: {elapsedMs: 3000},
+    statusLine: {...stateWithTitle().statusLine, mode: 'streaming'}
+  });
+
+  // 活动与速率段会加宽状态行；标题段是可点入口，必须活过宽度降级。
+  for (const width of [100, 90, 80, 70]) {
+    const layout = renderFullscreenFrameLayout(running(width));
+    assert.equal(stripAnsi(layout.footer.lines.at(-1)).includes(SESSION_TITLE), true, `width=${width}`);
+    assert.equal(layout.footer.regions.some((region) => region.target.control === 'session'), true, `width=${width}`);
+  }
+
+  // 极窄（60 列）连 idle 都放不下，退回 essential 兜底：只留模型段，标题段不再产出区域。
+  const narrow = renderFullscreenFrameLayout(running(60));
+  assert.equal(stripAnsi(narrow.footer.lines.at(-1)).includes(SESSION_TITLE), false);
+  assert.equal(narrow.footer.regions.some((region) => region.target.control === 'session'), false);
 });
 
 test('status line hover uses theme white for the whole hovered model or effort segment', () => {

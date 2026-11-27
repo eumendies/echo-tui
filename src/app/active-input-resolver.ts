@@ -7,6 +7,7 @@ import type {PointerClickTarget, PointerHandler} from '../types/pointer';
 import type {FooterMouseTarget, FooterWheelPane} from '../types/render';
 import type {AppContext} from './state/app-context';
 import type {ModalPromptPort} from './modal/port';
+import type {SessionPickerController} from './modal/session-picker-controller';
 import type {StatusLinePopoverController} from './modal/status-line-popover-controller';
 import type {SubagentViewController} from './subagent-view-controller';
 
@@ -69,6 +70,7 @@ type ActiveInputRoutingOptions = {
   }; // composer @ 文件选择 surface。
   localSurface: LocalInputSurfacePort; // main 持有的 reference error 与 MCP diagnostic surface。
   render(): void; // 需要主动重绘的 model/slash/local 语义入口。
+  sessionPicker: Pick<SessionPickerController, 'isActive' | 'handleEvent' | 'getSnapshot' | 'close' | 'activate' | 'handleWheel'>; // 状态行会话切换浮层，与状态行浮层共用列表快照协议。
   subagentView: Pick<SubagentViewController, 'handleEvent' | 'isActive'>; // 只读子 Agent窗口输入端口。
   statusLinePopover: Pick<StatusLinePopoverController, 'isActive' | 'handleEvent' | 'getSnapshot' | 'close' | 'activate' | 'handleWheel'>; // 状态栏浮层自己的状态和输入操作，不进 ModalPromptPort。
   toolApproval: ModalPromptPort & {
@@ -202,6 +204,20 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
           else options.statusLinePopover.activate(target.index);
         },
         handleWheel: (direction) => options.statusLinePopover.handleWheel(direction)
+      }
+    },
+    {
+      id: 'session-picker',
+      isActive: () => options.sessionPicker.isActive(),
+      // 与状态行浮层同构：非导航键先关闭浮层，再把按键交回下层。
+      handleEvent: (event) => options.sessionPicker.handleEvent(event),
+      popover: {
+        getSnapshot: () => options.sessionPicker.getSnapshot(),
+        handleClick(target) {
+          if (target.action === 'dismiss') options.sessionPicker.close();
+          else options.sessionPicker.activate(target.index);
+        },
+        handleWheel: (direction) => options.sessionPicker.handleWheel(direction)
       }
     },
     {

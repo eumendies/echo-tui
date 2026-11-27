@@ -48,9 +48,9 @@ test('opening a menu exposes its items and the current selection', () => {
 
   assert.equal(controller.isActive(), true);
   assert.deepEqual(controller.getSnapshot(), {
-    kind: 'status-line-picker',
-    menu: 'model',
-    items: MODELS.map(({model, provider}) => ({label: model, provider})),
+    kind: 'list-picker',
+    title: '选择模型',
+    items: MODELS.map(({model, provider}) => ({label: model, meta: provider})),
     selectedIndex: 0
   });
   assert.deepEqual(calls, ['render']);

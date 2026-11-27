@@ -7,9 +7,9 @@ import { INPUT_EVENTS } from '../../input/event-types';
 import type { ModelContext } from '../state/model-context';
 import type { InputEvent, MouseWheelDirection } from '../../types/input';
 import type { ReasoningEffort } from '../../types/agent';
-import type { StatusLinePopoverItem, StatusLinePopoverSnapshot } from '../../types/fullscreen-popover';
+import type { ListPopoverSnapshot } from '../../types/fullscreen-popover';
 
-type StatusLinePopoverMenu = StatusLinePopoverSnapshot['menu'];
+type StatusLinePopoverMenu = 'model' | 'effort';
 
 type StatusLinePopoverOptions = {
   modelContext: Pick<ModelContext, 'createModelCommandInfo' | 'createEffortCommandInfo' | 'selectModel' | 'selectEffort'>; // 模型与推理强度的读写通道。
@@ -17,8 +17,10 @@ type StatusLinePopoverOptions = {
   onError: (message: string) => void; // 提交失败的提示通道，复用既有本地提示。
 };
 
-type MenuItem = StatusLinePopoverItem & {
+type MenuItem = {
   id: string; // 提交时使用的稳定标识。
+  label: string; // 列表主文本：模型名或推理强度。
+  meta?: string; // 模型选项的 provider；推理强度没有右栏信息。
 };
 
 class StatusLinePopoverController {
@@ -37,15 +39,15 @@ class StatusLinePopoverController {
   }
 
   /** 渲染层读取的最小状态；未打开时返回 null。 */
-  getSnapshot(): StatusLinePopoverSnapshot | null {
+  getSnapshot(): ListPopoverSnapshot | null {
     if (this.menu === null) {
       return null;
     }
 
     return {
-      kind: 'status-line-picker',
-      menu: this.menu,
-      items: this.items.map(({label, provider}) => provider ? {label, provider} : {label}),
+      kind: 'list-picker',
+      title: this.menu === 'model' ? '选择模型' : '推理强度',
+      items: this.items.map(({label, meta}) => meta ? {label, meta} : {label}),
       selectedIndex: this.selectedIndex
     };
   }
@@ -61,7 +63,7 @@ class StatusLinePopoverController {
         this.options.onError(info.error);
         return;
       }
-      items = info.models.map((model) => ({id: model.id, label: model.model || model.id, provider: model.provider}));
+      items = info.models.map((model) => ({id: model.id, label: model.model || model.id, meta: model.provider}));
       selectedIndex = info.selectedIndex;
     } else {
       const info = this.options.modelContext.createEffortCommandInfo();

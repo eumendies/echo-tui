@@ -13,7 +13,7 @@ import { truncateStyledLine } from './overlay/line-slice';
 
 import type { FooterLayout, RenderState } from '../types/render';
 import type { PointerRegion } from '../types/pointer';
-import type { ActiveFullscreenPopover, NoticePopoverSnapshot, StatusLinePopoverSnapshot } from '../types/fullscreen-popover';
+import type { ActiveFullscreenPopover, ListPopoverSnapshot, NoticePopoverSnapshot } from '../types/fullscreen-popover';
 
 /** 会话窗口在任意终端高度下至少保留的行数；footer 与面板预算都用它推导。 */
 export const MIN_TRANSCRIPT_ROWS = 3;
@@ -48,7 +48,7 @@ export type FullscreenFrameLayoutOptions = {
 
 /** 本帧要绘制的浮层种类：遮挡型菜单接管交互，瞬态型通知只覆盖显示。 */
 type FramePopover =
-  | {kind: 'menu'; owner: string; snapshot: StatusLinePopoverSnapshot} // 需要 owner 标记它的点击与遮罩区域。
+  | {kind: 'menu'; owner: string; snapshot: ListPopoverSnapshot} // 需要 owner 标记它的点击与遮罩区域。
   | {kind: 'notice'; snapshot: NoticePopoverSnapshot}; // 不发布任何指针区域，因此不需要 owner。
 
 /** 浮层的渲染结果：矩形供帧合成，区域供指针命中（通知没有区域）。 */
@@ -73,7 +73,7 @@ function selectFramePopover(
 
   const {snapshot} = popover;
 
-  if (snapshot.kind === 'status-line-picker') {
+  if (snapshot.kind === 'list-picker') {
     // 空列表没有可选项，画出来只会挡住会话。
     return snapshot.items.length > 0 && !context.hasCommandSurface
       ? {kind: 'menu', owner: popover.owner, snapshot}
