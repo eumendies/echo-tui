@@ -12,8 +12,11 @@ type QueuedNotice = {
 type NoticeEmitterOptions = {
   appContext: Pick<AppContext, 'transcriptContext' | 'turnContext'>; // 只读取记录容器与响应占用状态。
   renderRecords: (records: TranscriptRecord[]) => void; // 组合根注入的既有渲染通道,不另开写终端路径。
-  noticeSink?: {show: (notice: TransientNotice) => void} | null; // 瞬时通知出口;为空表示后端没有浮层。
+  noticeSink?: NoticeSink | null; // 瞬时通知出口;为空表示后端没有浮层。
 };
+
+/** 瞬时通知出口：只负责覆盖显示，不参与输入仲裁，也不落盘。 */
+type NoticeSink = {show: (notice: TransientNotice) => void};
 
 type NoticeEmitter = {
   drain: () => void; // 响应占用结束时排空;仍在响应中则保持排队。
@@ -93,5 +96,6 @@ export {
 
 export type {
   NoticeEmitter,
-  NoticeEmitterOptions
+  NoticeEmitterOptions,
+  NoticeSink
 };

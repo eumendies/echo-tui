@@ -21,7 +21,14 @@ type RenderCoordinatorOptions = {
   subagentView: SubagentViewController; // 子 Agent 窗口的当前 run 与只读记录。
   terminal: TerminalController; // 读取绘制后的终端尺寸，判断 resize 恢复边界。
   toolApproval: {isAllowAllForSession(): boolean}; // 主会话渲染状态所需的审批投影；只需会话级全量授权判定。
+  viewport?: ViewportScrollPort; // 仅 fullscreen 装配注入的会话视口；inline 没有可滚动的会话窗口。
   viewStore: SurfaceViewStore; // 当前 command session 的视图态来源。
+};
+
+/** 会话视口滚动端口：返回重绘后的新帧，null 表示已到边界或已在跟随态而无需绘制。 */
+type ViewportScrollPort = {
+  scroll: (direction: 'up' | 'down', step?: number) => PointerFrame | null; // 移动视口；`step` 只给拖拽边界自动滚动用（单行）。
+  toBottom: () => PointerFrame | null; // 回到跟随态。
 };
 
 /**
@@ -146,7 +153,7 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
    */
   function scrollTranscript(direction: 'up' | 'down', step?: number): boolean {
     if (options.isStopped()) return false;
-    const snapshot = renderer.scrollViewport?.(direction, step);
+    const snapshot = options.viewport?.scroll(direction, step);
     if (!snapshot) return false;
     finishFrame(snapshot);
     return true;
@@ -155,7 +162,7 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
   /** 会话窗口回到尾部：同样产生新帧，必须经 finishFrame 发布，使「回到底部」控件立即失效。 */
   function scrollTranscriptToBottom(): void {
     if (options.isStopped()) return;
-    const snapshot = renderer.scrollViewportToBottom?.();
+    const snapshot = options.viewport?.toBottom();
     if (snapshot) finishFrame(snapshot);
   }
 
@@ -189,3 +196,5 @@ function createRenderCoordinator(options: RenderCoordinatorOptions) {
 }
 
 export {createRenderCoordinator};
+
+export type {ViewportScrollPort};

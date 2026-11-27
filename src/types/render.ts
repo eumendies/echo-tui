@@ -303,9 +303,6 @@ export type AppRenderer = {
   clearFooter: () => void;
   renderDestructive: (options: RenderDestructiveOptions) => PointerFrame;
   renderInitial: (options: RenderInitialOptions) => PointerFrame;
-  scrollViewport?: (direction: 'up' | 'down', step?: number) => PointerFrame | null; // 仅 fullscreen 后端实现：移动会话视口并返回重绘后的新帧；已到边界时返回 null。`step` 只给拖拽边界自动滚动用（单行），滚轮走默认步长。
-  scrollViewportToBottom?: () => PointerFrame | null; // 仅 fullscreen 后端实现：回到跟随态并返回重绘后的新帧；已跟随时返回 null。
-  selection?: TranscriptSelectionPort; // 仅 fullscreen 后端实现：会话窗口鼠标拖选与复制出口。
 };
 
 export type FooterRenderer = {

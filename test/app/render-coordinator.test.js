@@ -39,12 +39,15 @@ function createHarness() {
     renderInitial(options) { frames.push({kind: 'initial', options}); return {version: frames.length}; },
     render(options, finalized) { frames.push({kind: 'footer', options, finalized}); return {version: frames.length}; },
     renderRecords(options) { frames.push({kind: 'records', options}); return {version: frames.length}; },
-    renderDestructive(options) { frames.push({kind: 'destructive', options}); return {version: frames.length}; },
-    scrollViewport(direction) {
-      frames.push({kind: 'scroll', direction});
+    renderDestructive(options) { frames.push({kind: 'destructive', options}); return {version: frames.length}; }
+  };
+  // 视口是 fullscreen 装配注入的端口：协调器只负责发布它产生的新帧。
+  const viewport = {
+    scroll(direction, step) {
+      frames.push({kind: 'scroll', direction, step});
       return scrollReturnsNull ? null : {version: frames.length, kind: 'scroll'};
     },
-    scrollViewportToBottom() {
+    toBottom() {
       frames.push({kind: 'scroll-bottom'});
       return scrollToBottomReturnsNull ? null : {version: frames.length, kind: 'scroll-bottom'};
     }
@@ -82,7 +85,8 @@ function createHarness() {
       hasTimedActivity: () => false
     },
     terminal: {getSize: () => ({...size})},
-    toolApproval: {}
+    toolApproval: {},
+    viewport
   });
 
   return {

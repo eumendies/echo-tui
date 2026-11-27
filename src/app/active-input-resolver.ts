@@ -1,14 +1,12 @@
 import {INPUT_EVENTS} from '../input/event-types';
 
 import type {CommandSurface} from '../types/command';
-import type {ActiveFullscreenPopover, FullscreenPopoverSnapshot} from '../types/fullscreen-popover';
+import type {ActiveFullscreenPopover, FullscreenPopoverSnapshot, ListPopoverSnapshot} from '../types/fullscreen-popover';
 import type {InputEvent, MouseWheelDirection} from '../types/input';
 import type {PointerClickTarget, PointerHandler} from '../types/pointer';
 import type {FooterMouseTarget, FooterWheelPane} from '../types/render';
 import type {AppContext} from './state/app-context';
 import type {ModalPromptPort} from './modal/port';
-import type {SessionPickerController} from './modal/session-picker-controller';
-import type {StatusLinePopoverController} from './modal/status-line-popover-controller';
 import type {SubagentViewController} from './subagent-view-controller';
 
 type FooterRenderOwner = 'view' | 'btw' | 'main';
@@ -54,6 +52,16 @@ type LocalInputSurfacePort = {
   getSurface(): CommandSurface | null; // 返回 reference/MCP 等 main 持有的本地 surface。
 };
 
+/** 列表型浮层端口：只描述打开状态、键盘语义、绘制快照与提交意图，不感知渲染后端。 */
+type ListPopoverInputPort = {
+  isActive(): boolean; // 浮层此刻是否接管输入。
+  handleEvent(event: InputEvent): boolean; // 导航键为 true；其余按键先关闭再交回下层。
+  getSnapshot(): ListPopoverSnapshot | null; // 未打开时返回 null。
+  close(): void; // 遮罩点击的关闭语义。
+  activate(index: number): void; // 点击某一项的提交语义。
+  handleWheel(direction: MouseWheelDirection): void; // 浮层内滚轮只移动焦点。
+};
+
 /** 提示面板接入时由组合根补充的能力；面板本身只实现 ModalPromptPort。 */
 type ModalConsumerExtras = Partial<Pick<InputConsumer, 'isModal' | 'canHandlePointer' | 'canHandleWheel' | 'handlePointer' | 'handleWheel'>>;
 
@@ -69,10 +77,9 @@ type ActiveInputRoutingOptions = {
     handleWheel(pane: FooterWheelPane, direction: MouseWheelDirection): boolean; // 列表滚轮。
   }; // composer @ 文件选择 surface。
   localSurface: LocalInputSurfacePort; // main 持有的 reference error 与 MCP diagnostic surface。
+  popoverConsumers?: readonly InputConsumer[]; // 模式装配提供的浮层消费者；固定插在更新提示之后、子 Agent 视图之前。
   render(): void; // 需要主动重绘的 model/slash/local 语义入口。
-  sessionPicker: Pick<SessionPickerController, 'isActive' | 'handleEvent' | 'getSnapshot' | 'close' | 'activate' | 'handleWheel'>; // 状态行会话切换浮层，与状态行浮层共用列表快照协议。
   subagentView: Pick<SubagentViewController, 'handleEvent' | 'isActive'>; // 只读子 Agent窗口输入端口。
-  statusLinePopover: Pick<StatusLinePopoverController, 'isActive' | 'handleEvent' | 'getSnapshot' | 'close' | 'activate' | 'handleWheel'>; // 状态栏浮层自己的状态和输入操作，不进 ModalPromptPort。
   toolApproval: ModalPromptPort & {
     handlePointerOption(index: number, activate: boolean): boolean; // 审批选项的点击语义。
   }; // 工具审批 modal。
@@ -90,6 +97,27 @@ function withModal(id: string, prompt: ModalPromptPort, extras: ModalConsumerExt
     getSurface: () => prompt.getSurface(),
     handleEvent: (event) => prompt.handleEvent(event),
     ...extras
+  };
+}
+
+/**
+ * 把列表型浮层映射成输入消费者：键盘、遮罩、选项与滚轮语义只在这里定义一次，
+ * 消费者在优先级链中的位置仍由组合根决定。
+ */
+function createListPopoverConsumer(id: string, port: ListPopoverInputPort): InputConsumer {
+  return {
+    id,
+    isActive: () => port.isActive(),
+    // 非导航键由菜单先关闭并返回 false，交回 composer fallback 继续处理。
+    handleEvent: (event) => port.handleEvent(event),
+    popover: {
+      getSnapshot: () => port.getSnapshot(),
+      handleClick(target) {
+        if (target.action === 'dismiss') port.close();
+        else port.activate(target.index);
+      },
+      handleWheel: (direction) => port.handleWheel(direction)
+    }
   };
 }
 
@@ -192,34 +220,8 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
       handleWheel: (pane, direction) => options.filePicker.handleWheel(pane, direction)
     }),
     withModal('auto-update', options.autoUpdate, {isModal: true}),
-    {
-      id: 'status-line-popover',
-      isActive: () => options.statusLinePopover.isActive(),
-      // 非导航键由菜单先关闭并返回 false，交回 composer fallback 继续处理。
-      handleEvent: (event) => options.statusLinePopover.handleEvent(event),
-      popover: {
-        getSnapshot: () => options.statusLinePopover.getSnapshot(),
-        handleClick(target) {
-          if (target.action === 'dismiss') options.statusLinePopover.close();
-          else options.statusLinePopover.activate(target.index);
-        },
-        handleWheel: (direction) => options.statusLinePopover.handleWheel(direction)
-      }
-    },
-    {
-      id: 'session-picker',
-      isActive: () => options.sessionPicker.isActive(),
-      // 与状态行浮层同构：非导航键先关闭浮层，再把按键交回下层。
-      handleEvent: (event) => options.sessionPicker.handleEvent(event),
-      popover: {
-        getSnapshot: () => options.sessionPicker.getSnapshot(),
-        handleClick(target) {
-          if (target.action === 'dismiss') options.sessionPicker.close();
-          else options.sessionPicker.activate(target.index);
-        },
-        handleWheel: (direction) => options.sessionPicker.handleWheel(direction)
-      }
-    },
+    // 模式装配提供的浮层消费者：只有 fullscreen 会注入，位置固定在更新提示之后。
+    ...(options.popoverConsumers ?? []),
     {
       id: 'subagent-view',
       isActive: () => options.subagentView.isActive(),
@@ -317,6 +319,7 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
 export {
   ActiveInputResolver,
   createActiveInputRouting,
+  createListPopoverConsumer,
   withModal
 };
 
@@ -325,5 +328,6 @@ export type {
   FooterRenderOwner,
   InputConsumer,
   InputConsumerResult,
+  ListPopoverInputPort,
   PointerInputConsumer
 };

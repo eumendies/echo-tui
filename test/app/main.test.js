@@ -5,6 +5,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const {FOOTER_TOP_PADDING_LINES, calculateCommandSurfaceMaxLines} = require('../../src/render/footer');
+const {pageSurfaceBodyHeight} = require('../../src/render-fullscreen/surfaces');
+const {MIN_TRANSCRIPT_ROWS} = require('../../src/render-fullscreen/frame-layout');
+
 test('createApp routes response-time commands and pending messages without replacing command surfaces', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-controller-'));
 
@@ -77,25 +81,76 @@ test('createApp suppresses timed footer redraws while a user question surface is
   }
 });
 
-test('createApp selects the rendering backend from ui.renderMode', () => {
+test('createApp assembles one coherent UI from the effective render mode', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-render-mode-'));
 
   try {
-    const runScenario = (mode, tty = 'tty') => {
-      const fixturePath = path.join(__dirname, 'fixtures/main-render-mode-scenario.js');
-      const output = childProcess.execFileSync(process.execPath, [fixturePath, mode, tty], {
+    const fixturePath = path.join(__dirname, 'fixtures/main-render-mode-scenario.js');
+    const runScenario = (mode, tty = 'tty') => JSON.parse(childProcess.execFileSync(
+      process.execPath,
+      [fixturePath, mode, tty],
+      {
         cwd: path.resolve(__dirname, '../../..'),
         encoding: 'utf8',
         env: {...process.env, HOME: home},
         timeout: 15_000
-      });
-      return JSON.parse(output);
+      }
+    ));
+
+    const pageSurface = {kind: 'usage'};
+    const panelSurface = {kind: 'info'};
+    // 预算期望直接取自绘制层用的函数：命令端口的滚动上界与整帧排版必须同源。
+    const inlineResult = {
+      backend: 'inline',
+      // inline 不创建 fullscreen 专属控制器，也只注册共享的 command 处理。
+      controllers: [],
+      newlineWrites: 1,
+      pointerOwners: ['command'],
+      policy: {
+        bodyHeight: {
+          page24: calculateCommandSurfaceMaxLines(24, FOOTER_TOP_PADDING_LINES),
+          page36: calculateCommandSurfaceMaxLines(36, FOOTER_TOP_PADDING_LINES),
+          panel24: calculateCommandSurfaceMaxLines(24, FOOTER_TOP_PADDING_LINES),
+          panel36: calculateCommandSurfaceMaxLines(36, FOOTER_TOP_PADDING_LINES)
+        },
+        presentation: {page: 'panel', panel: 'panel'}
+      },
+      setupFullscreen: false,
+      suggestionLabels: ['/usage'],
+      terminalCleanups: 1,
+      // 共用 /usage 实现：面板式日期视图。
+      usageSurfaceTitle: 'Token 用量 · 按日期'
+    };
+    const fullscreenResult = {
+      backend: 'fullscreen',
+      controllers: ['NoticePopoverController', 'StatusLinePopoverController', 'SessionPickerController'],
+      // fullscreen 已离开 alternate screen，回到宿主屏幕后不再补空行。
+      newlineWrites: 0,
+      pointerOwners: ['command', 'viewport', 'transcript-selection', 'composer', 'status-line-popover', 'session-picker'],
+      policy: {
+        bodyHeight: {
+          page24: pageSurfaceBodyHeight(pageSurface, 24),
+          page36: pageSurfaceBodyHeight(pageSurface, 36),
+          panel24: calculateCommandSurfaceMaxLines(24, MIN_TRANSCRIPT_ROWS),
+          panel36: calculateCommandSurfaceMaxLines(36, MIN_TRANSCRIPT_ROWS)
+        },
+        presentation: {page: 'page', panel: 'panel'}
+      },
+      setupFullscreen: true,
+      suggestionLabels: ['/usage'],
+      terminalCleanups: 1,
+      // 命令覆盖同样来自这次选择：整屏双栏页面。
+      usageSurfaceTitle: 'Token 用量'
     };
 
-    assert.deepEqual(runScenario('inline'), {backend: 'inline', setupFullscreen: false});
-    assert.deepEqual(runScenario('fullscreen'), {backend: 'fullscreen', setupFullscreen: true});
-    // stdin/stdout 任一不是 TTY 时退回 inline：不占用 alternate screen，也不把光标序列写进管道。
-    assert.deepEqual(runScenario('fullscreen', 'nontty'), {backend: 'inline', setupFullscreen: false});
+    assert.deepEqual(runScenario('inline'), inlineResult);
+    assert.deepEqual(runScenario('fullscreen'), fullscreenResult);
+    // stdin/stdout 任一不是 TTY 时整套退回 inline：只换 renderer 会留下 fullscreen 的命令、
+    // 页面预算与专属指针处理，同时又没有 alternate screen，属于半装配状态。
+    for (const tty of ['stdin-nontty', 'stdout-nontty', 'nontty']) {
+      assert.deepEqual(runScenario('fullscreen', tty), inlineResult);
+    }
+    assert.notEqual(fullscreenResult.policy.bodyHeight.page24, fullscreenResult.policy.bodyHeight.page36);
   } finally {
     fs.rmSync(home, {recursive: true, force: true});
   }
@@ -241,6 +296,37 @@ test('createApp destructively recovers when terminal rows expand to realign foot
   }
 });
 
+test('createApp publishes viewport frames for pointer hits and keeps Esc on the selection layer', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-fullscreen-input-'));
+
+  try {
+    const fixturePath = path.join(__dirname, 'fixtures/main-fullscreen-input-scenario.js');
+    const output = childProcess.execFileSync(process.execPath, [fixturePath], {
+      cwd: path.resolve(__dirname, '../../..'),
+      encoding: 'utf8',
+      env: {...process.env, HOME: home},
+      timeout: 20_000
+    });
+    const result = JSON.parse(output);
+
+    // 视口滚动前「回到底部」区域还不存在；滚动新帧发布后同一次点击立即命中。
+    assert.equal(result.scrollToBottomBeforeScroll, 0);
+    assert.equal(result.scrollsAfterWheel, 1);
+    assert.equal(result.scrollToBottomAfterScroll, 1);
+    // 拖出窗口顶部按单行节奏滚动，Esc 清选区并停表，不中断正在执行的 turn。
+    assert.equal(result.autoscrollSteps, 2);
+    assert.equal(result.autoscrollBeforeEscape, 3);
+    assert.equal(result.autoscrollAfterEscape, 0);
+    assert.equal(result.selectionCleared, 1);
+    assert.equal(result.turnInterruptedAfterEscape, false);
+    // 瞬时通知在更高层接管时隐藏，回到普通输入态后按剩余时长重新出现。
+    assert.match(result.noticeDuringTurn, /正在生成回答/u);
+    assert.equal(result.noticeReappeared, true);
+  } finally {
+    fs.rmSync(home, {recursive: true, force: true});
+  }
+});
+
 test('createApp persists an interrupted tool call as a paired result before the interrupt notice', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-interrupted-tool-'));
 
@@ -292,33 +378,39 @@ test('createApp defers the update request until the composer is empty and input 
   }
 });
 
-test('createApp restores the terminal before applying an update and exits with the update result', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-update-apply-'));
+for (const mode of ['inline', 'fullscreen']) {
+  test(`createApp restores the terminal before applying an update and exits with the update result (${mode})`, () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-update-apply-'));
 
-  try {
-    const fixturePath = path.join(__dirname, 'fixtures/main-update-apply-scenario.js');
-    const output = childProcess.execFileSync(process.execPath, [fixturePath], {
-      cwd: path.resolve(__dirname, '../../..'),
-      encoding: 'utf8',
-      env: {...process.env, HOME: home},
-      timeout: 20_000
-    });
-    const result = JSON.parse(output);
+    try {
+      const fixturePath = path.join(__dirname, 'fixtures/main-update-apply-scenario.js');
+      const output = childProcess.execFileSync(process.execPath, [fixturePath, mode], {
+        cwd: path.resolve(__dirname, '../../..'),
+        encoding: 'utf8',
+        env: {...process.env, HOME: home},
+        timeout: 20_000
+      });
+      const result = JSON.parse(output);
 
-    assert.deepEqual(result.appliedUpdates, ['1.4.5']);
-    assert.deepEqual(result.exitCodes, [0]);
-    assert.equal(result.footerCleared, true);
-    assert.equal(result.terminalCleanedUp, true);
-    assert.match(result.autoUpdateOutput, /\n/);
-    assert.equal(result.stdinListenersAttachedAtStart, true);
-    assert.equal(result.resizeListenerAttachedAtStart, true);
-    assert.equal(result.stdinDataListenersAfterUpdate, result.stdinDataListenersBefore);
-    assert.equal(result.resizeListenersAfterUpdate, result.resizeListenersBefore);
-    assert.equal(result.stdinPausedAfterUpdate, true);
-  } finally {
-    fs.rmSync(home, {recursive: true, force: true});
-  }
-});
+      assert.deepEqual(result.appliedUpdates, ['1.4.5']);
+      assert.deepEqual(result.exitCodes, [0]);
+      assert.equal(result.backend, mode);
+      assert.equal(result.footerCleared, true);
+      assert.equal(result.terminalCleanedUp, true);
+      assert.equal(result.stdinListenersAttachedAtStart, true);
+      assert.equal(result.resizeListenerAttachedAtStart, true);
+      assert.equal(result.stdinDataListenersAfterUpdate, result.stdinDataListenersBefore);
+      assert.equal(result.resizeListenersAfterUpdate, result.resizeListenersBefore);
+      assert.equal(result.stdinPausedAfterUpdate, true);
+      // 收尾显示按启动时选定的模式：inline 补一行，fullscreen 交还 alternate screen 后不再写宿主屏幕。
+      assert.equal(result.trailingNewlineWrites, mode === 'inline' ? 1 : 0);
+      // 前台更新必须在终端交还完毕之后才启动，否则 npm 输出会落进 alternate screen。
+      assert.deepEqual(result.events.slice(-2), ['terminal-cleanup', 'update-apply']);
+    } finally {
+      fs.rmSync(home, {recursive: true, force: true});
+    }
+  });
+}
 
 for (const outcome of ['resolve', 'reject']) {
   test(`createApp ignores late ${outcome} MCP bootstrap and config callbacks after shutdown`, () => {

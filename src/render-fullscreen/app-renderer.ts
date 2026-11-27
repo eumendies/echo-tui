@@ -41,7 +41,8 @@ import type {
   RenderDestructiveOptions,
   RenderInitialOptions,
   RenderRecordsOptions,
-  RenderState
+  RenderState,
+  TranscriptSelectionPort
 } from '../types/render';
 import type { PointerFrame, PointerRegion } from '../types/pointer';
 import type { TranscriptRecord } from '../types/transcript';
@@ -52,9 +53,19 @@ type FullscreenAppRendererOptions = {
 };
 
 /**
+ * fullscreen 后端的专属能力：共享 `AppRenderer` 只描述两种后端共有的绘制契约，
+ * 视口滚动与文本选区只在 alternate screen 下存在，由本类型单独表达。
+ */
+type FullscreenAppRenderer = AppRenderer & {
+  scrollViewport: (direction: 'up' | 'down', step?: number) => PointerFrame | null; // 移动会话视口并返回重绘后的新帧；已到边界时返回 null。`step` 只给拖拽边界自动滚动用（单行），滚轮走默认步长。
+  scrollViewportToBottom: () => PointerFrame | null; // 回到跟随态并返回重绘后的新帧；已跟随时返回 null。
+  selection: TranscriptSelectionPort; // 会话窗口鼠标拖选与复制出口。
+};
+
+/**
  * 全屏应用 renderer：把既有投影原语的结果写进行缓冲，并维护视口与整帧绘制状态。
  */
-class FullscreenAppRenderer implements AppRenderer {
+class FullscreenRenderer implements FullscreenAppRenderer {
   private readonly output: NodeJS.WriteStream;
   private readonly buffer: LineBuffer;
   private readonly viewport: TranscriptViewport = createTranscriptViewport();
@@ -422,6 +433,8 @@ function backgroundSgrParam(color: ThemeColor): string {
 }
 
 /** 创建全屏后端实例；模式由组合根在启动时固定。 */
-export function createFullscreenAppRenderer(output: NodeJS.WriteStream = process.stdout, options: FullscreenAppRendererOptions = {}): AppRenderer {
-  return new FullscreenAppRenderer(output, options);
+export function createFullscreenAppRenderer(output: NodeJS.WriteStream = process.stdout, options: FullscreenAppRendererOptions = {}): FullscreenAppRenderer {
+  return new FullscreenRenderer(output, options);
 }
+
+export type { FullscreenAppRenderer, FullscreenAppRendererOptions };

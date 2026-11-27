@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const {ActiveInputResolver, createActiveInputRouting} = require('../../src/app/active-input-resolver');
+const {ActiveInputResolver, createActiveInputRouting, createListPopoverConsumer} = require('../../src/app/active-input-resolver');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 
 test('ActiveInputResolver returns the first active consumer and restores the next one', () => {
@@ -106,6 +106,15 @@ test('createActiveInputRouting keeps modal priority and exposes modal pointer se
   let approvalActive = true;
   let questionActive = true;
   const snapshot = {kind: 'list-picker', title: '推理强度', items: [{label: 'low'}], selectedIndex: 0};
+  // 浮层消费者由模式装配注入；优先级链位置仍由共享 resolver 决定。
+  const statusLinePopover = createListPopoverConsumer('status-line-popover', {
+    isActive: () => calls.length >= 0,
+    handleEvent: () => true,
+    getSnapshot: () => snapshot,
+    close: () => calls.push('dismiss'),
+    activate: (index) => calls.push(`select:${index}`),
+    handleWheel: (direction) => calls.push(direction)
+  });
   const routing = createActiveInputRouting({
     appContext: {},
     autoUpdate: {getSurface: () => null, handleEvent: () => false, hasActiveRequest: () => false},
@@ -115,24 +124,9 @@ test('createActiveInputRouting keeps modal priority and exposes modal pointer se
     exit() {},
     filePicker: {getSurface: () => null, handleEvent() {}, handlePointerEntry: () => false, hasActiveRequest: () => false},
     localSurface: {dismiss() {}, getSurface: () => null},
+    popoverConsumers: [statusLinePopover],
     render() {},
-    sessionPicker: {
-      isActive: () => false,
-      handleEvent: () => false,
-      getSnapshot: () => null,
-      close() {},
-      activate() {},
-      handleWheel() {}
-    },
     subagentView: {handleEvent: () => false, isActive: () => false},
-    statusLinePopover: {
-      isActive: () => true,
-      handleEvent: () => true,
-      getSnapshot: () => snapshot,
-      close: () => calls.push('dismiss'),
-      activate: (index) => calls.push(`select:${index}`),
-      handleWheel: (direction) => calls.push(direction)
-    },
     toolApproval: {
       getSurface: () => ({kind: 'info', title: 'approval', lines: []}),
       handleEvent: () => true,

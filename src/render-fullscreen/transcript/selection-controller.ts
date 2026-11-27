@@ -4,7 +4,7 @@
  * 拥有选区、拖拽锚点与拖拽轨迹，以及「最近一帧的窗口几何」：
  * 所有「屏幕坐标 → 缓冲行」的换算都在这里完成，renderer 只负责在绘帧前同步几何、
  * 再把 `highlight` 的结果合进整帧。端口方法直接暴露给路由层派发的 handler，
- * 因此 `AppRenderer.selection` 就是本实例，中间没有转发层。
+ * 因此 fullscreen renderer 的 `selection` 就是本实例，中间没有转发层。
  */
 import {
   extractSelectionText,
