@@ -64,6 +64,8 @@ test('FilePickerController uses Enter to insert directories without entering the
 
   picker.open(0);
   assert.equal(picker.getSurface().currentDir, cwd);
+  // 面板与整屏页面共用同一个标题来源，标题文案是唯一从本控制器流出的可见文案。
+  assert.equal(picker.getSurface().title, '选择文件');
   assert.equal(picker.getSurface().entries[0].kind, 'directory');
   assert.equal(picker.getSurface().entries[0].selectable, true);
 

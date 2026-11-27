@@ -1,7 +1,7 @@
 /**
  * 确认 surface 的整屏页面呈现。
  *
- * 通用外壳：产品名、待执行动作标题、正文、键位提示。页面不携带来源信息，
+ * 通用外壳：待执行动作标题、正文、键位提示。页面不携带来源信息，
  * 因此不同命令的确认页共享同一套外观，语义仍由 surface 正文表达。
  */
 import * as ansi from '../../terminal/ansi';
@@ -9,7 +9,7 @@ import { resolveFooterTheme, tokenText, type FooterTheme } from '../../render/co
 import { clampPlainText } from '../../render/footer/text';
 import { displayWidth, safeRenderWidth, wrapText } from '../../render/layout';
 import { calculatePageColumns, isPageTooSmall } from '../../render/footer/page-columns';
-import { createPageLayout, pageKeyHint, ROW_HEADER, ROW_RULE_TOP, ROW_TITLE, rowBodyBottom, rowHints, rowRuleBottom } from './page';
+import { createPageLayout, pageKeyHint, ROW_RULE_TOP, ROW_TITLE, rowBodyBottom, rowHints, rowRuleBottom } from './page';
 
 import type { ConfirmCommandSurface } from '../../types/command';
 import type { FooterLayout } from '../../types/render';
@@ -31,7 +31,6 @@ export function renderConfirmPage(surface: ConfirmCommandSurface, options: PageS
   const bodyBottom = rowBodyBottom(rows);
   const bodyBudget = Math.max(0, bodyBottom - (ROW_RULE_TOP + 2) + 1);
 
-  lines[ROW_HEADER] = indent + tokenText(theme, 'accent', ansi.bold('echo'));
   lines[ROW_TITLE] = indent + tokenText(theme, 'white', ansi.bold(clampPlainText(surface.title, contentWidth)));
   lines[ROW_RULE_TOP] = indent + tokenText(theme, 'frame', '─'.repeat(contentWidth));
   lines[rowRuleBottom(rows)] = indent + tokenText(theme, 'frame', '─'.repeat(contentWidth));

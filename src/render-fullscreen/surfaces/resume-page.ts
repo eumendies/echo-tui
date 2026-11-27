@@ -1,5 +1,5 @@
 /**
- * `/resume` 整屏页面：页眉、标题、双栏主体与键位提示。
+ * `/resume` 整屏页面：标题、双栏主体与键位提示。
  *
  * 列表按 command 层给出的分组标签分组；预览按记录折行并显示可见行区间。
  * 滚动偏移已由视图端口按页面主体高度钳制，这里只做切片。
@@ -21,9 +21,11 @@ import {
 import { resolveSelectionIndex } from '../../types/command';
 import {
   createPageLayout,
+  pageAlignRow,
+  pageHeading,
+  pageJoinColumns,
   ROW_BODY,
   ROW_COLUMN_HEAD,
-  ROW_HEADER,
   ROW_PREVIEW_BODY,
   ROW_PREVIEW_META,
   ROW_RULE_TOP,
@@ -76,7 +78,6 @@ export function renderResumePage(surface: ResumeCommandSurface, options: PageSur
   const previewWidth = resumePagePreviewWidth(options.width);
   const count = tokenText(theme, 'muted', `${selectedIndex + 1} / ${surface.sessions.length}`);
 
-  lines[ROW_HEADER] = indent + renderHeader(surface, options.projectName, contentWidth, theme);
   lines[ROW_TITLE] = indent + tokenText(theme, 'white', ansi.bold(clampPlainText(surface.title, contentWidth)));
   lines[ROW_RULE_TOP] = indent + tokenText(theme, 'frame', '─'.repeat(contentWidth));
   lines[rowRuleBottom(rows)] = indent + tokenText(theme, 'frame', '─'.repeat(contentWidth));
@@ -101,31 +102,31 @@ export function renderResumePage(surface: ResumeCommandSurface, options: PageSur
     : null;
 
   if (split) {
-    lines[ROW_COLUMN_HEAD] = indent + joinColumns(
-      alignRow(heading('会话', focus === 'list', theme, leftWidth), count, leftWidth),
-      alignRow(heading('预览', focus === 'content', theme, rightWidth), preview?.range ?? '', rightWidth),
+    lines[ROW_COLUMN_HEAD] = indent + pageJoinColumns(
+      pageAlignRow(pageHeading(theme, '会话', focus === 'list', leftWidth), count, leftWidth),
+      pageAlignRow(pageHeading(theme, '预览', focus === 'content', rightWidth), preview?.range ?? '', rightWidth),
       leftWidth,
       rightWidth,
       theme
     );
     // 主体首两行：左栏列表项，右栏预览标题与次要信息。
-    lines[ROW_BODY] = indent + joinColumns(list?.rows[0] ?? '', preview?.title ?? '', leftWidth, rightWidth, theme);
-    lines[ROW_PREVIEW_META] = indent + joinColumns(list?.rows[1] ?? '', preview?.meta ?? '', leftWidth, rightWidth, theme);
+    lines[ROW_BODY] = indent + pageJoinColumns(list?.rows[0] ?? '', preview?.title ?? '', leftWidth, rightWidth, theme);
+    lines[ROW_PREVIEW_META] = indent + pageJoinColumns(list?.rows[1] ?? '', preview?.meta ?? '', leftWidth, rightWidth, theme);
     for (let offset = 2; offset < listHeight; offset += 1) {
       const row = ROW_BODY + offset;
       if (row > bodyBottom) break;
       // ROW_PREVIEW_META 与 ROW_PREVIEW_BODY 之间留一行空白，正文不贴说明行。
       const previewIndex = row - ROW_PREVIEW_BODY;
-      lines[row] = indent + joinColumns(list?.rows[offset] ?? '', previewIndex >= 0 ? (preview?.body[previewIndex] ?? '') : '', leftWidth, rightWidth, theme);
+      lines[row] = indent + pageJoinColumns(list?.rows[offset] ?? '', previewIndex >= 0 ? (preview?.body[previewIndex] ?? '') : '', leftWidth, rightWidth, theme);
     }
   } else if (list) {
-    lines[ROW_COLUMN_HEAD] = indent + alignRow(heading('会话', true, theme, contentWidth), count, contentWidth);
+    lines[ROW_COLUMN_HEAD] = indent + pageAlignRow(pageHeading(theme, '会话', true, contentWidth), count, contentWidth);
     list.rows.forEach((row, offset) => {
       const target = ROW_BODY + offset;
       if (target <= bodyBottom) lines[target] = row === '' ? '' : indent + row;
     });
   } else if (preview) {
-    lines[ROW_COLUMN_HEAD] = indent + alignRow(heading('预览', true, theme, contentWidth), preview.range, contentWidth);
+    lines[ROW_COLUMN_HEAD] = indent + pageAlignRow(pageHeading(theme, '预览', true, contentWidth), preview.range, contentWidth);
     lines[ROW_BODY] = indent + preview.title;
     lines[ROW_PREVIEW_META] = indent + preview.meta;
     preview.body.forEach((row, offset) => {
@@ -150,37 +151,6 @@ export function renderResumePage(surface: ResumeCommandSurface, options: PageSur
       columnEnd: margin + (split ? leftWidth + 2 + rightWidth : contentWidth)
     }] : []
   });
-}
-
-/** 页眉：左侧产品名与命令面包屑，右侧项目名放不下时整块省略。 */
-function renderHeader(surface: ResumeCommandSurface, projectName: string | undefined, width: number, theme: FooterTheme): string {
-  const commandName = surface.action === 'reference' ? '/reference' : '/resume';
-  const left = `${tokenText(theme, 'accent', ansi.bold('echo'))}  ${tokenText(theme, 'muted', commandName)}`;
-  const right = projectName
-    ? tokenText(theme, 'muted', clampPlainText(projectName, Math.max(0, width - displayWidth(left) - 2)))
-    : '';
-
-  return alignRow(left, right, width);
-}
-
-/** 栏头：焦点栏用粗竖条标记，非焦点栏用等宽空格占位。 */
-function heading(label: string, focused: boolean, theme: FooterTheme, width: number): string {
-  const prefix = focused ? `${renderFocusBar(theme)} ` : '  ';
-  const available = Math.max(1, width - displayWidth(prefix));
-  const text = `${prefix}${clampPlainText(label, available)}`;
-
-  return tokenText(theme, focused ? 'accentStrong' : 'accent', focused ? ansi.bold(text) : text);
-}
-
-/** 左右对齐：右侧放不下时丢弃右侧，避免挤压左侧文本。 */
-function alignRow(left: string, right: string, width: number): string {
-  const gap = width - displayWidth(left) - displayWidth(right);
-  return gap >= 2 ? `${left}${' '.repeat(gap)}${right}` : left;
-}
-
-/** 双栏拼接：左栏补到列宽，中间一条竖线，再放右栏。 */
-function joinColumns(left: string, right: string, leftWidth: number, rightWidth: number, theme: FooterTheme): string {
-  return `${padVisibleText(left, leftWidth)} ${tokenText(theme, 'frame', '│')} ${padVisibleText(right, rightWidth)}`;
 }
 
 /** 把会话列表按分组投影为可见行；窗口以选中项为中心，溢出时提示未显示数量。 */

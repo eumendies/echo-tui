@@ -5,7 +5,9 @@
  */
 import { surfaceScrollDomain } from '../../render/footer/surface-metrics';
 import { resumePageBodyHeight } from '../../render/footer/resume-surface/preview';
+import { filePickerPageHasNotice, filePickerPagePreviewHeight } from '../../render/footer/file-picker-surface';
 import { renderConfirmPage } from './confirm-page';
+import { renderFilePickerPage } from './file-picker-page';
 import { renderResumePage } from './resume-page';
 
 import type { CommandSurface, SurfaceContentView, SurfaceViewSnapshot } from '../../types/command';
@@ -15,20 +17,24 @@ import type { PageSurfaceRenderOptions } from './page';
 export type RenderPageSurfaceOptions = {
   width: number; // 终端列数。
   rows: number; // 终端行数；页面恒占满。
-  projectName?: string; // 页眉右侧的项目名。
   theme: PageSurfaceRenderOptions['theme']; // 完整主题。
   view?: SurfaceViewSnapshot; // 当前 command session 的视图态。
 };
 
 /** 是否已有整屏页面实现；供组合根推导页面预算与断言分派一致。 */
 export function isPageSurface(kind: CommandSurface['kind']): boolean {
-  return kind === 'resume' || kind === 'confirm';
+  return kind === 'resume' || kind === 'confirm' || kind === 'file_picker';
 }
 
 /** 页面呈现下内容区的可用行数；提示行会再让出一行，与渲染器的切片保持同源。 */
 export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): number {
   if (surface.kind === 'resume') {
     return resumePageBodyHeight(rows, Boolean(surface.notice));
+  }
+
+  if (surface.kind === 'file_picker') {
+    // 预算与渲染共用 `filePickerPageHasNotice`：空列表时 notice 落在左栏说明里，不占正文行。
+    return filePickerPagePreviewHeight(rows, filePickerPageHasNotice(surface));
   }
 
   // 确认页既不滚动也不分页，可用高度只用于端口类型完整；给整屏高度，避免再引入一个魔法数。
@@ -46,8 +52,7 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
     width: options.width,
     rows: options.rows,
     theme: options.theme,
-    view,
-    ...(options.projectName ? {projectName: options.projectName} : {})
+    view
   };
 
   switch (surface.kind) {
@@ -55,6 +60,8 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
       return renderResumePage(surface, renderOptions);
     case 'confirm':
       return renderConfirmPage(surface, renderOptions);
+    case 'file_picker':
+      return renderFilePickerPage(surface, renderOptions);
     default:
       return null;
   }
