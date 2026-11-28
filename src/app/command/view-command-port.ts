@@ -2,7 +2,9 @@
 // 端口内部读取终端尺寸并钳制偏移，handler 只得到「是否发生变化」。
 
 import {calculateCommandSurfaceMaxLines} from '../../render/footer';
+import {diffPageDetailWidth, diffPanelDetailWidth, resolveDiffLayout} from '../../render/footer/diff-surface/projection';
 import {surfacePageMetrics, surfaceScrollDomain, surfaceScrollMetrics} from '../../render/footer/surface-metrics';
+import {resolveSelectionIndex} from '../../types/command';
 
 import type {SurfaceViewStore} from './surface-view-store';
 import type {AppContext} from '../state/app-context';
@@ -30,7 +32,8 @@ function createViewCommandPort(options: ViewCommandPortOptions): CommandViewPort
     return {
       width: size.columns,
       bodyHeight: surfaceBodyHeight(size.rows, surface),
-      presentation: surfacePresentation(surface)
+      presentation: surfacePresentation(surface),
+      diffView: store.diffView()
     };
   }
 
@@ -75,6 +78,25 @@ function createViewCommandPort(options: ViewCommandPortOptions): CommandViewPort
 
     pageMetrics(surface) {
       return surfacePageMetrics(surface, viewport(surface));
+    },
+
+    toggleDiffView(surface) {
+      if (surface.kind !== 'diff' || surface.files.length === 0) {
+        return false;
+      }
+
+      const size = appContext.renderContext.terminal.getSize();
+      const detailWidth = surfacePresentation(surface) === 'page'
+        ? diffPageDetailWidth(size.columns)
+        : diffPanelDetailWidth(surface, size.columns);
+      const selectedIndex = resolveSelectionIndex(surface.files, (file) => file.path, surface.selectedId);
+      const layout = resolveDiffLayout(surface.files[selectedIndex], detailWidth, store.diffView());
+
+      if (!layout.canSwitch) {
+        return false;
+      }
+
+      return store.setDiffView(layout.split ? 'unified' : 'split');
     },
 
     resetView() {

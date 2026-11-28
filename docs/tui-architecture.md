@@ -516,13 +516,15 @@ fullscreen 的模型、推理强度与会话切换浮层都由 `render-fullscree
 
 会话窗口的拖选复用同一套区域机制：窗口发布覆盖整个窗口的 `transcript/select` 点击区域（遮挡型浮层打开时不发布，瞬态通知仍发布），路由层在按下时建立拖拽会话，此后绕过命中、按钮与修饰键判定持续派发 `start/move/end`，释放即结束，单击不复制；拖拽阶段是 `PointerHandler` 的可选入口，与 hover/点击分开，既有 handler 无需处理新阶段。选区身份是「行缓冲绝对行 + 显示列」而非屏幕行，窗口切片因此同时返回首行下标与已提交行数。职责分三层：`transcript/selection.ts` 只做纯计算（按显示列切片、宽字符整字保留、提取纯文本、给单行叠加选中背景——区间内每遇 SGR 重压一次、离开时恢复该位置本应有的背景，解析要整段跳过 `38`/`48`/`58` 的扩展色参数，`38;2;0;…` 里的 0 不是 reset）；`transcript/selection-controller.ts` 持有选区与拖拽状态、做屏幕坐标↔缓冲行换算，并实现 `FullscreenAppRenderer.selection` 端口；renderer 只负责在绘帧前同步几何、把高亮合进帧，以及在滚动后触发重钳制。高亮在会话行合成前叠加，遮挡型浮层打开时不绘制，流式尾部不参与。选中文本由 fullscreen 装配的拖选处理调 `writeClipboardText` 写剪贴板，inline 后端没有该端口；Esc 先清选区再走中断链，启动、resize 恢复与投影重建一并清空。
 
-fullscreen 还支持**整屏页面**：`src/render-fullscreen/surfaces/` 以 surface kind 分派页面渲染器，页面返回恰好 `rows` 行并把布局的 `windowRows` 置为 0，因此同屏没有会话窗口、footer 首行槽位与浮层，关闭后由下一次绘制恢复。呈现方式是后端的决定，surface 数据与 command handler 都不携带该信息；未迁移的 kind 继续复用共享面板渲染器。页面内容区的可用行数由 `pageSurfaceBodyHeight()` 推导，视图端口用同一份预算与同一份投影计算滚动上界——`src/render/footer/resume-surface/preview.ts` 提供面板的「单行摘要」与页面的「角色行 + 折行正文」两种投影，两者与滚动上界共用同一实现。`/resume` 是第一个迁移的 surface：标题、宽终端双栏（窄终端单栏按焦点切换）、按「今天 / 昨天 / 更早」分组的会话列表、折行预览与可见行区间、翻页与首尾键位；删除确认仍使用独立 `confirm` surface，只改由通用确认页呈现，因此 `src/commands/` 的删除状态机不变。页面外壳不渲染页眉：五个整屏页面（`/resume`、确认页、文件选择器、`/usage`、`/copy`）都在首行显示标题，产品名与命令面包屑不再占行，省下的行全部交给主体，`RESUME_PAGE_CHROME_ROWS` 因此是 10。
+fullscreen 还支持**整屏页面**：`src/render-fullscreen/surfaces/` 以 surface kind 分派页面渲染器，页面返回恰好 `rows` 行并把布局的 `windowRows` 置为 0，因此同屏没有会话窗口、footer 首行槽位与浮层，关闭后由下一次绘制恢复。呈现方式是后端的决定，surface 数据与 command handler 都不携带该信息；未迁移的 kind 继续复用共享面板渲染器。页面内容区的可用行数由 `pageSurfaceBodyHeight()` 推导，视图端口用同一份预算与同一份投影计算滚动上界——`src/render/footer/resume-surface/preview.ts` 提供面板的「单行摘要」与页面的「角色行 + 折行正文」两种投影，两者与滚动上界共用同一实现。`/resume` 是第一个迁移的 surface：标题、宽终端双栏（窄终端单栏按焦点切换）、按「今天 / 昨天 / 更早」分组的会话列表、折行预览与可见行区间、翻页与首尾键位；删除确认仍使用独立 `confirm` surface，只改由通用确认页呈现，因此 `src/commands/` 的删除状态机不变。页面外壳不渲染页眉：六个整屏页面（`/resume`、确认页、文件选择器、`/usage`、`/copy`、`/diff`）都在首行显示标题，产品名与命令面包屑不再占行，省下的行全部交给主体，`RESUME_PAGE_CHROME_ROWS` 因此是 10。
 
 `/usage` 也落在同一条页面分派上，但它是**第一个「交互方式也跟着变」的命令**：整屏宽终端同屏两栏（`按日总览` / `<MM/DD> · 模型明细`），移动选中日期时右栏立即跟随，因此不需要「进入明细 / 返回列表」的往返。这类差异不是纯布局，双栏同屏要求两栏各有窗口、活动栏决定方向键归属、当日模型必须随日期预取，所以它没有塞进共用 handler：`src/commands/fullscreen/` 单独提供 `FullscreenUsageCommandHandler`，由组合根按 `ui.renderMode`（`fullscreenBackend`）决定装配哪一套 handler 集合（`createFullscreenCommandHandlers` 按命令名替换，未列出的命令原样保留）。选择只发生在组合根，handler 自身不读后端；inline 的 `/usage` 仍是原来的「日期视图 / 当日模型视图」两张卡片，一行代码都没改。两栏高度不同（右栏要先让出当日摘要与表头），窗口与滚动上界由 `src/render/footer/usage-surface/page-windows.ts` 单点推导，`surfacePageMetrics` 按 `surface.view` 选栏，页面渲染器按 `surface.view` 决定焦点与窄屏可见栏——surface 不新增视图字段，`modelOffset` 是唯一的增量（单栏面板继续用 `offset`）。日期行按 footer 相对行发布 `command_usage_day`，模型栏发布 `secondary` 滚轮区域。
 
 `@` 文件选择器是第二个迁移的 surface（`surfaces/file-picker-page.ts`），数据仍然只有 `FilePickerCommandSurface`：标题、绝对 `currentDir` 路径行、`@` 过滤行、栏头、双栏主体、已选路径托盘与键位行都从 `entries` / `previewLines` / `selectedPaths` / `query` 派生，控制器与 surface 类型没有为页面新增字段（唯一的改动是 `surface.title` 由 `Paths` 改为 `选择文件`，inline 面板标题随之本地化）。它首行即标题、不渲染页眉，外壳比 `/resume` 多两行（路径行、查询行）与一行托盘，所以在页面模块内自带行号常量，不复用假设「页眉 + 底部只有规则与键位」的 `rowBodyBottom` / `rowRuleBottom`；预览正文高度 `rows - 13`（有 notice 时再让一行）同时是 `pageSurfaceBodyHeight()` 的返回值与 `calculateFilePickerPagePreviewMaxScroll()` 的分母，正文折行由面板与页面共用的 `createPreviewBodyRows()` 提供。列表与预览的主体高度不同（列表从预览标题那一行就开始铺条目），因此两个 pane 各自按真实可用行数投影。notice 在条目为空时改由左栏说明承担，避免同一句失败原因出现两次。
 
 `/copy` 复用同一套页面外壳（`surfaces/copy-page.ts`），但列表与预览的主体高度不同：列表从 `ROW_BODY` 一直铺到正文末行（`rows - 7`），预览列还要先让出标题、元信息与空行（`rows - 10`，有 notice 时各再减一行）。两个高度都由 `src/render/footer/copy-surface/preview.ts` 的同一份行号推导给出：`COPY_PAGE_PREVIEW_CHROME_ROWS = 10` 同时是 `pageSurfaceBodyHeight()` 的返回值与页面滚动上界的分母，`projectCopyPreviewRows()` 是面板右栏与页面预览共用的折行投影——预览只按屏幕宽度折行，不解析 Markdown、不加语法高亮，保证屏幕上核对的内容等于写进剪贴板的原文。列表窗口仍复用面板的 `createSelectedWindowRows`（溢出时首/末行换成「更多」，且该行不发布点击目标），消息行发布 `command_copy_message`，预览可见时发布 `secondary` 滚轮区域，与面板一致；窄终端只显示焦点栏。`PageUp`/`PageDown` 与 `Home`/`End` 落在共用 `CopyCommandHandler`：内容焦点按一屏或首尾滚动原文，列表焦点按固定步长（10）移动当前消息，handler 不读终端尺寸；键盘移动当前项与指针 hover 同口径地重置预览偏移。inline 面板的提示行也随内容溢出补出 `PgUp/PgDn 翻页`，并按面板可用列宽逐级收起换栏与选择说明（最窄一档仍保留退出键）；提示以外的逐行输出不变，surface golden 继续作为基线（其 fixture 带 notice，不渲染提示行）。
+
+`/diff` 也走整屏页面（`surfaces/diff-page.ts`）：文件列表按目录分组，行内给出 `M/A/D/R` 类型字母与 `+n −n`；详情列依次是文件名 + 中文类型、目录（重命名显示旧路径 → 新路径）与 hunk 行。详情行投影、布局解析与滚动上界都在 `src/render/footer/diff-surface/projection.ts`：`resolveDiffLayout()` 按 `auto/unified/split` 与详情列宽决定本帧布局，面板、页面与视图端口共用；`auto` 沿用面板既有的 56 列单元格阈值，手动并排要求详情列宽 ≥68，宽度不足时渲染回退 unified 但保留偏好。`v` 的偏好存在视图态（`SurfaceViewSnapshot.diffView`），由 `SurfaceViewStore` 持有、`CommandViewPort.toggleDiffView()` 表达切换意图，handler 不读终端尺寸；inline 面板与 fullscreen 页面都生效，且只在可并排时列进提示。详情可见行数为 `rows - 10`（有 notice 再减一行），与 `pageSurfaceBodyHeight()` 和上界推导同源；文件行发布 `command_diff_file`，详情发布 `secondary` 滚轮区域。页面不做跳 hunk；提示按宽度降级。
 
 指针到达窗口边界时由 `pointer/selection-autoscroll.ts` 按 50ms 一行继续滚动，`scrollTranscript` 的单行步长与「是否真的滚动」返回值是它的节奏与停止信号——滚到缓冲头/尾、指针回到窗口内、释放、Esc 与退出都会停表。上下边界不对称：窗口下方有 footer，`row > windowRows` 就是越界；窗口首行就是屏幕首行，终端最小只报到第 1 行，向上越界只能用「停在首行且本次拖拽到过更下方」推断。滚动会换掉整个窗口，因此那一帧在重建窗口之后、合成之前按记录的原始指针重算选区头；越界期间鼠标列不生效，边界行整行选中。释放后原始指针被丢弃，高亮只按缓冲行跟随文本。
 
@@ -628,7 +630,7 @@ flowchart TB
 | `status` | `/status` 运行状态与 Codex 配额面板 | 渲染本地运行状态；以进度条展示 Codex OAuth 5 小时/每周配额、百分比和重置时间，隐藏光标 |
 | `copy` | `/copy` 消息复制面板 | 渲染消息列表、多选状态与预览，隐藏光标；fullscreen 页面同屏两栏显示列表与折行原文，预览不解析 Markdown |
 | `file_picker` | composer `@` 文件选择器 | 左侧渲染当前目录条目与多选状态，右侧渲染文本/代码预览，隐藏光标 |
-| `diff` | `/diff` 差异查看面板 | 左侧文件列表，右侧宽屏 side-by-side、窄屏 unified 和 fallback 提示，隐藏光标 |
+| `diff` | `/diff` 差异查看面板 | 左侧文件列表，右侧宽屏 side-by-side、窄屏 unified 和 fallback 提示，隐藏光标；fullscreen 页面按目录分组文件并同屏展示详情，`v` 在可并排时切换视图 |
 
 renderer 只理解这些 surface kind，不理解具体命令、tool approval、user question 或 file picker 之类具体来源。
 
@@ -659,12 +661,12 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/types/command/item.ts` | `SurfaceContent`、`surfaceFocusIds` | command surface 的内容协议：事实/开关/条目/动作四类语义条目，以及可聚焦 id 序列 |
 | `src/types/command/selection.ts` | `resolveFocusId`、`moveFocusId`、`resolveSelectionIndex`、`selectionIdAt` | 选中标识与内容集合的互相解析；焦点失效时回落到首项，command 与 render 共用同一口径 |
 | `src/app/command/view-command-port.ts` | `createViewCommandPort` | 唯一把渲染层尺寸度量接到 command 层意图上的装配点：只暴露「滚动/翻页/归零」等意图，不向 handler 暴露行列数 |
-| `src/app/command/surface-view-store.ts` | `createSurfaceViewStore` | 按滚动域持有内容偏移与焦点 pane，切换 session 时整体重置 |
-| `src/render/footer/surface-metrics.ts` | `surfaceScrollDomain`、`surfaceScrollMetrics`、`surfacePageMetrics` | 各 surface 的滚动域识别、上界与一屏行数，取代原先分散的 `calculate*MaxScroll` |
-| `src/render/footer/surface-hints.ts` | `surfaceHint` | 按 surface 状态生成键位提示，`/copy` 额外按内容溢出与可用列宽降级；handler 不再写提示文案 |
+| `src/app/command/surface-view-store.ts` | `SurfaceViewStore` | 按滚动域持有内容偏移、焦点 pane 与 `/diff` 的 `diffView` 偏好，切换 session 时整体重置 |
+| `src/render/footer/surface-metrics.ts` | `surfaceScrollDomain`、`surfaceScrollMetrics`、`surfacePageMetrics` | 各 surface 的滚动域识别、上界与一屏行数，按呈现方式与 `/diff` 视图模式选择同一份投影，取代原先分散的 `calculate*MaxScroll` |
+| `src/render/footer/surface-hints.ts` | `surfaceHint` | 按 surface 状态生成键位提示，`/copy` 与 `/diff` 额外按内容溢出/可切换性与可用列宽降级；handler 不再写提示文案 |
 | `src/commands/clear-command-handler.ts` | `ClearCommandHandler` | `/clear` confirm surface，清空可见 transcript 并 detach session |
 | `src/commands/compact-command-handler.ts` | `CompactCommandHandler` | `/compact` confirm surface，经 host assistant 能力手动压缩 |
-| `src/commands/diff-command-handler.ts` | `DiffCommandHandler`、`createDiffSurface` | `/diff` 读取 diff source、方向键焦点/滚动和关闭 |
+| `src/commands/diff-command-handler.ts` | `DiffCommandHandler`、`createDiffSurface` | `/diff` 读取 diff source、方向键焦点/滚动、`v` 视图偏好切换和关闭 |
 | `src/commands/undo-command-handler.ts` | `UndoCommandHandler`、`createUndoConfirmSurface` | `/undo` 读取摘要、确认回退、失败/不可用信息 |
 | `src/commands/fork-command-handler.ts` | `ForkCommandHandler`、`createForkSurface` | `/fork` 立即创建独立 session，并用 info surface 展示结果和文件系统边界 |
 | `src/commands/resume-command-handler.ts` | `ResumeCommandHandler`、`createResumeSurface` | `/resume` 最多 5 条窗口、消息预览、确认恢复 |
@@ -741,6 +743,7 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/render/footer/system-prompt-surface.ts` | `renderSystemPromptSurface` | `/config` 常规 Tab 系统提示词子视图：menu 按钮列表、只读行号阅读态、多行编辑光标投影与写删确认布局 |
 | `src/render/footer/usage-surface/{renderer,page-windows}.ts` | `renderUsageSurface`、`projectUsageDayTable`、`projectUsageModelTable`、`sumUsageEntries`、`humanizeTokens`、`usagePageBodyHeight`、`resolveUsagePageWindows`、`usageDaySummaryLines` | `/usage` 的共享投影与预算：面板卡片与页面表格共用同一份列降级，页面主体高度、当日摘要行与两栏窗口只有一份推导 |
 | `src/render/footer/copy-surface/{preview,renderer}.ts` | `renderCopySurface`、`projectCopyPreviewRows`、`copyPagePreviewWidth`、`copyPageBodyHeight`、`calculateCopyPreviewMaxScroll`、`calculateCopyPagePreviewMaxScroll` | `/copy` 的共享折行投影与预算：面板右栏与页面预览共用同一份源文本折行，页面主体高度与滚动上界只有一份推导 |
+| `src/render/footer/diff-surface/{projection,renderer}.ts` | `resolveDiffLayout`、`projectDiffDetailRows`、`diffPageBodyHeight`、`calculateDiffDetailMaxScroll`、`calculateDiffPageDetailMaxScroll`、`renderDiffSurface` | `/diff` 的共享投影与预算：面板与页面共用同一份详情行、unified/split 解析与滚动上界，`diffView` 偏好决定本帧布局 |
 | `src/render/blocks/banner-renderer.ts` | `renderBanner` | 启动 banner：大字标题、紧凑 box、BTW 变体与宽度收缩 |
 | `src/render/blocks/message-renderer.ts` | `renderUserBlock`、`renderConversationReferenceBlock`、`renderAssistantBlock`、`renderShellBlock(Lines)`、`renderErrorBlock`、`renderCompactionNoticeBlock`、`renderLocalNoticeBlock`、`renderReasoningSummaryBlock`、各 `*MessageLines`、`renderShellMessageLines` | 各 role 的消息行与 block 渲染；shell 行/block primitive 供运行期投影复用 |
 | `src/render/blocks/pending-preview-renderer.ts` | `renderPendingAssistantLines` 与各 pending 子渲染 | thinking、tool call、并行子 Agent、streaming、reasoning 与 shell 输出的有界预览 |

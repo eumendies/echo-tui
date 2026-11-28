@@ -5,11 +5,13 @@
  */
 import { surfaceScrollDomain } from '../../render/footer/surface-metrics';
 import { copyPageBodyHeight, copyPageHasNotice } from '../../render/footer/copy-surface/preview';
+import { diffPageBodyHeight, diffPageHasNotice } from '../../render/footer/diff-surface/projection';
 import { resumePageBodyHeight } from '../../render/footer/resume-surface/preview';
 import { filePickerPageHasNotice, filePickerPagePreviewHeight } from '../../render/footer/file-picker-surface';
 import { usagePageBodyHeight } from '../../render/footer/usage-surface/page-windows';
 import { renderCopyPage } from './copy-page';
 import { renderConfirmPage } from './confirm-page';
+import { renderDiffPage } from './diff-page';
 import { renderFilePickerPage } from './file-picker-page';
 import { renderResumePage } from './resume-page';
 import { renderUsagePage } from './usage-page';
@@ -27,7 +29,7 @@ export type RenderPageSurfaceOptions = {
 
 /** 是否已有整屏页面实现；供组合根推导页面预算与断言分派一致。 */
 export function isPageSurface(kind: CommandSurface['kind']): boolean {
-  return kind === 'resume' || kind === 'confirm' || kind === 'file_picker' || kind === 'usage' || kind === 'copy';
+  return kind === 'resume' || kind === 'confirm' || kind === 'file_picker' || kind === 'usage' || kind === 'copy' || kind === 'diff';
 }
 
 /** 页面呈现下内容区的可用行数；提示行会再让出一行，与渲染器的切片保持同源。 */
@@ -51,6 +53,11 @@ export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): nu
     return copyPageBodyHeight(rows, copyPageHasNotice(surface));
   }
 
+  if (surface.kind === 'diff') {
+    // 页面主体是详情；列表与详情高度不同，详情行数还随 unified/split 变化。
+    return diffPageBodyHeight(rows, diffPageHasNotice(surface));
+  }
+
   // 确认页既不滚动也不分页，可用高度只用于端口类型完整；给整屏高度，避免再引入一个魔法数。
   return Math.max(1, rows);
 }
@@ -60,7 +67,8 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
   const domain = surfaceScrollDomain(surface);
   const view: SurfaceContentView = {
     focusedPane: options.view?.focusedPane || 'list',
-    scroll: Math.max(0, Math.floor(Number(options.view?.scroll?.[domain]) || 0))
+    scroll: Math.max(0, Math.floor(Number(options.view?.scroll?.[domain]) || 0)),
+    diffView: options.view?.diffView
   };
   const renderOptions: PageSurfaceRenderOptions = {
     width: options.width,
@@ -80,6 +88,8 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
       return renderUsagePage(surface, renderOptions);
     case 'copy':
       return renderCopyPage(surface, renderOptions);
+    case 'diff':
+      return renderDiffPage(surface, renderOptions);
     default:
       return null;
   }

@@ -62,6 +62,7 @@ export {
 
 export type {
   CommandViewPort,
+  DiffViewMode,
   SurfaceContentView,
   SurfacePane,
   SurfaceScrollDomain,

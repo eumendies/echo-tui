@@ -1674,6 +1674,88 @@ test('diffCommandHandler opens empty info surface', () => {
   assert.equal(empty.calls.sessionCloses, 1);
 });
 
+test('diffCommandHandler toggles the detail layout only when the viewport allows it', () => {
+  const diffSource = {
+    status: 'ready',
+    source: {kind: 'git', label: 'Git workspace'},
+    notices: [],
+    files: [{
+      path: 'src/file.ts',
+      kind: 'modified',
+      added: 1,
+      removed: 1,
+      hunks: [{
+        oldStart: 1,
+        newStart: 1,
+        lines: [
+          {kind: 'removed', text: 'old', oldLine: 1, newLine: null},
+          {kind: 'added', text: 'new', oldLine: null, newLine: 1}
+        ]
+      }]
+    }]
+  };
+  const handler = new DiffCommandHandler();
+  const host = createFakeHost({columns: 140, diffSource});
+  const session = startCommand(handler, '/diff', host.host);
+
+  assert.equal(host.view.diffView(), 'auto');
+  const updates = host.calls.sessionUpdates.length;
+  const renders = host.calls.renders;
+
+  handler.handleEvent(session, {type: INPUT_EVENTS.TEXT, value: 'v'}, host.host);
+  assert.equal(host.view.diffView(), 'split');
+  assert.equal(host.view.focusedPane(), 'content');
+  assert.ok(host.calls.renders > renders);
+  assert.equal(host.calls.sessionUpdates.length, updates, '视图偏好不写 session');
+  assert.equal(host.host.session.getActive().data.selectedId, 'src/file.ts');
+
+  handler.handleEvent(host.host.session.getActive(), {type: INPUT_EVENTS.TEXT, value: 'v'}, host.host);
+  assert.equal(host.view.diffView(), 'unified');
+
+  // 窄屏无并排空间：按键不生效、不产生多余重绘。
+  const narrow = createFakeHost({columns: 80, diffSource});
+  const narrowSession = startCommand(handler, '/diff', narrow.host);
+  const narrowRenders = narrow.calls.renders;
+  handler.handleEvent(narrowSession, {type: INPUT_EVENTS.TEXT, value: 'v'}, narrow.host);
+  assert.equal(narrow.view.diffView(), 'auto');
+  assert.equal(narrow.calls.renders, narrowRenders);
+});
+
+test('the view port clamps the diff scroll bound with the current layout preference', () => {
+  const longLines = Array.from({length: 12}, (_value, index) => ({
+    kind: 'added',
+    text: `line ${index + 1} ${'x'.repeat(400)}`,
+    oldLine: null,
+    newLine: index + 1
+  }));
+  const surface = {
+    kind: 'diff',
+    title: '/diff',
+    source: {kind: 'git', label: 'Git workspace'},
+    notices: [],
+    selectedId: 'src/long.ts',
+    files: [{
+      path: 'src/long.ts',
+      kind: 'modified',
+      added: 12,
+      removed: 0,
+      hunks: [{oldStart: 0, newStart: 1, lines: longLines}]
+    }]
+  };
+  const {port, store} = createFixtureViewPort({viewport: {columns: 140, rows: 26}});
+
+  store.setDiffView('split');
+  port.scrollContentToEdge(surface, 'end');
+  const splitMax = store.scrollOf('content');
+  store.reset();
+  store.setDiffView('unified');
+  port.scrollContentToEdge(surface, 'end');
+  const unifiedMax = store.scrollOf('content');
+
+  assert.equal(splitMax, 0, '并排截断后一屏放得下');
+  assert.ok(unifiedMax > splitMax, 'unified 折行后需要更多滚动');
+});
+
 test('configCommandHandler opens general tab, saves independently, and lazily opens models', () => {
   const configCommandHandler = new ConfigCommandHandler();
   const {calls, host} = createFakeHost();

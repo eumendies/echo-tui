@@ -30,6 +30,7 @@ export type HintedCommandSurface = Exclude<CommandSurface, {kind: 'config'}>;
  * 无法从 surface 读出，因此由 renderer 在排版阶段补充。
  */
 export type SurfaceHintContext = {
+  diffViewSwitch?: boolean; // 详情是否允许切换 unified/split；只有 `/diff` 使用。
   pannable?: boolean; // 内容是否超出可见窗口；true 时提示需列出翻页与跳转键。
   width?: number; // 提示可用列数，调用方已扣除渲染层保留的末端一列；缺省视为不限宽。
 };
@@ -58,7 +59,7 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'file_picker':
       return '鼠标悬停/点击 · ↑↓ 移动 · → 预览/进入目录 · ← 返回 · Space 选择 · Enter 插入 · Esc 取消';
     case 'diff':
-      return '↑↓ 选择/滚动 · ←→ 切换焦点 · Enter/Esc 关闭';
+      return diffHint(context.diffViewSwitch === true, context.width);
     case 'btw':
       return 'Esc 返回主会话';
     case 'choice':
@@ -104,6 +105,17 @@ function copyHint(pannable: boolean, width = Number.POSITIVE_INFINITY): string {
     '↑↓ 移动/滚动 · Space 选择 · Enter 复制 · Esc 取消',
     '↑↓ 移动 · Space · Enter · Esc'
   ].find((hint) => displayWidth(hint) <= width) ?? 'Esc 取消';
+}
+
+/**
+ * `/diff` 的提示：视图切换只在详情能并排时出现，窄终端按列数收起切换说明。
+ */
+function diffHint(canSwitch: boolean, width = Number.POSITIVE_INFINITY): string {
+  const candidates = canSwitch
+    ? ['↑↓ 选择/滚动 · ←→ 切换焦点 · v 视图 · Enter/Esc 关闭', '↑↓ 选择/滚动 · v 视图 · Enter/Esc 关闭']
+    : ['↑↓ 选择/滚动 · ←→ 切换焦点 · Enter/Esc 关闭'];
+
+  return [...candidates, '↑↓ 滚动 · Enter/Esc 关闭', 'Enter/Esc 关闭'].find((hint) => displayWidth(hint) <= width) ?? 'Enter/Esc 关闭';
 }
 
 /**

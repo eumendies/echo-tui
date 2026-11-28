@@ -137,6 +137,15 @@ class DiffCommandHandler implements CommandHandler<DiffCommandData> {
 
     const data = normalizeDiffData(session.data);
 
+    if (event.type === INPUT_EVENTS.TEXT && event.value === 'v') {
+      if (host.view.toggleDiffView(session.surface)) {
+        // 切换后继续按方向键就是滚动详情；与 demo 一致把焦点交给详情。
+        host.view.focusPane('content');
+        host.ui.render();
+      }
+      return;
+    }
+
     if (event.type === INPUT_EVENTS.MOVE_RIGHT || event.type === INPUT_EVENTS.TAB) {
       if (host.view.focusPane('content')) {
         host.ui.render();

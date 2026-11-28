@@ -3,7 +3,8 @@
 
 import {calculateCopyPagePreviewMaxScroll} from './copy-surface/preview';
 import {calculateCopyPreviewMaxScroll} from './copy-surface/renderer';
-import {calculateDiffDetailMaxScroll} from './diff-surface';
+import {calculateDiffPageDetailMaxScroll} from './diff-surface/projection';
+import {calculateDiffDetailMaxScroll} from './diff-surface/renderer';
 import {calculateFilePickerPagePreviewMaxScroll, calculateFilePickerPreviewMaxScroll} from './file-picker-surface';
 import {calculateHooksDetailMaxScroll} from './hooks-surface';
 import {calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePagePreviewWidth} from './resume-surface/preview';
@@ -75,7 +76,10 @@ function surfaceScrollMetrics(surface: CommandSurface, viewport: SurfaceViewport
   const domain = surfaceScrollDomain(surface);
 
   if (surface.kind === 'diff') {
-    const maxScroll = calculateDiffDetailMaxScroll(surface, width, maxLines);
+    // unified / split 的行数不同：上界必须与当前视图模式和呈现方式使用同一份投影。
+    const maxScroll = viewport.presentation === 'page'
+      ? calculateDiffPageDetailMaxScroll(surface, width, maxLines, viewport.diffView)
+      : calculateDiffDetailMaxScroll(surface, width, maxLines, viewport.diffView);
     return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
   }
 

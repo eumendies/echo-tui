@@ -188,6 +188,19 @@ test('copy 提示只在内容溢出时列出翻页键，并按可用宽度收起
   assert.match(stillMedium, /Esc 取消$/u);
 });
 
+test('diff 提示只在详情可并排时列出视图切换，并按宽度保留退出键', () => {
+  const surface = {kind: 'diff', title: '/diff', files: [], selectedId: '', source: {kind: 'git', label: 'Git'}, notices: []};
+  const switchable = surfaceHint(surface, {diffViewSwitch: true});
+  const fixed = surfaceHint(surface, {diffViewSwitch: false});
+
+  assert.match(switchable, /v 视图/u);
+  assert.doesNotMatch(fixed, /v 视图/u);
+  assert.match(fixed, /Enter\/Esc 关闭$/u);
+
+  const narrow = surfaceHint(surface, {diffViewSwitch: true, width: 20});
+  assert.equal(narrow, 'Enter/Esc 关闭');
+});
+
 test('单列与双栏 surface 的提示只描述该 kind 实际可用的键', () => {
   assert.match(surfaceHint({kind: 'select', title: 't', options: [], selectedIndex: 0}), /Enter 选择/u);
   assert.match(surfaceHint({kind: 'scale', title: 't', leftLabel: '', rightLabel: '', options: [], selectedIndex: 0}), /←\/→ 移动/u);

@@ -4,7 +4,7 @@ import { renderChoiceSurface } from './choice-surface';
 import { renderConfigSurface } from './config-surface';
 import { renderContextSurface } from './context-surface/renderer';
 import { renderCopySurface } from './copy-surface/renderer';
-import { renderDiffSurface } from './diff-surface';
+import { renderDiffSurface } from './diff-surface/renderer';
 import { renderFilePickerSurface } from './file-picker-surface';
 import { renderHooksSurface } from './hooks-surface';
 import { renderAgentsSurface } from './agents-surface';
@@ -45,7 +45,8 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
   const domain = surfaceScrollDomain(commandSurface);
   const view: SurfaceContentView = {
     focusedPane: options.view?.focusedPane || 'list',
-    scroll: Math.max(0, Math.floor(Number(options.view?.scroll[domain]) || 0))
+    scroll: Math.max(0, Math.floor(Number(options.view?.scroll[domain]) || 0)),
+    diffView: options.view?.diffView
   };
 
   if (commandSurface.kind === 'info') {
