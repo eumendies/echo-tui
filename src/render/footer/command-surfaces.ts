@@ -3,7 +3,7 @@ import { wrapText } from '../layout';
 import { renderChoiceSurface } from './choice-surface';
 import { renderConfigSurface } from './config-surface';
 import { renderContextSurface } from './context-surface/renderer';
-import { renderCopySurface } from './copy-surface';
+import { renderCopySurface } from './copy-surface/renderer';
 import { renderDiffSurface } from './diff-surface';
 import { renderFilePickerSurface } from './file-picker-surface';
 import { renderHooksSurface } from './hooks-surface';

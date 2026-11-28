@@ -19,6 +19,9 @@ type CopyCommandData = {
   selectedId: string; // 光标所在消息 id；多选状态由 selectedIds 独立表达。
 };
 
+// 列表分页步长：handler 不读终端尺寸，真实窗口高度由渲染层决定，与 /resume 同策略。
+const COPY_LIST_PAGE_STEP = 10;
+
 function createEmptyCopySurface(): InfoCommandSurface {
   return {
     kind: 'info',
@@ -75,7 +78,51 @@ function moveSelection(session: CommandSession<CopyCommandData>, direction: numb
   const currentIndex = resolveSelectionIndex(data.messages, (message) => message.id, data.selectedId);
   const nextIndex = Math.min(Math.max(0, currentIndex + direction), data.messages.length - 1);
   const selectedId = data.messages[nextIndex]?.id ?? data.selectedId;
+
+  if (selectedId === data.selectedId) {
+    // 边界：只清掉上一次的提示，不重置预览偏移。
+    if (data.notice !== undefined) {
+      updateCopySession({...data, notice: undefined, selectedId}, host);
+    }
+    return;
+  }
+
+  // 预览展示的是当前消息：换一条就回到首行，与指针选择同一口径。
+  host.view.resetContentScroll(session.surface);
   updateCopySession({...data, notice: undefined, selectedId}, host);
+}
+
+/**
+ * 分页与首尾：内容焦点滚动原文，列表焦点移动当前消息。
+ * 预览按一屏或首尾滚动；列表按固定步长移动，边界与未变化路径不写 session。
+ */
+function handlePaging(session: CommandSession<CopyCommandData>, event: InputEvent, host: CommandHost): void {
+  const data = session.data;
+
+  if (!data || data.messages.length === 0) {
+    return;
+  }
+
+  if (host.view.focusedPane() === 'content') {
+    const changed = event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+      ? host.view.scrollContentByPage(session.surface, event.type === INPUT_EVENTS.PAGE_UP ? -1 : 1)
+      : host.view.scrollContentToEdge(session.surface, event.type === INPUT_EVENTS.MOVE_HOME ? 'start' : 'end');
+
+    if (changed) {
+      host.ui.render();
+    }
+    return;
+  }
+
+  const currentIndex = resolveSelectionIndex(data.messages, (message) => message.id, data.selectedId);
+  const lastIndex = data.messages.length - 1;
+  const target = event.type === INPUT_EVENTS.MOVE_HOME
+    ? 0
+    : event.type === INPUT_EVENTS.MOVE_END
+      ? lastIndex
+      : currentIndex + (event.type === INPUT_EVENTS.PAGE_UP ? -COPY_LIST_PAGE_STEP : COPY_LIST_PAGE_STEP);
+
+  moveSelection(session, Math.min(Math.max(0, target), lastIndex) - currentIndex, host);
 }
 
 function toggleCurrent(session: CommandSession<CopyCommandData>, host: CommandHost): void {
@@ -236,6 +283,12 @@ export class CopyCommandHandler implements CommandHandler<CopyCommandData> {
       if (event.type === INPUT_EVENTS.ESCAPE) {
         host.session.close();
       }
+      return;
+    }
+
+    if (event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+      || event.type === INPUT_EVENTS.MOVE_HOME || event.type === INPUT_EVENTS.MOVE_END) {
+      handlePaging(session, event, host);
       return;
     }
 

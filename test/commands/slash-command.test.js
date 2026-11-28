@@ -1074,6 +1074,75 @@ test('copyCommandHandler switches focus and scrolls preview pane', () => {
   assert.equal(host.view.scrollOf('content'), 0);
 });
 
+test('copyCommandHandler pages and jumps in both panes through the view port', () => {
+  const longText = Array.from({length: 80}, (_value, index) => `line ${index + 1}`).join('\n');
+  const copy = createFakeHost({
+    copyableRecords: [
+      ...Array.from({length: 20}, (_value, index) => ({
+        id: `message-${index}`,
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        text: `message ${index}`
+      })),
+      {id: 'message-long', role: 'assistant', text: longText}
+    ]
+  });
+  const handler = new CopyCommandHandler();
+  let session = startCommand(handler, '/copy', copy.host);
+
+  assert.equal(session.data.selectedId, 'message-long');
+  assert.equal(copy.view.focusedPane(), 'list');
+
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_HOME}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(session.data.selectedId, 'message-0');
+
+  // 已在首条：边界不写 session。
+  const atTop = copy.calls.sessionUpdates.length;
+  handler.handleEvent(copy.host.session.getActive(), {type: INPUT_EVENTS.MOVE_HOME}, copy.host);
+  assert.equal(copy.calls.sessionUpdates.length, atTop);
+
+  handler.handleEvent(copy.host.session.getActive(), {type: INPUT_EVENTS.PAGE_DOWN}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(session.data.selectedId, 'message-10');
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_UP}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(session.data.selectedId, 'message-0');
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_END}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(session.data.selectedId, 'message-long');
+
+  // 预览焦点：分页与首尾只移动原文偏移，不改变当前消息与勾选。
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(copy.view.focusedPane(), 'content');
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_DOWN}, copy.host);
+  session = copy.host.session.getActive();
+  assert.ok(copy.view.scrollOf('content') > 0);
+  const pageStep = copy.view.scrollOf('content');
+  assert.equal(session.data.selectedId, 'message-long');
+
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_HOME}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(copy.view.scrollOf('content'), 0);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_END}, copy.host);
+  session = copy.host.session.getActive();
+  const maxScroll = copy.view.scrollOf('content');
+  assert.ok(maxScroll > pageStep);
+
+  const renders = copy.calls.renders;
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_DOWN}, copy.host);
+  assert.equal(copy.view.scrollOf('content'), maxScroll, '到边界后偏移不再累积');
+  assert.equal(copy.calls.renders, renders, '边界不产生多余重绘');
+
+  // 键盘移动当前项与指针选择同口径：预览偏移归零。
+  handler.handleEvent(copy.host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, copy.host);
+  handler.handleEvent(copy.host.session.getActive(), {type: INPUT_EVENTS.MOVE_UP}, copy.host);
+  session = copy.host.session.getActive();
+  assert.notEqual(session.data.selectedId, 'message-long');
+  assert.equal(copy.view.scrollOf('content'), 0);
+  assert.deepEqual(copy.calls.clipboardWrites, []);
+});
+
 test('usageCommandHandler opens empty state without submitting transcript', () => {
   const usageCommandHandler = new UsageCommandHandler();
   const empty = createFakeHost({dailyUsage: []});

@@ -23,7 +23,7 @@ fullscreen 后端 SHALL 支持 command surface 以整屏页面呈现：页面行
 - **THEN** 页面自己的可点与可滚区域 SHALL 按 footer 相对行发布
 
 ### Requirement: 页面预算与滚动上界同源
-页面的主体高度 SHALL 由终端行数减去页面固定外壳行数得到。视图端口计算滚动上界与一屏行数时 SHALL 使用与当前呈现方式相同的主体高度与相同的「内容 → 可见行」推导；command handler SHALL NOT 读取终端行列数或自行计算上界。终端尺寸变化后 SHALL 用同一份推导重新钳制偏移。同屏呈现多个列表的页面（例如 `/usage` 的日期栏与模型栏）SHALL 为每一栏给出各自的上界与一屏行数，栏位 SHALL 从 surface 声明的活动项推导，且两栏 SHALL 来自同一份主体高度推导。
+页面的主体高度 SHALL 由终端行数减去页面固定外壳行数得到。视图端口计算滚动上界与一屏行数时 SHALL 使用与当前呈现方式相同的主体高度与相同的「内容 → 可见行」推导；command handler SHALL NOT 读取终端行列数或自行计算上界。终端尺寸变化后 SHALL 用同一份推导重新钳制偏移。同屏呈现多个列表的页面（例如 `/usage` 的日期栏与模型栏）SHALL 为每一栏给出各自的上界与一屏行数，栏位 SHALL 从 surface 声明的活动项推导，且两栏 SHALL 来自同一份主体高度推导。同一页面内主体区块高度不同时（例如 `/copy` 的列表栏与预览栏），两处高度 SHALL 由同一份页面行号常量推导，滚动上界 SHALL 使用较矮区块对应的行数。
 
 #### Scenario: 分页滚动不越过末行
 - **WHEN** 用户在页面内容区连续按 PageDown
@@ -39,6 +39,11 @@ fullscreen 后端 SHALL 支持 command surface 以整屏页面呈现：页面行
 - **WHEN** 页面同屏呈现两栏且两栏主体高度不同
 - **THEN** 视图端口 SHALL 按 surface 声明的活动栏返回该栏的上界与一屏行数
 - **THEN** 两栏 SHALL NOT 各自维护一份主体高度
+
+#### Scenario: 单页内列表与预览高度不同
+- **WHEN** 页面左栏列表与右栏预览的可用行数不同（例如 `/copy`）
+- **THEN** 两处高度 SHALL 由同一份页面行号推导
+- **THEN** 可滚动区块 SHALL 使用自身可用行数作为滚动上界的分母
 
 ### Requirement: 按 surface kind 的页面渲染分派
 fullscreen 后端 SHALL 以 surface `kind` 为键选择页面渲染器；未迁移的 kind SHALL 继续复用既有共享面板渲染器。surface 数据 SHALL NOT 携带呈现方式字段，command handler SHALL NOT 感知渲染后端或终端尺寸。inline 后端的输出 SHALL 不受分派逻辑影响。
@@ -101,6 +106,6 @@ fullscreen 整屏页面的外壳 SHALL NOT 渲染页眉行：页面首行 SHALL 
 - **THEN** 滚动上界 SHALL 按新的主体高度重新推导，不保留带页眉时的预算
 
 #### Scenario: 不同页面共用同一外壳
-- **WHEN** 检查 `/resume`、删除确认、`@` 文件选择器与 `/usage` 页面
-- **THEN** 四者 SHALL 都在首行显示标题，且都不含页眉
+- **WHEN** 检查 `/resume`、删除确认、`@` 文件选择器、`/usage` 与 `/copy` 页面
+- **THEN** 五者 SHALL 都在首行显示标题，且都不含页眉
 - **THEN** 各页面的页边距与分栏规则 SHALL 不受本规则影响

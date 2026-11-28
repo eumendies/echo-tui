@@ -1,15 +1,21 @@
-import * as ansi from '../../terminal/ansi';
-import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
-import {displayWidth, safeRenderWidth, stripAnsi} from '../layout';
-import {activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme} from '../colors';
-import {clampPlainText, padVisibleText} from './text';
-import {createSelectedWindowRows, normalizeLineLimit} from './window';
-import {resolveSelectionIndex} from '../../types/command';
-import {renderStyledLine} from '../markdown/styled-line';
-import {surfaceHint} from './surface-hints';
+/**
+ * `/copy` 命令面板的渲染模块（inline 后端的 boxed 卡片）。
+ *
+ * 面板在框内画左右两栏：左侧可复制消息与勾选标记，右侧当前消息原文预览。
+ * 折行投影与页面口径的列宽、主体高度、滚动上界在 `preview.ts`，与 fullscreen 整屏页面共用。
+ */
+import * as ansi from '../../../terminal/ansi';
+import {DEFAULT_TUI_THEME, type TuiTheme} from '../../../config/theme-config';
+import {displayWidth, safeRenderWidth} from '../../layout';
+import {activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme} from '../../colors';
+import {clampPlainText} from '../text';
+import {createSelectedWindowRows, normalizeLineLimit} from '../window';
+import {resolveSelectionIndex} from '../../../types/command';
+import {surfaceHint} from '../surface-hints';
+import {copyPreviewMaxScroll, fitCell, projectCopyPreviewRows} from './preview';
 
-import type {CopyCommandSurface, CopySurfaceMessage, SurfaceContentView} from '../../types/command';
-import type {FooterClickCandidate, FooterLayout} from '../../types/render';
+import type {CopyCommandSurface, CopySurfaceMessage, SurfaceContentView} from '../../../types/command';
+import type {FooterClickCandidate, FooterLayout} from '../../../types/render';
 
 const BODY_OUTER_DECORATION_WIDTH = 7;
 const BODY_INNER_DECORATION_WIDTH = 5;
@@ -37,7 +43,13 @@ function renderCopySurface(
   // 渲染层把领域选中标识投影为可见下标；标识失效时回落到首个候选。
   const selectedIndex = resolveSelectionIndex(surface.messages, (message) => message.id, surface.selectedId);
   const rows = createSelectedWindowRows(surface.messages, selectedIndex, bodyHeight);
-  const previewRows = createPreviewRows(surface.messages[selectedIndex]?.text || '', bodyHeight, rightWidth, view.scroll);
+  // 预览与提示共用同一份投影：先折行，再按偏移切片。
+  const previewTextRows = projectCopyPreviewRows(surface.messages[selectedIndex]?.text || '', rightWidth);
+  const previewRows = createPreviewRows(previewTextRows, bodyHeight, rightWidth, view.scroll);
+  // 分页提示只在某一栏真的溢出时出现，与按键的实际效果一致。
+  const pannable = surface.messages.length > bodyHeight || previewTextRows.length > bodyHeight;
+  // clampPlainText 会保留末端一列，提示选择要用同一份预算，否则最后会多一个省略号。
+  const hintWidth = Math.max(1, innerWidth - 1);
   const focus = view.focusedPane === 'list' ? 'list' : 'preview';
   const bodyRows = rows.map((row) => row.kind === 'more'
     ? {entry: null, index: -1, more: `${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`}
@@ -56,7 +68,7 @@ function renderCopySurface(
   const bodyStart = lines.length;
   lines.push(...bodyRows.slice(0, bodyHeight).map((row, visualIndex) => renderBodyLine(row.entry, row.entry !== null && row.entry.id === surface.selectedId, row.more, previewRows[visualIndex] || '', leftWidth, rightWidth, focus, visualIndex === 0, theme, leftPrefix)));
   lines.push(renderDivider(leftWidth, rightWidth, theme));
-  lines.push(renderLine(ansi.dim(clampPlainText(surface.notice || surfaceHint(surface), innerWidth)), boxWidth, theme));
+  lines.push(renderLine(ansi.dim(clampPlainText(surface.notice || surfaceHint(surface, {pannable, width: hintWidth}), innerWidth)), boxWidth, theme));
   lines.push(renderBottom(boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
   const clickCandidates: FooterClickCandidate[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
@@ -86,7 +98,7 @@ function renderCopySurface(
 function calculateCopyPreviewMaxScroll(surface: CopyCommandSurface, width: number, maxLines = Number.POSITIVE_INFINITY): number {
   const {bodyHeight, rightWidth} = createCopyPanelMetrics(surface.messages, Math.max(1, safeRenderWidth(width)), maxLines);
   const selectedIndex = resolveSelectionIndex(surface.messages, (message) => message.id, surface.selectedId);
-  return Math.max(0, projectPreviewRows(surface.messages[selectedIndex]?.text || '', rightWidth).length - bodyHeight);
+  return copyPreviewMaxScroll(surface.messages[selectedIndex]?.text || '', rightWidth, bodyHeight);
 }
 
 function calculateBoxWidth(safeWidth: number): number {
@@ -127,19 +139,6 @@ function createCopyPanelMetrics(messages: CopySurfaceMessage[], safeWidth: numbe
   };
 }
 
-/**
- * 将消息文本按右栏宽度投影为换行后的物理行；预览窗口与滚动上限共用同一投影。
- */
-function projectPreviewRows(text: string, width: number): string[] {
-  return text.split('\n').flatMap((line) => renderStyledLine({
-    prefix: '',
-    contentPrefix: '',
-    continuationPrefix: '',
-    spans: [{text: line || ' '}],
-    width: width + 1
-  }).map((row) => fitCell(row, width)));
-}
-
 function renderSummaryLine(surface: CopyCommandSurface, width: number, theme: FooterTheme): string {
   const selected = surface.selectedIds.length === 0 ? ansi.dim('○ 未选择') : tokenText(theme, 'accent', `● 已选择 ${surface.selectedIds.length}`);
   const total = ansi.dim(`${surface.messages.length} 条可复制消息`);
@@ -147,9 +146,7 @@ function renderSummaryLine(surface: CopyCommandSurface, width: number, theme: Fo
   return `${selected}${gap}${total}`;
 }
 
-function createPreviewRows(text: string, height: number, width: number, scroll: number | undefined): string[] {
-  const rows = projectPreviewRows(text, width);
-
+function createPreviewRows(rows: string[], height: number, width: number, scroll: number | undefined): string[] {
   const maxScroll = Math.max(0, rows.length - height);
   const start = Math.min(Math.max(0, Number.isInteger(scroll) ? Number(scroll) : 0), maxScroll);
   const visibleRows = rows.slice(start, start + height);
@@ -228,12 +225,6 @@ function renderDivider(leftWidth: number, rightWidth: number, theme: FooterTheme
 
 function renderLine(content: string, boxWidth: number, theme: FooterTheme): string {
   return `${frame('│', theme)} ${fitCell(content, contentWidth(boxWidth))} ${frame('│', theme)}`;
-}
-
-function fitCell(content: string, width: number): string {
-  const safeWidth = Math.max(0, width);
-  const clipped = displayWidth(content) > safeWidth ? clampPlainText(stripAnsi(content), safeWidth) : content;
-  return padVisibleText(clipped, safeWidth);
 }
 
 function frame(text: string, theme: FooterTheme): string {

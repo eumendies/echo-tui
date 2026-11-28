@@ -1,7 +1,8 @@
 // command surface 内容滚动的唯一上界与可见窗口来源。
 // command 层不得自行计算这些数值；handler 通过受控视图端口间接使用。
 
-import {calculateCopyPreviewMaxScroll} from './copy-surface';
+import {calculateCopyPagePreviewMaxScroll} from './copy-surface/preview';
+import {calculateCopyPreviewMaxScroll} from './copy-surface/renderer';
 import {calculateDiffDetailMaxScroll} from './diff-surface';
 import {calculateFilePickerPagePreviewMaxScroll, calculateFilePickerPreviewMaxScroll} from './file-picker-surface';
 import {calculateHooksDetailMaxScroll} from './hooks-surface';
@@ -79,7 +80,10 @@ function surfaceScrollMetrics(surface: CommandSurface, viewport: SurfaceViewport
   }
 
   if (surface.kind === 'copy') {
-    const maxScroll = calculateCopyPreviewMaxScroll(surface, width, maxLines);
+    // 页面与面板的预览列宽、主体高度不同：上界必须按当前呈现方式各取同一份推导。
+    const maxScroll = viewport.presentation === 'page'
+      ? calculateCopyPagePreviewMaxScroll(surface, width, maxLines)
+      : calculateCopyPreviewMaxScroll(surface, width, maxLines);
     return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
   }
 

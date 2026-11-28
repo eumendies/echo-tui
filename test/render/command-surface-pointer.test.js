@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {renderCommandSurface} = require('../../src/render/footer/command-surfaces');
-const {renderCopySurface} = require('../../src/render/footer/copy-surface');
+const {renderCopySurface} = require('../../src/render/footer/copy-surface/renderer');
 const {renderDiffSurface} = require('../../src/render/footer/diff-surface');
 const {renderResumeSurface} = require('../../src/render/footer/resume-surface/renderer');
 const {displayWidth, stripAnsi} = require('../../src/render/layout');

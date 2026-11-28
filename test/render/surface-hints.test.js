@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {surfaceHint, usageHintFor} = require('../../src/render/footer/surface-hints');
+const {displayWidth} = require('../../src/render/layout');
 
 test('info 提示由退出键位语义决定，不依赖面板正文', () => {
   const hint = (dismissal) => surfaceHint({kind: 'info', title: 't', lines: [], ...(dismissal ? {dismissal} : {})});
@@ -159,6 +160,32 @@ test('usage 提示只在内容超出窗口时列出翻页与跳转键', () => {
 
   assert.match(usageHintFor('daily', false), /Enter 查看模型/u);
   assert.match(usageHintFor('dayModels', false), /Esc\/Backspace 返回日期/u);
+});
+
+test('copy 提示只在内容溢出时列出翻页键，并按可用宽度收起次要动作', () => {
+  const surface = {kind: 'copy', title: 't', messages: [], selectedIds: [], selectedId: ''};
+  const full = surfaceHint(surface, {pannable: true});
+  const still = surfaceHint(surface, {pannable: false});
+
+  assert.match(full, /PgUp\/PgDn 翻页/u);
+  assert.match(full, /Esc 取消$/u);
+  assert.doesNotMatch(still, /PgUp/u);
+
+  // 80 列表格内宽 71：保留分页与退出，收起换栏动作。
+  const medium = surfaceHint(surface, {pannable: true, width: 71});
+  assert.match(medium, /PgUp\/PgDn 翻页/u);
+  assert.match(medium, /Esc 取消$/u);
+  assert.doesNotMatch(medium, /→\/Tab 预览/u);
+
+  // 48 列表格内宽 41：只留主操作，退出键仍然可见。
+  const narrow = surfaceHint(surface, {pannable: true, width: 41});
+  assert.equal(narrow, '↑↓ 移动 · Space · Enter · Esc');
+  assert.ok(displayWidth(narrow) <= 41);
+
+  // 无溢出时同样按宽度降级，换栏提示优先于分页保留。
+  const stillMedium = surfaceHint(surface, {pannable: false, width: 60});
+  assert.match(stillMedium, /Tab 预览/u);
+  assert.match(stillMedium, /Esc 取消$/u);
 });
 
 test('单列与双栏 surface 的提示只描述该 kind 实际可用的键', () => {

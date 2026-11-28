@@ -1,3 +1,5 @@
+import { displayWidth } from '../layout';
+
 import type {
   AgentsCommandSurface,
   ChoiceCommandSurface,
@@ -29,6 +31,7 @@ export type HintedCommandSurface = Exclude<CommandSurface, {kind: 'config'}>;
  */
 export type SurfaceHintContext = {
   pannable?: boolean; // 内容是否超出可见窗口；true 时提示需列出翻页与跳转键。
+  width?: number; // 提示可用列数，调用方已扣除渲染层保留的末端一列；缺省视为不限宽。
 };
 
 /**
@@ -51,7 +54,7 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'resume':
       return resumeHint(surface);
     case 'copy':
-      return '↑↓ 移动/滚动 · →/Tab 预览 · ← 列表 · Space 选择 · Enter 复制 · Esc 取消';
+      return copyHint(context.pannable === true, context.width);
     case 'file_picker':
       return '鼠标悬停/点击 · ↑↓ 移动 · → 预览/进入目录 · ← 返回 · Space 选择 · Enter 插入 · Esc 取消';
     case 'diff':
@@ -79,6 +82,28 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'usage':
       return usageHintFor(surface.view, context.pannable === true);
   }
+}
+
+/**
+ * copy 面板的提示：分页只在内容溢出时出现，窄终端按列数逐级收起次要动作。
+ *
+ * 候选串从「全量」排到「只留主操作」，取第一条放得下的；最窄一档仍保留退出键。
+ */
+function copyHint(pannable: boolean, width = Number.POSITIVE_INFINITY): string {
+  const candidates = pannable
+    ? [
+      '↑↓ 移动/滚动 · →/Tab 预览 · ← 列表 · Space 选择 · Enter 复制 · PgUp/PgDn 翻页 · Esc 取消',
+      '↑↓ 移动/滚动 · Space 选择 · Enter 复制 · PgUp/PgDn 翻页 · Tab 预览 · Esc 取消',
+      '↑↓ 移动/滚动 · Space 选择 · Enter 复制 · PgUp/PgDn 翻页 · Esc 取消'
+    ]
+    : ['↑↓ 移动/滚动 · →/Tab 预览 · ← 列表 · Space 选择 · Enter 复制 · Esc 取消'];
+
+  // 共用的逐级降级尾巴：先收起换栏，再收起选择说明，最后只留四个主操作键。
+  return [...candidates,
+    '↑↓ 移动/滚动 · Space 选择 · Enter 复制 · Tab 预览 · Esc 取消',
+    '↑↓ 移动/滚动 · Space 选择 · Enter 复制 · Esc 取消',
+    '↑↓ 移动 · Space · Enter · Esc'
+  ].find((hint) => displayWidth(hint) <= width) ?? 'Esc 取消';
 }
 
 /**
