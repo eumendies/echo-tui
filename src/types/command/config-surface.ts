@@ -1,4 +1,5 @@
 import type {AppSettings, StatusLineSegments} from '../../config/app-settings-config';
+import type {TuiTheme} from '../../config/theme-config';
 import type {MainAgentToolsConfig} from '../../config/main-agent-tools-config';
 import type {SandboxMode} from '../../sandbox/types';
 import type {StatusLineConfigState} from './status-line-surface';
@@ -95,7 +96,7 @@ export type ConfigCommandState = {
   providerIndex: number;
 };
 
-export type ConfigTabId = 'general' | 'models' | 'tools' | 'sandbox' | 'appearance';
+export type ConfigTabId = 'general' | 'models' | 'tools' | 'appearance';
 
 export type ConfigSurfaceTab = {
   id: ConfigTabId;
@@ -109,7 +110,9 @@ export type GeneralConfigState = {
   error?: string;
   feedback?: string;
   initialDraftFingerprint: string;
+  inlineEdit?: {replace: boolean; rowId: string; text: string}; // fullscreen 页面的数值行内联编辑；首次输入替换原值。
   savedRenderMode: AppSettings['renderMode']; // 上次加载/保存时的渲染模式；用于保存时提示"需重启生效"。
+  sandboxSummary?: string; // 常规页「沙箱设置」入口行的摘要；由 command 层投影，渲染层不读沙箱草稿。
   selectedIndex: number;
   systemPromptSummary: SystemPromptSummary; // 常规行展示的生效来源摘要；读取失败时为 unknown。
 };
@@ -157,6 +160,7 @@ export type CommandThemeInfo = {
   description: string;
   id: string;
   label: string;
+  preview?: TuiTheme; // 整屏外观页复用真实 transcript 渲染所需的完整主题；inline 忽略。
   selected: boolean;
 };
 
@@ -164,6 +168,7 @@ export type AppearanceConfigState = {
   error?: string;
   feedback?: string;
   selectedIndex: number;
+  statusLineSegments?: StatusLineSegments; // 当前常规草稿的状态栏显示项快照；供 fullscreen 预览复用。
   themes: CommandThemeInfo[];
 };
 
@@ -197,6 +202,6 @@ export type ConfigCommandSurface =
       tabs: ConfigSurfaceTab[]; // 跨页脏状态和读取错误标记。
       state: ToolsConfigState; // 当前工具草稿的只读渲染快照。
     }
-  | {kind: 'config'; view: 'sandbox'; activeTab: ConfigTabId; tabs: ConfigSurfaceTab[]; state: SandboxConfigState}
+  | {kind: 'config'; view: 'sandbox'; activeTab: ConfigTabId; tabs: ConfigSurfaceTab[]; state: SandboxConfigState} // 常规 Tab 内的沙箱子面板。
   | {kind: 'config'; view: 'error'; activeTab: ConfigTabId; tabs: ConfigSurfaceTab[]; error: string}
   | {kind: 'config'; view: 'discardConfirm'; activeTab: ConfigTabId; tabs: ConfigSurfaceTab[]; dirtyTabs: string[]; selectedIndex: number};

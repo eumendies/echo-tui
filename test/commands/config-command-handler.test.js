@@ -552,7 +552,7 @@ function createToolsDriver(options = {}) {
   return {
     runtime, surface, send, savedTools, savedSettings,
     async tab(id) {
-      for (let count = 0; count < 5 && surface().activeTab !== id; count += 1) await send(INPUT_EVENTS.TAB);
+      for (let count = 0; count < 4 && surface().activeTab !== id; count += 1) await send(INPUT_EVENTS.TAB);
       assert.equal(surface().activeTab, id);
     },
     async select(label) {
@@ -565,9 +565,19 @@ function createToolsDriver(options = {}) {
   };
 }
 
+/** 从常规 Tab 打开沙箱子面板；沙箱不再占用独立 Tab。 */
+async function openSandboxPanel(driver) {
+  await driver.tab('general');
+  while (driver.surface().state.selectedIndex > 0) await driver.send(INPUT_EVENTS.MOVE_UP);
+  const target = getGeneralConfigRowIds(driver.surface().state).indexOf('sandbox');
+  for (let index = 0; index < target; index += 1) await driver.send(INPUT_EVENTS.MOVE_DOWN);
+  await driver.send(INPUT_EVENTS.SUBMIT);
+  assert.equal(driver.surface().view, 'sandbox');
+}
+
 test('tools tab locks Bash without dirty and independently toggles both editing tools', async () => {
   const driver = createToolsDriver();
-  assert.deepEqual(driver.surface().tabs.map((tab) => tab.id), ['general', 'models', 'tools', 'sandbox', 'appearance']);
+  assert.deepEqual(driver.surface().tabs.map((tab) => tab.id), ['general', 'models', 'tools', 'appearance']);
   await driver.tab('tools');
   assert.deepEqual(driver.surface().state.draft.disabledTools, []);
   for (const name of ['apply_patch', 'edit_file']) {
@@ -659,7 +669,7 @@ test('tools read and save failures are isolated, preserve dirty state and protec
   await readFailure.tab('tools');
   assert.equal(readFailure.surface().view, 'error');
   assert.match(readFailure.surface().error, /非法 disabledTools/);
-  await readFailure.tab('sandbox');
+  await openSandboxPanel(readFailure);
   assert.equal(readFailure.surface().view, 'sandbox');
   await readFailure.tab('appearance');
   assert.equal(readFailure.surface().view, 'appearance');
@@ -889,7 +899,6 @@ test('history budget draft survives tabs and explicit save merges latest root wi
   await driver.send(INPUT_EVENTS.SUBMIT);
   const models = driver.surface().state;
   await driver.tab('tools');
-  await driver.tab('sandbox');
   await driver.tab('appearance');
   await driver.tab('general');
   assert.deepEqual(driver.surface().state, general);

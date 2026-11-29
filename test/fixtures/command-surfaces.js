@@ -10,7 +10,6 @@ const TABS = [
   {id: 'general', label: '常规'},
   {id: 'models', label: '模型与 Provider'},
   {id: 'tools', label: '工具'},
-  {id: 'sandbox', label: '沙箱'},
   {id: 'appearance', label: '外观'}
 ];
 
@@ -753,7 +752,7 @@ function createSurfaceFixtures() {
     'config-sandbox': [{
       kind: 'config',
       view: 'sandbox',
-      activeTab: 'sandbox',
+      activeTab: 'general',
       tabs: TABS,
       state: {
         draft: {mode: 'workspace-write', network: false, extraWritablePaths: ['/Users/fixture/data']},

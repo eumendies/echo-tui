@@ -47,6 +47,7 @@ type ConfigCommandData = {
   general?: ConfigStateSlot<GeneralConfigState>;
   models?: ConfigStateSlot<ConfigCommandState>;
   sandbox?: ConfigStateSlot<SandboxConfigState>;
+  sandboxOpen?: boolean; // 沙箱子面板是否处于打开状态；未打开时数据仍用于常规入口行摘要。
   statusLine?: StatusLineConfigState; // 常规 Tab 内状态栏显示项子面板的焦点状态；省略表示未进入。
   systemPrompt?: SystemPromptConfigState; // 常规 Tab 内的系统提示词子视图；与 Tab 草稿互不影响。
   tools?: ConfigStateSlot<ToolsConfigState>; // 主 Agent 工具页的独立草稿或读取错误。
@@ -69,10 +70,28 @@ const GENERAL_CONFIG_BASE_ROW_IDS = [
   'instructionFile',
   'systemPrompt',
   'activeTurnMessagePolicy',
+  'sandbox',
   'save'
 ] as const;
 
-type GeneralConfigRowId = typeof GENERAL_CONFIG_BASE_ROW_IDS[number] | 'toolApprovalModel';
+export type GeneralConfigRowId = typeof GENERAL_CONFIG_BASE_ROW_IDS[number] | 'toolApprovalModel';
+
+/** 常规页的语义分组：分组与行顺序由 command 层给出，列宽与排版由渲染层决定。 */
+export type GeneralConfigGroup = {
+  id: string; // 分组稳定标识。
+  label: string; // 分组标题。
+  rowIds: GeneralConfigRowId[]; // 该组当前实际存在的设置行。
+};
+
+const GENERAL_CONFIG_GROUP_DEFINITIONS: ReadonlyArray<{id: string; label: string; rows: readonly GeneralConfigRowId[]}> = [
+  {id: 'session', label: '会话与界面', rows: ['renderMode', 'historyRenderLineLimit', 'checkUpdatesOnStartup', 'autoCompressImages', 'mouseInteraction', 'defaultInteractionMode', 'activeTurnMessagePolicy', 'reasoningSummary']},
+  {id: 'context', label: '上下文与预算', rows: ['compactionThreshold', 'skillCatalogRatio', 'slashSuggestionLimit']},
+  {id: 'approval', label: '工具与审批', rows: ['toolApprovalMode', 'toolApprovalModel', 'titleModel']},
+  {id: 'project', label: '项目与提示词', rows: ['instructionFile', 'systemPrompt']},
+  {id: 'statusline', label: '状态栏', rows: ['statusLine']},
+  {id: 'sandbox', label: '沙箱', rows: ['sandbox']},
+  {id: 'save', label: '保存', rows: ['save']}
+];
 
 /**
  * 根据常规草稿投影当前真实行集合；handler 和 renderer 必须共享该结果以避免动态焦点错位。
@@ -83,6 +102,14 @@ function getGeneralConfigRowIds(state: Pick<GeneralConfigState, 'draft'>): Gener
     rows.splice(rows.indexOf('toolApprovalMode') + 1, 0, 'toolApprovalModel');
   }
   return rows;
+}
+
+/** 投影当前草稿下实际可用的分组；动态审批模型行不存在时不会出现在组内。 */
+export function getGeneralConfigGroups(state: Pick<GeneralConfigState, 'draft'>): GeneralConfigGroup[] {
+  const present = new Set(getGeneralConfigRowIds(state));
+  return GENERAL_CONFIG_GROUP_DEFINITIONS
+    .map((group) => ({id: group.id, label: group.label, rowIds: group.rows.filter((rowId) => present.has(rowId))}))
+    .filter((group) => group.rowIds.length > 0);
 }
 
 /**
@@ -101,7 +128,6 @@ const CONFIG_TABS: ReadonlyArray<{id: ConfigTabId; label: string}> = [
   {id: 'general', label: '常规'},
   {id: 'models', label: '模型与 Provider'},
   {id: 'tools', label: '工具'},
-  {id: 'sandbox', label: '沙箱'},
   {id: 'appearance', label: '外观'}
 ];
 
@@ -175,13 +201,33 @@ function createConfigSurface(data: ConfigCommandData): ConfigCommandSurface {
     };
   }
 
+  if (data.sandboxOpen) {
+    if (data.sandbox?.state) {
+      return {kind: 'config', view: 'sandbox', activeTab: data.activeTab, tabs, state: structuredClone(data.sandbox.state)};
+    }
+
+    return {
+      kind: 'config',
+      view: 'error',
+      activeTab: data.activeTab,
+      tabs,
+      error: data.sandbox?.error || '沙箱设置不可用'
+    };
+  }
+
   const slot = data[data.activeTab];
   if (slot?.error) {
     return {kind: 'config', view: 'error', activeTab: data.activeTab, tabs, error: slot.error};
   }
 
   if (data.activeTab === 'general' && data.general?.state) {
-    return {kind: 'config', view: 'general', activeTab: data.activeTab, tabs, state: structuredClone(data.general.state)};
+    return {
+      kind: 'config',
+      view: 'general',
+      activeTab: data.activeTab,
+      tabs,
+      state: {...structuredClone(data.general.state), sandboxSummary: formatSandboxSummary(data.sandbox)}
+    };
   }
 
   if (data.activeTab === 'models' && data.models?.state) {
@@ -196,18 +242,40 @@ function createConfigSurface(data: ConfigCommandData): ConfigCommandSurface {
   }
 
   if (data.activeTab === 'appearance' && data.appearance?.state) {
-    return {kind: 'config', view: 'appearance', activeTab: data.activeTab, tabs, state: structuredClone(data.appearance.state)};
+    const statusLineSegments = data.general?.state?.draft.statusLineSegments;
+    return {
+      kind: 'config',
+      view: 'appearance',
+      activeTab: data.activeTab,
+      tabs,
+      state: {...structuredClone(data.appearance.state), ...(statusLineSegments ? {statusLineSegments: {...statusLineSegments}} : {})}
+    };
   }
 
   if (data.activeTab === 'tools' && data.tools?.state) {
     return {kind: 'config', view: 'tools', activeTab: data.activeTab, tabs, state: structuredClone(data.tools.state)};
   }
 
-  if (data.activeTab === 'sandbox' && data.sandbox?.state) {
-    return {kind: 'config', view: 'sandbox', activeTab: data.activeTab, tabs, state: structuredClone(data.sandbox.state)};
+  return {kind: 'config', view: 'error', activeTab: data.activeTab, tabs, error: '配置页面未初始化'};
+}
+
+/** 常规页「沙箱设置」入口行摘要：只投影数量与档位，不展开草稿内容。 */
+function formatSandboxSummary(slot: ConfigCommandData['sandbox']): string {
+  if (slot?.error) {
+    return '读取失败';
   }
 
-  return {kind: 'config', view: 'error', activeTab: data.activeTab, tabs, error: '配置页面未初始化'};
+  if (!slot?.state) {
+    return '打开设置';
+  }
+
+  const mode = slot.state.draft.mode === 'off'
+    ? '关闭'
+    : slot.state.draft.mode === 'read-only'
+      ? '只读'
+      : '工作区可写';
+  const paths = slot.state.draft.extraWritablePaths.length;
+  return `${mode} · 网络${slot.state.draft.network ? '开' : '关'} · ${paths} 个目录`;
 }
 
 function createInitialConfigState(initialDraft: LlmConfigDraft): ConfigCommandState {
@@ -433,14 +501,12 @@ function createConfigTabs(data: ConfigCommandData): ConfigSurfaceTab[] {
   return CONFIG_TABS.map((tab) => {
     const slot = data[tab.id];
     const dirty = tab.id === 'general'
-      ? isGeneralConfigDirty(data.general?.state)
+      ? isGeneralConfigDirty(data.general?.state) || isSandboxConfigDirty(data.sandbox?.state)
       : tab.id === 'models'
         ? isModelConfigDirty(data.models?.state)
         : tab.id === 'tools'
           ? isToolsConfigDirty(data.tools?.state)
-          : tab.id === 'sandbox'
-            ? isSandboxConfigDirty(data.sandbox?.state)
-            : false;
+          : false;
     return {
       ...tab,
       ...(slot?.error ? {status: 'error' as const} : dirty ? {status: 'dirty' as const} : {})

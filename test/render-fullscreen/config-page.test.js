@@ -1,0 +1,454 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {createTuiTheme} = require('../../src/config/theme-config');
+const {DEFAULT_APP_SETTINGS, DEFAULT_RENDER_PREFERENCES} = require('../../src/config/app-settings-config');
+const {createComposer} = require('../../src/input/composer');
+const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
+const {resolveFooterTheme, tokenText} = require('../../src/render/colors');
+const {getGeneralConfigGroups, getGeneralConfigRowIds} = require('../../src/commands/config/state');
+const {surfaceScrollMetrics} = require('../../src/render/footer/surface-metrics');
+const {pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/surfaces');
+const {composeFullscreenFrame, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
+
+const theme = createTuiTheme({});
+const TABS = [{id: 'general', label: '常规'}, {id: 'models', label: '模型与 Provider'}, {id: 'tools', label: '工具'}, {id: 'appearance', label: '外观'}];
+
+function createDraft() {
+  return {
+    activeTurnMessagePolicy: 'pending',
+    agentInstructionFileName: 'AGENTS.md',
+    autoCompressImages: true,
+    checkUpdatesOnStartup: true,
+    compactionThresholdRatio: 0.8,
+    defaultInteractionMode: 'normal',
+    historyRenderLineLimit: 1000,
+    mouseInteractionEnabled: false,
+    renderMode: 'inline',
+    skillCatalogContextRatio: 0.02,
+    showReasoningSummary: true,
+    slashSuggestionMaxVisible: 8,
+    statusLineSegments: {approval: true, contextUsage: true, dir: true, effort: true, model: true, rate: true, title: true},
+    titleGenerationEnabled: true,
+    toolApprovalMode: 'manual'
+  };
+}
+
+function generalState(overrides = {}) {
+  return {
+    approvalModelProfiles: [],
+    draft: createDraft(),
+    initialDraftFingerprint: '',
+    savedRenderMode: 'inline',
+    selectedIndex: 0,
+    systemPromptSummary: {kind: 'builtin'},
+    sandboxSummary: '工作区可写 · 网络开 · 1 个目录',
+    ...overrides
+  };
+}
+
+function generalSurface(overrides = {}) {
+  const state = generalState(overrides);
+  const rows = getGeneralConfigRowIds(state);
+  return {
+    kind: 'config',
+    view: 'general',
+    activeTab: 'general',
+    tabs: TABS,
+    state: {...state, selectedIndex: rows.indexOf('renderMode')}
+  };
+}
+
+function systemPromptReadSurface(content) {
+  return {
+    kind: 'config',
+    view: 'systemPrompt',
+    activeTab: 'general',
+    tabs: TABS,
+    state: {
+      baseContent: content,
+      confirmIndex: 0,
+      dynamicSections: [],
+      global: {exists: false, filePath: '/home/.echo/SYSTEM.md', lines: 0},
+      menuRows: [],
+      mode: 'read',
+      pendingOverwrites: false,
+      project: {exists: true, filePath: '/repo/SYSTEM.md', lines: content.split('\n').length},
+      selectedIndex: 0,
+      sourceKind: 'project',
+      target: 'project'
+    }
+  };
+}
+
+function systemPromptEditSurface(content) {
+  return {
+    kind: 'config',
+    view: 'systemPrompt',
+    activeTab: 'general',
+    tabs: TABS,
+    state: {
+      baseContent: '',
+      confirmIndex: 0,
+      draft: createComposer(content),
+      dynamicSections: [],
+      global: {exists: false, filePath: '/home/.echo/SYSTEM.md', lines: 0},
+      menuRows: [],
+      mode: 'edit',
+      pendingOverwrites: false,
+      project: {exists: true, filePath: '/repo/SYSTEM.md', lines: content.split('\n').length},
+      selectedIndex: 0,
+      sourceKind: 'project',
+      target: 'project'
+    }
+  };
+}
+
+function render(surface, options = {}) {
+  const layout = renderPageSurface(surface, {width: 100, rows: 24, theme, view: {focusedPane: 'list', scroll: {}}, ...options});
+  assert.notEqual(layout, null);
+  return layout;
+}
+
+test('the config page fills the frame with four tabs and general groups', () => {
+  const layout = render(generalSurface());
+  const text = layout.lines.map(stripAnsi);
+
+  assert.equal(layout.lines.length, 24);
+  assert.equal(text[0], '配置中心');
+  assert.match(text[1], /常规/);
+  assert.match(text[1], /模型与 Provider/);
+  assert.match(text[1], /工具/);
+  assert.match(text[1], /外观/);
+  assert.doesNotMatch(text[1], /沙箱/);
+  assert.match(text.join('\n'), /设置分组/);
+  assert.match(text.join('\n'), /设置详情/);
+  assert.match(text.join('\n'), /会话与界面/);
+  assert.match(text.join('\n'), /沙箱/);
+  assert.match(text[23], /分组/);
+  assert.doesNotMatch(text.join('\n'), /\d+ \/ \d+/);
+  for (const line of layout.lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(100));
+  }
+});
+
+test('group focus enters fields, moves inside the group, and renders inline editing', () => {
+  const surface = generalSurface();
+  const content = render(surface, {view: {focusedPane: 'content', scroll: {}}});
+  assert.match(content.lines.map(stripAnsi).join('\n'), /▌ 设置详情/);
+  assert.match(content.lines.map(stripAnsi).join('\n'), /▌ 渲染模式/);
+
+  const rows = getGeneralConfigRowIds(surface.state);
+  const editing = render({...surface, state: {...surface.state, selectedIndex: rows.indexOf('compactionThreshold'), inlineEdit: {replace: true, rowId: 'compactionThreshold', text: '75'}}}, {view: {focusedPane: 'content', scroll: {}}});
+  assert.match(editing.lines.map(stripAnsi).join('\n'), /75▏/);
+});
+
+test('the models page shows the provider list and detail side by side', () => {
+  const state = {
+    draft: {
+      providers: [{id: 'chat', label: 'Chat', preset: 'openai-chat-compatible-api', apiKey: 'key', models: [{id: 'm1', model: 'gpt-chat'}]}],
+      selectedModelId: 'm1',
+      rootConfig: {}
+    },
+    editBuffer: '',
+    editReplacePending: false,
+    formIndex: 0,
+    headerDetailIndex: 0,
+    headerIndex: 0,
+    initialDraftFingerprint: '',
+    mode: 'list',
+    modelDetailIndex: 0,
+    modelIndex: 0,
+    presetIndex: 0,
+    providerIndex: 0
+  };
+  const layout = render({kind: 'config', view: 'models', activeTab: 'models', tabs: TABS, state, rows: []});
+  const lines = layout.lines.map(stripAnsi);
+  const text = lines.join('\n');
+
+  assert.match(text, /Providers/);
+  assert.match(text, /Chat/);
+  assert.match(text, /详情/);
+  assert.equal(lines[5].split('│')[1].trim(), '');
+  assert.match(lines[6], /Chat \/ 配置/);
+  assert.match(lines[7], /OpenAI Chat Compatible API/);
+  assert.match(lines[8], /Provider 类型/);
+  assert.match(text, /API Key/);
+  assert.match(text, /\+ 新增 Provider/);
+  assert.match(text, /保存更改/);
+});
+
+test('model page action rows use action and danger colors', () => {
+  const state = {
+    draft: {
+      providers: [{id: 'chat', label: 'Chat', preset: 'openai-chat-compatible-api', apiKey: 'key', models: [{id: 'm1', model: 'gpt-chat'}]}],
+      selectedModelId: 'm1',
+      rootConfig: {}
+    },
+    editBuffer: '',
+    editReplacePending: false,
+    formIndex: 0,
+    headerDetailIndex: 0,
+    headerIndex: 0,
+    initialDraftFingerprint: '',
+    mode: 'form',
+    modelDetailIndex: 0,
+    modelIndex: 0,
+    presetIndex: 0,
+    providerIndex: 0
+  };
+  const rows = [
+    {kind: 'preset'},
+    {kind: 'field', field: 'apiKey'},
+    {kind: 'addModel'},
+    {kind: 'listModels'},
+    {kind: 'deleteProvider'},
+    {kind: 'save'}
+  ];
+  const layout = render({kind: 'config', view: 'models', activeTab: 'models', tabs: TABS, state, rows}, {rows: 26, view: {focusedPane: 'content', scroll: {}}});
+  const footerTheme = resolveFooterTheme(theme);
+  const rightLine = (text) => layout.lines.find((line) => stripAnsi(line.split('│')[1] ?? '').includes(text));
+  const addModel = rightLine('+ 新增模型');
+  const deleteProvider = rightLine('删除 Provider');
+  const save = rightLine('保存更改');
+
+  assert.ok(addModel);
+  assert.ok(addModel.includes(tokenText(footerTheme, 'accentStrong', '+ 新增模型')));
+  assert.ok(deleteProvider);
+  assert.ok(deleteProvider.includes(tokenText(footerTheme, 'danger', '删除 Provider')));
+  assert.ok(save);
+  assert.ok(save.includes(tokenText(footerTheme, 'accentStrong', '保存更改')));
+});
+
+test('model detail rows follow whether the provider supports reasoning effort', () => {
+  const createSurface = (preset, modelDetailIndex) => ({
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    state: {
+      draft: {
+        providers: [{id: 'p', label: 'P', preset, apiKey: 'key', models: [{id: 'm', model: 'm1'}]}],
+        selectedModelId: 'm',
+        rootConfig: {}
+      },
+      editBuffer: '',
+      editReplacePending: false,
+      formIndex: 0,
+      headerDetailIndex: 0,
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'modelDetail',
+      modelDetailIndex,
+      modelIndex: 0,
+      presetIndex: 0,
+      providerIndex: 0
+    },
+    rows: []
+  });
+
+  const fake = createSurface('fake-agent', 2);
+  const fakeSelected = render(fake, {rows: 26, view: {focusedPane: 'content', scroll: {}}});
+  assert.doesNotMatch(fakeSelected.lines.map(stripAnsi).join('\n'), /默认 Effort/);
+  assert.match(fakeSelected.lines.map(stripAnsi).join('\n'), /▌ 设为默认模型/);
+
+  const fakeDelete = render({...fake, state: {...fake.state, modelDetailIndex: 3}}, {rows: 26, view: {focusedPane: 'content', scroll: {}}});
+  assert.match(fakeDelete.lines.map(stripAnsi).join('\n'), /▌ 删除模型/);
+
+  const effort = render(createSurface('openai-chat-compatible-api', 2), {rows: 26, view: {focusedPane: 'content', scroll: {}}});
+  assert.match(effort.lines.map(stripAnsi).join('\n'), /▌ 默认 Effort/);
+});
+
+test('tools and appearance pages render toggles and a theme preview', () => {
+  const tools = render({
+    kind: 'config',
+    view: 'tools',
+    activeTab: 'tools',
+    tabs: TABS,
+    state: {
+      draft: {disabledTools: ['bash']},
+      items: [
+        {names: ['read_files'], label: 'read_files', description: '读取文件', available: true},
+        {names: ['run_bash_command'], label: 'bash', description: '运行命令', available: true}
+      ],
+      initialDraftFingerprint: '',
+      selectedIndex: 0
+    }
+  });
+  assert.match(tools.lines.map(stripAnsi).join('\n'), /主 Agent 工具/);
+  assert.match(tools.lines.map(stripAnsi).join('\n'), /● read_files/);
+
+  const appearance = render({
+    kind: 'config',
+    view: 'appearance',
+    activeTab: 'appearance',
+    tabs: TABS,
+    state: {
+      selectedIndex: 0,
+      themes: [
+        {id: 'default', label: 'Echo Default', description: '默认主题', selected: true, preview: theme},
+        {id: 'paper-light', label: 'Paper Light', description: '浅色主题', selected: false}
+      ]
+    }
+  });
+  const text = appearance.lines.map(stripAnsi).join('\n');
+  assert.match(text, /内置主题/);
+  assert.match(text, /实时预览/);
+  assert.equal(text.split('\n')[5].split('│')[1].trim(), '');
+  assert.match(text, /Echo Default/);
+  assert.match(text, /视口锚点/);
+  assert.match(text, /Read files/);
+  assert.match(text, /frame-layout\.ts/);
+  assert.match(text, /viewport\.anchor/);
+  assert.match(text, /总结这次改动/);
+  assert.match(text, /gpt-5\.4/);
+
+  const hiddenStatusSegments = render({
+    kind: 'config',
+    view: 'appearance',
+    activeTab: 'appearance',
+    tabs: TABS,
+    state: {
+      selectedIndex: 0,
+      statusLineSegments: {...DEFAULT_APP_SETTINGS.statusLineSegments, dir: false, model: false},
+      themes: [{id: 'default', label: 'Echo Default', description: '默认主题', selected: true, preview: theme}]
+    }
+  });
+  const hiddenStatusText = hiddenStatusSegments.lines.map(stripAnsi).join('\n');
+  assert.doesNotMatch(hiddenStatusText, /gpt-5\.4/);
+  assert.doesNotMatch(hiddenStatusText, /echo_tui/);
+});
+
+test('the sandbox subpage renders its rows and the discard page centers the options', () => {
+  const sandbox = render({
+    kind: 'config',
+    view: 'sandbox',
+    activeTab: 'general',
+    tabs: TABS,
+    state: {draft: {mode: 'read-only', network: false, extraWritablePaths: ['/tmp/a']}, initialDraftFingerprint: '', selectedIndex: 0}
+  });
+  assert.match(sandbox.lines.map(stripAnsi).join('\n'), /沙箱档位\s+只读/);
+  assert.match(sandbox.lines.map(stripAnsi).join('\n'), /保存沙箱设置/);
+  assert.ok(sandbox.lines.join('\n').includes(tokenText(resolveFooterTheme(theme), 'danger', '  ↳ /tmp/a')));
+
+  const discard = render({kind: 'config', view: 'discardConfirm', activeTab: 'general', tabs: TABS, dirtyTabs: ['常规', '沙箱'], selectedIndex: 0});
+  assert.match(discard.lines.map(stripAnsi).join('\n'), /放弃未保存的更改/);
+  assert.match(discard.lines.map(stripAnsi).join('\n'), /继续编辑/);
+  assert.ok(discard.lines.join('\n').includes(tokenText(resolveFooterTheme(theme), 'danger', '放弃并关闭')));
+});
+
+test('system prompt and status line subpages render as full pages', () => {
+  const menu = render({
+    kind: 'config',
+    view: 'systemPrompt',
+    activeTab: 'general',
+    tabs: TABS,
+    state: {
+      baseContent: 'builtin prompt',
+      confirmIndex: 0,
+      dynamicSections: [],
+      global: {exists: false, filePath: '/home/.echo/SYSTEM.md', lines: 0},
+      menuRows: [
+        {id: 'view', available: true},
+        {id: 'editProject', available: true},
+        {id: 'back', available: true}
+      ],
+      mode: 'menu',
+      pendingOverwrites: false,
+      project: {exists: false, filePath: '/repo/SYSTEM.md', lines: 0},
+      selectedIndex: 0,
+      sourceKind: 'builtin',
+      target: 'project'
+    }
+  });
+  assert.match(menu.lines.map(stripAnsi).join('\n'), /查看当前生效的提示词/);
+  assert.match(menu.lines.map(stripAnsi).join('\n'), /编辑项目 SYSTEM\.md/);
+
+  const read = render(systemPromptReadSurface(Array.from({length: 20}, (_value, index) => `第 ${index + 1} 行提示词`).join('\n')));
+  assert.match(read.lines.map(stripAnsi).join('\n'), /只读 · 项目 SYSTEM\.md/);
+  assert.match(read.lines.map(stripAnsi).join('\n'), /1 │ 第 1 行提示词/);
+
+  const statusLine = render({
+    kind: 'config',
+    view: 'statusLine',
+    activeTab: 'general',
+    tabs: TABS,
+    state: {selectedIndex: 0},
+    segments: {approval: true, contextUsage: true, dir: false, effort: true, model: true, rate: true, title: true}
+  });
+  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /状态栏显示项/);
+  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /全部工具已授权\s+开/);
+  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /目录\s+关/);
+  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /保存常规设置/);
+});
+
+test('system prompt read metrics and page share the same geometry', () => {
+  const rows = 26;
+  const width = 100;
+  // 85 列：页面正文 87 列不折行，inline 面板 83 列会折成两行。
+  const narrow = systemPromptReadSurface(Array.from({length: 60}, (_value, index) => `${String(index + 1).padStart(2, '0')} ${'x'.repeat(82)}`).join('\n'));
+  const bodyHeight = pageSurfaceBodyHeight(narrow, rows);
+  const metrics = surfaceScrollMetrics(narrow, {width, bodyHeight, presentation: 'page'});
+
+  assert.equal(bodyHeight, 19);
+  assert.equal(metrics.windowSize, 17);
+  assert.equal(metrics.maxScroll, 43);
+
+  const bottom = render(narrow, {rows, view: {focusedPane: 'list', scroll: {read: metrics.maxScroll}}});
+  const bottomText = bottom.lines.map(stripAnsi).join('\n');
+  assert.match(bottomText, /44 │ 44 /);
+  assert.match(bottomText, /60 │ 60 /);
+  assert.doesNotMatch(bottomText, /43 │ 43 /);
+  assert.equal(stripAnsi(bottom.lines[22]).trim(), '60 │ 60 ' + 'x'.repeat(82));
+
+  const previous = render(narrow, {rows, view: {focusedPane: 'list', scroll: {read: metrics.maxScroll - 1}}});
+  assert.notDeepEqual(previous.lines, bottom.lines);
+
+  const over = render(narrow, {rows, view: {focusedPane: 'list', scroll: {read: metrics.maxScroll + 3}}});
+  assert.deepEqual(over.lines, bottom.lines);
+
+  // 92 列：页面正文和滚动上界都要按两行折行，maxScroll 仍须一致。
+  const wrapped = systemPromptReadSurface(Array.from({length: 60}, (_value, index) => `${String(index + 1).padStart(2, '0')} ${'y'.repeat(89)}`).join('\n'));
+  const wrappedMetrics = surfaceScrollMetrics(wrapped, {width, bodyHeight: pageSurfaceBodyHeight(wrapped, rows), presentation: 'page'});
+  assert.equal(wrappedMetrics.windowSize, 17);
+  assert.equal(wrappedMetrics.maxScroll, 103);
+});
+
+test('system prompt edit window keeps the composer cursor visible', () => {
+  const rows = 26;
+  const content = Array.from({length: 40}, (_value, index) => `第 ${index + 1} 行内容`).join('\n');
+  const layout = render(systemPromptEditSurface(content), {rows});
+  const text = layout.lines.map(stripAnsi).join('\n');
+
+  assert.ok(layout.cursorRow < rows);
+  assert.match(stripAnsi(layout.lines[layout.cursorRow]), /第 40 行内容/);
+  assert.match(text, /第 40 行内容/);
+  assert.doesNotMatch(text, /第 1 行内容/);
+});
+
+test('tiny terminals degrade to a single resize hint', () => {
+  const layout = render(generalSurface(), {width: 28, rows: 10});
+  assert.equal(layout.lines.length, 10);
+  assert.match(stripAnsi(layout.lines[0]), /Resize terminal · Esc/);
+});
+
+test('the fullscreen frame hands the whole screen to config', () => {
+  const layout = renderFullscreenFrameLayout({
+    composer: createComposer('draft'),
+    commandSurface: generalSurface(),
+    commandView: {focusedPane: 'list', scroll: {}},
+    footerInteractionId: 'command-session',
+    pending: null,
+    working: null,
+    statusLine: {projectName: 'echo_tui', model: {kind: 'default', label: 'gpt-4o'}, mode: 'idle'},
+    theme,
+    renderPreferences: DEFAULT_RENDER_PREFERENCES,
+    mouseInteractionEnabled: true,
+    rows: 20,
+    width: 100
+  });
+
+  assert.equal(layout.windowRows, 0);
+  assert.equal(layout.footer.lines.length, 20);
+  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+});

@@ -1,4 +1,4 @@
-import {listBuiltinThemes, readTuiTheme, readTuiThemeBaseId, selectBuiltinTheme} from '../../config/theme-config';
+import {listBuiltinThemes, readBuiltinTheme, readTuiTheme, readTuiThemeBaseId, selectBuiltinTheme} from '../../config/theme-config';
 
 import type {CommandHostApp} from '../../types/command';
 import type {AppContext} from '../state/app-context';
@@ -36,12 +36,16 @@ function createSettingsCommandPorts(options: SettingsCommandPortOptions): Pick<C
     theme: {
       listThemes() {
         const currentThemeId = readTuiThemeBaseId();
-        return listBuiltinThemes().map((theme) => ({
-          description: theme.description,
-          id: theme.id,
-          label: theme.label,
-          selected: theme.id === currentThemeId
-        }));
+        return listBuiltinThemes().map((theme) => {
+          const resolved = readBuiltinTheme(theme.id);
+          return {
+            description: theme.description,
+            id: theme.id,
+            label: theme.label,
+            ...(resolved ? {preview: resolved} : {}),
+            selected: theme.id === currentThemeId
+          };
+        });
       },
       selectTheme(themeId: string) {
         const result = selectBuiltinTheme(themeId);

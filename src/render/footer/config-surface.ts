@@ -90,37 +90,7 @@ function renderConfigSurface(commandSurface: ConfigCommandSurface, width: number
 function renderGeneralView(state: GeneralConfigState, tabs: ConfigSurfaceTab[], activeTab: ConfigTabId, columns: number, maxLines: number | undefined, theme: FooterTheme): string[] {
   const width = boxWidth(columns);
   const rowIds = getGeneralConfigRowIds(state);
-  const rows = rowIds.map((rowId) => {
-    if (rowId === 'compactionThreshold') return {label: '自动压缩阈值', value: `${Math.round(state.draft.compactionThresholdRatio * 100)}%`};
-    if (rowId === 'skillCatalogRatio') return {label: '技能列表上下文占比上限', value: `${Math.round(state.draft.skillCatalogContextRatio * 100)}%`};
-    if (rowId === 'slashSuggestionLimit') return {label: 'Slash 建议最多显示', value: `${state.draft.slashSuggestionMaxVisible} 条`};
-    if (rowId === 'reasoningSummary') return {label: '显示推理摘要', value: state.draft.showReasoningSummary ? '开' : '关'};
-    if (rowId === 'statusLine') return {label: '状态栏显示项', value: formatStatusLineSegmentsSummary(state.draft.statusLineSegments)};
-    if (rowId === 'historyRenderLineLimit') return {label: '历史重绘预算', value: state.draft.historyRenderLineLimit === 0 ? '不限' : `约 ${state.draft.historyRenderLineLimit.toLocaleString('en-US')} 行`};
-    if (rowId === 'mouseInteraction') return {label: 'UI 鼠标交互', value: state.draft.mouseInteractionEnabled ? '开' : '关'};
-    if (rowId === 'renderMode') return {label: '渲染模式', value: state.draft.renderMode === 'fullscreen' ? '全屏渲染' : '就地渲染'};
-    if (rowId === 'defaultInteractionMode') return {label: '默认启动模式', value: state.draft.defaultInteractionMode};
-    if (rowId === 'autoCompressImages') return {label: '超限图片自动压缩', value: state.draft.autoCompressImages ? '开' : '关'};
-    if (rowId === 'checkUpdatesOnStartup') return {label: '启动时检查更新', value: state.draft.checkUpdatesOnStartup ? '开' : '关'};
-    if (rowId === 'toolApprovalMode') return {label: '工具审批模式', value: state.draft.toolApprovalMode};
-    if (rowId === 'toolApprovalModel') {
-      const profile = state.approvalModelProfiles.find((candidate) => candidate.id === state.draft.toolApprovalModelProfileId);
-      return {label: '自动审批模型', value: profile ? `${profile.model} (${profile.provider})` : '未配置（无法保存 auto）'};
-    }
-    if (rowId === 'titleModel') {
-      const profile = state.approvalModelProfiles.find((candidate) => candidate.id === state.draft.titleGenerationModelProfileId);
-      const value = !state.draft.titleGenerationEnabled
-        ? '不生成'
-        : profile
-          ? `${profile.model} (${profile.provider})`
-          : '跟随当前模型';
-      return {label: '标题生成模型', value};
-    }
-    if (rowId === 'instructionFile') return {label: '项目指令文件', value: state.draft.agentInstructionFileName};
-    if (rowId === 'systemPrompt') return {label: '系统提示词', value: describeSystemPromptSourceKind(state.systemPromptSummary.kind)};
-    if (rowId === 'activeTurnMessagePolicy') return {label: '响应期间发送消息', value: state.draft.activeTurnMessagePolicy === 'steer' ? '即时引导' : '排队'};
-    return {label: '保存常规设置', value: '写入 ~/.echo/config.json', action: true};
-  });
+  const rows = rowIds.map((rowId) => describeGeneralConfigRow(state, rowId));
   const selectedRow = rowIds[state.selectedIndex];
   const hint = selectedRow === 'historyRenderLineLimit'
     ? '控制恢复会话时渲染的消息行数，不影响模型上下文；回看受终端滚动历史上限限制'
@@ -161,6 +131,40 @@ function renderGeneralView(state: GeneralConfigState, tabs: ConfigSurfaceTab[], 
     lines.push(bottom(width, theme));
   }
   return lines;
+}
+
+/** 常规设置的展示文本；inline 面板与 fullscreen 页面共用同一份标签与取值。 */
+export function describeGeneralConfigRow(state: GeneralConfigState, rowId: string): {action?: boolean; label: string; value: string} {
+  if (rowId === 'compactionThreshold') return {label: '自动压缩阈值', value: `${Math.round(state.draft.compactionThresholdRatio * 100)}%`};
+  if (rowId === 'skillCatalogRatio') return {label: '技能列表上下文占比上限', value: `${Math.round(state.draft.skillCatalogContextRatio * 100)}%`};
+  if (rowId === 'slashSuggestionLimit') return {label: 'Slash 建议最多显示', value: `${state.draft.slashSuggestionMaxVisible} 条`};
+  if (rowId === 'reasoningSummary') return {label: '显示推理摘要', value: state.draft.showReasoningSummary ? '开' : '关'};
+  if (rowId === 'statusLine') return {label: '状态栏显示项', value: formatStatusLineSegmentsSummary(state.draft.statusLineSegments)};
+  if (rowId === 'historyRenderLineLimit') return {label: '历史重绘预算', value: state.draft.historyRenderLineLimit === 0 ? '不限' : `约 ${state.draft.historyRenderLineLimit.toLocaleString('en-US')} 行`};
+  if (rowId === 'mouseInteraction') return {label: 'UI 鼠标交互', value: state.draft.mouseInteractionEnabled ? '开' : '关'};
+  if (rowId === 'renderMode') return {label: '渲染模式', value: state.draft.renderMode === 'fullscreen' ? '全屏渲染' : '就地渲染'};
+  if (rowId === 'defaultInteractionMode') return {label: '默认启动模式', value: state.draft.defaultInteractionMode};
+  if (rowId === 'autoCompressImages') return {label: '超限图片自动压缩', value: state.draft.autoCompressImages ? '开' : '关'};
+  if (rowId === 'checkUpdatesOnStartup') return {label: '启动时检查更新', value: state.draft.checkUpdatesOnStartup ? '开' : '关'};
+  if (rowId === 'toolApprovalMode') return {label: '工具审批模式', value: state.draft.toolApprovalMode};
+  if (rowId === 'toolApprovalModel') {
+    const profile = state.approvalModelProfiles.find((candidate) => candidate.id === state.draft.toolApprovalModelProfileId);
+    return {label: '自动审批模型', value: profile ? `${profile.model} (${profile.provider})` : '未配置（无法保存 auto）'};
+  }
+  if (rowId === 'titleModel') {
+    const profile = state.approvalModelProfiles.find((candidate) => candidate.id === state.draft.titleGenerationModelProfileId);
+    const value = !state.draft.titleGenerationEnabled
+      ? '不生成'
+      : profile
+        ? `${profile.model} (${profile.provider})`
+        : '跟随当前模型';
+    return {label: '标题生成模型', value};
+  }
+  if (rowId === 'instructionFile') return {label: '项目指令文件', value: state.draft.agentInstructionFileName};
+  if (rowId === 'systemPrompt') return {label: '系统提示词', value: describeSystemPromptSourceKind(state.systemPromptSummary.kind)};
+  if (rowId === 'sandbox') return {label: '沙箱设置', value: state.sandboxSummary || '打开设置'};
+  if (rowId === 'activeTurnMessagePolicy') return {label: '响应期间发送消息', value: state.draft.activeTurnMessagePolicy === 'steer' ? '即时引导' : '排队'};
+  return {action: true, label: '保存常规设置', value: '写入 ~/.echo/config.json'};
 }
 
 type ToolsRenderRow =
@@ -377,7 +381,7 @@ function renderSandboxView(state: SandboxConfigState, tabs: ConfigSurfaceTab[], 
   } else if (state.feedback) {
     lines.push(feedbackLine(width, state.feedback, theme));
   }
-  lines.push(line(width, dimHint(width, 'Tab 切换 · ↑/↓ 移动 · ←/→ 调整 · Enter 执行 · Esc 关闭'), theme));
+  lines.push(line(width, dimHint(width, 'Tab 切换 · ↑/↓ 移动 · ←/→ 调整 · Enter 执行 · Esc 返回'), theme));
   lines.push(bottom(width, theme));
   return lines;
 }

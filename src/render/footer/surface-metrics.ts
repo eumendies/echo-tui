@@ -10,9 +10,10 @@ import {calculateHooksDetailMaxScroll} from './hooks-surface';
 import {calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePagePreviewWidth} from './resume-surface/preview';
 import {calculateResumePanelPreviewMaxScroll} from './resume-surface/renderer';
 import {calculateStatusNavigation} from './status-surface';
+import {safeRenderWidth} from '../layout';
 import {resolveUsagePageWindows} from './usage-surface/page-windows';
 import {calculateUsageNavigation} from './usage-surface/renderer';
-import {projectSystemPromptRead} from './system-prompt-surface';
+import {projectSystemPromptRead, projectSystemPromptReadPage} from './system-prompt-surface';
 import {clampIndex} from './window';
 
 import type {CommandSurface, SurfaceScrollDomain, SurfaceScrollMetrics, SurfaceViewport} from '../../types/command';
@@ -122,12 +123,20 @@ function surfaceScrollMetrics(surface: CommandSurface, viewport: SurfaceViewport
   }
 
   if (surface.kind === 'config' && surface.view === 'systemPrompt') {
-    const projection = projectSystemPromptRead({
-      columns: width,
-      content: surface.state.baseContent,
-      maxLines,
-      offset: 0
-    });
+    // 页面与面板的正文宽度、可见行数不同：上界必须按当前呈现方式使用同一份投影。
+    const projection = viewport.presentation === 'page'
+      ? projectSystemPromptReadPage({
+          safeColumns: safeRenderWidth(width),
+          bodyHeight: maxLines,
+          content: surface.state.baseContent,
+          offset: 0
+        })
+      : projectSystemPromptRead({
+          columns: width,
+          content: surface.state.baseContent,
+          maxLines,
+          offset: 0
+        });
     return {domain, maxScroll: projection.maxScroll, windowSize: Math.max(1, projection.viewport)};
   }
 

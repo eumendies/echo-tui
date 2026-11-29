@@ -588,6 +588,20 @@ async function openConfigModelsTab(handler, session, host) {
   return host.session.getActive();
 }
 
+/** 从常规 Tab 打开沙箱子面板；沙箱不再占用独立 Tab。 */
+function openSandboxPanel(handler, host) {
+  let session = host.session.getActive();
+  const target = getGeneralConfigRowIds(session.surface.state).indexOf('sandbox');
+
+  for (let index = 0; index < target; index += 1) {
+    handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, host);
+    session = host.session.getActive();
+  }
+
+  handler.handleEvent(session, {type: INPUT_EVENTS.SUBMIT}, host);
+  return host.session.getActive();
+}
+
 test('resolveSlashCommand asks handlers in order and returns the first match', () => {
   const hits = [];
   const handlers = [
@@ -2151,13 +2165,8 @@ test('configCommandHandler edits sandbox draft, saves, and reaches discard confi
   const {calls, host} = createFakeHost();
   let session = startCommand(configCommandHandler, '/config', host);
 
-  // Tab 循环覆盖五个 Tab:general → models → tools → sandbox。
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
+  // 沙箱折叠进常规 Tab：定位入口行并进入子面板。
+  session = openSandboxPanel(configCommandHandler, host);
   assert.equal(session.surface.view, 'sandbox');
   assert.deepEqual(session.surface.state.draft, {mode: 'workspace-write', network: true, extraWritablePaths: []});
 
@@ -2229,7 +2238,7 @@ test('configCommandHandler edits sandbox draft, saves, and reaches discard confi
   assert.deepEqual(calls.savedSandboxDrafts[0], {mode: 'workspace-write', network: true, extraWritablePaths: ['/Users/me/code']});
   assert.match(session.surface.state.feedback, /已保存/);
 
-  // 未保存修改 → Esc 触发统一放弃确认,仅列出沙箱。
+  // 未保存修改 → 第一次 Esc 退出子面板，第二次 Esc 触发统一放弃确认。
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_UP}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_UP}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_UP}, host);
@@ -2239,13 +2248,16 @@ test('configCommandHandler edits sandbox draft, saves, and reaches discard confi
   assert.equal(session.surface.state.draft.network, false);
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, host);
   session = host.session.getActive();
+  assert.equal(session.surface.view, 'general');
+  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, host);
+  session = host.session.getActive();
   assert.equal(session.surface.view, 'discardConfirm');
   assert.deepEqual(session.surface.dirtyTabs, ['沙箱']);
 
   // Esc 返回继续编辑,再次 Esc 后选择放弃并关闭。
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, host);
   session = host.session.getActive();
-  assert.equal(session.surface.view, 'sandbox');
+  assert.equal(session.surface.view, 'general');
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, host);
   session = host.session.getActive();
   assert.equal(session.surface.view, 'discardConfirm');
@@ -2260,13 +2272,8 @@ test('configCommandHandler rejects sandbox path input beyond the limit without d
   const {host} = createFakeHost();
   let session = startCommand(configCommandHandler, '/config', host);
 
-  // Tab 三次进入沙箱面板,再两次下移进入添加目录输入模式(空列表时无标题行)。
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
+  // 从常规 Tab 进入沙箱面板,再两次下移进入添加目录输入模式(空列表时无标题行)。
+  session = openSandboxPanel(configCommandHandler, host);
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);

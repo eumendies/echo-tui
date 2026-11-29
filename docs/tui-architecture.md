@@ -246,7 +246,7 @@ direct skill invocation 的模型策略通过独立 typed 字段沿 `CommandStar
 | `transcript` | 清空当前 transcript、加载或分叉 session、追加本地 record、列出可复制 records 和可恢复 session metadata |
 | `clipboard` | 把格式化后的命令结果写入系统剪贴板，并返回结构化成功或失败结果 |
 | `model` | 为 `/model` 读取模型命令信息并持久化当前 session profile（同时清除旧 effort override）；为 `/effort` 保存当前 session effort，不改写用户级 LLM 配置 |
-| `config` | 为 `/config` 的常规、模型、工具与沙箱 Tab 分别读取/保存草稿，基于 provider 草稿列出远端模型；工具页只保存主 Agent 禁用名单，下一轮生效；设置保存后按变化类型执行 footer redraw 或 destructive replay |
+| `config` | 为 `/config` 的常规、模型、工具 Tab 与常规内沙箱分组分别读取/保存草稿，基于 provider 草稿列出远端模型；工具页只保存主 Agent 禁用名单，下一轮生效；设置保存后按变化类型执行 footer redraw 或 destructive replay |
 | `skills` | 为 `/skills` 和 direct skill invocation 提供 skill 列表、enabled descriptors、启停/model override 状态保存和注入文本创建 |
 | `mcp` | 为 `/mcp` 列出全局开关与各 server 状态（含传输类型、工具数量、诊断），保存 enabled 草稿并重载 MCP 工具集合 |
 | `memory` | 为 `/memory` 受控管理 user memory，以及当前 cwd 可访问的 global/project agent catalog 和 items；支持通过 facade 切换 user memory、agent catalog 和 agent item 的启停状态，handler 不直接访问文件系统或自行解析 project scope |
@@ -516,7 +516,7 @@ fullscreen 的模型、推理强度与会话切换浮层都由 `render-fullscree
 
 会话窗口的拖选复用同一套区域机制：窗口发布覆盖整个窗口的 `transcript/select` 点击区域（遮挡型浮层打开时不发布，瞬态通知仍发布），路由层在按下时建立拖拽会话，此后绕过命中、按钮与修饰键判定持续派发 `start/move/end`，释放即结束，单击不复制；拖拽阶段是 `PointerHandler` 的可选入口，与 hover/点击分开，既有 handler 无需处理新阶段。选区身份是「行缓冲绝对行 + 显示列」而非屏幕行，窗口切片因此同时返回首行下标与已提交行数。职责分三层：`transcript/selection.ts` 只做纯计算（按显示列切片、宽字符整字保留、提取纯文本、给单行叠加选中背景——区间内每遇 SGR 重压一次、离开时恢复该位置本应有的背景，解析要整段跳过 `38`/`48`/`58` 的扩展色参数，`38;2;0;…` 里的 0 不是 reset）；`transcript/selection-controller.ts` 持有选区与拖拽状态、做屏幕坐标↔缓冲行换算，并实现 `FullscreenAppRenderer.selection` 端口；renderer 只负责在绘帧前同步几何、把高亮合进帧，以及在滚动后触发重钳制。高亮在会话行合成前叠加，遮挡型浮层打开时不绘制，流式尾部不参与。选中文本由 fullscreen 装配的拖选处理调 `writeClipboardText` 写剪贴板，inline 后端没有该端口；Esc 先清选区再走中断链，启动、resize 恢复与投影重建一并清空。
 
-fullscreen 还支持**整屏页面**：`src/render-fullscreen/surfaces/` 以 surface kind 分派页面渲染器，页面返回恰好 `rows` 行并把布局的 `windowRows` 置为 0，因此同屏没有会话窗口、footer 首行槽位与浮层，关闭后由下一次绘制恢复。呈现方式是后端的决定，surface 数据与 command handler 都不携带该信息；未迁移的 kind 继续复用共享面板渲染器。页面内容区的可用行数由 `pageSurfaceBodyHeight()` 推导，视图端口用同一份预算与同一份投影计算滚动上界——`src/render/footer/resume-surface/preview.ts` 提供面板的「单行摘要」与页面的「角色行 + 折行正文」两种投影，两者与滚动上界共用同一实现。`/resume` 是第一个迁移的 surface：标题、宽终端双栏（窄终端单栏按焦点切换）、按「今天 / 昨天 / 更早」分组的会话列表、折行预览与可见行区间、翻页与首尾键位；删除确认仍使用独立 `confirm` surface，只改由通用确认页呈现，因此 `src/commands/` 的删除状态机不变。页面外壳不渲染页眉：六个整屏页面（`/resume`、确认页、文件选择器、`/usage`、`/copy`、`/diff`）都在首行显示标题，产品名与命令面包屑不再占行，省下的行全部交给主体，`RESUME_PAGE_CHROME_ROWS` 因此是 10。
+fullscreen 还支持**整屏页面**：`src/render-fullscreen/surfaces/` 以 surface kind 分派页面渲染器，页面返回恰好 `rows` 行并把布局的 `windowRows` 置为 0，因此同屏没有会话窗口、footer 首行槽位与浮层，关闭后由下一次绘制恢复。呈现方式是后端的决定，surface 数据与 command handler 都不携带该信息；未迁移的 kind 继续复用共享面板渲染器。页面内容区的可用行数由 `pageSurfaceBodyHeight()` 推导，视图端口用同一份预算与同一份投影计算滚动上界——`src/render/footer/resume-surface/preview.ts` 提供面板的「单行摘要」与页面的「角色行 + 折行正文」两种投影，两者与滚动上界共用同一实现。`/resume` 是第一个迁移的 surface：标题、宽终端双栏（窄终端单栏按焦点切换）、按「今天 / 昨天 / 更早」分组的会话列表、折行预览与可见行区间、翻页与首尾键位；删除确认仍使用独立 `confirm` surface，只改由通用确认页呈现，因此 `src/commands/` 的删除状态机不变。页面外壳不渲染页眉：七个整屏页面（`/resume`、确认页、文件选择器、`/usage`、`/copy`、`/diff`、`/config`）都在首行显示标题，产品名与命令面包屑不再占行，省下的行全部交给主体，`RESUME_PAGE_CHROME_ROWS` 因此是 10。
 
 `/usage` 也落在同一条页面分派上，但它是**第一个「交互方式也跟着变」的命令**：整屏宽终端同屏两栏（`按日总览` / `<MM/DD> · 模型明细`），移动选中日期时右栏立即跟随，因此不需要「进入明细 / 返回列表」的往返。这类差异不是纯布局，双栏同屏要求两栏各有窗口、活动栏决定方向键归属、当日模型必须随日期预取，所以它没有塞进共用 handler：`src/commands/fullscreen/` 单独提供 `FullscreenUsageCommandHandler`，由组合根按 `ui.renderMode`（`fullscreenBackend`）决定装配哪一套 handler 集合（`createFullscreenCommandHandlers` 按命令名替换，未列出的命令原样保留）。选择只发生在组合根，handler 自身不读后端；inline 的 `/usage` 仍是原来的「日期视图 / 当日模型视图」两张卡片，一行代码都没改。两栏高度不同（右栏要先让出当日摘要与表头），窗口与滚动上界由 `src/render/footer/usage-surface/page-windows.ts` 单点推导，`surfacePageMetrics` 按 `surface.view` 选栏，页面渲染器按 `surface.view` 决定焦点与窄屏可见栏——surface 不新增视图字段，`modelOffset` 是唯一的增量（单栏面板继续用 `offset`）。日期行按 footer 相对行发布 `command_usage_day`，模型栏发布 `secondary` 滚轮区域。
 
@@ -525,6 +525,8 @@ fullscreen 还支持**整屏页面**：`src/render-fullscreen/surfaces/` 以 sur
 `/copy` 复用同一套页面外壳（`surfaces/copy-page.ts`），但列表与预览的主体高度不同：列表从 `ROW_BODY` 一直铺到正文末行（`rows - 7`），预览列还要先让出标题、元信息与空行（`rows - 10`，有 notice 时各再减一行）。两个高度都由 `src/render/footer/copy-surface/preview.ts` 的同一份行号推导给出：`COPY_PAGE_PREVIEW_CHROME_ROWS = 10` 同时是 `pageSurfaceBodyHeight()` 的返回值与页面滚动上界的分母，`projectCopyPreviewRows()` 是面板右栏与页面预览共用的折行投影——预览只按屏幕宽度折行，不解析 Markdown、不加语法高亮，保证屏幕上核对的内容等于写进剪贴板的原文。列表窗口仍复用面板的 `createSelectedWindowRows`（溢出时首/末行换成「更多」，且该行不发布点击目标），消息行发布 `command_copy_message`，预览可见时发布 `secondary` 滚轮区域，与面板一致；窄终端只显示焦点栏。`PageUp`/`PageDown` 与 `Home`/`End` 落在共用 `CopyCommandHandler`：内容焦点按一屏或首尾滚动原文，列表焦点按固定步长（10）移动当前消息，handler 不读终端尺寸；键盘移动当前项与指针 hover 同口径地重置预览偏移。inline 面板的提示行也随内容溢出补出 `PgUp/PgDn 翻页`，并按面板可用列宽逐级收起换栏与选择说明（最窄一档仍保留退出键）；提示以外的逐行输出不变，surface golden 继续作为基线（其 fixture 带 notice，不渲染提示行）。
 
 `/diff` 也走整屏页面（`surfaces/diff-page.ts`）：文件列表按目录分组，行内给出 `M/A/D/R` 类型字母与 `+n −n`；详情列依次是文件名 + 中文类型、目录（重命名显示旧路径 → 新路径）与 hunk 行。详情行投影、布局解析与滚动上界都在 `src/render/footer/diff-surface/projection.ts`：`resolveDiffLayout()` 按 `auto/unified/split` 与详情列宽决定本帧布局，面板、页面与视图端口共用；`auto` 沿用面板既有的 56 列单元格阈值，手动并排要求详情列宽 ≥68，宽度不足时渲染回退 unified 但保留偏好。`v` 的偏好存在视图态（`SurfaceViewSnapshot.diffView`），由 `SurfaceViewStore` 持有、`CommandViewPort.toggleDiffView()` 表达切换意图，handler 不读终端尺寸；inline 面板与 fullscreen 页面都生效，且只在可并排时列进提示。详情可见行数为 `rows - 10`（有 notice 再减一行），与 `pageSurfaceBodyHeight()` 和上界推导同源；文件行发布 `command_diff_file`，详情发布 `secondary` 滚轮区域。页面不做跳 hunk；提示按宽度降级。
+
+`/config` 是第一个**交互方式随整屏页面改变**的配置类命令（`surfaces/config-page.ts`）：fullscreen 页面为 4 Tab（常规 / 模型与 Provider / 工具 / 外观），常规页按「设置分组 + 字段」双栏呈现，`view.focusedPane` 复用为分组/字段焦点；数值行 Enter 进入内联编辑（首次输入替换原值），沙箱作为常规 Tab 的子面板，`Esc` 按「编辑/确认 → 子页面 → 字段 → 分组 → 关闭」逐层返回。模型页复用既有 `ConfigPanelMode` 状态机，页面把当前 mode 投影为「Provider 列表 + 详情」；外观页携带完整 `TuiTheme`，直接复用主界面的 user/assistant Markdown、tool pair、boxed composer 与状态栏渲染生成示例会话，Enter 仍立即应用主题。fullscreen handler（`src/commands/fullscreen/config-command-handler.ts`）不复制领域状态机，而是组合共享 `ConfigCommandHandler` 的公开 `handleEvent`，只拦截常规页的分组导航、内联编辑与 Esc 层级；inline 面板保留原有键盘语义，只把 Tab strip 改为 4 项并在常规页增加「沙箱设置」入口行。
 
 指针到达窗口边界时由 `pointer/selection-autoscroll.ts` 按 50ms 一行继续滚动，`scrollTranscript` 的单行步长与「是否真的滚动」返回值是它的节奏与停止信号——滚到缓冲头/尾、指针回到窗口内、释放、Esc 与退出都会停表。上下边界不对称：窗口下方有 footer，`row > windowRows` 就是越界；窗口首行就是屏幕首行，终端最小只报到第 1 行，向上越界只能用「停在首行且本次拖拽到过更下方」推断。滚动会换掉整个窗口，因此那一帧在重建窗口之后、合成之前按记录的原始指针重算选区头；越界期间鼠标列不生效，边界行整行选中。释放后原始指针被丢弃，高亮只按缓冲行跟随文本。
 
@@ -624,7 +626,7 @@ flowchart TB
 | `scale` | 有序强度选择，例如 `/effort` | 用 rounded slider 轨道展示档位与当前 knob，隐藏光标 |
 | `choice` | 阻塞式单选交互，例如 tool approval 和 `ask_user_questions` | 渲染问题、选项、可选 inline input 和 dismiss hint；选中 inline input 时显示光标 |
 | `confirm` | 确认型命令，例如 `/clear`、`/compact`、`/undo` | 渲染标题、正文和确认/取消提示，Enter 确认操作高亮，隐藏光标 |
-| `config` | `/config` 五 Tab 配置中心（常规、模型与 Provider、工具、沙箱、外观） | 统一渲染常规设置、provider/header/model 分层页面、主 Agent 工具开关、沙箱设置、内置主题、按域错误、保存反馈和共享未保存确认，隐藏光标 |
+| `config` | `/config` 四 Tab 配置中心（常规、模型与 Provider、工具、外观） | 统一渲染常规分组、provider/header/model 分层页面、主 Agent 工具开关、沙箱分组、内置主题与预览、按域错误、保存反馈和共享未保存确认，隐藏光标 |
 | `context` | `/context` 上下文占用详情 | 渲染最近一次真实 provider usage 与分类占用，隐藏光标 |
 | `usage` | `/usage` 每日 token 用量与当日模型明细 | 渲染累计输入/输出/缓存命中、日期窗口、每日趋势列与导航提示，隐藏光标；`view` 决定面板画哪张卡片（日期 / 当日模型），fullscreen 页面用同一个字段决定活动栏并同屏渲染两栏 |
 | `status` | `/status` 运行状态与 Codex 配额面板 | 渲染本地运行状态；以进度条展示 Codex OAuth 5 小时/每周配额、百分比和重置时间，隐藏光标 |
@@ -650,7 +652,7 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/input/file-mentions.ts` | `expandFileMentions`、`formatFileMention` | 解析与格式化 composer `@` 文件 mention |
 | `src/commands/resolve-slash-command.ts` | `resolveSlashCommand`、`createDefaultSlashCommandHandlers`、`createSlashCommandDescriptors` | 统一 slash 路由入口和默认 handler 装配，并从 handlers 派生 suggestion 元数据 |
 | `src/commands/help-command-handler.ts` | `HelpCommandHandler` | `/help`：info surface 与 Esc 关闭 |
-| `src/commands/config/handler.ts` 等 | `ConfigCommandHandler`、`handleConfigPanelEvent`、`createConfigSurface` | `/config` 命令 glue、纯面板状态机和 surface 投影；常规 Tab 内含系统提示词子视图（menu/read/edit/confirmSave/confirmReset） |
+| `src/commands/config/handler.ts` 等 | `ConfigCommandHandler`、`FullscreenConfigCommandHandler`、`handleConfigPanelEvent`、`createConfigSurface` | `/config` 命令 glue、共享面板状态机与 surface 投影；fullscreen handler 只额外持有页面级分组焦点与常规内联编辑，领域事件组合共享实现；常规 Tab 内含系统提示词/状态栏/沙箱子视图 |
 | `src/commands/model-command-handler.ts` | `ModelCommandHandler` | `/model` 多模型 select、确认持久化 `llm.selectedModel` |
 | `src/commands/effort-command-handler.ts` | `EffortCommandHandler` | `/effort` scale surface，覆盖当前模型 `reasoning.effort` |
 | `src/commands/mode-command-handler.ts` | `ModeCommandHandler`、`parseModeArgument` | `/mode` 选择或直接切换 normal/plan/shell/shell-local |
@@ -744,6 +746,7 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/render/footer/usage-surface/{renderer,page-windows}.ts` | `renderUsageSurface`、`projectUsageDayTable`、`projectUsageModelTable`、`sumUsageEntries`、`humanizeTokens`、`usagePageBodyHeight`、`resolveUsagePageWindows`、`usageDaySummaryLines` | `/usage` 的共享投影与预算：面板卡片与页面表格共用同一份列降级，页面主体高度、当日摘要行与两栏窗口只有一份推导 |
 | `src/render/footer/copy-surface/{preview,renderer}.ts` | `renderCopySurface`、`projectCopyPreviewRows`、`copyPagePreviewWidth`、`copyPageBodyHeight`、`calculateCopyPreviewMaxScroll`、`calculateCopyPagePreviewMaxScroll` | `/copy` 的共享折行投影与预算：面板右栏与页面预览共用同一份源文本折行，页面主体高度与滚动上界只有一份推导 |
 | `src/render/footer/diff-surface/{projection,renderer}.ts` | `resolveDiffLayout`、`projectDiffDetailRows`、`diffPageBodyHeight`、`calculateDiffDetailMaxScroll`、`calculateDiffPageDetailMaxScroll`、`renderDiffSurface` | `/diff` 的共享投影与预算：面板与页面共用同一份详情行、unified/split 解析与滚动上界，`diffView` 偏好决定本帧布局 |
+| `src/render-fullscreen/surfaces/config-page.ts` | `renderConfigPage`、`configPageBodyHeight` | `/config` 整屏页面：4 Tab 外壳、常规分组/内联编辑、模型列表+详情、工具、外观预览、系统提示词/状态栏/沙箱/放弃确认与极小终端降级 |
 | `src/render/blocks/banner-renderer.ts` | `renderBanner` | 启动 banner：大字标题、紧凑 box、BTW 变体与宽度收缩 |
 | `src/render/blocks/message-renderer.ts` | `renderUserBlock`、`renderConversationReferenceBlock`、`renderAssistantBlock`、`renderShellBlock(Lines)`、`renderErrorBlock`、`renderCompactionNoticeBlock`、`renderLocalNoticeBlock`、`renderReasoningSummaryBlock`、各 `*MessageLines`、`renderShellMessageLines` | 各 role 的消息行与 block 渲染；shell 行/block primitive 供运行期投影复用 |
 | `src/render/blocks/pending-preview-renderer.ts` | `renderPendingAssistantLines` 与各 pending 子渲染 | thinking、tool call、并行子 Agent、streaming、reasoning 与 shell 输出的有界预览 |

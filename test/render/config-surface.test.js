@@ -28,11 +28,11 @@ function renderSandboxPanel(state, width, options = {}) {
   return renderConfigSurface({
     kind: 'config',
     view: 'sandbox',
-    activeTab: 'sandbox',
+    activeTab: 'general',
     tabs: [
-      {id: 'general', label: '常规'},
+      {id: 'general', label: '常规', status: 'dirty'},
       {id: 'models', label: '模型与 Provider'},
-      {id: 'sandbox', label: '沙箱', status: 'dirty'},
+      {id: 'tools', label: '工具'},
       {id: 'appearance', label: '外观'}
     ],
     state
@@ -48,7 +48,8 @@ test('renderConfigSurface projects sandbox tab rows, selection, and dirty tab ma
   }, 100).map((line) => stripAnsi(line));
   const text = lines.join('\n');
 
-  assert.match(text, /\[● 沙箱\]/);
+  assert.match(text, /\[● 常规\]/);
+  assert.doesNotMatch(text, /\[沙箱\]/);
   assert.match(text, /沙箱档位\s+工作区可写/);
   assert.match(text, /允许网络访问\s+开/);
   assert.match(text, /\/Users\/me\/code/);
@@ -206,7 +207,7 @@ test('config center renders general tabs, settings, and constrained width', () =
   assert.match(text, /plan/);
   assert.match(text, /超限图片自动压缩\s+开/);
   assert.doesNotMatch(text, /文件编辑工具|edit_file|apply_patch/);
-  assert.match(text, /↓ 7 更多/);
+  assert.match(text, /↓ 8 更多/);
   assert.ok(layout.lines.every((line) => displayWidth(line) <= 38));
 });
 
@@ -265,7 +266,8 @@ test('general config windows preserve every selected row at tiny heights with hi
     defaultInteractionMode: '默认启动模式', autoCompressImages: '超限图片自动压缩',
     checkUpdatesOnStartup: '启动时检查更新', toolApprovalMode: '工具审批模式',
     toolApprovalModel: '自动审批模型', titleModel: '标题生成模型', instructionFile: '项目指令文件',
-    activeTurnMessagePolicy: '响应期间发送消息', save: '保存常规设置', systemPrompt: '系统提示词'
+    activeTurnMessagePolicy: '响应期间发送消息', save: '保存常规设置', systemPrompt: '系统提示词',
+    sandbox: '沙箱设置'
   };
   for (const toolApprovalMode of ['manual', 'auto']) {
     const state = createInitialGeneralConfigState({...DEFAULT_APP_SETTINGS, historyRenderLineLimit: 0, toolApprovalMode});
