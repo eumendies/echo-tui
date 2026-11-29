@@ -1,10 +1,7 @@
-import { calculateFooterMaxLines, offsetCandidates, stampFooterRegions } from '../render/footer-layout-utils';
-import { renderCommandSurface } from '../render/footer/command-surfaces';
-import { constrainLayoutTail } from '../render/footer/window';
+import { calculateFooterMaxLines, stampFooterRegions } from '../render/footer-layout-utils';
 import { renderPendingAssistantLines } from '../render/blocks/pending-preview-renderer';
 import * as ansi from '../terminal/ansi';
-import { renderFullscreenComposerSurface } from './footer/composer-surface';
-import { renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY } from './footer/scroll-bottom-slot';
+import { renderFullscreenFooterSurface } from './footer/surface';
 import { renderContextPopover } from './overlay/context-popover';
 import { renderNoticePopover } from './overlay/notice-popover';
 import { renderStatusLinePopover } from './overlay/status-line-popover';
@@ -124,14 +121,10 @@ function renderFramePopover(
 }
 
 /**
- * 全屏垂直预算：先给会话窗口保留保底行数，其余高度交给 footer。
+ * 全屏整帧布局：页面分支、footer surface、浮层与窗口行数。
  *
- * 与 inline 的 `rows - 2`（顶部两行安全区）不同，全屏把「footer 可用行数」显式算出来，
- * 再交给全屏输入区或现有命令面板；同一份预算也供 `view-command-port` 推导面板可见高度，
- * 两处必须来自同一次计算，否则面板滚动上界会比实际可见高度多一行。
- *
- * footer 的首行与堆叠由本函数自己拥有：inline 的「pending 预览 + 固定空行」结构在这里
- * 换成单个槽位行（跟随态空行、回看态「回到底部」），未提交尾部由会话窗口承担。
+ * footer 的首行槽位、command surface 预算与 composer fallback 由
+ * `renderFullscreenFooterSurface` 统一组装；本函数保留页面、浮层和整帧职责。
  */
 export function renderFullscreenFrameLayout(state: RenderState, options: FullscreenFrameLayoutOptions = {}): FullscreenFrameLayout {
   const rows = resolveRows(state.rows);
@@ -163,37 +156,19 @@ export function renderFullscreenFrameLayout(state: RenderState, options: Fullscr
     rows,
     hasCommandSurface: Boolean(state.commandSurface)
   });
-  const inputRows = footerBudget - 1;
-  const surface: FooterLayout & {composerTopRow?: number} = state.commandSurface
-    ? renderCommandSurface(state.commandSurface, state.width || 80, {maxLines: Math.max(1, inputRows), theme: state.theme, view: state.commandView})
-    // 菜单与用量卡都会让可选段退焦；瞬态通知只是显示层叠加，不改变 status line 配色。
-    : renderFullscreenComposerSurface(state, inputRows, framePopover !== null && framePopover.kind !== 'notice');
-  const headSlot = renderScrollBottomSlot(state.width, {
+  const footerSurface = renderFullscreenFooterSurface(state, {
+    footerBudget,
     scrollBack: options.scrollBack === true,
-    hovered: state.hoveredRegionId === SCROLL_BOTTOM_REGION_KEY,
-    mouseInteractionEnabled: state.mouseInteractionEnabled === true,
-    theme: state.theme
+    // 菜单与用量卡都会让可选段退焦；瞬态通知只是显示层叠加，不改变 status line 配色。
+    deemphasizeComposer: framePopover !== null && framePopover.kind !== 'notice'
   });
-  // 首行是本层自己的槽位：回看态只换文本，不增删行，会话窗口高度与 footer 屏幕首行因此不动。
-  const rawFooter = {
-    lines: [headSlot?.line ?? '', ...surface.lines],
-    cursorRow: 1 + surface.cursorRow,
-    cursorColumn: surface.cursorColumn,
-    showCursor: surface.showCursor,
-    clickCandidates: offsetCandidates(surface.clickCandidates, 1),
-    wheelCandidates: offsetCandidates(surface.wheelCandidates, 1),
-    regions: [...(headSlot?.region ? [headSlot.region] : []), ...(offsetCandidates(surface.regions, 1) ?? [])]
-  };
-  const footerLayout = constrainLayoutTail(rawFooter, footerBudget);
-  // 极矮终端会从头部丢弃 footer 上沿，窗口高度与锚点都要按丢弃的行数换算。
-  const droppedHeadRows = rawFooter.lines.length - footerLayout.lines.length;
+  const footerLayout = footerSurface.layout;
   const windowRows = Math.max(0, rows - footerLayout.lines.length);
   // 覆盖 spacer 及输入框上方的附属提示，而不改变窗口高度或压住输入框。
-  const composerTopRow = surface.composerTopRow;
-  const composerAnchorRow = composerTopRow === undefined
+  const composerAnchorRow = footerSurface.composerTopRow === undefined
     ? windowRows
-    : windowRows + Math.max(0, 1 + composerTopRow - droppedHeadRows);
-  const popoverRender = framePopover === null
+    : windowRows + Math.max(0, 1 + footerSurface.composerTopRow - footerSurface.droppedHeadRows);
+  const popoverRender = framePopover === null || !footerSurface.allowOverlay
     ? null
     : renderFramePopover(framePopover, {state, rows, windowRows, anchorRow: composerAnchorRow});
   // 只有遮挡型接管焦点与指针；瞬态通知不改变光标可见性，也不降焦会话。

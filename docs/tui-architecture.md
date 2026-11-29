@@ -528,6 +528,8 @@ fullscreen 还支持**整屏页面**：`src/render-fullscreen/surfaces/` 以 sur
 
 `/config` 是第一个**交互方式随整屏页面改变**的配置类命令（`surfaces/config-page.ts`）：fullscreen 页面为 4 Tab（常规 / 模型与 Provider / 工具 / 外观），常规页按「设置分组 + 字段」双栏呈现，`view.focusedPane` 复用为分组/字段焦点；数值行 Enter 进入内联编辑（首次输入替换原值），沙箱作为常规 Tab 的子面板，`Esc` 按「编辑/确认 → 子页面 → 字段 → 分组 → 关闭」逐层返回。模型页复用既有 `ConfigPanelMode` 状态机，页面把当前 mode 投影为「Provider 列表 + 详情」；外观页携带完整 `TuiTheme`，直接复用主界面的 user/assistant Markdown、tool pair、boxed composer 与状态栏渲染生成示例会话，Enter 仍立即应用主题。fullscreen handler（`src/commands/fullscreen/config-command-handler.ts`）不复制领域状态机，而是组合共享 `ConfigCommandHandler` 的公开 `handleEvent`，只拦截常规页的分组导航、内联编辑与 Esc 层级；inline 面板保留原有键盘语义，只把 Tab strip 改为 4 项并在常规页增加「沙箱设置」入口行。
 
+fullscreen 的用户问题不再使用带边框的通用 choice card。`ChoiceCommandSurface.variant === 'question-panel'`（仅由 `UserQuestionPrompt` 声明）会在 `render-fullscreen/footer/surface.ts` 的 footer 组合入口中被分派到 `question-panel.ts`：全宽底部面板保留 transcript、tab、问题正文、选项 label、焦点说明预览和 Other 光标，内容高度受 footer 预算约束，至少为会话窗口保留 `MIN_TRANSCRIPT_ROWS`。焦点说明只显示列表下方的一行预览，不提供独立详情页。该面板不是遮挡型 overlay；question panel 活跃时 screen 层的 transcript wheel region 仍照常发布，滚轮落在 transcript 按视口语义回看，落在面板选项/tab/提示行不改变草稿。第一版不注册 PgUp/PgDn，inline 和其他 choice 使用方继续走共享 card renderer。
+
 指针到达窗口边界时由 `pointer/selection-autoscroll.ts` 按 50ms 一行继续滚动，`scrollTranscript` 的单行步长与「是否真的滚动」返回值是它的节奏与停止信号——滚到缓冲头/尾、指针回到窗口内、释放、Esc 与退出都会停表。上下边界不对称：窗口下方有 footer，`row > windowRows` 就是越界；窗口首行就是屏幕首行，终端最小只报到第 1 行，向上越界只能用「停在首行且本次拖拽到过更下方」推断。滚动会换掉整个窗口，因此那一帧在重建窗口之后、合成之前按记录的原始指针重算选区头；越界期间鼠标列不生效，边界行整行选中。释放后原始指针被丢弃，高亮只按缓冲行跟随文本。
 
 alternate screen 的生命周期收敛在 `setupTerminal` / `cleanup`：进入发生在首帧之前，退出按「停鼠标 → 停 bracketed paste → 离开 alternate screen → 显示光标 → 复位样式」顺序执行，正常退出、`Ctrl+C`/`Ctrl+D`、信号与前台更新前的收尾共用该路径。headless `--once` 不创建 terminal，因此不受影响。
@@ -624,7 +626,7 @@ flowchart TB
 | `hooks` | `/hooks` 生命周期 hook 管理面板 | 渲染事件、hook 条目、详情、编辑和测试状态；编辑态显示光标 |
 | `agents` | `/agents` Subagent 管理面板 | 列表用中文来源 Tab、短状态与范围统计定位 Agent，并把来源、能力模板与启停投影为条目上的 `badges`，由渲染层本地化成文案；约 96 列起使用列表/摘要左右分栏，窄终端改为上下堆叠。详情与表单按条目上的 `group` 组织“身份 / 运行策略 / 能力与权限 / 操作”分区，保留 Tools、Skills、默认取消确认、反馈及 name/description/instructions 真实光标编辑；每个 Agent 一级详情直接提供一个“全局启用”开关及同层保存/取消；策略/编辑/创建子表单不重复提供开关，往返保留全局草稿，子表单保存不顺带提交开关，全局配置异常时开关退化为只读事实行，统计仅表示候选而非当前可调用数量 |
 | `scale` | 有序强度选择，例如 `/effort` | 用 rounded slider 轨道展示档位与当前 knob，隐藏光标 |
-| `choice` | 阻塞式单选交互，例如 tool approval 和 `ask_user_questions` | 渲染问题、选项、可选 inline input 和 dismiss hint；选中 inline input 时显示光标 |
+| `choice` | 阻塞式单选交互，例如 tool approval 和 `ask_user_questions` | 默认渲染 card、选项、可选 inline input 和 dismiss hint；fullscreen 的 `ask_user_questions` 使用全宽 question panel 与焦点说明单行预览，并保留 transcript 鼠标回看 |
 | `confirm` | 确认型命令，例如 `/clear`、`/compact`、`/undo` | 渲染标题、正文和确认/取消提示，Enter 确认操作高亮，隐藏光标 |
 | `config` | `/config` 四 Tab 配置中心（常规、模型与 Provider、工具、外观） | 统一渲染常规分组、provider/header/model 分层页面、主 Agent 工具开关、沙箱分组、内置主题与预览、按域错误、保存反馈和共享未保存确认，隐藏光标 |
 | `context` | `/context` 上下文占用详情 | 渲染最近一次真实 provider usage 与分类占用，隐藏光标 |
@@ -747,6 +749,8 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/render/footer/copy-surface/{preview,renderer}.ts` | `renderCopySurface`、`projectCopyPreviewRows`、`copyPagePreviewWidth`、`copyPageBodyHeight`、`calculateCopyPreviewMaxScroll`、`calculateCopyPagePreviewMaxScroll` | `/copy` 的共享折行投影与预算：面板右栏与页面预览共用同一份源文本折行，页面主体高度与滚动上界只有一份推导 |
 | `src/render/footer/diff-surface/{projection,renderer}.ts` | `resolveDiffLayout`、`projectDiffDetailRows`、`diffPageBodyHeight`、`calculateDiffDetailMaxScroll`、`calculateDiffPageDetailMaxScroll`、`renderDiffSurface` | `/diff` 的共享投影与预算：面板与页面共用同一份详情行、unified/split 解析与滚动上界，`diffView` 偏好决定本帧布局 |
 | `src/render-fullscreen/surfaces/config-page.ts` | `renderConfigPage`、`configPageBodyHeight` | `/config` 整屏页面：4 Tab 外壳、常规分组/内联编辑、模型列表+详情、工具、外观预览、系统提示词/状态栏/沙箱/放弃确认与极小终端降级 |
+| `src/render-fullscreen/footer/question-panel.ts` | `renderQuestionPanel` | fullscreen 用户问题全宽底部面板：tab、问题正文、焦点说明单行预览、Other 光标、内容预算与点击候选 |
+| `src/render-fullscreen/footer/surface.ts` | `renderFullscreenFooterSurface` | fullscreen footer 组合入口：question-panel 分派、共享 command surface、composer fallback、首行槽位与 footer 预算 |
 | `src/render/blocks/banner-renderer.ts` | `renderBanner` | 启动 banner：大字标题、紧凑 box、BTW 变体与宽度收缩 |
 | `src/render/blocks/message-renderer.ts` | `renderUserBlock`、`renderConversationReferenceBlock`、`renderAssistantBlock`、`renderShellBlock(Lines)`、`renderErrorBlock`、`renderCompactionNoticeBlock`、`renderLocalNoticeBlock`、`renderReasoningSummaryBlock`、各 `*MessageLines`、`renderShellMessageLines` | 各 role 的消息行与 block 渲染；shell 行/block primitive 供运行期投影复用 |
 | `src/render/blocks/pending-preview-renderer.ts` | `renderPendingAssistantLines` 与各 pending 子渲染 | thinking、tool call、并行子 Agent、streaming、reasoning 与 shell 输出的有界预览 |

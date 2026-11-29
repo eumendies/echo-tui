@@ -1,0 +1,207 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {createComposer} = require('../../src/input/composer');
+const {INPUT_EVENTS} = require('../../src/input/event-types');
+const {createTuiTheme} = require('../../src/config/theme-config');
+const {DEFAULT_RENDER_PREFERENCES} = require('../../src/config/app-settings-config');
+const {colorBackground} = require('../../src/render/colors');
+const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
+const {renderChoiceSurface} = require('../../src/render/footer/choice-surface');
+const {createPointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
+const {PointerRouter} = require('../../src/app/pointer/pointer-router');
+const {createFullscreenAppRenderer} = require('../../src/render-fullscreen/app-renderer');
+const {MIN_TRANSCRIPT_ROWS, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
+
+const theme = createTuiTheme({});
+
+function createSurface(overrides = {}) {
+  return {
+    kind: 'choice',
+    variant: 'question-panel',
+    title: 'Question 1/2',
+    tabs: [
+      {label: 'Q1', status: 'complete'},
+      {label: 'Q2', status: 'missing'},
+      {label: '提交', status: 'blocked'}
+    ],
+    activeTabIndex: 0,
+    message: '这次先交付什么范围？',
+    optionsTitle: '答案（单选）',
+    options: [
+      {label: '只做原型', description: '先看交互和样式，不接入生产界面。', selected: false},
+      {label: '接入全屏', description: '只更新 fullscreen，保留现有 inline 行为。', selected: false},
+      {label: '同步两种界面', description: '同时更新 fullscreen 和 inline。', selected: false},
+      {label: 'Other', inlineInput: {cursor: 0, placeholder: 'Type your answer...', text: ''}}
+    ],
+    focusedIndex: 0,
+    keymap: 'questions',
+    ...overrides
+  };
+}
+
+function createState(surface, overrides = {}) {
+  return {
+    composer: createComposer('draft'),
+    commandSurface: surface,
+    pending: null,
+    working: null,
+    statusLine: undefined,
+    theme,
+    renderPreferences: DEFAULT_RENDER_PREFERENCES,
+    mouseInteractionEnabled: true,
+    rows: 24,
+    width: 80,
+    ...overrides
+  };
+}
+
+test('question panel is full-width, borderless, and keeps transcript rows', () => {
+  const layout = renderFullscreenFrameLayout(createState(createSurface(), {footerInteractionId: 'user-question'}));
+  const text = layout.footer.lines.map(stripAnsi).join('\n');
+  const wide = renderFullscreenFrameLayout(createState(createSurface(), {footerInteractionId: 'user-question', width: 120}));
+
+  assert.ok(layout.windowRows >= MIN_TRANSCRIPT_ROWS);
+  assert.equal(layout.windowRows + layout.footer.lines.length, 24);
+  assert.equal(layout.overlay, undefined);
+  assert.ok(layout.footer.lines.length <= layout.rows - MIN_TRANSCRIPT_ROWS);
+  assert.doesNotMatch(text, /╭/);
+  assert.equal(text.split('\n')[0].trim(), '');
+  assert.match(text, /Q1 ✓  Q2  提交/u);
+  assert.doesNotMatch(text, /! Q1|! Q2|! 提交/u);
+  assert.match(text, /▌ ○ 只做原型/u);
+  assert.match(text, /先看交互和样式/u);
+  assert.match(text, /↑↓ 选项 · Tab 切题 · Enter 下一步 · Esc 取消/u);
+  assert.match(text, /这次先交付什么范围/u);
+  assert.match(text, /Other/u);
+  assert.match(text, /输入自定义答案/u);
+  assert.ok(layout.footer.regions.some((region) => region.target.kind === 'command' && region.target.target.kind === 'choice_option'));
+  assert.ok(layout.footer.regions.some((region) => region.target.kind === 'command' && region.target.target.kind === 'choice_tab'));
+  for (const line of layout.footer.lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(80));
+  }
+
+  const selectedLine = layout.footer.lines.find((line) => stripAnsi(line).includes('只做原型'));
+  const normalLine = layout.footer.lines.find((line) => stripAnsi(line).includes('接入全屏'));
+  const selectionPaint = colorBackground(theme.footer.colors.selectionBackground, 'selection');
+  const selectionPrefix = selectionPaint.slice(0, selectionPaint.indexOf('selection'));
+  assert.ok(stripAnsi(selectedLine).startsWith('  ▌'));
+  assert.ok(selectedLine.includes(selectionPrefix));
+  assert.equal(normalLine.includes(selectionPrefix), false);
+  assert.equal(wide.windowRows + wide.footer.lines.length, 24);
+  assert.ok(wide.windowRows >= MIN_TRANSCRIPT_ROWS);
+});
+
+test('question panel keeps the Other cursor visible and handles long content within budget', () => {
+  const focused = renderFullscreenFrameLayout(createState(createSurface({focusedIndex: 3})));
+  assert.equal(focused.footer.showCursor, true);
+  assert.ok(focused.footer.cursorRow < focused.footer.lines.length);
+  assert.match(stripAnsi(focused.footer.lines[focused.footer.cursorRow]), /Other/u);
+  assert.ok(focused.footer.cursorColumn < safeRenderWidth(80));
+
+  const long = createSurface({
+    options: Array.from({length: 8}, (_value, index) => ({
+      label: `选项 ${index + 1}`,
+      description: '这是一段很长的选项说明，用来验证面板会把描述与焦点窗口限制在 footer 预算内。'
+    })),
+    focusedIndex: 6
+  });
+  const layout = renderFullscreenFrameLayout(createState(long, {rows: 12}));
+  assert.ok(layout.footer.lines.length <= layout.rows - MIN_TRANSCRIPT_ROWS);
+  assert.ok(layout.windowRows >= MIN_TRANSCRIPT_ROWS);
+  assert.match(stripAnsi(layout.footer.lines.join('\n')), /选项 7/u);
+  for (const line of layout.footer.lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(80));
+  }
+
+  const longLabel = renderFullscreenFrameLayout(createState(createSurface({
+    options: [{label: '非常长的选项标签'.repeat(20), inlineInput: {cursor: 0, placeholder: '输入', text: '很长的输入'.repeat(20)}}],
+    focusedIndex: 0
+  })));
+  for (const line of longLabel.footer.lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(80));
+  }
+
+  const longInputText = `${'开头'.repeat(30)}结尾标记`;
+  const longOther = renderFullscreenFrameLayout(createState(createSurface({
+    focusedIndex: 3,
+    options: [{label: 'Other', inlineInput: {cursor: Array.from(longInputText).length, placeholder: '', text: longInputText}, selected: false}]
+  })));
+  const longOtherText = stripAnsi(longOther.footer.lines.join('\n'));
+  assert.match(longOtherText, /…/u);
+  assert.match(longOtherText, /结尾标记/u);
+
+  const longDescription = `完整说明开始${'内容'.repeat(40)}说明结束`;
+  const described = renderFullscreenFrameLayout(createState(createSurface({
+    options: [{label: '长说明', description: longDescription, selected: false}],
+    focusedIndex: 0
+  })));
+  const describedText = stripAnsi(described.footer.lines.join('\n'));
+  assert.match(describedText, /完整说明开始/u);
+  assert.doesNotMatch(describedText, /i 查看全文|说明结束/u);
+});
+
+test('narrow and tiny question panels degrade without overflowing', () => {
+  const narrow = renderFullscreenFrameLayout(createState(createSurface(), {width: 24, rows: 24}));
+  assert.equal(narrow.footer.lines.length, 1);
+  assert.match(stripAnsi(narrow.footer.lines[0]), /窗口太小/u);
+  assert.ok(narrow.windowRows >= 23);
+
+  const small = renderFullscreenFrameLayout(createState(createSurface(), {rows: 8}));
+  assert.ok(small.windowRows >= MIN_TRANSCRIPT_ROWS);
+  assert.equal(small.windowRows + small.footer.lines.length, 8);
+});
+
+test('mouse wheel scrolls transcript while the question panel is active', () => {
+  const output = {writes: [], write(chunk) { this.writes.push(String(chunk)); }};
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState(createSurface(), {footerInteractionId: 'user-question'});
+  const snapshot = renderer.renderInitial({
+    bannerContext: {cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: {columns: 80, rows: 24}, mode: 'current terminal'},
+    ...state
+  });
+  const registry = createPointerHandlerRegistry();
+  const calls = {viewport: 0, question: 0};
+
+  registry.register({
+    id: 'user-question',
+    handlePointer() {
+      calls.question += 1;
+    }
+  });
+  registry.register({
+    id: 'viewport',
+    handleWheel() {
+      calls.viewport += 1;
+    }
+  });
+  const router = new PointerRouter({registry, terminal: {setMouseTracking() {}}});
+  router.update(snapshot);
+
+  const viewportWheel = snapshot.regions.find((region) => region.kind === 'wheel' && region.owner === 'viewport');
+  assert.ok(viewportWheel);
+  router.handleEvent({type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'up', row: viewportWheel.rowStart, column: 1});
+  assert.equal(calls.viewport, 1);
+  assert.equal(calls.question, 0);
+
+  const panelRow = snapshot.footerTopRow;
+  router.handleEvent({type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'down', row: panelRow, column: 1});
+  assert.equal(calls.viewport, 1);
+  assert.equal(calls.question, 0);
+});
+
+test('inline choice card and non-question choice surfaces stay on the card renderer', () => {
+  const inlineWithVariant = renderChoiceSurface(createSurface(), 80);
+  const inlineWithoutVariant = renderChoiceSurface({...createSurface(), variant: undefined}, 80);
+  assert.deepEqual(inlineWithVariant.lines, inlineWithoutVariant.lines);
+
+  const approval = renderFullscreenFrameLayout(createState({
+    kind: 'choice',
+    title: 'Tool approval',
+    optionsTitle: '操作',
+    options: [{label: 'Allow'}, {label: 'Deny'}],
+    focusedIndex: 0,
+    keymap: 'confirm'
+  }));
+  assert.match(stripAnsi(approval.footer.lines.join('\n')), /╭/u);
+});

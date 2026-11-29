@@ -28,6 +28,7 @@ test('user questions queue in arrival order instead of replacing the active requ
   const surface = context.getSurface();
   assert.equal(surface.message, 'Worker A question');
   assert.match(surface.title, /WORKER/u);
+  assert.equal(surface.variant, 'question-panel');
 
   // 提交 A 后自动展示 B，且两个结果各自返回自己的调用。
   context.handleEvent({type: 'submit'});
@@ -97,6 +98,7 @@ test('each request keeps its own drafts and multi-question answers', {timeout: 1
   assert.equal(context.getSurface().message, 'First question');
   context.handleEvent({type: 'submit'});
   context.handleEvent({type: 'submit'});
+  assert.equal(context.getSurface().variant, 'question-panel');
   // 多题模式先逐题确认，最后在提交 tab 上再确认一次才产出结果。
   context.handleEvent({type: 'submit'});
   const multiResult = await multi;
@@ -107,4 +109,43 @@ test('each request keeps its own drafts and multi-question answers', {timeout: 1
   assert.equal(context.getSurface().message, 'Queued question');
   context.handleEvent({type: 'submit'});
   assert.equal((await single).ok, true);
+});
+
+test('PgUp and PgDn do not alter the active question draft', {timeout: 10000}, async () => {
+  const {context} = createContext();
+  const pending = context.request(createCall('call-page'), createRequest('Page keys?'));
+  const before = JSON.stringify(context.getSurface());
+
+  context.handleEvent({type: 'page_up'});
+  context.handleEvent({type: 'page_down'});
+  assert.equal(JSON.stringify(context.getSurface()), before);
+
+  context.handleEvent({type: 'submit'});
+  const result = await pending;
+  assert.equal(result.ok, true);
+});
+
+test('focused description previews without a separate detail view', {timeout: 10000}, async () => {
+  const {context} = createContext();
+  const pending = context.request(createCall('call-details'), {
+    questions: [{
+      options: [
+        {label: 'A', description: '这是一段需要完整阅读的说明。'.repeat(20)},
+        {label: 'B'}
+      ],
+      question: '查看说明'
+    }]
+  });
+
+  const initial = context.getSurface();
+  assert.match(initial.options[0].description, /完整阅读/u);
+
+  const before = JSON.stringify(initial);
+  context.handleEvent({type: 'text', value: 'i'});
+  assert.equal(JSON.stringify(context.getSurface()), before);
+
+  context.handleEvent({type: 'escape'});
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.match(result.text, /cancelled/u);
 });

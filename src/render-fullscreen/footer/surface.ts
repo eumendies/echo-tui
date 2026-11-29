@@ -1,0 +1,84 @@
+/**
+ * fullscreen footer surface 的组合入口。
+ *
+ * question-panel 等 fullscreen 专属 surface 与共享 command renderer 在这里收敛到
+ * 同一套 footer 几何：首行槽位、command surface 预算和 composer fallback。
+ * `frame-layout` 只消费最终布局，不再判断具体 surface variant。
+ */
+import {renderCommandSurface} from '../../render/footer/command-surfaces';
+import {offsetCandidates} from '../../render/footer-layout-utils';
+import {constrainLayoutTail} from '../../render/footer/window';
+import {renderFullscreenComposerSurface} from './composer-surface';
+import {renderQuestionPanel} from './question-panel';
+import {renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY} from './scroll-bottom-slot';
+
+import type {FooterLayout, RenderState} from '../../types/render';
+
+type FullscreenFooterSurfaceOptions = {
+  footerBudget: number; // frame 已按 transcript 保底扣除后的 footer 最大行数。
+  scrollBack: boolean; // 视口是否回看；true 时首行槽位显示「回到底部」。
+  deemphasizeComposer: boolean; // 浮层或菜单打开时让 composer/status line 退焦。
+};
+
+export type FullscreenFooterSurface = {
+  layout: FooterLayout; // 含首行槽位（question panel 除外）的最终 footer 行。
+  composerTopRow?: number; // composer 首行相对 surface 的偏移；无 composer 时省略。
+  droppedHeadRows: number; // 极矮终端从 footer 头部裁掉的行数，用于浮层锚点换算。
+  allowOverlay: boolean; // false 表示该 surface 独占 footer，跳过 overlay 合成。
+};
+
+/**
+ * 组装 fullscreen footer：问题面板走专属 renderer，其余 command surface 仍委托
+ * `renderCommandSurface`，普通输入态则回退到 fullscreen composer。
+ */
+export function renderFullscreenFooterSurface(
+  state: RenderState,
+  options: FullscreenFooterSurfaceOptions
+): FullscreenFooterSurface {
+  if (state.commandSurface?.kind === 'choice' && state.commandSurface.variant === 'question-panel') {
+    // 问题面板自己拥有完整 footer 预算和行坐标，因此不插入「回到底部」首行。
+    return {
+      layout: renderQuestionPanel(
+        state.commandSurface,
+        state.width || 80,
+        options.footerBudget,
+        state.theme
+      ),
+      droppedHeadRows: 0,
+      allowOverlay: false
+    };
+  }
+
+  const inputRows = options.footerBudget - 1;
+  const surface: FooterLayout & {composerTopRow?: number} = state.commandSurface
+    ? renderCommandSurface(state.commandSurface, state.width || 80, {
+        maxLines: Math.max(1, inputRows),
+        theme: state.theme,
+        view: state.commandView
+      })
+    : renderFullscreenComposerSurface(state, inputRows, options.deemphasizeComposer);
+  const headSlot = renderScrollBottomSlot(state.width, {
+    scrollBack: options.scrollBack,
+    hovered: state.hoveredRegionId === SCROLL_BOTTOM_REGION_KEY,
+    mouseInteractionEnabled: state.mouseInteractionEnabled === true,
+    theme: state.theme
+  });
+  // 首行是本层自己的槽位：回看态只换文本，不增删行，会话窗口高度与 footer 屏幕首行因此不动。
+  const rawFooter = {
+    lines: [headSlot?.line ?? '', ...surface.lines],
+    cursorRow: 1 + surface.cursorRow,
+    cursorColumn: surface.cursorColumn,
+    showCursor: surface.showCursor,
+    clickCandidates: offsetCandidates(surface.clickCandidates, 1),
+    wheelCandidates: offsetCandidates(surface.wheelCandidates, 1),
+    regions: [...(headSlot?.region ? [headSlot.region] : []), ...(offsetCandidates(surface.regions, 1) ?? [])]
+  };
+  const layout = constrainLayoutTail(rawFooter, options.footerBudget);
+
+  return {
+    layout,
+    ...(surface.composerTopRow === undefined ? {} : {composerTopRow: surface.composerTopRow}),
+    droppedHeadRows: rawFooter.lines.length - layout.lines.length,
+    allowOverlay: true
+  };
+}
