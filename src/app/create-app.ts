@@ -11,7 +11,7 @@ import {readPackageVersion} from '../config/package-version';
 import {UserConfigContext} from '../config/user-config-context';
 import {McpManager, sanitizeMcpError} from '../mcp/manager';
 import {runBashCommand} from '../tools/bash-command-runner';
-import {createBackgroundTaskManager, formatBackgroundTaskNotice} from '../tools/background-bash';
+import {createBackgroundTaskManager, createBackgroundTaskNotice} from '../tools/background-bash';
 import {createToolResultStore} from '../tools/tool-result-offloading';
 import {getText} from '../input/composer';
 import {checkForUpdate} from '../update/update-check';
@@ -201,13 +201,13 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     noticeSink: ui.noticeSink
   });
 
-  // 终态通知只在当前会话身份下写入,清理期间与迟到回调都不得污染新会话。
+  // 终态通知只在当前会话身份下投递,清理期间与迟到回调都不得污染新会话。
   notifyBackgroundTaskSettled = (view: BackgroundTaskView): void => {
     if (lifecycle === 'stopped') return;
     if (view.reference.sessionId !== appContext.transcriptContext.getCurrentSessionId()) return;
 
-    // 子进程退出是任意时刻的异步事件:turn 进行中排队,到安全边界再落盘。
-    notices.record(formatBackgroundTaskNotice(view));
+    // 子进程退出是任意时刻的异步事件:立即投影;有消费者接管时由通知层隐藏并冻结计时。
+    notices.notify(createBackgroundTaskNotice(view));
   };
   notifyBackgroundTaskRuntimeError = (message: string, sessionId: string): void => {
     if (lifecycle === 'stopped') return;

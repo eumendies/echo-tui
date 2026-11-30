@@ -151,7 +151,7 @@
 
 ### Requirement: 本地任务界面与完成通知
 
-系统 SHALL 提供 `/tasks`，通过 CommandHost 领域端口列出当前会话的后台任务、查看有界日志尾部并停止任务。列表 SHALL 合并当前会话的管理器条目与该 session transcript 中 tool_result.details 的合法后台任务引用；按 session_id 过滤，按 (session_id, owner_instance_id, task_id) 去重，持有句柄的管理器条目优先。只有文件引用的条目 SHALL 作为只读历史展示，不允许停止。列表和详情 SHALL 在进入时取快照，并支持 r 手动刷新；SHALL NOT 接入 activity tick 或启动自动轮询。该命令 SHALL 沿用普通 slash command 的响应期排队规则，不新增模型工具或独立输入循环。任务完成 SHALL 最多产生一次有界本地通知，SHALL NOT 自动启动模型推理或向原调用追加第二个 tool result。第一版 SHALL NOT 在底栏展示后台任务数量。
+系统 SHALL 提供 `/tasks`，通过 CommandHost 领域端口列出当前会话的后台任务、查看有界日志尾部并停止任务。列表 SHALL 合并当前会话的管理器条目与该 session transcript 中 tool_result.details 的合法后台任务引用；按 session_id 过滤，按 (session_id, owner_instance_id, task_id) 去重，持有句柄的管理器条目优先。只有文件引用的条目 SHALL 作为只读历史展示，不允许停止。列表和详情 SHALL 在进入时取快照，并支持 r 手动刷新；SHALL NOT 接入 activity tick 或启动自动轮询。该命令 SHALL 沿用普通 slash command 的响应期排队规则，不新增模型工具或独立输入循环。任务完成 SHALL 最多产生一次完成通知，SHALL NOT 自动启动模型推理或向原调用追加第二个 tool result。通知 SHALL 在任务终态发布时立即提交给通知投递通道；提供瞬时通知投影的后端 SHALL 使用瞬时通知且 SHALL NOT 因响应占用而排队，SHALL NOT 为完成通知追加 transcript 记录；无浮层后端 SHALL 按 `notice-delivery` 的回退规则追加一条记录，并沿用该记录的排队语义。通知主行 SHALL 包含有界单行命令摘要与终态语义，说明 SHALL 在可用空间内包含退出码或停止原因及 `/tasks` 指引；通知 SHALL NOT 展示内部 task ID。任务所属 session 与当前 session 不一致时，系统 SHALL NOT 投递或显示完成通知。后台任务运行期错误 SHALL 继续使用可追溯记录，不属于完成通知。第一版 SHALL NOT 在底栏展示后台任务数量。
 
 #### Scenario: 查看和停止任务
 - **WHEN** 用户打开 `/tasks` 并选择运行任务
@@ -199,20 +199,31 @@
 
 #### Scenario: 空闲时后台任务完成
 - **WHEN** 后台任务结束且 agent 已经空闲
-- **THEN** UI SHALL 显示一次完成通知
+- **THEN** UI SHALL 显示一次瞬时完成通知
 - **AND** 系统 SHALL NOT 自动调用 provider、伪造 user message 或自动读取全部日志
 
 #### Scenario: 输入或 surface 期间完成
 - **WHEN** 用户正在编辑输入、审批或查看其他 surface 时任务结束
 - **THEN** 完成通知 SHALL 不抢占输入焦点或替换 surface
+- **AND** 瞬时通知 SHALL 在输入被接管时隐藏并冻结驻留计时，接管结束后继续显示剩余时长
 - **AND** 原启动调用 SHALL 仍只有一条匹配的 tool result，日志与终态继续由文件查询
 
 #### Scenario: assistant 回复期间任务完成
 - **WHEN** 后台任务在 assistant 回复或工具执行期间结束
-- **THEN** 完成通知 SHALL 排到本轮内的安全边界追加，SHALL NOT 在流式正文中途插入
+- **THEN** 完成通知 SHALL 立即提交给瞬时通知通道，SHALL NOT 追加 transcript 记录或在流式正文中途插入
 - **AND** 通知 SHALL NOT 落在 tool_call 与其配对 tool_result 之间，也不得因此改动已提交记录
-- **AND** 待发通知 SHALL 按会话身份归属，切换会话后旧条目 SHALL NOT 进入新会话
-- **AND** 通知正文 SHALL 完整保留，SHALL NOT 因队列长度折叠或丢弃错误原因
+- **AND** 如存在接管输入的消费者，通知 SHALL 隐藏并冻结驻留计时，而不是排队等待安全边界
+- **AND** 通知 SHALL 按会话身份归属，切换会话后旧通知 SHALL NOT 在新会话显示
+
+#### Scenario: 完成通知等级
+- **WHEN** 后台任务分别以 exit 0、非零退出、用户停止、`stopped` 且原因非用户停止、或 `failed` 进入终态
+- **THEN** 通知等级 SHALL 分别为 success、warning、info、warning、error
+- **AND** 说明 SHALL 保留对应退出码或停止原因
+
+#### Scenario: inline 后端回退
+- **WHEN** 输出后端没有瞬时通知投影能力且后台任务完成
+- **THEN** 系统 SHALL 按既有回退规则追加一条本地记录，SHALL NOT 静默丢弃通知
+- **AND** 系统 SHALL NOT 向 inline 终端写入浮层控制序列
 
 ### Requirement: 后台任务渲染投影
 

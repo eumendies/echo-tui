@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createNoticeEmitter } = require('../../src/app/notice-emitter');
+const { createBackgroundTaskNotice } = require('../../src/tools/background-bash');
 
 function createHarness(options = {}) {
   const appended = [];
@@ -144,12 +145,49 @@ test('transient notice goes to the popover sink and never enters the transcript'
   assert.equal(harness.renderCalls.length, 0);
 });
 
+test('background task completion goes to the notice sink without a transcript record', () => {
+  const harness = createHarness();
+  harness.context.turnContext.responding = true;
+
+  // 任务终态可能在任何时刻到达：即使响应占用，也只投影卡片，不进入排队记录。
+  harness.emitter.notify(createBackgroundTaskNotice({
+    command: 'npm run dev',
+    state: 'exited',
+    exitCode: 0,
+    reason: null
+  }));
+
+  assert.deepEqual(harness.shown, [{
+    level: 'success',
+    text: '后台任务完成 · npm run dev',
+    detail: 'exit 0 · 用 /tasks 查看'
+  }]);
+  assert.deepEqual(harness.appended, []);
+  assert.equal(harness.renderCalls.length, 0);
+});
+
 test('transient notice falls back to a durable record without a popover sink', () => {
   const harness = createHarness({noticeSink: null});
 
   harness.emitter.notify({level: 'success', text: '已复制 2 条消息'});
   assert.deepEqual(harness.appended, [{role: 'local_notice', text: '已复制 2 条消息'}]);
   assert.deepEqual(harness.shown, []);
+});
+
+test('background task completion falls back to one durable record without a popover sink', () => {
+  const harness = createHarness({noticeSink: null});
+
+  harness.emitter.notify(createBackgroundTaskNotice({
+    command: 'npm run dev',
+    state: 'exited',
+    exitCode: 0,
+    reason: null
+  }));
+
+  assert.deepEqual(harness.appended, [{
+    role: 'local_notice',
+    text: '后台任务完成 · npm run dev：exit 0 · 用 /tasks 查看'
+  }]);
 });
 
 test('failed transient notice keeps error semantics when it falls back', () => {
