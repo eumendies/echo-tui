@@ -4,24 +4,21 @@
  * surface 只消费 choice surface 的可见字段；题目草稿、tab、提交和取消仍由
  * `UserQuestionPrompt` 负责。这里负责把同一组字段排成贴近会话窗口的 footer surface。
  */
-import {sanitizeTerminalText} from '../../terminal/control-chars';
-import {splitGraphemes} from '../../input/graphemes';
-import {colorBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme, type TuiTheme} from '../../render/colors';
-import {displayWidth, safeRenderWidth, stripAnsi, wrapTextToWidth} from '../../render/layout';
-import {clampPlainText, padVisibleText} from '../../render/footer/text';
+import {sanitizeTerminalText} from '../../../terminal/control-chars';
+import {renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme, type TuiTheme} from '../../../render/colors';
+import {displayWidth, safeRenderWidth, wrapTextToWidth} from '../../../render/layout';
+import {clampPlainText} from '../../../render/footer/text';
+import {sanitizeChoiceSurface} from '../../../render/footer/choice-surface/text';
+import {formatInlineInputViewport} from './inline-input';
+import {paintSurfaceRow, type SurfaceRow} from './row';
 
-import type {ChoiceCommandSurface, ChoiceCommandSurfaceTab} from '../../types/command';
-import type {FooterClickCandidate, FooterLayout, FooterMouseTarget} from '../../types/render';
+import type {ChoiceCommandSurface, ChoiceCommandSurfaceTab} from '../../../types/command';
+import type {FooterClickCandidate, FooterLayout, FooterMouseTarget} from '../../../types/render';
 
 const INLINE_OTHER_PLACEHOLDER = 'Type your answer...';
 const SURFACE_OTHER_PLACEHOLDER = '输入自定义答案';
 const SURFACE_MIN_COLUMNS = 28;
 const SURFACE_MIN_ROWS = 6;
-
-type SurfaceRow = {
-  content: string; // 已着色的 surface 内容，行首不含 gutter。
-  selected?: boolean; // 是否使用 selectionBackground 铺满整行。
-};
 
 type SurfaceUnit = {
   cursorColumn?: number; // 相对 footer 的 0-based 光标列。
@@ -49,7 +46,7 @@ export function renderQuestionSurface(
     return tinySurface(safeWidth, theme, sanitizeTerminalText(questionSurfaceHint(commandSurface)));
   }
 
-  const surface = sanitizeSurface(commandSurface);
+  const surface = sanitizeChoiceSurface(commandSurface);
   // 顶部只留一行空白 padding；当前题由 tab strip 表达。
   const header: SurfaceRow[] = [{content: ''}];
   const tabs = renderTabs(surface, innerWidth, theme, gutter);
@@ -138,23 +135,6 @@ function renderFocusedDescriptionRows(surface: ChoiceCommandSurface, width: numb
   const visible = lines.slice(0, maxRows);
   visible[maxRows - 1] = clampPlainText(`${visible[maxRows - 1]}…`, width);
   return visible;
-}
-
-/** 统一清理模型提供的文本，避免控制字符破坏 surface 行。 */
-function sanitizeSurface(surface: ChoiceCommandSurface): ChoiceCommandSurface {
-  return {
-    ...surface,
-    title: sanitizeTerminalText(surface.title),
-    message: surface.message === undefined ? undefined : sanitizeTerminalText(surface.message),
-    options: surface.options.map((option) => ({
-      ...option,
-      label: sanitizeTerminalText(option.label),
-      ...(option.description !== undefined ? {description: sanitizeTerminalText(option.description)} : {}),
-      ...(option.inlineInput ? {inlineInput: {...option.inlineInput, placeholder: sanitizeTerminalText(option.inlineInput.placeholder), text: sanitizeTerminalText(option.inlineInput.text)}} : {})
-    })),
-    tabs: surface.tabs?.map((tab) => ({...tab, label: sanitizeTerminalText(tab.label)})),
-    validationMessage: surface.validationMessage === undefined ? undefined : sanitizeTerminalText(surface.validationMessage)
-  };
 }
 
 /** tab 行同时返回精确列区间，保持和现有 choice tab 点击语义一致。 */
@@ -255,43 +235,6 @@ function renderOptionUnits(surface: ChoiceCommandSurface, width: number, theme: 
   });
 }
 
-/** Other 单行输入使用光标跟随视窗；长文本优先展示光标附近的尾部。 */
-function formatInlineInputViewport(text: string, cursor: number, width: number, placeholder: string): {cursorOffset: number; text: string} {
-  const safeWidth = Math.max(1, width);
-  if (text === '') {
-    return {cursorOffset: 0, text: clampPlainText(placeholder, safeWidth)};
-  }
-
-  const chars = splitGraphemes(text);
-  const cursorIndex = Math.min(Math.max(0, cursor), chars.length);
-  const before = chars.slice(0, cursorIndex);
-  const beforeText = displayWidth(before.join('')) > safeWidth - 1
-    ? `…${takeTailChars(before, Math.max(1, safeWidth - 2))}`
-    : before.join('');
-  const offset = displayWidth(beforeText);
-  const after = chars.slice(cursorIndex).join('');
-
-  return {
-    cursorOffset: offset,
-    text: `${beforeText}${clampPlainText(after, Math.max(1, safeWidth - offset))}`
-  };
-}
-
-/** 从尾部按显示宽度取子串；用于长 Other 输入的左省略视窗。 */
-function takeTailChars(chars: string[], width: number): string {
-  let result = '';
-  let used = 0;
-
-  for (let index = chars.length - 1; index >= 0; index -= 1) {
-    const charWidth = displayWidth(chars[index]);
-    if (used + charWidth > width) break;
-    result = `${chars[index]}${result}`;
-    used += charWidth;
-  }
-
-  return result;
-}
-
 /**
  * 在固定预算内保留标题/tab/prompt/焦点 option。
  * 先让 prompt 让位，最后只对 option 单元做围绕焦点的窗口化。
@@ -358,14 +301,4 @@ function questionSurfaceHint(surface: ChoiceCommandSurface): string {
       ? '←/→ 光标 · ↑↓ 离开 Other · Enter 确认 · Esc 取消'
       : `↑↓ 选项 · ${hasTabs ? 'Tab 切题 · ' : ''}${surface.selectionMode === 'multiple' ? 'Space 勾选 · ' : ''}Enter ${hasTabs ? '下一步' : '确认'} · Esc 取消`;
   return surface.validationMessage ? `${base} · ${surface.validationMessage}` : base;
-}
-
-/** 用主题底色铺满一行；选中行改用 selectionBackground，保留焦点条与前景色。 */
-function paintSurfaceRow(row: SurfaceRow, gutter: number, innerWidth: number, theme: FooterTheme): string {
-  const clipped = displayWidth(row.content) > innerWidth ? clampPlainText(stripAnsi(row.content), innerWidth) : row.content;
-  const gutterCell = colorBackground(theme.colors.codeBackground, ' '.repeat(gutter));
-  const background = row.selected ? theme.colors.selectionBackground : theme.colors.codeBackground;
-  const inner = colorBackground(background, padVisibleText(clipped, innerWidth));
-
-  return `${gutterCell}${inner}${gutterCell}`;
 }

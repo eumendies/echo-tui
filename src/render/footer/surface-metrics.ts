@@ -10,6 +10,7 @@ import {calculateHooksDetailMaxScroll} from './hooks-surface';
 import {calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePagePreviewWidth} from './resume-surface/preview';
 import {calculateResumePanelPreviewMaxScroll} from './resume-surface/renderer';
 import {calculateStatusNavigation} from './status-surface';
+import {isPermissionReaderSurface, projectPermissionReaderRows} from './choice-surface/reader';
 import {safeRenderWidth} from '../layout';
 import {resolveUsagePageWindows} from './usage-surface/page-windows';
 import {calculateUsageNavigation} from './usage-surface/renderer';
@@ -28,6 +29,11 @@ type SurfaceMetricsOptions = {
  * 只有需要各自保留阅读位置的 surface 才使用非 `content` 的域。
  */
 function surfaceScrollDomain(surface: CommandSurface): SurfaceScrollDomain {
+  if (isPermissionReaderSurface(surface)) {
+    // 审批阅读模式独占一个域：返回面板后普通内容滚动不会被阅读位置污染。
+    return 'preview';
+  }
+
   if (surface.kind === 'status') {
     return surface.page;
   }
@@ -75,6 +81,13 @@ function surfaceScrollMetrics(surface: CommandSurface, viewport: SurfaceViewport
   const width = viewport.width;
   const theme = options.theme;
   const domain = surfaceScrollDomain(surface);
+
+  if (isPermissionReaderSurface(surface)) {
+    // 上界与阅读页/阅读卡片共用同一份折行投影与正文窗口行数，末行必然可见。
+    const rows = projectPermissionReaderRows(surface, width, viewport.presentation === 'page' ? 'page' : 'surface');
+    const windowSize = Math.max(1, maxLines);
+    return {domain, maxScroll: Math.max(0, rows.length - windowSize), windowSize};
+  }
 
   if (surface.kind === 'diff') {
     // unified / split 的行数不同：上界必须与当前视图模式和呈现方式使用同一份投影。

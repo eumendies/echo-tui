@@ -174,8 +174,12 @@ function baseChoiceHint(surface: ChoiceCommandSurface): string {
         : `鼠标悬停/点击 · ${tabHint}Enter 确认 · Up/Down 选择 · Esc 取消`;
     }
     case undefined:
-    case 'confirm':
       return '鼠标悬停/点击 · ↑/↓ 移动 · Enter 确认 · Esc 取消';
+    case 'confirm':
+      // `i` 只属于审批的全宽面板；按 variant 判断，避免其他 confirm 卡片误提示。
+      return surface.variant === 'permission-surface'
+        ? '鼠标悬停/点击 · ↑/↓ 移动 · Enter 确认 · i 查看完整 · Esc 取消'
+        : '鼠标悬停/点击 · ↑/↓ 移动 · Enter 确认 · Esc 取消';
   }
 }
 

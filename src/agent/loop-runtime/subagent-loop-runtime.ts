@@ -40,6 +40,7 @@ import type {AgentRunScope, Observation, ProviderObservationConfig} from '../../
 type SubagentLoopRunState = {
   agent: ProviderAgent; // 已绑定子 Agent裁剪工具目录的 provider adapter。
   contextWindow: number; // 子运行压缩和上下文估算使用的模型窗口。
+  execCwd: string; // 本子运行的实际执行目录；与工具相对路径、Bash cwd 和审批展示同源。
   sessionId?: string; // 父会话稳定身份；子运行继承它以保持 provider 缓存亲和。
   executor: ToolExecutor; // 只解析子 registry中真实存在 handler的执行器。
   model: string; // 子运行固定的 provider模型名。
@@ -109,6 +110,7 @@ async function executeSubagentToolCall(toolCall: ToolCall, input: SubagentLoopIn
       origin: {
         kind: 'subagent' as const,
         agentName: input.metadata.agentName,
+        cwd: state.execCwd,
         runId: input.metadata.runId,
         task: input.task
       }
@@ -209,6 +211,7 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
       state = {
         agent,
         contextWindow: runtimeMaterials.contextWindow,
+        execCwd: cwd,
         ...(input.sessionId ? {sessionId: input.sessionId} : {}),
         executor: createToolExecutor(registry),
         model: config.model,

@@ -6,6 +6,8 @@ import { renderContextPopover } from './overlay/context-popover';
 import { renderNoticePopover } from './overlay/notice-popover';
 import { renderStatusLinePopover } from './overlay/status-line-popover';
 import { renderPageSurface } from './pages';
+import { renderPermissionReaderPage } from './footer/choice-surface/permission';
+import { isPermissionReaderSurface } from '../render/footer/choice-surface/reader';
 import { createTranscriptDimPalette, dimTranscriptLine, type TranscriptDimPalette } from './transcript/dim';
 import { truncateStyledLine } from './overlay/line-slice';
 
@@ -128,21 +130,29 @@ function renderFramePopover(
  */
 export function renderFullscreenFrameLayout(state: RenderState, options: FullscreenFrameLayoutOptions = {}): FullscreenFrameLayout {
   const rows = resolveRows(state.rows);
-  // 整屏页面独占整帧：没有会话窗口、没有 footer 首行槽位，也不投影浮层。
-  const page = state.commandSurface
-    ? renderPageSurface(state.commandSurface, {
+  // 整屏接管：审批阅读页（只读全文）与 command 页面共用同一套整帧语义，
+  // 没有会话窗口、没有 footer 首行槽位，也不投影浮层。
+  const takeover = state.commandSurface && isPermissionReaderSurface(state.commandSurface)
+    ? renderPermissionReaderPage(state.commandSurface, {
       width: state.width || 80,
       rows,
       theme: state.theme,
-      view: state.commandView
+      scroll: state.commandView?.scroll.preview ?? 0
     })
-    : null;
+    : state.commandSurface
+      ? renderPageSurface(state.commandSurface, {
+        width: state.width || 80,
+        rows,
+        theme: state.theme,
+        view: state.commandView
+      })
+      : null;
 
-  if (page !== null) {
+  if (takeover !== null) {
     return {
       footer: {
-        ...page,
-        regions: stampFooterRegions(page, state.footerInteractionId || null)
+        ...takeover,
+        regions: stampFooterRegions(takeover, state.footerInteractionId || null)
       },
       rows,
       windowRows: 0,

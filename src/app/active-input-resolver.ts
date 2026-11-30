@@ -90,6 +90,8 @@ type ActiveInputRoutingOptions = {
   subagentView: Pick<SubagentViewController, 'handleEvent' | 'isActive'>; // 只读子 Agent窗口输入端口。
   toolApproval: ModalPromptPort & {
     handlePointerOption(index: number, activate: boolean): boolean; // 审批选项的点击语义。
+    canHandleWheel(): boolean; // 审批阅读模式是否声明滚轮能力。
+    handleWheel(pane: FooterWheelPane, direction: MouseWheelDirection): boolean; // 阅读模式的正文滚动。
   }; // 工具审批 modal。
   userQuestion: ModalPromptPort & {
     handlePointerOption(index: number, activate: boolean): boolean; // 问题选项的点击语义。
@@ -236,7 +238,9 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
       isModal: true,
       handlePointer: (target, activate) => target.kind === 'choice_option'
         ? options.toolApproval.handlePointerOption(target.index, activate && !target.inlineInput)
-        : false
+        : false,
+      canHandleWheel: () => options.toolApproval.canHandleWheel(),
+      handleWheel: (pane, direction) => options.toolApproval.handleWheel(pane, direction)
     }),
     withModal('file-picker', options.filePicker, {
       isModal: true,

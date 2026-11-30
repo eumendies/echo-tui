@@ -14,6 +14,7 @@ export type CommandSurfaceOption = {
   description?: string;
   inlineInput?: {
     placeholder: string;
+    displayPlaceholder?: string; // 全宽面板使用的展示占位文案；缺省回退 placeholder，inline card 不读取。
     text: string;
     cursor: number;
   };
@@ -105,10 +106,14 @@ export type ChoiceSurfaceKeymap =
 export type ChoiceCommandSurface = {
   kind: 'choice';
   title: string;
-  variant?: 'question-surface'; // fullscreen 用户问题专用全宽底部 surface；省略时使用默认 choice card。
+  source?: string; // 标题右侧的来源标签（审批的子 Agent 名）；由调用方显式提供，渲染层不解析标题字符串。
+  variant?: 'question-surface' | 'permission-surface'; // fullscreen 用户问题／工具审批专用全宽底部 surface；省略时使用默认 choice card。
   message?: string;
   messageTitle?: string;
   messageStyle?: 'text' | 'code';
+  messageMeta?: string; // 正文分区右上角的次要信息（审批展示工作目录）；只有存在正文时渲染。
+  messageSyntax?: 'shell'; // 正文按 shell 命令排版：首行 `$ `，续行悬挂缩进；省略时按普通文本折行。
+  messageExpanded?: boolean; // 只读全文阅读模式：以阅读页/阅读卡片展示完整正文；滚动偏移不进入 surface。
   optionsTitle: string;
   options: ChoiceCommandSurfaceOption[];
   focusedIndex: number;

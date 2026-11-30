@@ -1,5 +1,6 @@
 import {createAppRenderer} from '../../render/app-renderer';
 import {FOOTER_TOP_PADDING_LINES, calculateCommandSurfaceMaxLines} from '../../render/footer';
+import {isPermissionReaderSurface, permissionReaderBodyHeight} from '../../render/footer/choice-surface/reader';
 
 import type {UiMode} from './mode';
 
@@ -20,7 +21,10 @@ function createInlineUi(options: InlineUiOptions): UiMode {
     surfacePolicy: {
       // inline 的每个 command surface 都是 footer 面板，不会整屏接管。
       presentation: () => 'surface',
-      bodyHeight: (rows) => calculateCommandSurfaceMaxLines(rows, FOOTER_TOP_PADDING_LINES)
+      bodyHeight: (rows, surface) => isPermissionReaderSurface(surface)
+        // 阅读卡片占满 footer 预算，正文窗口再让出固定外壳行。
+        ? permissionReaderBodyHeight(calculateCommandSurfaceMaxLines(rows, FOOTER_TOP_PADDING_LINES))
+        : calculateCommandSurfaceMaxLines(rows, FOOTER_TOP_PADDING_LINES)
     },
     // 两种后端语义相同的命令直接沿用默认实现。
     selectCommandHandlers: (defaults) => defaults,

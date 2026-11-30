@@ -1,12 +1,13 @@
-import * as ansi from '../../terminal/ansi';
-import { displayWidth, safeRenderWidth, wrapText } from '../layout';
-import { sanitizeTerminalText } from '../../terminal/control-chars';
-import { activeBackground, codeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme } from '../colors';
-import { clampPlainText, padVisibleText } from './text';
-import { clampCursorRow, clampIndex, normalizeLineLimit } from './window';
-import { surfaceHint } from './surface-hints';
-import type { ChoiceCommandSurface, ChoiceCommandSurfaceTab } from '../../types/command';
-import type { FooterClickCandidate, FooterLayout, FooterMouseTarget } from '../../types/render';
+import * as ansi from '../../../terminal/ansi';
+import { displayWidth, safeRenderWidth, wrapText } from '../../layout';
+import { sanitizeTerminalText } from '../../../terminal/control-chars';
+import { activeBackground, codeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme } from '../../colors';
+import { clampPlainText, padVisibleText } from '../text';
+import { formatChoiceSurfaceTitle, sanitizeChoiceSurface } from './text';
+import { clampCursorRow, clampIndex, normalizeLineLimit } from '../window';
+import { surfaceHint } from '../surface-hints';
+import type { ChoiceCommandSurface, ChoiceCommandSurfaceTab } from '../../../types/command';
+import type { FooterClickCandidate, FooterLayout, FooterMouseTarget } from '../../../types/render';
 
 const CHOICE_CARD_MIN_WIDTH = 48;
 const CHOICE_CARD_MAX_WIDTH = 88;
@@ -39,37 +40,9 @@ type ChoiceOptionRenderUnit = {
 /**
  * 渲染统一 choice card；调用方只提供标题、正文 section、选项 section 和当前选择快照。
  */
-/**
- * 外部来源的卡片文本可能携带 CR/ESC 等控制字符;渲染前统一净化,避免行覆盖与 ANSI 注入。
- * inlineInput.cursor 以原始草稿为基准,粘贴含 CR 文本等极端场景光标列可能略有偏差,可接受。
- */
-function sanitizeChoiceSurfaceText(commandSurface: ChoiceCommandSurface): ChoiceCommandSurface {
-  return {
-    ...commandSurface,
-    title: sanitizeTerminalText(commandSurface.title),
-    ...(commandSurface.tabs ? {tabs: commandSurface.tabs.map((tab) => ({...tab, label: sanitizeTerminalText(tab.label)}))} : {}),
-    ...(commandSurface.message !== undefined ? {message: sanitizeTerminalText(commandSurface.message)} : {}),
-    ...(commandSurface.messageTitle !== undefined ? {messageTitle: sanitizeTerminalText(commandSurface.messageTitle)} : {}),
-    optionsTitle: sanitizeTerminalText(commandSurface.optionsTitle),
-    options: commandSurface.options.map((option) => ({
-      ...option,
-      label: sanitizeTerminalText(option.label),
-      ...(option.description !== undefined ? {description: sanitizeTerminalText(option.description)} : {}),
-      ...(option.inlineInput ? {inlineInput: {
-        ...option.inlineInput,
-        placeholder: sanitizeTerminalText(option.inlineInput.placeholder),
-        text: sanitizeTerminalText(option.inlineInput.text)
-      }} : {})
-    })),
-    ...(commandSurface.validationMessage !== undefined
-      ? {validationMessage: sanitizeTerminalText(commandSurface.validationMessage)}
-      : {})
-  };
-}
-
 export function renderChoiceSurface(commandSurface: ChoiceCommandSurface, width: number, maxLines = Number.POSITIVE_INFINITY, theme: FooterTheme = resolveFooterTheme(undefined)): FooterLayout {
   // 选项文本来自模型参数等外部来源;进入布局前剥离控制字符,避免 CR 覆盖与 ANSI 注入破坏卡片。
-  const surface = sanitizeChoiceSurfaceText(commandSurface);
+  const surface = sanitizeChoiceSurface(commandSurface);
   // 提示可能并入动态校验文案,同样需要在进入布局前净化。
   const hint = sanitizeTerminalText(surfaceHint(surface));
   const boxWidth = calculateChoiceCardBoxWidth(surface, hint, width);
@@ -77,7 +50,7 @@ export function renderChoiceSurface(commandSurface: ChoiceCommandSurface, width:
   const options = surface.options;
   const focusedIndex = surface.focusedIndex;
   const selectionMode = surface.selectionMode || 'single';
-  const topLine = renderChoiceCardBorderTop(surface.title, innerWidth, theme);
+  const topLine = renderChoiceCardBorderTop(formatChoiceSurfaceTitle(surface), innerWidth, theme);
   const tabLines = renderChoiceCardTabs(surface.tabs, surface.activeTabIndex, innerWidth, theme);
   const messageLines = surface.message
     ? renderChoiceCardMessageSection(surface.message, surface.messageTitle || '消息', surface.messageStyle || 'text', innerWidth, theme)
@@ -582,7 +555,7 @@ function renderChoiceCardOptionLine(optionLine: ChoiceOptionLine, focused: boole
 /**
  * 渲染 card 分区标题线；宽度由调用方控制以匹配面板内部宽度。
  */
-function renderChoiceCardSectionRule(label: string, width: number, theme: FooterTheme): string {
+export function renderChoiceCardSectionRule(label: string, width: number, theme: FooterTheme): string {
   const prefix = `── ${label} `;
   const rule = '─'.repeat(Math.max(0, width - displayWidth(prefix)));
   return `${tokenText(theme, 'accentStrong', prefix)}${tokenText(theme, 'frame', rule)}`;
@@ -591,7 +564,7 @@ function renderChoiceCardSectionRule(label: string, width: number, theme: Footer
 /**
  * 渲染 card 顶部边框和标题；标题过长时截断以避开终端自动换行。
  */
-function renderChoiceCardBorderTop(title: string, innerWidth: number, theme: FooterTheme): string {
+export function renderChoiceCardBorderTop(title: string, innerWidth: number, theme: FooterTheme): string {
   const titleText = ` ${clampPlainText(title, Math.max(1, innerWidth - 2))} `;
   const railWidth = Math.max(0, innerWidth - displayWidth(titleText));
   const tag = tokenText(theme, 'warning', ansi.bold(titleText));
@@ -601,14 +574,14 @@ function renderChoiceCardBorderTop(title: string, innerWidth: number, theme: Foo
 /**
  * 渲染 card 底部边框；使用实色边框以匹配其他 command surface。
  */
-function renderChoiceCardBorderBottom(innerWidth: number, theme: FooterTheme): string {
+export function renderChoiceCardBorderBottom(innerWidth: number, theme: FooterTheme): string {
   return tokenText(theme, 'frame', `╰${'─'.repeat(innerWidth)}╯`);
 }
 
 /**
  * 渲染 card 内容行；按可见宽度补齐，保证右边框稳定对齐。
  */
-function renderChoiceCardBoxLine(content: string, innerWidth: number, theme: FooterTheme): string {
+export function renderChoiceCardBoxLine(content: string, innerWidth: number, theme: FooterTheme): string {
   const contentWidth = Math.max(1, innerWidth - 2);
   const body = padVisibleText(content, contentWidth);
   const bar = tokenText(theme, 'frame', '│');

@@ -1,7 +1,7 @@
 /**
  * fullscreen footer surface 的组合入口。
  *
- * question-surface、status-surface、context-surface 等 fullscreen 专属 surface 与共享 command renderer 在这里收敛到
+ * choice-surface/（question、permission）、status-surface、context-surface 等 fullscreen 专属 surface 与共享 command renderer 在这里收敛到
  * 同一套 footer 几何：首行槽位、command surface 预算和 composer fallback。
  * `frame-layout` 只消费最终布局，不再判断具体 surface variant。
  */
@@ -11,9 +11,10 @@ import {constrainLayoutTail} from '../../render/footer/window';
 import {renderFullscreenComposerSurface} from './composer-surface';
 import {CONTEXT_SURFACE_MAX_ROWS, renderFullscreenContextSurface} from './context-surface';
 import {renderFullscreenEffortSurface} from './effort-surface';
-import {renderQuestionSurface} from './question-surface';
+import {renderPermissionSurface} from './choice-surface/permission';
+import {renderQuestionSurface} from './choice-surface/question';
 import {renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY} from './scroll-bottom-slot';
-import {renderFullscreenStatusSurface, STATUS_SURFACE_MAX_ROWS} from './status-surface';
+import {clampStatusSurfaceLines, renderFullscreenStatusSurface} from './status-surface';
 
 import type {FooterLayout, RenderState} from '../../types/render';
 
@@ -52,12 +53,26 @@ export function renderFullscreenFooterSurface(
     };
   }
 
+  if (state.commandSurface?.kind === 'choice' && state.commandSurface.variant === 'permission-surface') {
+    // 审批面板同属阻塞 modal：独占 footer 预算，不插入「回到底部」首行，也不叠加浮层。
+    return {
+      layout: renderPermissionSurface(
+        state.commandSurface,
+        state.width || 80,
+        options.footerBudget,
+        state.theme
+      ),
+      droppedHeadRows: 0,
+      allowOverlay: false
+    };
+  }
+
   if (state.commandSurface?.kind === 'status') {
     return {
       layout: renderFullscreenStatusSurface(
         state.commandSurface,
         state.width || 80,
-        Math.min(STATUS_SURFACE_MAX_ROWS, options.footerBudget),
+        clampStatusSurfaceLines(options.footerBudget),
         state.theme,
         {scroll: state.commandView?.scroll[state.commandSurface.page] ?? 0},
         state.mouseInteractionEnabled === true

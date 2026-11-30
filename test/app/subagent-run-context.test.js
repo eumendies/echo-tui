@@ -202,7 +202,8 @@ test('explorer permission can cache and reuse the same Bash command grant as pri
   });
   const surface = context.getSurface();
 
-  assert.equal(surface.title, 'PERMISSION · EXPLORER');
+  assert.equal(surface.title, 'PERMISSION');
+  assert.equal(surface.source, 'EXPLORER');
   assert.deepEqual(surface.options.map((option) => option.label), [
     'Allow once',
     'Allow this command for this session',
@@ -231,11 +232,13 @@ test('custom and malformed subagent permission titles use safe directory identit
   const call = {callId: 'custom-approval', toolName: 'apply_patch', argumentsText: '{}'};
   const custom = new ToolApprovalPrompt(() => {});
   custom.request(call, {origin: {kind: 'subagent', agentName: 'security-reviewer', runId: 'custom-run'}});
-  assert.equal(custom.getSurface().title, 'PERMISSION · security-reviewer');
+  assert.equal(custom.getSurface().title, 'PERMISSION');
+  assert.equal(custom.getSurface().source, 'security-reviewer');
 
   const malformed = new ToolApprovalPrompt(() => {});
   malformed.request(call, {origin: {kind: 'subagent', agentName: 'safe\u001b[31m\nINJECTED', runId: 'bad-run'}});
-  assert.equal(malformed.getSurface().title, 'PERMISSION · Subagent');
+  assert.equal(malformed.getSurface().title, 'PERMISSION');
+  assert.equal(malformed.getSurface().source, 'Subagent');
 });
 
 test('tool approval queues concurrent subagent requests and promotes them in FIFO order', async () => {

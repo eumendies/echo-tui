@@ -6,11 +6,13 @@
  */
 import * as ansi from '../../terminal/ansi';
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
-import {displayWidth, safeRenderWidth, stripAnsi} from '../../render/layout';
-import {colorBackground, resolveFooterTheme, tokenText, type FooterTheme} from '../../render/colors';
+import {displayWidth, safeRenderWidth} from '../../render/layout';
+import {resolveFooterTheme, tokenText, type FooterTheme} from '../../render/colors';
 import {renderMarkdownLinesWithOptions} from '../../render/markdown';
 import {renderStyledLine} from '../../render/markdown/styled-line';
 import {clampPlainText, padVisibleText} from '../../render/footer/text';
+import {calculateFooterMaxLines} from '../../render/footer-layout-utils';
+import {paintSurfaceRow} from './choice-surface/row';
 import {
   formatCompactionSummary,
   formatOpencodeWindowLabel,
@@ -59,6 +61,30 @@ type StatusSurfaceProjection = {
   windowSize: number; // 一屏正文行数，供 PageUp/PageDown 使用。
 };
 
+/** status surface 的行数上限：组装层、投影层与 SurfacePolicy 共用同一份封顶。 */
+export function clampStatusSurfaceLines(maxLines: number): number {
+  return Math.max(1, Math.min(STATUS_SURFACE_MAX_ROWS, Math.floor(maxLines)));
+}
+
+/**
+ * status surface 的正文预算：内容驱动但不超过固定上限，并让出会话窗口保底行。
+ *
+ * 渲染器、`SurfacePolicy.bodyHeight` 与滚动上界共用这一份推导。
+ */
+export function statusSurfaceBodyHeight(rows: number, reservedRows: number): number {
+  return clampStatusSurfaceLines(calculateFooterMaxLines(rows, reservedRows));
+}
+
+/** command view port 消费的滚动上界；与 `projectStatusSurface` 使用同一份窗口推导。 */
+export function calculateStatusSurfaceScrollMetrics(
+  surface: StatusCommandSurface,
+  viewport: {bodyHeight: number; width: number},
+  options: {theme?: TuiTheme} = {}
+): {domain: StatusCommandPage; maxScroll: number; windowSize: number} {
+  const navigation = calculateStatusSurfaceNavigation(surface, viewport.width, viewport.bodyHeight, options.theme);
+  return {domain: surface.page, ...navigation};
+}
+
 type HeaderProjection = {
   row: string;
   clicks: FooterClickCandidate[];
@@ -71,7 +97,7 @@ export function projectStatusSurface(surface: StatusCommandSurface, options: Sta
   const safeWidth = Math.max(1, safeRenderWidth(options.width));
   const gutter = safeWidth >= 72 ? 3 : 1;
   const innerWidth = Math.max(1, safeWidth - gutter * 2);
-  const maxLines = Math.max(1, Math.min(STATUS_SURFACE_MAX_ROWS, Math.floor(options.maxLines)));
+  const maxLines = clampStatusSurfaceLines(options.maxLines);
   const theme = resolveFooterTheme(options.theme);
   const padding = maxLines >= 18 ? 1 : 0;
   const hintGap = padding;
@@ -174,7 +200,7 @@ export function renderFullscreenStatusSurface(
   });
 
   return {
-    lines: projection.rows.map((row) => paintSurfaceRow(row, projection.gutter, projection.innerWidth, projection.safeWidth, footerTheme)),
+    lines: projection.rows.map((row) => paintSurfaceRow({content: row}, projection.gutter, projection.innerWidth, footerTheme, projection.safeWidth)),
     cursorRow: projection.rows.length - 1,
     cursorColumn: 0,
     showCursor: false,
@@ -478,13 +504,4 @@ function combineColumns(left: string[], right: string[], leftWidth: number): str
 function clampScroll(value: number, maxScroll: number): number {
   const normalized = Number.isFinite(value) ? Math.floor(value) : 0;
   return Math.max(0, Math.min(maxScroll, normalized));
-}
-
-function paintSurfaceRow(content: string, gutter: number, innerWidth: number, safeWidth: number, theme: FooterTheme): string {
-  const clipped = displayWidth(content) > innerWidth ? clampPlainText(stripAnsi(content), innerWidth) : content;
-  const gutterCell = colorBackground(theme.colors.codeBackground, ' '.repeat(gutter));
-  const inner = colorBackground(theme.colors.codeBackground, padVisibleText(clipped, innerWidth));
-  const line = `${gutterCell}${inner}${gutterCell}`;
-
-  return displayWidth(line) > safeWidth ? clampPlainText(stripAnsi(line), safeWidth) : line;
 }

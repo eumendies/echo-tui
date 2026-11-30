@@ -118,17 +118,6 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   let referenceErrorSurface: CommandSurface | null = null;
   let activeTurnObservationScope: AssistantTurnScope | null = null;
   let footerPointer: PointerRouter | null = null;
-  // 授权 sidecar 跟随会话；写盘失败只提示，不改变本次会话的内存授权。
-  const toolApproval = new ToolApprovalPrompt(() => renderCoordinator.render(), {
-    getCwd: () => appContext.getCurrentCwd(),
-    getSessionId: () => appContext.transcriptContext.getCurrentSessionId(),
-    onPersistError(error, operation) {
-      observation.sessionApprovalsStoreFailed({error, operation});
-      notices.record('会话工具授权读写失败：本次会话仍生效，重启后可能需要重新审批。', 'error');
-    },
-    store: sessionApprovalsStore
-  });
-  appContext.attachToolApprovalPrompt(toolApproval);
   const btwConversation = new BtwConversationController({
     runAgent,
     getParentSession: () => appContext.getAgentSession(),
@@ -176,6 +165,23 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     surfaceScrollMetrics: ui.surfacePolicy.scrollMetrics,
     store: viewStore
   });
+
+  // 授权 sidecar 跟随会话；写盘失败只提示，不改变本次会话的内存授权。
+  // 阅读模式的滚动端口与渲染共用同一份 viewStore，因此在 viewPort 就绪后创建。
+  const toolApproval = new ToolApprovalPrompt(
+    () => renderCoordinator.render(),
+    {
+      getCwd: () => appContext.getCurrentCwd(),
+      getSessionId: () => appContext.transcriptContext.getCurrentSessionId(),
+      onPersistError(error, operation) {
+        observation.sessionApprovalsStoreFailed({error, operation});
+        notices.record('会话工具授权读写失败：本次会话仍生效，重启后可能需要重新审批。', 'error');
+      },
+      store: sessionApprovalsStore
+    },
+    viewPort
+  );
+  appContext.attachToolApprovalPrompt(toolApproval);
 
   // 输入路由与鼠标控制器稍后装配；渲染只在首次输入/绘制时读取它们。
   const renderCoordinator = createRenderCoordinator({

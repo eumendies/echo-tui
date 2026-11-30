@@ -6,11 +6,13 @@ import {parseBashCommand} from '../../tools/tool-risk-classifier';
 import {moveWrappedIndex} from '../utils';
 
 import type {ToolApprovalDecision} from '../../types/agent';
-import type {ChoiceCommandSurface} from '../../types/command';
+import type {ChoiceCommandSurface, CommandViewPort} from '../../types/command';
 import type {ComposerState} from '../../types/composer';
 import type {InputEvent} from '../../types/input';
+import type {MouseWheelDirection} from '../../types/input';
 import type {SessionApprovalsStore} from '../../types/session-approvals';
 import type {ToolApprovalRequest, ToolCall} from '../../types/tool';
+import type {FooterWheelPane} from '../../types/render';
 
 type ToolApprovalOptionId = 'allow_once' | 'allow_tool_for_session' | 'allow_command_for_session' | 'allow_all_for_session' | 'deny' | 'feedback';
 
@@ -22,7 +24,9 @@ type ToolApprovalOption = {
 type ActiveToolApprovalRequest = {
   call: ToolCall;
   display?: ToolApprovalRequest;
+  expanded: boolean; // 是否处于只读全文阅读模式；决议或返回面板时清除。
   feedbackComposer: ComposerState;
+  options: ToolApprovalOption[]; // 授权选项只依赖工具名，建请求时算一次，避免每帧重建。
   selectedIndex: number;
   resolve: (decision: ToolApprovalDecision) => void;
 };
@@ -42,6 +46,8 @@ const TOOL_APPROVAL_OPTIONS: ToolApprovalOption[] = [
 ];
 
 const TOOL_APPROVAL_FEEDBACK_PLACEHOLDER = 'Type instruction for the model...';
+const SURFACE_FEEDBACK_PLACEHOLDER = '输入给模型的修改建议';
+const READER_WHEEL_STEP = 3;
 const INTERRUPTED_APPROVAL_DECISION: ToolApprovalDecision = {kind: 'deny', message: 'Tool execution was interrupted.'};
 
 /**
@@ -55,8 +61,9 @@ class ToolApprovalPrompt {
   allowedBashCommandsForSession: Set<string>;
   onUpdate: () => void;
   private readonly persistence?: ToolApprovalPersistence;
+  private readonly viewPort?: CommandViewPort;
 
-  constructor(onUpdate: () => void, persistence?: ToolApprovalPersistence) {
+  constructor(onUpdate: () => void, persistence?: ToolApprovalPersistence, viewPort?: CommandViewPort) {
     this.activeRequest = null;
     this.pendingRequests = [];
     this.allowAllForSession = false;
@@ -64,6 +71,7 @@ class ToolApprovalPrompt {
     this.allowedBashCommandsForSession = new Set();
     this.onUpdate = onUpdate;
     this.persistence = persistence;
+    this.viewPort = viewPort;
   }
 
   /**
@@ -104,7 +112,9 @@ class ToolApprovalPrompt {
       const request: ActiveToolApprovalRequest = {
         call,
         display,
+        expanded: false,
         feedbackComposer: createComposer(),
+        options: this.createOptions(call),
         selectedIndex: 0,
         resolve
       };
@@ -128,6 +138,7 @@ class ToolApprovalPrompt {
       return;
     }
 
+    this.resetReaderScroll(request);
     this.activeRequest = null;
     this.pendingRequests = [];
     request?.resolve(INTERRUPTED_APPROVAL_DECISION);
@@ -264,31 +275,50 @@ class ToolApprovalPrompt {
   getSurface(): ChoiceCommandSurface | null {
     const request = this.activeRequest;
 
-    if (!request) {
-      return null;
-    }
+    return request ? this.projectSurface(request) : null;
+  }
+
+  /**
+   * 把一次授权请求投影成表面快照。
+   *
+   * 只依赖传入的 request，因此可以在 `activeRequest` 已被清空后（决议、中断）继续清理阅读位置。
+   */
+  private projectSurface(request: ActiveToolApprovalRequest): ChoiceCommandSurface {
+    const display = request.display;
+    const origin = display?.origin;
+    const source = origin ? formatApprovalAgentName(origin.agentName) : undefined;
+    // 子运行优先使用请求携带的实际执行目录：worktree 内的执行目录与父会话目录可能不同。
+    const cwd = origin ? origin.cwd : this.persistence?.getCwd();
+    // 空字符串与缺省同义：没有可展示正文时不同时投影目录/语法，避免半套字段。
+    const body = display?.preview ? {
+      message: display.preview,
+      messageTitle: display.previewTitle || 'command',
+      messageStyle: 'code' as const,
+      ...(cwd ? {messageMeta: cwd} : {}),
+      ...(request.call.toolName === RUN_BASH_COMMAND_TOOL_NAME ? {messageSyntax: 'shell' as const} : {})
+    } : {};
 
     return {
       kind: 'choice',
-      title: request.display?.origin ? `PERMISSION · ${formatApprovalAgentName(request.display.origin.agentName)}` : 'PERMISSION',
-      ...(request.display?.preview ? {
-        message: request.display.preview,
-        messageTitle: request.display.previewTitle || 'command',
-        messageStyle: 'code' as const
-      } : {}),
+      variant: 'permission-surface',
+      title: 'PERMISSION',
+      ...(source ? {source} : {}),
+      ...body,
       optionsTitle: 'action',
-      options: this.createOptions(request.call).map((option) => ({
+      options: request.options.map((option) => ({
         label: option.label,
         ...(option.id === 'feedback' ? {
           inlineInput: {
             cursor: request.feedbackComposer.cursor,
             placeholder: TOOL_APPROVAL_FEEDBACK_PLACEHOLDER,
+            displayPlaceholder: SURFACE_FEEDBACK_PLACEHOLDER,
             text: getText(request.feedbackComposer)
           }
         } : {})
       })),
       focusedIndex: request.selectedIndex,
-      keymap: 'confirm'
+      keymap: 'confirm',
+      ...(request.expanded ? {messageExpanded: true} : {})
     };
   }
 
@@ -296,8 +326,21 @@ class ToolApprovalPrompt {
    * 处理授权 modal 激活期间的输入事件；modal 会消费所有输入，避免污染主 composer。
    */
   handleEvent(event: InputEvent): boolean {
-    if (!this.activeRequest) {
+    const request = this.activeRequest;
+
+    if (!request) {
       return false;
+    }
+
+    // `i` 是阅读模式开关；焦点在反馈输入时必须先让位给文本输入。
+    if (isReaderToggleKey(event) && (request.expanded || !this.isFeedbackSelected())) {
+      this.setExpanded(!request.expanded);
+      return true;
+    }
+
+    if (request.expanded) {
+      this.handleReaderEvent(event);
+      return true;
     }
 
     if (event.type === INPUT_EVENTS.MOVE_UP) {
@@ -338,8 +381,7 @@ class ToolApprovalPrompt {
       return false;
     }
 
-    const options = this.createOptions(request.call);
-    const option = options[index];
+    const option = request.options[index];
 
     if (!option) {
       return false;
@@ -361,7 +403,98 @@ class ToolApprovalPrompt {
 
   private isFeedbackSelected(): boolean {
     const request = this.activeRequest;
-    return Boolean(request && this.createOptions(request.call)[request.selectedIndex]?.id === 'feedback');
+    return request?.options[request.selectedIndex]?.id === 'feedback';
+  }
+
+  /**
+   * 阅读模式只读：只接受返回与滚动，决议键一律消费但不产生决议。
+   * 这样用户在核对完整命令时不可能误批。
+   */
+  private handleReaderEvent(event: InputEvent): void {
+    if (event.type === INPUT_EVENTS.ESCAPE) {
+      this.setExpanded(false);
+      return;
+    }
+
+    if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
+      this.scrollReader(event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1);
+      return;
+    }
+
+    if (event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN) {
+      this.scrollReaderByPage(event.type === INPUT_EVENTS.PAGE_UP ? -1 : 1);
+    }
+  }
+
+  /** 切换阅读模式；打开时回到正文首行，关闭时清掉阅读位置。 */
+  private setExpanded(expanded: boolean): void {
+    const request = this.activeRequest;
+
+    if (!request || request.expanded === expanded) {
+      return;
+    }
+
+    if (!expanded) {
+      this.resetReaderScroll(request);
+    }
+
+    const next = {...request, expanded};
+    this.activeRequest = next;
+    if (expanded) {
+      this.viewPort?.scrollContentToEdge(this.projectSurface(next), 'start');
+    }
+    this.onUpdate();
+  }
+
+  /** 阅读模式下的当前 surface；未打开阅读时返回 null。 */
+  private readerSurface(): ChoiceCommandSurface | null {
+    const request = this.activeRequest;
+    return request?.expanded === true ? this.projectSurface(request) : null;
+  }
+
+  /** 逐行滚动阅读正文；到边界时由 view port 自行停住，不触发重绘。 */
+  private scrollReader(delta: number): void {
+    const surface = this.readerSurface();
+
+    if (surface && this.viewPort?.scrollContent(surface, delta)) this.onUpdate();
+  }
+
+  /** 按一屏滚动阅读正文；行数与滚动上界由 view port 与渲染层同源推导。 */
+  private scrollReaderByPage(direction: 1 | -1): void {
+    const surface = this.readerSurface();
+
+    if (surface && this.viewPort?.scrollContentByPage(surface, direction)) this.onUpdate();
+  }
+
+  /**
+   * 丢弃阅读位置；只按请求自身的投影清理，不依赖 `activeRequest` 是否还在，
+   * 因此决议、中断与关闭阅读三条路径可以共用。
+   */
+  private resetReaderScroll(request: ActiveToolApprovalRequest | null): void {
+    if (request?.expanded !== true) {
+      return;
+    }
+
+    this.viewPort?.resetContentScroll(this.projectSurface(request));
+  }
+
+  /**
+   * 阅读模式的滚轮入口：只接受 footer 正文栏（`secondary`），步长与键盘分页不同。
+   * 没有打开阅读时返回 false，让指针层把滚轮交还会话视口。
+   */
+  handleWheel(pane: FooterWheelPane, direction: MouseWheelDirection): boolean {
+    if (pane !== 'secondary' || this.activeRequest?.expanded !== true) {
+      return false;
+    }
+
+    const step = direction === 'up' ? -READER_WHEEL_STEP : READER_WHEEL_STEP;
+    this.scrollReader(step);
+    return true;
+  }
+
+  /** 阅读模式下是否声明滚轮能力；只有它打开时才挂载 footer 滚轮区域。 */
+  canHandleWheel(): boolean {
+    return this.activeRequest?.expanded === true;
   }
 
   /**
@@ -386,8 +519,7 @@ class ToolApprovalPrompt {
       return;
     }
 
-    const options = this.createOptions(request.call);
-    const nextIndex = moveWrappedIndex(request.selectedIndex, direction, options.length);
+    const nextIndex = moveWrappedIndex(request.selectedIndex, direction, request.options.length);
     this.activeRequest = {...request, selectedIndex: nextIndex};
     this.onUpdate();
   }
@@ -399,7 +531,7 @@ class ToolApprovalPrompt {
       return;
     }
 
-    const option = this.createOptions(request.call)[request.selectedIndex];
+    const option = request.options[request.selectedIndex];
 
     if (option.id === 'allow_once') {
       this.resolveActive({kind: 'allow_once'});
@@ -468,6 +600,7 @@ class ToolApprovalPrompt {
       return;
     }
 
+    this.resetReaderScroll(request);
     // FIFO 提升下一个排队请求；没有排队时回到空闲态。
     this.activeRequest = this.pendingRequests.shift() || null;
     request.resolve(decision);
@@ -495,6 +628,11 @@ function parseBashCommandCall(call: ToolCall): string | null {
   }
 
   return parseBashCommand(call.argumentsText);
+}
+
+/** 阅读模式开关只接受单字符 `i`（含大写），带修饰或多字符的粘贴不触发。 */
+function isReaderToggleKey(event: InputEvent): boolean {
+  return event.type === INPUT_EVENTS.TEXT && (event.value === 'i' || event.value === 'I');
 }
 
 export {

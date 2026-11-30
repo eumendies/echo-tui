@@ -7,7 +7,7 @@
  */
 import * as ansi from '../../terminal/ansi';
 import {displayWidth, safeRenderWidth} from '../../render/layout';
-import {colorBackground, resolveFooterTheme, tokenText, type FooterTheme} from '../../render/colors';
+import {resolveFooterTheme, tokenText, type FooterTheme} from '../../render/colors';
 import {clampPlainText, padVisibleText} from '../../render/footer/text';
 import {
   SEGMENT_LABELS,
@@ -17,6 +17,7 @@ import {
 } from '../../render/footer/context-surface/shape';
 import {surfaceHint} from '../../render/footer/surface-hints';
 import {truncateStyledLine} from '../overlay/line-slice';
+import {paintSurfaceRow} from './choice-surface/row';
 
 import type {TuiTheme} from '../../config/theme-config';
 import type {ContextUsageSegment} from '../../types/agent';
@@ -97,7 +98,7 @@ export function renderFullscreenContextSurface(
   ];
 
   return {
-    lines: lines.map((line) => paintSurfaceRow(line, gutter, innerWidth, safeWidth, theme)),
+    lines: lines.map((line) => paintSurfaceRow({content: line}, gutter, innerWidth, theme, safeWidth)),
     cursorRow: lines.length - 1,
     cursorColumn: 0,
     showCursor: false
@@ -294,14 +295,4 @@ function alignPair(left: string, right: string, width: number): string {
 /** 带样式的单行安全裁剪。 */
 function fitLine(line: string, width: number): string {
   return displayWidth(line) > width ? truncateStyledLine(line, width) : line;
-}
-
-/** 用主题 code background 铺满 surface 行，并保留左右 gutter。 */
-function paintSurfaceRow(content: string, gutter: number, innerWidth: number, safeWidth: number, theme: FooterTheme): string {
-  const clipped = displayWidth(content) > innerWidth ? truncateStyledLine(content, innerWidth) : content;
-  const gutterCell = colorBackground(theme.colors.codeBackground, ' '.repeat(gutter));
-  const inner = colorBackground(theme.colors.codeBackground, padVisibleText(clipped, innerWidth));
-  const line = `${gutterCell}${inner}${gutterCell}`;
-
-  return displayWidth(line) > safeWidth ? truncateStyledLine(line, safeWidth) : line;
 }

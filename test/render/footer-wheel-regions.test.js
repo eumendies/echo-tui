@@ -3,7 +3,7 @@ const test = require('node:test');
 
 const {renderComposerSurface} = require('../../src/render/footer/composer-surface');
 const {renderCommandSurface} = require('../../src/render/footer/command-surfaces');
-const {renderChoiceSurface} = require('../../src/render/footer/choice-surface');
+const {renderChoiceSurface} = require('../../src/render/footer/choice-surface/renderer');
 const {renderCopySurface} = require('../../src/render/footer/copy-surface/renderer');
 const {renderDiffSurface} = require('../../src/render/footer/diff-surface/renderer');
 const {renderFilePickerSurface} = require('../../src/render/footer/file-picker-surface');

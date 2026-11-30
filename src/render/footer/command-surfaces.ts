@@ -1,6 +1,6 @@
 import * as ansi from '../../terminal/ansi';
 import { wrapText } from '../layout';
-import { renderChoiceSurface } from './choice-surface';
+import { renderChoiceSurface } from './choice-surface/renderer';
 import { renderConfigSurface } from './config-surface';
 import { renderContextSurface } from './context-surface/renderer';
 import { renderCopySurface } from './copy-surface/renderer';
@@ -16,6 +16,7 @@ import { renderSkillsSurface } from './skills-surface';
 import { renderTasksSurface } from './tasks-surface';
 import { renderStatusSurface } from './status-surface';
 import { renderUsageSurface } from './usage-surface/renderer';
+import { isPermissionReaderSurface, renderPermissionReaderCard } from './choice-surface/reader';
 import { activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type TuiTheme, type FooterTheme } from '../colors';
 import { clampPlainText, formatSelectOptionText, padVisibleText } from './text';
 import { constrainLayoutTail, createSelectedWindowRows } from './window';
@@ -103,7 +104,10 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
   }
 
   if (commandSurface.kind === 'choice') {
-    return renderChoiceSurface(commandSurface, width, options.maxLines, theme);
+    // 阅读卡片就是一个 footer 面板：只需要预算、主题与阅读位置，不需要后端组合层的额外几何。
+    return isPermissionReaderSurface(commandSurface)
+      ? renderPermissionReaderCard(commandSurface, width, options.maxLines ?? Number.POSITIVE_INFINITY, options.theme, view.scroll)
+      : renderChoiceSurface(commandSurface, width, options.maxLines, theme);
   }
 
   if (commandSurface.kind === 'confirm') {

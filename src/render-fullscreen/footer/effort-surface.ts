@@ -6,7 +6,6 @@
  */
 import * as ansi from '../../terminal/ansi';
 import {
-  colorBackground,
   colorText,
   colorToRgb,
   mixRgb,
@@ -15,10 +14,10 @@ import {
   type FooterTheme
 } from '../../render/colors';
 import {displayWidth, safeRenderWidth} from '../../render/layout';
-import {clampPlainText, padVisibleText} from '../../render/footer/text';
+import {clampPlainText} from '../../render/footer/text';
 import {surfaceHint} from '../../render/footer/surface-hints';
 import {clampIndex} from '../../render/footer/window';
-import {truncateStyledLine} from '../overlay/line-slice';
+import {paintSurfaceRow} from './choice-surface/row';
 
 import type {TuiTheme} from '../../config/theme-config';
 import type {EffortCommandOption, EffortCommandSurface} from '../../types/command';
@@ -82,7 +81,7 @@ export function renderFullscreenEffortSurface(
     : undefined;
 
   return {
-    lines: rows.map((row) => paintSurfaceRow(row, gutter, innerWidth, safeWidth, theme)),
+    lines: rows.map((row) => paintSurfaceRow({content: row}, gutter, innerWidth, theme, safeWidth)),
     cursorRow: rows.length - 1,
     cursorColumn: 0,
     showCursor: false,
@@ -213,14 +212,4 @@ function calculateTrackPositions(count: number, trackWidth: number): number[] {
   }
 
   return Array.from({length: count}, (_value, index) => Math.round(index * (trackWidth - 1) / (count - 1)));
-}
-
-/** 用主题 code background 铺满整行，并保留左右 gutter。 */
-function paintSurfaceRow(content: string, gutter: number, innerWidth: number, safeWidth: number, theme: FooterTheme): string {
-  const clipped = displayWidth(content) > innerWidth ? truncateStyledLine(content, innerWidth) : content;
-  const gutterCell = colorBackground(theme.colors.codeBackground, ' '.repeat(gutter));
-  const inner = colorBackground(theme.colors.codeBackground, padVisibleText(clipped, innerWidth));
-  const line = `${gutterCell}${inner}${gutterCell}`;
-
-  return displayWidth(line) > safeWidth ? truncateStyledLine(line, safeWidth) : line;
 }
