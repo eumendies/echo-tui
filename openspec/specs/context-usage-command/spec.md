@@ -63,11 +63,11 @@
 - **AND** 本地 `reasoning_summary` records SHALL NOT 计入 Reasoning 分类
 
 ### Requirement: context usage 详情 surface
-系统 SHALL 使用只读 command surface 展示 context usage 详情。该 surface SHALL 采用 demo 风格的终端卡片、窗口占用 gauge、顶层分类 composition bar、颜色 swatch 和层级分类明细，并 SHALL 可通过用户按键关闭。
+系统 SHALL 使用只读 command surface 展示 context usage 详情。inline 后端 SHALL 采用 demo 风格的终端卡片、窗口占用 gauge、顶层分类 composition bar、颜色 swatch 和层级分类明细；fullscreen 后端 SHALL 使用 `fullscreen-context-surface` 定义的全宽贴底 footer surface，SHALL NOT 使用居中卡片或整屏 page。两种呈现 SHALL 都可通过任意非中断键关闭，SHALL NOT 修改 transcript records。
 
 #### Scenario: 详情 surface 展示层级分类元素
 - **WHEN** `/context` 打开详情 surface
-- **THEN** surface SHALL 显示带标题的 context 卡片
+- **THEN** surface SHALL 显示 context usage 标题；inline 使用卡片标题，fullscreen 使用 `/context` 标题
 - **AND** surface SHALL 显示整体窗口占用 gauge
 - **AND** surface SHALL 显示由 System prompt、Tools、Messages、Reasoning 非零顶层分类组成的 composition bar
 - **AND** composition bar 的分类 token 总和 SHALL 等于 used tokens
@@ -86,5 +86,5 @@
 - **WHEN** context usage 详情 surface 在较小 terminal rows 或 columns 下渲染
 - **THEN** surface SHALL 遵循 footer 的安全宽度和最大行数约束
 - **AND** surface SHALL NOT 因写满最后一列触发额外自动换行
-- **AND** surface SHALL 在需要裁剪分类明细时先省略 Memory 与 Skills 子项，再省略 usage 总览或顶层分类信息
-- **AND** surface MAY 继续裁剪次要留白或明细行以保持布局稳定
+- **AND** inline card SHALL 在需要裁剪分类明细时先省略 Memory 与 Skills 子项，再省略 usage 总览或顶层分类信息
+- **AND** fullscreen surface SHALL 按 `fullscreen-context-surface` 的裁剪顺序保留用量总览与顶层分类

@@ -1,7 +1,7 @@
 /**
  * fullscreen footer surface 的组合入口。
  *
- * question-surface 等 fullscreen 专属 surface 与共享 command renderer 在这里收敛到
+ * question-surface、status-surface、context-surface 等 fullscreen 专属 surface 与共享 command renderer 在这里收敛到
  * 同一套 footer 几何：首行槽位、command surface 预算和 composer fallback。
  * `frame-layout` 只消费最终布局，不再判断具体 surface variant。
  */
@@ -9,6 +9,7 @@ import {renderCommandSurface} from '../../render/footer/command-surfaces';
 import {offsetCandidates} from '../../render/footer-layout-utils';
 import {constrainLayoutTail} from '../../render/footer/window';
 import {renderFullscreenComposerSurface} from './composer-surface';
+import {CONTEXT_SURFACE_MAX_ROWS, renderFullscreenContextSurface} from './context-surface';
 import {renderQuestionSurface} from './question-surface';
 import {renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY} from './scroll-bottom-slot';
 import {renderFullscreenStatusSurface, STATUS_SURFACE_MAX_ROWS} from './status-surface';
@@ -29,7 +30,7 @@ export type FullscreenFooterSurface = {
 };
 
 /**
- * 组装 fullscreen footer：问题 surface 走专属 renderer，其余 command surface 仍委托
+ * 组装 fullscreen footer：问题、status、context surface 走专属 renderer，其余 command surface 仍委托
  * `renderCommandSurface`，普通输入态则回退到 fullscreen composer。
  */
 export function renderFullscreenFooterSurface(
@@ -59,6 +60,19 @@ export function renderFullscreenFooterSurface(
         state.theme,
         {scroll: state.commandView?.scroll[state.commandSurface.page] ?? 0},
         state.mouseInteractionEnabled === true
+      ),
+      droppedHeadRows: 0,
+      allowOverlay: true
+    };
+  }
+
+  if (state.commandSurface?.kind === 'context') {
+    return {
+      layout: renderFullscreenContextSurface(
+        state.commandSurface,
+        state.width || 80,
+        Math.min(CONTEXT_SURFACE_MAX_ROWS, options.footerBudget),
+        state.theme
       ),
       droppedHeadRows: 0,
       allowOverlay: true

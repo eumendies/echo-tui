@@ -532,6 +532,8 @@ fullscreen 的用户问题不再使用带边框的通用 choice card。`ChoiceCo
 
 fullscreen 的 `/status` 同样由 `renderFullscreenFooterSurface` 分派到 `footer/status-surface.ts`：全宽贴底 footer surface 保留 transcript，使用无括号页签和主题底色，宽屏把运行信息与账户用量并排，窄屏按阅读顺序堆叠。surface 页签点击遵守鼠标开关，正文滚轮只滚动 status 页；transcript 滚轮仍由 fullscreen 视口处理。surface 渲染与 `SurfacePolicy.scrollMetrics` 共用 `projectStatusSurface` 的正文高度和滚动上界，避免 surface 末行滚不到。status 换页使用 `Tab` / `Shift+Tab`，不再使用左右键；inline 仍使用旧卡片，只同步键位语义。
 
+fullscreen 的 `/context` 由 `renderFullscreenFooterSurface` 分派到 `footer/context-surface.ts`：全宽贴底 surface 保留 transcript，宽屏把用量总览与分类明细并排，窄屏按总览、明细堆叠；不渲染 composer 或 status line。surface 最多占用 16 行，内容不足时先省略 Memory/Skills 子项，再省略分类明细。它不引入滚动状态、滚动 metrics、滚轮区域或点击区域，操作逻辑与 inline 一致：任意非 `EXIT` 键关闭；inline 继续使用现有 context card。
+
 指针到达窗口边界时由 `pointer/selection-autoscroll.ts` 按 50ms 一行继续滚动，`scrollTranscript` 的单行步长与「是否真的滚动」返回值是它的节奏与停止信号——滚到缓冲头/尾、指针回到窗口内、释放、Esc 与退出都会停表。上下边界不对称：窗口下方有 footer，`row > windowRows` 就是越界；窗口首行就是屏幕首行，终端最小只报到第 1 行，向上越界只能用「停在首行且本次拖拽到过更下方」推断。滚动会换掉整个窗口，因此那一帧在重建窗口之后、合成之前按记录的原始指针重算选区头；越界期间鼠标列不生效，边界行整行选中。释放后原始指针被丢弃，高亮只按缓冲行跟随文本。
 
 alternate screen 的生命周期收敛在 `setupTerminal` / `cleanup`：进入发生在首帧之前，退出按「停鼠标 → 停 bracketed paste → 离开 alternate screen → 显示光标 → 复位样式」顺序执行，正常退出、`Ctrl+C`/`Ctrl+D`、信号与前台更新前的收尾共用该路径。headless `--once` 不创建 terminal，因此不受影响。
@@ -631,7 +633,7 @@ flowchart TB
 | `choice` | 阻塞式单选交互，例如 tool approval 和 `ask_user_questions` | 默认渲染 card、选项、可选 inline input 和 dismiss hint；fullscreen 的 `ask_user_questions` 使用全宽 question surface 与焦点说明单行预览，并保留 transcript 鼠标回看 |
 | `confirm` | 确认型命令，例如 `/clear`、`/compact`、`/undo` | 渲染标题、正文和确认/取消提示，Enter 确认操作高亮，隐藏光标 |
 | `config` | `/config` 四 Tab 配置中心（常规、模型与 Provider、工具、外观） | 统一渲染常规分组、provider/header/model 分层页面、主 Agent 工具开关、沙箱分组、内置主题与预览、按域错误、保存反馈和共享未保存确认，隐藏光标 |
-| `context` | `/context` 上下文占用详情 | 渲染最近一次真实 provider usage 与分类占用，隐藏光标 |
+| `context` | `/context` 上下文占用详情 | fullscreen 使用全宽贴底 surface：宽屏总览/明细并排，窄屏堆叠，最多 16 行；inline 保留 context card。无滚动、滚轮或点击区域，任意非 `EXIT` 键关闭 |
 | `usage` | `/usage` 每日 token 用量与当日模型明细 | 渲染累计输入/输出/缓存命中、日期窗口、每日趋势列与导航提示，隐藏光标；`view` 决定面板画哪张卡片（日期 / 当日模型），fullscreen 页面用同一个字段决定活动栏并同屏渲染两栏 |
 | `status` | `/status` 运行状态与账户配额 surface | fullscreen 使用全宽贴底 status surface，宽度足够时运行信息与账户用量并排；inline 保留卡片。以进度条展示 Codex/OpenCode Go 配额、百分比和重置时间，隐藏光标；`Tab` / `Shift+Tab` 切页 |
 | `copy` | `/copy` 消息复制面板 | 渲染消息列表、多选状态与预览，隐藏光标；fullscreen 页面同屏两栏显示列表与折行原文，预览不解析 Markdown |
@@ -752,8 +754,9 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/render/footer/diff-surface/{projection,renderer}.ts` | `resolveDiffLayout`、`projectDiffDetailRows`、`diffPageBodyHeight`、`calculateDiffDetailMaxScroll`、`calculateDiffPageDetailMaxScroll`、`renderDiffSurface` | `/diff` 的共享投影与预算：面板与页面共用同一份详情行、unified/split 解析与滚动上界，`diffView` 偏好决定本帧布局 |
 | `src/render-fullscreen/pages/config-page.ts` | `renderConfigPage`、`configPageBodyHeight` | `/config` 整屏页面：4 Tab 外壳、常规分组/内联编辑、模型列表+详情、工具、外观预览、系统提示词/状态栏/沙箱/放弃确认与极小终端降级 |
 | `src/render-fullscreen/footer/question-surface.ts` | `renderQuestionSurface` | fullscreen 用户问题全宽底部 footer surface：tab、问题正文、焦点说明单行预览、Other 光标、内容预算与点击候选 |
-| `src/render-fullscreen/footer/surface.ts` | `renderFullscreenFooterSurface` | fullscreen footer 组合入口：question-surface/status-surface 分派、共享 command surface、composer fallback、首行槽位与 footer 预算 |
+| `src/render-fullscreen/footer/surface.ts` | `renderFullscreenFooterSurface` | fullscreen footer 组合入口：question-surface/status-surface/context-surface 分派、共享 command surface、composer fallback、首行槽位与 footer 预算 |
 | `src/render-fullscreen/footer/status-surface.ts` | `renderFullscreenStatusSurface`、`projectStatusSurface`、`calculateStatusSurfaceNavigation` | fullscreen `/status` 全宽贴底 footer surface：概览宽窄布局、三页正文、tab 点击、正文滚轮、位置提示与滚动 metrics |
+| `src/render-fullscreen/footer/context-surface.ts` | `renderFullscreenContextSurface`、`CONTEXT_SURFACE_MAX_ROWS` | fullscreen `/context` 全宽贴底 footer surface：总览/明细宽窄布局、16 行上限、固定裁剪、无滚动/指针区域 |
 | `src/render/blocks/banner-renderer.ts` | `renderBanner` | 启动 banner：大字标题、紧凑 box、BTW 变体与宽度收缩 |
 | `src/render/blocks/message-renderer.ts` | `renderUserBlock`、`renderConversationReferenceBlock`、`renderAssistantBlock`、`renderShellBlock(Lines)`、`renderErrorBlock`、`renderCompactionNoticeBlock`、`renderLocalNoticeBlock`、`renderReasoningSummaryBlock`、各 `*MessageLines`、`renderShellMessageLines` | 各 role 的消息行与 block 渲染；shell 行/block primitive 供运行期投影复用 |
 | `src/render/blocks/pending-preview-renderer.ts` | `renderPendingAssistantLines` 与各 pending 子渲染 | thinking、tool call、并行子 Agent、streaming、reasoning 与 shell 输出的有界预览 |
