@@ -603,6 +603,12 @@ function styledRow(width: number, content: string, theme: FooterTheme): string {
 
 export {
   calculateStatusNavigation,
+  formatCompactionSummary,
+  formatOpencodeWindowLabel,
+  formatPercent,
   formatResetAt,
+  formatSandboxState,
+  formatStatusTimestamp,
+  formatTodoSummary,
   renderStatusSurface
 };

@@ -104,7 +104,7 @@ export type ChoiceSurfaceKeymap =
 export type ChoiceCommandSurface = {
   kind: 'choice';
   title: string;
-  variant?: 'question-panel'; // fullscreen 用户问题专用全宽底部面板；省略时使用默认 choice card。
+  variant?: 'question-surface'; // fullscreen 用户问题专用全宽底部 surface；省略时使用默认 choice card。
   message?: string;
   messageTitle?: string;
   messageStyle?: 'text' | 'code';

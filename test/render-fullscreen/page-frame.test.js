@@ -5,7 +5,7 @@ const {createTuiTheme} = require('../../src/config/theme-config');
 const {createComposer} = require('../../src/input/composer');
 const {DEFAULT_RENDER_PREFERENCES} = require('../../src/config/app-settings-config');
 const {composeFullscreenFrame, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
-const {isPageSurface, renderPageSurface} = require('../../src/render-fullscreen/surfaces');
+const {isPageSurface, renderPageSurface} = require('../../src/render-fullscreen/pages');
 const {createSurfaceFixtures} = require('../fixtures/command-surfaces');
 
 const theme = createTuiTheme({});
@@ -68,7 +68,7 @@ test('a page suppresses popovers and the transcript dim', () => {
   assert.equal(layout.windowRows, 0);
 });
 
-test('unmigrated surfaces keep the footer panel path', () => {
+test('unmigrated surfaces keep the footer surface path', () => {
   const info = {kind: 'info', title: '/help', lines: ['第一行', '第二行']};
   const layout = renderFullscreenFrameLayout(createState({commandSurface: info}));
 

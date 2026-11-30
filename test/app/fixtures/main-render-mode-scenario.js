@@ -174,17 +174,17 @@ const app = createApp(
 
   // 预算函数按两个终端行数求值：等价于 resize 前后命令端口推导出的滚动上界。
   const pageSurface = {kind: 'usage'};
-  const panelSurface = {kind: 'info', title: '面板', lines: ['detail']};
+  const footerSurface = {kind: 'info', title: '底部 surface', lines: ['detail']};
   const policy = surfacePolicy && {
     bodyHeight: {
       page24: surfacePolicy.bodyHeight(24, pageSurface),
       page36: surfacePolicy.bodyHeight(36, pageSurface),
-      panel24: surfacePolicy.bodyHeight(24, panelSurface),
-      panel36: surfacePolicy.bodyHeight(36, panelSurface)
+      surface24: surfacePolicy.bodyHeight(24, footerSurface),
+      surface36: surfacePolicy.bodyHeight(36, footerSurface)
     },
     presentation: {
       page: surfacePolicy.presentation(pageSurface),
-      panel: surfacePolicy.presentation(panelSurface)
+      surface: surfacePolicy.presentation(footerSurface)
     }
   };
 

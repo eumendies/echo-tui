@@ -5,10 +5,12 @@
  * 它们仍接入共享的输入仲裁、帧发布与终端清理，因此共享装配看不到这些具体控制器。
  */
 import {createFullscreenCommandHandlers} from '../../commands/fullscreen';
-import {calculateCommandSurfaceMaxLines} from '../../render/footer';
+import {calculateCommandSurfaceMaxLines, calculateFooterMaxLines} from '../../render/footer';
+import {surfaceScrollMetrics as sharedSurfaceScrollMetrics} from '../../render/footer/surface-metrics';
 import {MIN_TRANSCRIPT_ROWS} from '../../render-fullscreen/frame-layout';
-import {isPageSurface, pageSurfaceBodyHeight} from '../../render-fullscreen/surfaces';
+import {isPageSurface, pageSurfaceBodyHeight} from '../../render-fullscreen/pages';
 import {createFullscreenAppRenderer} from '../../render-fullscreen/app-renderer';
+import {calculateStatusSurfaceNavigation, STATUS_SURFACE_MAX_ROWS} from '../../render-fullscreen/footer/status-surface';
 import {createInfoPopoverConsumer, createListPopoverConsumer} from '../active-input-resolver';
 import {writeClipboardText} from '../clipboard';
 import {NoticePopoverController} from '../notice-popover-controller';
@@ -164,11 +166,16 @@ function createFullscreenUi(options: FullscreenUiOptions): UiMode {
     id: 'fullscreen',
     renderer,
     surfacePolicy: {
-      // 整屏页面与 footer 面板共用同一判定：页面用整屏主体预算，面板让出会话窗口预留行。
-      presentation: (surface: CommandSurface) => isPageSurface(surface.kind) ? 'page' : 'panel',
+      // 整屏页面与 footer surface 共用同一判定：页面用整屏主体预算，footer surface 让出会话窗口预留行。
+      presentation: (surface: CommandSurface) => isPageSurface(surface.kind) ? 'page' : 'surface',
       bodyHeight: (rows, surface) => isPageSurface(surface.kind)
         ? pageSurfaceBodyHeight(surface, rows)
-        : calculateCommandSurfaceMaxLines(rows, MIN_TRANSCRIPT_ROWS)
+        : surface.kind === 'status'
+          ? Math.min(STATUS_SURFACE_MAX_ROWS, calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS))
+          : calculateCommandSurfaceMaxLines(rows, MIN_TRANSCRIPT_ROWS),
+      scrollMetrics: (surface, viewport, metricsOptions) => surface.kind === 'status'
+        ? {domain: surface.page, ...calculateStatusSurfaceNavigation(surface, viewport.width, viewport.bodyHeight, metricsOptions?.theme)}
+        : sharedSurfaceScrollMetrics(surface, viewport, metricsOptions)
     },
     selectCommandHandlers: (defaults) => createFullscreenCommandHandlers(defaults),
     exit: {writeFinalNewline: false},

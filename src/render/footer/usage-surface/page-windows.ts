@@ -14,7 +14,7 @@ import type {UsageDailyAggregate} from '../../../types/usage';
 
 /**
  * 页面固定外壳行数：标题、上规则、汇总行、栏头、栏头下空行，加底部规则与键位行。
- * 页面行号见 `render-fullscreen/surfaces/usage-page.ts`，其测试钉住两者一致。
+ * 页面行号见 `render-fullscreen/pages/usage-page.ts`，其测试钉住两者一致。
  */
 export const USAGE_PAGE_CHROME_ROWS = 7;
 

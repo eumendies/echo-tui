@@ -1,15 +1,17 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const {FOOTER_TOP_PADDING_LINES, calculateCommandSurfaceMaxLines} = require('../../src/render/footer');
-const {pageSurfaceBodyHeight} = require('../../src/render-fullscreen/surfaces');
+const {FOOTER_TOP_PADDING_LINES, calculateCommandSurfaceMaxLines, calculateFooterMaxLines} = require('../../src/render/footer');
+const {pageSurfaceBodyHeight} = require('../../src/render-fullscreen/pages');
 const {MIN_TRANSCRIPT_ROWS} = require('../../src/render-fullscreen/frame-layout');
+const {STATUS_SURFACE_MAX_ROWS} = require('../../src/render-fullscreen/footer/status-surface');
 const {createActiveInputRouting} = require('../../src/app/active-input-resolver');
 const {createInlineUi} = require('../../src/app/ui/inline');
 const {createFullscreenUi} = require('../../src/app/ui/fullscreen');
 
 const PAGE_SURFACE = {kind: 'usage'};
-const PANEL_SURFACE = {kind: 'info'};
+const FOOTER_SURFACE = {kind: 'info'};
+const STATUS_SURFACE = {kind: 'status'};
 
 /**
  * 装配 fullscreen 模式：renderer 走真实实现但只写内存流，共享回调只记录调用。
@@ -116,10 +118,11 @@ test('inline 装配只提供 inline 能力', () => {
   const defaults = [{name: 'usage'}, {name: 'help'}];
   assert.equal(ui.selectCommandHandlers(defaults), defaults);
 
-  assert.equal(ui.surfacePolicy.presentation(PAGE_SURFACE), 'panel');
-  assert.equal(ui.surfacePolicy.presentation(PANEL_SURFACE), 'panel');
+  assert.equal(ui.surfacePolicy.presentation(PAGE_SURFACE), 'surface');
+  assert.equal(ui.surfacePolicy.presentation(FOOTER_SURFACE), 'surface');
   assert.equal(ui.surfacePolicy.bodyHeight(24, PAGE_SURFACE), calculateCommandSurfaceMaxLines(24, FOOTER_TOP_PADDING_LINES));
-  assert.equal(ui.surfacePolicy.bodyHeight(36, PANEL_SURFACE), calculateCommandSurfaceMaxLines(36, FOOTER_TOP_PADDING_LINES));
+  assert.equal(ui.surfacePolicy.bodyHeight(36, FOOTER_SURFACE), calculateCommandSurfaceMaxLines(36, FOOTER_TOP_PADDING_LINES));
+  assert.equal(ui.surfacePolicy.scrollMetrics, undefined);
 
   // 没有 fullscreen 专属交互：不注册任何指针 owner，Esc 也没有选区可清。
   const {handlers, registry} = createRegistry();
@@ -139,11 +142,28 @@ test('fullscreen 装配提供专属交互、命令覆盖与页面预算', () => 
   assert.notEqual(ui.noticeSink, null);
   assert.deepEqual(ui.inputConsumers.map((consumer) => consumer.id), ['status-line-popover', 'context-popover', 'session-picker']);
 
-  // 呈现形态与可用高度都来自 fullscreen 自己的判定：页面用整屏主体，面板让出会话窗口预留行。
+  // 呈现形态与可用高度都来自 fullscreen 自己的判定：页面用整屏主体，footer surface 让出会话窗口预留行。
   assert.equal(ui.surfacePolicy.presentation(PAGE_SURFACE), 'page');
-  assert.equal(ui.surfacePolicy.presentation(PANEL_SURFACE), 'panel');
+  assert.equal(ui.surfacePolicy.presentation(FOOTER_SURFACE), 'surface');
   assert.equal(ui.surfacePolicy.bodyHeight(24, PAGE_SURFACE), pageSurfaceBodyHeight(PAGE_SURFACE, 24));
-  assert.equal(ui.surfacePolicy.bodyHeight(24, PANEL_SURFACE), calculateCommandSurfaceMaxLines(24, MIN_TRANSCRIPT_ROWS));
+  assert.equal(ui.surfacePolicy.bodyHeight(24, FOOTER_SURFACE), calculateCommandSurfaceMaxLines(24, MIN_TRANSCRIPT_ROWS));
+  assert.equal(ui.surfacePolicy.bodyHeight(24, STATUS_SURFACE), Math.min(STATUS_SURFACE_MAX_ROWS, calculateFooterMaxLines(24, MIN_TRANSCRIPT_ROWS)));
+  assert.equal(typeof ui.surfacePolicy.scrollMetrics, 'function');
+  const statusMetrics = ui.surfacePolicy.scrollMetrics({
+    kind: 'status',
+    page: 'compaction',
+    title: 'Status',
+    snapshot: {
+      compaction: {summaryText: Array.from({length: 40}, (_value, index) => `line ${index}`).join('\n'), activeStartIndex: 1, createdAt: '2026-11-26T08:00:00.000Z'},
+      todoState: {items: [], updatedAt: ''}
+    },
+    usage: {status: 'not_applicable'},
+    deepseekBalance: {status: 'not_applicable'},
+    opencodeUsage: {status: 'not_applicable'}
+  }, {width: 80, bodyHeight: 18, presentation: 'surface'});
+  assert.equal(statusMetrics.domain, 'compaction');
+  assert.ok(statusMetrics.maxScroll > 0);
+  assert.ok(statusMetrics.windowSize > 0);
 
   // 命令覆盖只替换有整屏实现的命令，其余 handler 实例原样保留。
   const defaults = [{name: 'help'}, {name: 'usage'}];

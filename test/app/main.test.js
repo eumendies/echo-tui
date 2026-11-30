@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {FOOTER_TOP_PADDING_LINES, calculateCommandSurfaceMaxLines} = require('../../src/render/footer');
-const {pageSurfaceBodyHeight} = require('../../src/render-fullscreen/surfaces');
+const {pageSurfaceBodyHeight} = require('../../src/render-fullscreen/pages');
 const {MIN_TRANSCRIPT_ROWS} = require('../../src/render-fullscreen/frame-layout');
 
 test('createApp routes response-time commands and pending messages without replacing command surfaces', () => {
@@ -98,7 +98,7 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
     ));
 
     const pageSurface = {kind: 'usage'};
-    const panelSurface = {kind: 'info'};
+    const footerSurface = {kind: 'info'};
     // 预算期望直接取自绘制层用的函数：命令端口的滚动上界与整帧排版必须同源。
     const inlineResult = {
       backend: 'inline',
@@ -110,15 +110,15 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
         bodyHeight: {
           page24: calculateCommandSurfaceMaxLines(24, FOOTER_TOP_PADDING_LINES),
           page36: calculateCommandSurfaceMaxLines(36, FOOTER_TOP_PADDING_LINES),
-          panel24: calculateCommandSurfaceMaxLines(24, FOOTER_TOP_PADDING_LINES),
-          panel36: calculateCommandSurfaceMaxLines(36, FOOTER_TOP_PADDING_LINES)
+          surface24: calculateCommandSurfaceMaxLines(24, FOOTER_TOP_PADDING_LINES),
+          surface36: calculateCommandSurfaceMaxLines(36, FOOTER_TOP_PADDING_LINES)
         },
-        presentation: {page: 'panel', panel: 'panel'}
+        presentation: {page: 'surface', surface: 'surface'}
       },
       setupFullscreen: false,
       suggestionLabels: ['/usage'],
       terminalCleanups: 1,
-      // 共用 /usage 实现：面板式日期视图。
+      // 共用 /usage 实现：卡片式日期视图。
       usageSurfaceTitle: 'Token 用量 · 按日期'
     };
     const fullscreenResult = {
@@ -131,10 +131,10 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
         bodyHeight: {
           page24: pageSurfaceBodyHeight(pageSurface, 24),
           page36: pageSurfaceBodyHeight(pageSurface, 36),
-          panel24: calculateCommandSurfaceMaxLines(24, MIN_TRANSCRIPT_ROWS),
-          panel36: calculateCommandSurfaceMaxLines(36, MIN_TRANSCRIPT_ROWS)
+          surface24: calculateCommandSurfaceMaxLines(24, MIN_TRANSCRIPT_ROWS),
+          surface36: calculateCommandSurfaceMaxLines(36, MIN_TRANSCRIPT_ROWS)
         },
-        presentation: {page: 'page', panel: 'panel'}
+        presentation: {page: 'page', surface: 'surface'}
       },
       setupFullscreen: true,
       suggestionLabels: ['/usage'],

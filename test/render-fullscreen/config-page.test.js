@@ -8,7 +8,7 @@ const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/lay
 const {resolveFooterTheme, tokenText} = require('../../src/render/colors');
 const {getGeneralConfigGroups, getGeneralConfigRowIds} = require('../../src/commands/config/state');
 const {surfaceScrollMetrics} = require('../../src/render/footer/surface-metrics');
-const {pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/surfaces');
+const {pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/pages');
 const {composeFullscreenFrame, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
 
 const theme = createTuiTheme({});

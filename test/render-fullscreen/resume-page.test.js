@@ -3,14 +3,14 @@ const assert = require('node:assert/strict');
 
 const {createTuiTheme} = require('../../src/config/theme-config');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
-const {renderPageSurface} = require('../../src/render-fullscreen/surfaces');
+const {renderPageSurface} = require('../../src/render-fullscreen/pages');
 const {surfaceScrollMetrics} = require('../../src/render/footer/surface-metrics');
 const {
   projectResumePreviewRows,
   resumePageBodyHeight,
   resumePagePreviewWidth
 } = require('../../src/render/footer/resume-surface/preview');
-const {ROW_PREVIEW_BODY, rowBodyBottom} = require('../../src/render-fullscreen/surfaces/page');
+const {ROW_PREVIEW_BODY, rowBodyBottom} = require('../../src/render-fullscreen/pages/page');
 
 const theme = createTuiTheme({});
 

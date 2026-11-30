@@ -1364,7 +1364,7 @@ test('renderStatusSurface keeps compact detail frames and Todo source lines with
   assert.match(lowCompactionPlain, /\[压缩摘要\]/);
   assert.match(lowCompactionPlain, /摘要 · 2030-01-02 03:04 · 边界前 9 条/);
   assert.match(lowCompactionPlain, /当前进展/);
-  assert.match(lowCompactionPlain, /←\/→ 切页/);
+  assert.match(lowCompactionPlain, /Tab \/ Shift\+Tab 切页/);
   assert.ok(lowCompaction.lines.every((line) => displayWidth(line) <= safeRenderWidth(44)));
 });
 

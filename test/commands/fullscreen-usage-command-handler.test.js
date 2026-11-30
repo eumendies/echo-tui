@@ -9,7 +9,7 @@ const {createTuiTheme} = require('../../src/config/theme-config');
 const {createViewCommandPort} = require('../../src/app/command/view-command-port');
 const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
 const {calculateCommandSurfaceMaxLines} = require('../../src/render/footer');
-const {isPageSurface, pageSurfaceBodyHeight} = require('../../src/render-fullscreen/surfaces');
+const {isPageSurface, pageSurfaceBodyHeight} = require('../../src/render-fullscreen/pages');
 const {MIN_TRANSCRIPT_ROWS} = require('../../src/render-fullscreen/frame-layout');
 const {resolveUsagePageWindows, usagePageBodyHeight} = require('../../src/render/footer/usage-surface/page-windows');
 
@@ -59,7 +59,7 @@ function createHarness(options = {}) {
     surfaceBodyHeight: (rows, surface) => (isPageSurface(surface.kind)
       ? pageSurfaceBodyHeight(surface, rows)
       : calculateCommandSurfaceMaxLines(rows, MIN_TRANSCRIPT_ROWS)),
-    surfacePresentation: (surface) => (isPageSurface(surface.kind) ? 'page' : 'panel'),
+    surfacePresentation: (surface) => (isPageSurface(surface.kind) ? 'page' : 'surface'),
     store
   });
   const calls = {closes: 0, dailyQueries: 0, modelUsageQueries: [], renders: 0, updates: 0};

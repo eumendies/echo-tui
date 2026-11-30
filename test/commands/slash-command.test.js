@@ -725,7 +725,7 @@ test('statusCommandHandler navigates session details and refreshes only the loca
   assert.equal(harness.calls.deepseekBalanceQueries, 1);
   assert.equal(harness.calls.opencodeUsageQueries, 1);
 
-  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, harness.host);
+  handler.handleEvent(session, {type: INPUT_EVENTS.TAB}, harness.host);
   session = harness.host.session.getActive();
   assert.equal(session.surface.page, 'compaction');
 
@@ -734,7 +734,7 @@ test('statusCommandHandler navigates session details and refreshes only the loca
   assert.ok(harness.view.scrollOf('compaction') > 0);
   const compactionScroll = harness.view.scrollOf('compaction');
 
-  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, harness.host);
+  handler.handleEvent(session, {type: INPUT_EVENTS.TAB}, harness.host);
   session = harness.host.session.getActive();
   assert.equal(session.surface.page, 'todos');
   handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, harness.host);
@@ -751,10 +751,51 @@ test('statusCommandHandler navigates session details and refreshes only the loca
   assert.equal(harness.calls.opencodeUsageQueries, 1);
   assert.deepEqual(harness.calls.transcriptAppends, []);
 
-  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_LEFT}, harness.host);
+  handler.handleEvent(session, {type: INPUT_EVENTS.SHIFT_TAB}, harness.host);
   session = harness.host.session.getActive();
   assert.equal(session.surface.page, 'compaction');
   assert.equal(harness.view.scrollOf('compaction'), compactionScroll);
+
+  const pageBeforeArrow = session.surface.page;
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_LEFT}, harness.host);
+  assert.equal(harness.host.session.getActive().surface.page, pageBeforeArrow);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, harness.host);
+  assert.equal(harness.host.session.getActive().surface.page, pageBeforeArrow);
+});
+
+test('statusCommandHandler switches pages from status tabs and scrolls the active page with wheel', () => {
+  const handler = new StatusCommandHandler();
+  const snapshot = {
+    agentInstructionFileName: 'AGENTS.md',
+    cwd: '/tmp/project',
+    sessionId: 'session-wheel',
+    model: null,
+    sandbox: {mode: 'off', network: false, provider: null, available: false},
+    agentInstructions: [],
+    userMemoryCount: 0,
+    agentMemoryCatalogs: [],
+    compaction: {
+      summaryText: Array.from({length: 30}, (_value, index) => `摘要行 ${index + 1}`).join('\n'),
+      activeStartIndex: 4,
+      createdAt: '2030-01-02T03:04:00.000Z'
+    },
+    todoState: {items: [], updatedAt: ''},
+    diagnostics: []
+  };
+  const harness = createFakeHost({statusSnapshot: snapshot, statusViewport: {width: 80, maxLines: 18}});
+  let session = startCommand(handler, '/status', harness.host);
+
+  handler.handlePointer(session, {kind: 'command_status_page', page: 'compaction'}, true, harness.host);
+  session = harness.host.session.getActive();
+  assert.equal(session.surface.page, 'compaction');
+
+  handler.handlePointer(session, {kind: 'command_status_page', page: 'todos'}, false, harness.host);
+  assert.equal(harness.host.session.getActive().surface.page, 'compaction');
+
+  const before = harness.view.scrollOf('compaction');
+  handler.handleWheel(session, 'secondary', 'down', harness.host);
+  assert.ok(harness.view.scrollOf('compaction') > before);
+  assert.equal(harness.host.session.getActive().surface.page, 'compaction');
 });
 
 test('statusCommandHandler loads Codex usage and isolates late results', async () => {
@@ -848,7 +889,7 @@ test('statusCommandHandler keeps detail page and refreshed snapshot when an acco
   });
   let session = startCommand(handler, '/status', harness.host);
 
-  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, harness.host);
+  handler.handleEvent(session, {type: INPUT_EVENTS.TAB}, harness.host);
   session = harness.host.session.getActive();
   handler.handleEvent(session, {type: INPUT_EVENTS.TEXT, value: 'r'}, harness.host);
   assert.equal(harness.calls.statusQueries, 1);

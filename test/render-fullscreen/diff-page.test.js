@@ -9,8 +9,8 @@ const {calculatePageColumns} = require('../../src/render/footer/page-columns');
 const {diffPageBodyHeight} = require('../../src/render/footer/diff-surface/projection');
 const {surfaceScrollMetrics} = require('../../src/render/footer/surface-metrics');
 const {composeFullscreenFrame, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
-const {pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/surfaces');
-const {ROW_BODY, ROW_PREVIEW_BODY, rowBodyBottom, rowRuleBottom} = require('../../src/render-fullscreen/surfaces/page');
+const {pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/pages');
+const {ROW_BODY, ROW_PREVIEW_BODY, rowBodyBottom, rowRuleBottom} = require('../../src/render-fullscreen/pages/page');
 
 const theme = createTuiTheme({});
 const TARGET_PATH = 'src/render-fullscreen/transcript/viewport.ts';

@@ -10,7 +10,8 @@ import type {
   StatusCommandSurface,
   StatusCommandUsageState
 } from '../types/command';
-import type {InputEvent} from '../types/input';
+import type {InputEvent, MouseWheelDirection} from '../types/input';
+import type {FooterMouseTarget, FooterWheelPane} from '../types/render';
 
 type StatusCommandData = {
   requestId: number; // 本次异步账户查询的隔离标识，过期结果不得覆盖当前 surface。
@@ -96,8 +97,8 @@ export class StatusCommandHandler implements CommandHandler<StatusCommandData> {
       return;
     }
 
-    if (event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT) {
-      data.page = movePage(data.page, event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1);
+    if (event.type === INPUT_EVENTS.TAB || event.type === INPUT_EVENTS.SHIFT_TAB) {
+      data.page = movePage(data.page, event.type === INPUT_EVENTS.TAB ? 1 : -1);
       updateStatusSession(data, host);
       return;
     }
@@ -105,10 +106,6 @@ export class StatusCommandHandler implements CommandHandler<StatusCommandData> {
     if (event.type === INPUT_EVENTS.TEXT && event.value === 'r') {
       data.snapshot = host.status.createSnapshot();
       updateStatusSession(data, host);
-      return;
-    }
-
-    if (data.page === 'overview') {
       return;
     }
 
@@ -136,6 +133,31 @@ export class StatusCommandHandler implements CommandHandler<StatusCommandData> {
         host.ui.render();
       }
       return;
+    }
+  }
+
+  /** 点击页签切换页面；点击只影响只读 page，不修改 snapshot 或 transcript。 */
+  handlePointer(session: CommandSession<StatusCommandData>, target: FooterMouseTarget, activate: boolean, host: CommandHost): void {
+    if (!activate || target.kind !== 'command_status_page' || !session.data || session.surface.kind !== 'status') {
+      return;
+    }
+
+    if (target.page === session.surface.page) {
+      return;
+    }
+
+    session.data.page = target.page;
+    updateStatusSession(session.data, host);
+  }
+
+  /** 滚轮只滚动当前 status 页正文；transcript 的视口滚轮由 fullscreen 路由处理。 */
+  handleWheel(session: CommandSession<StatusCommandData>, pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
+    if (pane !== 'secondary' || !session.data) {
+      return;
+    }
+
+    if (host.view.scrollContent(session.surface, direction === 'up' ? -3 : 3)) {
+      host.ui.render();
     }
   }
 

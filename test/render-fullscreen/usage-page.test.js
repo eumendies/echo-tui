@@ -14,8 +14,8 @@ const {
   MIN_TRANSCRIPT_ROWS,
   renderFullscreenFrameLayout
 } = require('../../src/render-fullscreen/frame-layout');
-const {isPageSurface, pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/surfaces');
-const {ROW_BODY, rowBodyBottom, rowHints, rowRuleBottom} = require('../../src/render-fullscreen/surfaces/page');
+const {isPageSurface, pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/pages');
+const {ROW_BODY, rowBodyBottom, rowHints, rowRuleBottom} = require('../../src/render-fullscreen/pages/page');
 
 const theme = createTuiTheme({});
 
@@ -96,7 +96,7 @@ function createPageViewPort(rows, columns = 100) {
     surfaceBodyHeight: (value, candidate) => (isPageSurface(candidate.kind)
       ? pageSurfaceBodyHeight(candidate, value)
       : calculateCommandSurfaceMaxLines(value, MIN_TRANSCRIPT_ROWS)),
-    surfacePresentation: (candidate) => (isPageSurface(candidate.kind) ? 'page' : 'panel'),
+    surfacePresentation: (candidate) => (isPageSurface(candidate.kind) ? 'page' : 'surface'),
     store
   });
   return {port, store};

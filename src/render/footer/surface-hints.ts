@@ -304,12 +304,12 @@ function skillsHint(surface: SkillsCommandSurface): string {
 }
 
 /**
- * status 面板：概览页无滚动，详情页才有上下滚动。
+ * status 面板：Tab 切页；详情页与 fullscreen 概览页都可滚动。
  */
 function statusHint(surface: StatusCommandSurface): string {
   return surface.page === 'overview'
-    ? '←/→ 切页 · r 刷新 · Esc / Enter / q 关闭'
-    : '←/→ 切页 · ↑/↓ 滚动 · r 刷新 · Esc / Enter / q 关闭';
+    ? 'Tab / Shift+Tab 切页 · r 刷新 · Esc / Enter / q 关闭'
+    : 'Tab / Shift+Tab 切页 · ↑/↓ 滚动 · r 刷新 · Esc / Enter / q 关闭';
 }
 
 /**

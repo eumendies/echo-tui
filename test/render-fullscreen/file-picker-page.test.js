@@ -10,12 +10,12 @@ const {calculateCommandSurfaceMaxLines} = require('../../src/render/footer');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
 const {filePickerPagePreviewHeight} = require('../../src/render/footer/file-picker-surface');
 const {composeFullscreenFrame, MIN_TRANSCRIPT_ROWS, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
-const {pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/surfaces');
-const {isPageSurface} = require('../../src/render-fullscreen/surfaces');
+const {pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/pages');
+const {isPageSurface} = require('../../src/render-fullscreen/pages');
 const {
   FILE_PICKER_PAGE_BOTTOM_ROWS,
   FILE_PICKER_PAGE_PREVIEW_BODY_ROW
-} = require('../../src/render-fullscreen/surfaces/file-picker-page');
+} = require('../../src/render-fullscreen/pages/file-picker-page');
 const {surfaceScrollMetrics} = require('../../src/render/footer/surface-metrics');
 
 const theme = createTuiTheme({});
@@ -329,7 +329,7 @@ test('the view port clamps scrolling with the page body height', () => {
     surfaceBodyHeight: (value, candidate) => (isPageSurface(candidate.kind)
       ? pageSurfaceBodyHeight(candidate, value)
       : calculateCommandSurfaceMaxLines(value, MIN_TRANSCRIPT_ROWS)),
-    surfacePresentation: (candidate) => (isPageSurface(candidate.kind) ? 'page' : 'panel'),
+    surfacePresentation: (candidate) => (isPageSurface(candidate.kind) ? 'page' : 'surface'),
     store
   });
   const bodyHeight = filePickerPagePreviewHeight(rows);

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const {createTuiTheme} = require('../../src/config/theme-config');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
-const {renderPageSurface} = require('../../src/render-fullscreen/surfaces');
+const {renderPageSurface} = require('../../src/render-fullscreen/pages');
 
 const theme = createTuiTheme({});
 const CONFIRM = {

@@ -16,7 +16,7 @@ import type { CopyCommandSurface } from '../../../types/command';
 /**
  * 预览正文之外占用的页面行数：标题、上规则、汇总、栏头、栏头下空行（0–4），预览列的标题、
  * 元信息与空行（5–7），以及底部规则与键位行（rows-2 / rows-1）。
- * 行号来源见 `render-fullscreen/surfaces/page.ts`，其测试钉住两者一致。
+ * 行号来源见 `render-fullscreen/pages/page.ts`，其测试钉住两者一致。
  */
 export const COPY_PAGE_PREVIEW_CHROME_ROWS = 10;
 

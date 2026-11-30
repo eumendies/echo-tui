@@ -173,6 +173,7 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     // 面板可用高度必须与当前后端的绘制预算同源，否则全屏下面板末行差一行滚不到。
     surfaceBodyHeight: ui.surfacePolicy.bodyHeight,
     surfacePresentation: ui.surfacePolicy.presentation,
+    surfaceScrollMetrics: ui.surfacePolicy.scrollMetrics,
     store: viewStore
   });
 

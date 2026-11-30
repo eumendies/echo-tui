@@ -1,8 +1,8 @@
 /**
- * fullscreen `ask_user_questions` 的全宽底部面板。
+ * fullscreen `ask_user_questions` 的全宽底部 surface。
  *
- * 面板只消费 choice surface 的可见字段；题目草稿、tab、提交和取消仍由
- * `UserQuestionPrompt` 负责。这里负责把同一组字段排成贴近会话窗口的 footer 面板。
+ * surface 只消费 choice surface 的可见字段；题目草稿、tab、提交和取消仍由
+ * `UserQuestionPrompt` 负责。这里负责把同一组字段排成贴近会话窗口的 footer surface。
  */
 import {sanitizeTerminalText} from '../../terminal/control-chars';
 import {splitGraphemes} from '../../input/graphemes';
@@ -14,26 +14,26 @@ import type {ChoiceCommandSurface, ChoiceCommandSurfaceTab} from '../../types/co
 import type {FooterClickCandidate, FooterLayout, FooterMouseTarget} from '../../types/render';
 
 const INLINE_OTHER_PLACEHOLDER = 'Type your answer...';
-const PANEL_OTHER_PLACEHOLDER = '输入自定义答案';
-const PANEL_MIN_COLUMNS = 28;
-const PANEL_MIN_ROWS = 6;
+const SURFACE_OTHER_PLACEHOLDER = '输入自定义答案';
+const SURFACE_MIN_COLUMNS = 28;
+const SURFACE_MIN_ROWS = 6;
 
-type PanelRow = {
-  content: string; // 已着色的面板内容，行首不含 gutter。
+type SurfaceRow = {
+  content: string; // 已着色的 surface 内容，行首不含 gutter。
   selected?: boolean; // 是否使用 selectionBackground 铺满整行。
 };
 
-type PanelUnit = {
+type SurfaceUnit = {
   cursorColumn?: number; // 相对 footer 的 0-based 光标列。
-  lines: PanelRow[]; // 选项行；当前每个 unit 只产出一行，焦点说明在列表下方单独渲染。
+  lines: SurfaceRow[]; // 选项行；当前每个 unit 只产出一行，焦点说明在列表下方单独渲染。
   optionIndex: number; // 对应 surface.options 的绝对下标。
   target: FooterMouseTarget; // 点击 option 的语义 target。
 };
 
 /**
- * 渲染全宽 question panel；超过预算时保留焦点 option、Other 光标和底部提示。
+ * 渲染全宽 question surface；超过预算时保留焦点 option、Other 光标和底部提示。
  */
-export function renderQuestionPanel(
+export function renderQuestionSurface(
   commandSurface: ChoiceCommandSurface,
   width: number,
   maxRows: number,
@@ -45,19 +45,19 @@ export function renderQuestionPanel(
   const gutter = safeWidth >= 40 ? 2 : 1;
   const innerWidth = Math.max(1, safeWidth - gutter * 2);
 
-  if (safeWidth < PANEL_MIN_COLUMNS || normalizedMaxRows < PANEL_MIN_ROWS) {
-    return tinyPanel(safeWidth, theme, sanitizeTerminalText(questionPanelHint(commandSurface)));
+  if (safeWidth < SURFACE_MIN_COLUMNS || normalizedMaxRows < SURFACE_MIN_ROWS) {
+    return tinySurface(safeWidth, theme, sanitizeTerminalText(questionSurfaceHint(commandSurface)));
   }
 
   const surface = sanitizeSurface(commandSurface);
   // 顶部只留一行空白 padding；当前题由 tab strip 表达。
-  const header: PanelRow[] = [{content: ''}];
+  const header: SurfaceRow[] = [{content: ''}];
   const tabs = renderTabs(surface, innerWidth, theme, gutter);
 
   const prompt = renderPrompt(surface, innerWidth, theme);
   const allUnits = renderOptionUnits(surface, innerWidth, theme, gutter);
   const preview = renderFocusedDescriptionPreview(surface, innerWidth);
-  const hint = sanitizeTerminalText(questionPanelHint(surface));
+  const hint = sanitizeTerminalText(questionSurfaceHint(surface));
   const focusedUnitIndex = Math.max(0, allUnits.findIndex((unit) => unit.optionIndex === surface.focusedIndex));
   const bodyBudget = Math.max(1, normalizedMaxRows - 1);
   const {prompt: visiblePrompt, units} = fitBody({
@@ -71,7 +71,7 @@ export function renderQuestionPanel(
   if (preview && bodyRows.length < bodyBudget) {
     bodyRows.push({content: tokenText(theme, 'accent', preview)});
   }
-  const rows: PanelRow[] = [...bodyRows];
+  const rows: SurfaceRow[] = [...bodyRows];
 
   // 内容没有顶满时留一行呼吸空间；矮屏优先保留内容。
   if (rows.length + 2 <= normalizedMaxRows) {
@@ -104,7 +104,7 @@ export function renderQuestionPanel(
   }
 
   return {
-    lines: rows.map((row) => paintPanelRow(row, gutter, innerWidth, theme)),
+    lines: rows.map((row) => paintSurfaceRow(row, gutter, innerWidth, theme)),
     cursorRow: cursorRow >= 0 ? cursorRow : rows.length - 1,
     cursorColumn: cursorRow >= 0 ? Math.min(cursorColumn, Math.max(0, safeWidth - 1)) : 0,
     showCursor: cursorRow >= 0,
@@ -112,8 +112,8 @@ export function renderQuestionPanel(
   };
 }
 
-/** 极小终端只显示一行提示；面板不输出半截内容。 */
-function tinyPanel(width: number, theme: FooterTheme, hint: string): FooterLayout {
+/** 极小终端只显示一行提示；surface 不输出半截内容。 */
+function tinySurface(width: number, theme: FooterTheme, hint: string): FooterLayout {
   const line = tokenText(theme, 'muted', clampPlainText(`窗口太小 · Esc 取消 · ${hint}`, width));
 
   return {lines: [line], cursorRow: 0, cursorColumn: 0, showCursor: false};
@@ -127,7 +127,7 @@ function renderFocusedDescriptionPreview(surface: ChoiceCommandSurface, width: n
   return (lines.length > 1 ? first.match(/^.*[。！？]/u)?.[0] : undefined) || first;
 }
 
-/** 统一清理模型提供的文本，避免控制字符破坏面板行。 */
+/** 统一清理模型提供的文本，避免控制字符破坏 surface 行。 */
 function sanitizeSurface(surface: ChoiceCommandSurface): ChoiceCommandSurface {
   return {
     ...surface,
@@ -145,7 +145,7 @@ function sanitizeSurface(surface: ChoiceCommandSurface): ChoiceCommandSurface {
 }
 
 /** tab 行同时返回精确列区间，保持和现有 choice tab 点击语义一致。 */
-function renderTabs(surface: ChoiceCommandSurface, width: number, theme: FooterTheme, gutter: number): {regions: FooterClickCandidate[]; rows: PanelRow[]} {
+function renderTabs(surface: ChoiceCommandSurface, width: number, theme: FooterTheme, gutter: number): {regions: FooterClickCandidate[]; rows: SurfaceRow[]} {
   if (!surface.tabs || surface.tabs.length === 0) {
     return {regions: [], rows: []};
   }
@@ -188,7 +188,7 @@ function tabLabel(tab: ChoiceCommandSurfaceTab): string {
 }
 
 /** 问题正文或提交摘要；保留调用方换行，超宽时折行。 */
-function renderPrompt(surface: ChoiceCommandSurface, width: number, theme: FooterTheme): PanelRow[] {
+function renderPrompt(surface: ChoiceCommandSurface, width: number, theme: FooterTheme): SurfaceRow[] {
   if (!surface.message) return [];
 
   return wrapTextToWidth(surface.message, width).map((line) => ({
@@ -197,7 +197,7 @@ function renderPrompt(surface: ChoiceCommandSurface, width: number, theme: Foote
 }
 
 /** 生成选项单元；列表只显示 label，焦点说明由列表下方单行预览承担。 */
-function renderOptionUnits(surface: ChoiceCommandSurface, width: number, theme: FooterTheme, gutter: number): PanelUnit[] {
+function renderOptionUnits(surface: ChoiceCommandSurface, width: number, theme: FooterTheme, gutter: number): SurfaceUnit[] {
   const multi = surface.selectionMode === 'multiple';
 
   return surface.options.map((option, index) => {
@@ -205,20 +205,20 @@ function renderOptionUnits(surface: ChoiceCommandSurface, width: number, theme: 
     const selected = multi ? option.checked === true : option.selected ?? focused;
     const marker = multi ? (selected ? '[x]' : '[ ]') : (selected ? '●' : '○');
     const lead = focused ? `${renderFocusBar(theme)} ` : '  ';
-    // 内联输入至少留出 8 列；非内联项按整行可用宽度裁剪 label，避免撑破面板。
+    // 内联输入至少留出 8 列；非内联项按整行可用宽度裁剪 label，避免撑破 surface。
     const labelBudget = Math.max(1, width - displayWidth(lead) - displayWidth(marker) - 1 - (option.inlineInput ? 10 : 0));
     const labelText = clampPlainText(option.label, labelBudget);
     const label = focused
       ? tokenText(theme, 'accentStrong', labelText)
       : tokenText(theme, 'text', labelText);
     const content = `${lead}${tokenText(theme, selected ? 'success' : 'muted', marker)} ${label}`;
-    const lines: PanelRow[] = [{content, selected: focused}];
+    const lines: SurfaceRow[] = [{content, selected: focused}];
     let cursorColumn: number | undefined;
 
     if (option.inlineInput) {
       const inputText = option.inlineInput.text || '';
       const placeholder = option.inlineInput.placeholder === INLINE_OTHER_PLACEHOLDER
-        ? PANEL_OTHER_PLACEHOLDER
+        ? SURFACE_OTHER_PLACEHOLDER
         : option.inlineInput.placeholder || '';
       const inputPrefix = '  ';
       const prefixWidth = displayWidth(`${lead}${marker} ${labelText}${inputPrefix}`);
@@ -287,9 +287,9 @@ function fitBody(options: {
   bodyBudget: number;
   focusedUnitIndex: number;
   headerRows: number;
-  prompt: PanelRow[];
-  units: PanelUnit[];
-}): {prompt: PanelRow[]; units: PanelUnit[]} {
+  prompt: SurfaceRow[];
+  units: SurfaceUnit[];
+}): {prompt: SurfaceRow[]; units: SurfaceUnit[]} {
   const budget = Math.max(1, options.bodyBudget);
   let prompt = [...options.prompt];
   let units = options.units.map((unit) => ({...unit, lines: [...unit.lines]}));
@@ -306,7 +306,7 @@ function fitBody(options: {
 }
 
 /** 围绕焦点选择可见 option 单元；焦点项始终保留。 */
-function selectVisibleUnits(units: PanelUnit[], focusedUnitIndex: number, available: number): PanelUnit[] {
+function selectVisibleUnits(units: SurfaceUnit[], focusedUnitIndex: number, available: number): SurfaceUnit[] {
   if (units.length === 0) return [];
 
   const focused = Math.min(Math.max(0, focusedUnitIndex), units.length - 1);
@@ -335,8 +335,8 @@ function selectVisibleUnits(units: PanelUnit[], focusedUnitIndex: number, availa
   return [...selected].sort((left, right) => left - right).map((index) => units[index]);
 }
 
-/** 面板使用 demo 的短提示；校验信息仍然并入最后一行。 */
-function questionPanelHint(surface: ChoiceCommandSurface): string {
+/** surface 使用 demo 的短提示；校验信息仍然并入最后一行。 */
+function questionSurfaceHint(surface: ChoiceCommandSurface): string {
   const focused = surface.options[surface.focusedIndex];
   const hasTabs = Boolean(surface.tabs && surface.tabs.length > 1);
   const base = surface.keymap === 'submit'
@@ -348,7 +348,7 @@ function questionPanelHint(surface: ChoiceCommandSurface): string {
 }
 
 /** 用主题底色铺满一行；选中行改用 selectionBackground，保留焦点条与前景色。 */
-function paintPanelRow(row: PanelRow, gutter: number, innerWidth: number, theme: FooterTheme): string {
+function paintSurfaceRow(row: SurfaceRow, gutter: number, innerWidth: number, theme: FooterTheme): string {
   const clipped = displayWidth(row.content) > innerWidth ? clampPlainText(stripAnsi(row.content), innerWidth) : row.content;
   const gutterCell = colorBackground(theme.colors.codeBackground, ' '.repeat(gutter));
   const background = row.selected ? theme.colors.selectionBackground : theme.colors.codeBackground;

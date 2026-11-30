@@ -5,7 +5,7 @@ import { renderFullscreenFooterSurface } from './footer/surface';
 import { renderContextPopover } from './overlay/context-popover';
 import { renderNoticePopover } from './overlay/notice-popover';
 import { renderStatusLinePopover } from './overlay/status-line-popover';
-import { renderPageSurface } from './surfaces';
+import { renderPageSurface } from './pages';
 import { createTranscriptDimPalette, dimTranscriptLine, type TranscriptDimPalette } from './transcript/dim';
 import { truncateStyledLine } from './overlay/line-slice';
 

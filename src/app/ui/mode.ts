@@ -1,5 +1,6 @@
 import type {RenderMode} from '../../config/app-settings-config';
-import type {CommandSurface, MatchableCommandHandler} from '../../types/command';
+import type {TuiTheme} from '../../config/theme-config';
+import type {CommandSurface, MatchableCommandHandler, SurfaceScrollMetrics, SurfaceViewport} from '../../types/command';
 import type {AppRenderer} from '../../types/render';
 import type {InputConsumer} from '../active-input-resolver';
 import type {NoticeSink} from '../notice-emitter';
@@ -12,12 +13,14 @@ type UiModeId = 'inline' | 'fullscreen';
 /**
  * 可滚动 surface 的呈现形态与内容区高度。
  *
- * 命令端口计算滚动上界与 renderer 实际排版必须读同一份推导，否则面板末行滚不到、
+ * 命令端口计算滚动上界与 renderer 实际排版必须读同一份推导，否则 surface 末行滚不到、
  * resize 之后的上界也会与实际可用行数脱节。
  */
 type SurfacePolicy = {
-  presentation: (surface: CommandSurface) => 'panel' | 'page'; // footer 面板还是整屏页面。
+  presentation: (surface: CommandSurface) => 'surface' | 'page'; // footer surface 还是整屏页面。
   bodyHeight: (rows: number, surface: CommandSurface) => number; // 当前终端行数下该 surface 的可用内容行。
+  // 后端专属的滚动上界推导；缺省时使用共享 surfaceScrollMetrics。
+  scrollMetrics?: (surface: CommandSurface, viewport: SurfaceViewport, options?: {theme?: TuiTheme}) => SurfaceScrollMetrics;
 };
 
 /** 终端交还后的收尾显示策略：inline 需要补一行，fullscreen 的 alternate screen 已恢复宿主画面。 */

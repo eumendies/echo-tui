@@ -139,6 +139,8 @@ test('tasks 与 status 的提示随当前层级或页面变化', () => {
   const status = (page) => surfaceHint({kind: 'status', title: 't', page, snapshot: {}, usage: {}, deepseekBalance: {}, opencodeUsage: {}});
   assert.doesNotMatch(status('overview'), /滚动/u, '概览页没有可滚动内容');
   assert.match(status('compaction'), /↑\/↓ 滚动/u);
+  assert.match(status('overview'), /Tab \/ Shift\+Tab/u);
+  assert.doesNotMatch(status('overview'), /←\/→/u);
 });
 
 test('skills 提示说明当前字段，左右键语义随之变化', () => {

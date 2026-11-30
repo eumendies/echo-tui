@@ -18,7 +18,7 @@ const theme = createTuiTheme({});
 function createSurface(overrides = {}) {
   return {
     kind: 'choice',
-    variant: 'question-panel',
+    variant: 'question-surface',
     title: 'Question 1/2',
     tabs: [
       {label: 'Q1', status: 'complete'},
@@ -56,7 +56,7 @@ function createState(surface, overrides = {}) {
   };
 }
 
-test('question panel is full-width, borderless, and keeps transcript rows', () => {
+test('question surface is full-width, borderless, and keeps transcript rows', () => {
   const layout = renderFullscreenFrameLayout(createState(createSurface(), {footerInteractionId: 'user-question'}));
   const text = layout.footer.lines.map(stripAnsi).join('\n');
   const wide = renderFullscreenFrameLayout(createState(createSurface(), {footerInteractionId: 'user-question', width: 120}));
@@ -92,7 +92,7 @@ test('question panel is full-width, borderless, and keeps transcript rows', () =
   assert.ok(wide.windowRows >= MIN_TRANSCRIPT_ROWS);
 });
 
-test('question panel keeps the Other cursor visible and handles long content within budget', () => {
+test('question surface keeps the Other cursor visible and handles long content within budget', () => {
   const focused = renderFullscreenFrameLayout(createState(createSurface({focusedIndex: 3})));
   assert.equal(focused.footer.showCursor, true);
   assert.ok(focused.footer.cursorRow < focused.footer.lines.length);
@@ -102,7 +102,7 @@ test('question panel keeps the Other cursor visible and handles long content wit
   const long = createSurface({
     options: Array.from({length: 8}, (_value, index) => ({
       label: `选项 ${index + 1}`,
-      description: '这是一段很长的选项说明，用来验证面板会把描述与焦点窗口限制在 footer 预算内。'
+      description: '这是一段很长的选项说明，用来验证 surface 会把描述与焦点窗口限制在 footer 预算内。'
     })),
     focusedIndex: 6
   });
@@ -141,7 +141,7 @@ test('question panel keeps the Other cursor visible and handles long content wit
   assert.doesNotMatch(describedText, /i 查看全文|说明结束/u);
 });
 
-test('narrow and tiny question panels degrade without overflowing', () => {
+test('narrow and tiny question surfaces degrade without overflowing', () => {
   const narrow = renderFullscreenFrameLayout(createState(createSurface(), {width: 24, rows: 24}));
   assert.equal(narrow.footer.lines.length, 1);
   assert.match(stripAnsi(narrow.footer.lines[0]), /窗口太小/u);
@@ -152,7 +152,7 @@ test('narrow and tiny question panels degrade without overflowing', () => {
   assert.equal(small.windowRows + small.footer.lines.length, 8);
 });
 
-test('mouse wheel scrolls transcript while the question panel is active', () => {
+test('mouse wheel scrolls transcript while the question surface is active', () => {
   const output = {writes: [], write(chunk) { this.writes.push(String(chunk)); }};
   const renderer = createFullscreenAppRenderer(output);
   const state = createState(createSurface(), {footerInteractionId: 'user-question'});
@@ -184,8 +184,8 @@ test('mouse wheel scrolls transcript while the question panel is active', () => 
   assert.equal(calls.viewport, 1);
   assert.equal(calls.question, 0);
 
-  const panelRow = snapshot.footerTopRow;
-  router.handleEvent({type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'down', row: panelRow, column: 1});
+  const surfaceRow = snapshot.footerTopRow;
+  router.handleEvent({type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'down', row: surfaceRow, column: 1});
   assert.equal(calls.viewport, 1);
   assert.equal(calls.question, 0);
 });

@@ -1,7 +1,7 @@
 /**
  * fullscreen footer surface 的组合入口。
  *
- * question-panel 等 fullscreen 专属 surface 与共享 command renderer 在这里收敛到
+ * question-surface 等 fullscreen 专属 surface 与共享 command renderer 在这里收敛到
  * 同一套 footer 几何：首行槽位、command surface 预算和 composer fallback。
  * `frame-layout` 只消费最终布局，不再判断具体 surface variant。
  */
@@ -9,8 +9,9 @@ import {renderCommandSurface} from '../../render/footer/command-surfaces';
 import {offsetCandidates} from '../../render/footer-layout-utils';
 import {constrainLayoutTail} from '../../render/footer/window';
 import {renderFullscreenComposerSurface} from './composer-surface';
-import {renderQuestionPanel} from './question-panel';
+import {renderQuestionSurface} from './question-surface';
 import {renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY} from './scroll-bottom-slot';
+import {renderFullscreenStatusSurface, STATUS_SURFACE_MAX_ROWS} from './status-surface';
 
 import type {FooterLayout, RenderState} from '../../types/render';
 
@@ -21,24 +22,24 @@ type FullscreenFooterSurfaceOptions = {
 };
 
 export type FullscreenFooterSurface = {
-  layout: FooterLayout; // 含首行槽位（question panel 除外）的最终 footer 行。
+  layout: FooterLayout; // 含首行槽位（question surface 除外）的最终 footer 行。
   composerTopRow?: number; // composer 首行相对 surface 的偏移；无 composer 时省略。
   droppedHeadRows: number; // 极矮终端从 footer 头部裁掉的行数，用于浮层锚点换算。
   allowOverlay: boolean; // false 表示该 surface 独占 footer，跳过 overlay 合成。
 };
 
 /**
- * 组装 fullscreen footer：问题面板走专属 renderer，其余 command surface 仍委托
+ * 组装 fullscreen footer：问题 surface 走专属 renderer，其余 command surface 仍委托
  * `renderCommandSurface`，普通输入态则回退到 fullscreen composer。
  */
 export function renderFullscreenFooterSurface(
   state: RenderState,
   options: FullscreenFooterSurfaceOptions
 ): FullscreenFooterSurface {
-  if (state.commandSurface?.kind === 'choice' && state.commandSurface.variant === 'question-panel') {
-    // 问题面板自己拥有完整 footer 预算和行坐标，因此不插入「回到底部」首行。
+  if (state.commandSurface?.kind === 'choice' && state.commandSurface.variant === 'question-surface') {
+    // 问题 surface 自己拥有完整 footer 预算和行坐标，因此不插入「回到底部」首行。
     return {
-      layout: renderQuestionPanel(
+      layout: renderQuestionSurface(
         state.commandSurface,
         state.width || 80,
         options.footerBudget,
@@ -46,6 +47,21 @@ export function renderFullscreenFooterSurface(
       ),
       droppedHeadRows: 0,
       allowOverlay: false
+    };
+  }
+
+  if (state.commandSurface?.kind === 'status') {
+    return {
+      layout: renderFullscreenStatusSurface(
+        state.commandSurface,
+        state.width || 80,
+        Math.min(STATUS_SURFACE_MAX_ROWS, options.footerBudget),
+        state.theme,
+        {scroll: state.commandView?.scroll[state.commandSurface.page] ?? 0},
+        state.mouseInteractionEnabled === true
+      ),
+      droppedHeadRows: 0,
+      allowOverlay: true
     };
   }
 

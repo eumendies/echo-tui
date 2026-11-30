@@ -44,14 +44,14 @@ slash suggestion、用户问题与工具审批 choice、`/model` 和 `/mode` 的
 - **THEN** 系统 SHALL 不执行目录进入、恢复会话、剪贴板写入或多余重绘
 
 ### Requirement: 滚轮沿用当前鼠标能力及终端原生滚动边界
-系统 SHALL 仅在 `ui.mouseInteractionEnabled` 为 true、TTY 可用且当前 active consumer 声明右栏滚轮能力时处理对应区域的滚轮报告。启用 tracking 期间落在左栏、单列列表、面板外、标题、边框和分隔线的滚轮 SHALL 被忽略，系统 SHALL NOT 尝试转交或回放宿主原生 scrollback。设置关闭、非 TTY/headless、unsupported surface（包括 `/effort`）及列表关闭时 SHALL 保持既有键盘和终端原生滚动路径。fullscreen 模式下，未命中任何 footer 滚轮区域的滚轮报告 SHALL 按 `fullscreen-transcript-viewport` 滚动会话窗口视口，而不是被忽略。
+系统 SHALL 仅在 `ui.mouseInteractionEnabled` 为 true、TTY 可用且当前 active consumer 声明右栏滚轮能力时处理对应区域的滚轮报告。启用 tracking 期间落在左栏、单列列表、surface 外、标题、边框和分隔线的滚轮 SHALL 被忽略，系统 SHALL NOT 尝试转交或回放宿主原生 scrollback。设置关闭、非 TTY/headless、unsupported surface（包括 `/effort`）及列表关闭时 SHALL 保持既有键盘和终端原生滚动路径。fullscreen 模式下，未命中任何 footer 滚轮区域的滚轮报告 SHALL 按 `fullscreen-transcript-viewport` 滚动会话窗口视口，而不是被忽略。
 
-#### Scenario: 鼠标开启但滚轮命中左栏或面板外
+#### Scenario: 鼠标开启但滚轮命中左栏或 surface 外
 - **WHEN** inline 模式下受支持 footer 开启 tracking 且滚轮落在右侧 wheel region 之外
 - **THEN** 系统 SHALL 不改变列表、预览、composer 或 transcript
 - **THEN** 系统 SHALL NOT 伪造宿主 scrollback 滚动
 
-#### Scenario: fullscreen 模式面板外滚轮滚动会话
+#### Scenario: fullscreen 模式 surface 外滚轮滚动会话
 - **WHEN** fullscreen 模式开启鼠标交互且滚轮落在会话窗口而非任何 footer 滚轮区域
 - **THEN** 系统 SHALL 按会话视口语义滚动已提交内容
 - **THEN** 系统 SHALL NOT 改变当前 surface 的选中项、焦点或会话状态
@@ -61,21 +61,21 @@ slash suggestion、用户问题与工具审批 choice、`/model` 和 `/mode` 的
 - **THEN** 系统 SHALL 禁用对应鼠标 tracking 并清除滚轮区域与校准
 - **THEN** 用户 SHALL 能按宿主终端既有方式使用原生 scrollback
 
-### Requirement: question panel 活跃时的滚轮分工
-fullscreen question-panel 活跃时，滚轮落在会话窗口区域 SHALL 由 fullscreen transcript viewport 处理；滚轮落在面板选项、tab、提示行或面板底色区域 SHALL NOT 改变问题 focus、选中、草稿、tab 或提交状态。该能力 SHALL NOT 依赖 `ui.mouseInteractionEnabled` 才允许 transcript 回看，因为 fullscreen 的会话滚轮是基础能力；面板自身的点击/tab 交互仍遵守既有鼠标开关。系统 SHALL NOT 将滚轮解释为确认、提交或取消。
+### Requirement: question surface 活跃时的滚轮分工
+fullscreen question-surface 活跃时，滚轮落在会话窗口区域 SHALL 由 fullscreen transcript viewport 处理；滚轮落在 surface 选项、tab、提示行或 surface 底色区域 SHALL NOT 改变问题 focus、选中、草稿、tab 或提交状态。该能力 SHALL NOT 依赖 `ui.mouseInteractionEnabled` 才允许 transcript 回看，因为 fullscreen 的会话滚轮是基础能力；surface 自身的点击/tab 交互仍遵守既有鼠标开关。系统 SHALL NOT 将滚轮解释为确认、提交或取消。
 
 #### Scenario: 在 transcript 上滚轮
-- **WHEN** fullscreen question panel 活跃且滚轮落在面板上方的 transcript 区域
+- **WHEN** fullscreen question surface 活跃且滚轮落在 surface 上方的 transcript 区域
 - **THEN** 系统 SHALL 将滚轮交给 fullscreen 视口处理
-- **THEN** question panel、当前 focus、草稿和 tab SHALL 保持不变
+- **THEN** question surface、当前 focus、草稿和 tab SHALL 保持不变
 
-#### Scenario: 在面板上滚轮
-- **WHEN** fullscreen question panel 活跃且滚轮落在选项、tab、提示行或面板底色
+#### Scenario: 在 surface 上滚轮
+- **WHEN** fullscreen question surface 活跃且滚轮落在选项、tab、提示行或 surface 底色
 - **THEN** 系统 SHALL 忽略该滚轮
 - **THEN** 系统 SHALL NOT 改变选择、草稿或提交状态
 
 #### Scenario: 鼠标交互关闭
-- **WHEN** `ui.mouseInteractionEnabled` 为 false 且 fullscreen question panel 活跃
+- **WHEN** `ui.mouseInteractionEnabled` 为 false 且 fullscreen question surface 活跃
 - **THEN** transcript 垂直滚轮 SHALL 仍可用于回看
-- **THEN** 面板内的可选交互 SHALL 遵守既有鼠标开关
+- **THEN** surface 内的可选交互 SHALL 遵守既有鼠标开关
 

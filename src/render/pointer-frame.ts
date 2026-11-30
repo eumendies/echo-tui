@@ -45,7 +45,11 @@ function createPointerRegionKey(region: PointerRegionIdentity): string {
   const target = region.target;
   if (target.kind === 'command') {
     // 领域标识型的 target 用 id 区分；下标型 target 仍用 index。
-    const identity = 'id' in target.target ? target.target.id : target.target.index;
+    const identity = 'id' in target.target
+      ? target.target.id
+      : 'index' in target.target
+        ? target.target.index
+        : target.target.page;
     return `${region.owner}:command:${target.target.kind}:${identity}`;
   }
 

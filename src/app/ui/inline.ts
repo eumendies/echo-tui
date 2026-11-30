@@ -19,7 +19,7 @@ function createInlineUi(options: InlineUiOptions): UiMode {
     renderer: createAppRenderer(options.output),
     surfacePolicy: {
       // inline 的每个 command surface 都是 footer 面板，不会整屏接管。
-      presentation: () => 'panel',
+      presentation: () => 'surface',
       bodyHeight: (rows) => calculateCommandSurfaceMaxLines(rows, FOOTER_TOP_PADDING_LINES)
     },
     // 两种后端语义相同的命令直接沿用默认实现。

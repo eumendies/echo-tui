@@ -1,5 +1,5 @@
 import type { ComposerState } from './composer';
-import type { CommandSurface, CommandSurfaceOption, SurfaceViewSnapshot } from './command';
+import type { CommandSurface, CommandSurfaceOption, StatusCommandPage, SurfaceViewSnapshot } from './command';
 import type { CompactionState, TranscriptRecord } from './transcript';
 import type { TuiTheme } from '../config/theme-config';
 import type { ContextUsage, ReasoningEffort } from './agent';
@@ -231,6 +231,10 @@ export type FooterMouseTarget =
   | {
       kind: 'command_usage_day'; // /usage 日期列表中当前可见的一天。
       id: string; // 该日的 localDay；账本变化后可失效，失效命中不改变选择。
+    }
+  | {
+      kind: 'command_status_page'; // /status 面板中当前可见的页面页签。
+      page: StatusCommandPage; // 目标页面；状态面板据此切换 page。
     };
 
 /** footer 空间的可点候选：还没有归属身份与坐标空间标签，由 footer 组合层盖章成 PointerRegion。 */

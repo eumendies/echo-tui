@@ -122,7 +122,7 @@ class UserQuestionPrompt {
 
     return {
       kind: 'choice',
-      variant: 'question-panel',
+      variant: 'question-surface',
       title: createQuestionSurfaceTitle(request, {
         kind: 'question',
         ...(request.request.questions.length > 1
@@ -300,7 +300,7 @@ class UserQuestionPrompt {
 
     return {
       kind: 'choice',
-      variant: 'question-panel',
+      variant: 'question-surface',
       title: createQuestionSurfaceTitle(request, {kind: 'submit'}),
       tabs: this.createTabs(request),
       activeTabIndex: request.currentTabIndex,
