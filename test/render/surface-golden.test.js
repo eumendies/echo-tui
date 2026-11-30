@@ -27,6 +27,7 @@ const EXPECTED_SURFACE_KINDS = [
   'context',
   'copy',
   'diff',
+  'effort',
   'file_picker',
   'hooks',
   'info',

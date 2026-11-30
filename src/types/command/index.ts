@@ -146,6 +146,11 @@ export type {
 } from './model-skills-surface';
 
 export type {
+  EffortCommandOption,
+  EffortCommandSurface
+} from './effort-surface';
+
+export type {
   BtwCommandSurface,
   ChoiceCommandSurface,
   ChoiceCommandSurfaceOption,

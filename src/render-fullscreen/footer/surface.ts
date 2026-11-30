@@ -10,6 +10,7 @@ import {offsetCandidates} from '../../render/footer-layout-utils';
 import {constrainLayoutTail} from '../../render/footer/window';
 import {renderFullscreenComposerSurface} from './composer-surface';
 import {CONTEXT_SURFACE_MAX_ROWS, renderFullscreenContextSurface} from './context-surface';
+import {renderFullscreenEffortSurface} from './effort-surface';
 import {renderQuestionSurface} from './question-surface';
 import {renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY} from './scroll-bottom-slot';
 import {renderFullscreenStatusSurface, STATUS_SURFACE_MAX_ROWS} from './status-surface';
@@ -76,6 +77,20 @@ export function renderFullscreenFooterSurface(
       ),
       droppedHeadRows: 0,
       allowOverlay: true
+    };
+  }
+
+  if (state.commandSurface?.kind === 'effort') {
+    return {
+      layout: renderFullscreenEffortSurface(
+        state.commandSurface,
+        state.width || 80,
+        options.footerBudget,
+        state.theme,
+        state.mouseInteractionEnabled === true
+      ),
+      droppedHeadRows: 0,
+      allowOverlay: false
     };
   }
 

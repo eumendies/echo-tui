@@ -205,7 +205,9 @@ test('diff 提示只在详情可并排时列出视图切换，并按宽度保留
 
 test('单列与双栏 surface 的提示只描述该 kind 实际可用的键', () => {
   assert.match(surfaceHint({kind: 'select', title: 't', options: [], selectedIndex: 0}), /Enter 选择/u);
-  assert.match(surfaceHint({kind: 'scale', title: 't', leftLabel: '', rightLabel: '', options: [], selectedIndex: 0}), /←\/→ 移动/u);
+  const scaleHint = surfaceHint({kind: 'scale', title: 't', leftLabel: '', rightLabel: '', options: [], selectedIndex: 0});
+  assert.equal(scaleHint, 'Enter 应用 · ←/→ 调整 · Esc 取消');
+  assert.equal(surfaceHint({kind: 'effort', modelLabel: 'gpt-5', appliedIndex: 0, selectedIndex: 0, options: []}), scaleHint);
   assert.match(surfaceHint({kind: 'copy', title: 't', messages: [], selectedIds: [], selectedIndex: 0}), /Space 选择/u);
   assert.match(surfaceHint({kind: 'file_picker', title: 't', currentDir: '/', entries: [], previewLines: [], query: '', selectedIndex: 0, selectedPaths: []}), /Enter 插入/u);
   assert.match(surfaceHint({kind: 'diff', title: 't', files: [], selectedIndex: 0, source: {}}), /Enter\/Esc 关闭/u);

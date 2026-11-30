@@ -98,6 +98,11 @@ const SURFACE_GOLDEN = {
     80: 'ce90db69bb84636b0ca117c2b6a8e79c2b558de8',
     120: '8e2475b02d21d34c864ed5ced13f0ec8f2c28dd3',
   },
+  'effort': {
+    48: '89ed26f98c53b8cad8128b7f56d1b2ed733c53d2',
+    80: '2a132a8dba95d1772c2de99d014e86a9f6e5e04c',
+    120: '6fa5c16eac335b737df2f7e0613807d28c59f3c1',
+  },
   'file-picker': {
     48: '7c3e29d728cc35151ab257431c1ca35051d32ddd',
     80: '162c6e3406e1829075ad6409ec4141df57f9e99f',
@@ -204,9 +209,9 @@ const SURFACE_GOLDEN = {
     120: 'c1352075fb189070104636687788963796ece4fd',
   },
   'scale': {
-    48: '0921fdf68664a82289b84d5d981c6ea8b6181a6a',
-    80: 'd30a3bae9367ea447cb42794d515bb4889b02d94',
-    120: 'a8e9d9d6aaf1926b379acdfbb2eac7e3cdc938a9',
+    48: 'cb03790bbdd639802013b38d9968479c40acbd08',
+    80: '23e6d60784f6736fd1ed54144b3a92bce46f688c',
+    120: '33c4576960c70cf11a0cfffca253bfb99820e77a',
   },
   'select': {
     48: 'c70b645d76494ea7907ff12c665fdc7f9f1bd021',

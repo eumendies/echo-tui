@@ -8,6 +8,7 @@ const {STATUS_SURFACE_MAX_ROWS} = require('../../src/render-fullscreen/footer/st
 const {createActiveInputRouting} = require('../../src/app/active-input-resolver');
 const {createInlineUi} = require('../../src/app/ui/inline');
 const {createFullscreenUi} = require('../../src/app/ui/fullscreen');
+const {FullscreenEffortCommandHandler} = require('../../src/commands/fullscreen/effort-command-handler');
 
 const PAGE_SURFACE = {kind: 'usage'};
 const FOOTER_SURFACE = {kind: 'info'};
@@ -166,11 +167,12 @@ test('fullscreen 装配提供专属交互、命令覆盖与页面预算', () => 
   assert.ok(statusMetrics.windowSize > 0);
 
   // 命令覆盖只替换有整屏实现的命令，其余 handler 实例原样保留。
-  const defaults = [{name: 'help'}, {name: 'usage'}];
+  const defaults = [{name: 'help'}, {name: 'usage'}, {name: 'effort'}];
   const selected = ui.selectCommandHandlers(defaults);
   assert.equal(selected[0], defaults[0]);
   assert.notEqual(selected[1], defaults[1]);
   assert.equal(selected[1].name, 'usage');
+  assert.equal(selected[2] instanceof FullscreenEffortCommandHandler, true);
 
   // 专属指针处理只在 fullscreen 注册；浮层处理由 resolver 按消费者身份产出。
   state.popoverHandlers = [{id: 'session-picker'}];

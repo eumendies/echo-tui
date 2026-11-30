@@ -235,6 +235,10 @@ export type FooterMouseTarget =
   | {
       kind: 'command_status_page'; // /status 面板中当前可见的页面页签。
       page: StatusCommandPage; // 目标页面；状态面板据此切换 page。
+    }
+  | {
+      kind: 'command_effort_index'; // fullscreen /effort 轨道或档位标签。
+      index: number; // 目标档位在 effort options 中的绝对索引。
     };
 
 /** footer 空间的可点候选：还没有归属身份与坐标空间标签，由 footer 组合层盖章成 PointerRegion。 */

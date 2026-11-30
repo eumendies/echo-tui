@@ -5,6 +5,7 @@ import type {HooksCommandSurface, MemoryCommandSurface, TasksCommandSurface} fro
 import type {McpCommandSurface} from './mcp-surface';
 import type {SkillsCommandSurface} from './model-skills-surface';
 import type {ContextUsageCommandSurface, StatusCommandSurface, UsageCommandSurface} from './status-surface';
+import type {EffortCommandSurface} from './effort-surface';
 
 import type {SurfaceEntityId} from './selection';
 
@@ -184,4 +185,4 @@ export type BtwCommandSurface = {
 };
 
 /** footer 可渲染的全部 command surface；新增命令只需追加一个成员。 */
-export type CommandSurface = InfoCommandSurface | SelectCommandSurface | ResumeCommandSurface | SkillsCommandSurface | McpCommandSurface | MemoryCommandSurface | HooksCommandSurface | AgentsCommandSurface | TasksCommandSurface | ScaleCommandSurface | ChoiceCommandSurface | ConfirmCommandSurface | ConfigCommandSurface | ContextUsageCommandSurface | UsageCommandSurface | StatusCommandSurface | CopyCommandSurface | FilePickerCommandSurface | DiffCommandSurface | BtwCommandSurface;
+export type CommandSurface = InfoCommandSurface | SelectCommandSurface | ResumeCommandSurface | SkillsCommandSurface | McpCommandSurface | MemoryCommandSurface | HooksCommandSurface | AgentsCommandSurface | TasksCommandSurface | ScaleCommandSurface | EffortCommandSurface | ChoiceCommandSurface | ConfirmCommandSurface | ConfigCommandSurface | ContextUsageCommandSurface | UsageCommandSurface | StatusCommandSurface | CopyCommandSurface | FilePickerCommandSurface | DiffCommandSurface | BtwCommandSurface;

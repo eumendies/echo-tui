@@ -534,6 +534,8 @@ fullscreen 的 `/status` 同样由 `renderFullscreenFooterSurface` 分派到 `fo
 
 fullscreen 的 `/context` 由 `renderFullscreenFooterSurface` 分派到 `footer/context-surface.ts`：全宽贴底 surface 保留 transcript，宽屏把用量总览与分类明细并排，窄屏按总览、明细堆叠；不渲染 composer 或 status line。surface 最多占用 16 行，内容不足时先省略 Memory/Skills 子项，再省略分类明细。它不引入滚动状态、滚动 metrics、滚轮区域或点击区域，操作逻辑与 inline 一致：任意非 `EXIT` 键关闭；inline 继续使用现有 context card。
 
+fullscreen 的 `/effort` 由 `renderFullscreenFooterSurface` 分派到 `footer/effort-surface.ts`：`EffortCommandSurface` 是全宽贴底、无边框的 footer surface，保留 transcript，不渲染 composer 或 status line。标题行显示 `/effort · <model>` 与已应用的 `当前 <档位>`，轨道显示 `◂` / `▸`、档位点、当前预览 knob 与渐变；标签行在宽度足够时显示全部大写档位，否则只显示当前预览档位；说明行跟随预览档位，末行给出 `Enter 应用` / `Esc 取消`。`appliedIndex` 与 `selectedIndex` 分离：方向键、轨道 hover/点击只移动预览，Enter 才调用 `selectEffort`，Esc 直接关闭；fullscreen 专属 handler 只替换无参数路径，`/effort <级别>`、配置错误与保存失败继续复用共享 handler。inline 继续使用原 scale 卡片与纯键盘语义。
+
 指针到达窗口边界时由 `pointer/selection-autoscroll.ts` 按 50ms 一行继续滚动，`scrollTranscript` 的单行步长与「是否真的滚动」返回值是它的节奏与停止信号——滚到缓冲头/尾、指针回到窗口内、释放、Esc 与退出都会停表。上下边界不对称：窗口下方有 footer，`row > windowRows` 就是越界；窗口首行就是屏幕首行，终端最小只报到第 1 行，向上越界只能用「停在首行且本次拖拽到过更下方」推断。滚动会换掉整个窗口，因此那一帧在重建窗口之后、合成之前按记录的原始指针重算选区头；越界期间鼠标列不生效，边界行整行选中。释放后原始指针被丢弃，高亮只按缓冲行跟随文本。
 
 alternate screen 的生命周期收敛在 `setupTerminal` / `cleanup`：进入发生在首帧之前，退出按「停鼠标 → 停 bracketed paste → 离开 alternate screen → 显示光标 → 复位样式」顺序执行，正常退出、`Ctrl+C`/`Ctrl+D`、信号与前台更新前的收尾共用该路径。headless `--once` 不创建 terminal，因此不受影响。
@@ -630,6 +632,7 @@ flowchart TB
 | `hooks` | `/hooks` 生命周期 hook 管理面板 | 渲染事件、hook 条目、详情、编辑和测试状态；编辑态显示光标 |
 | `agents` | `/agents` Subagent 管理面板 | 列表用中文来源 Tab、短状态与范围统计定位 Agent，并把来源、能力模板与启停投影为条目上的 `badges`，由渲染层本地化成文案；约 96 列起使用列表/摘要左右分栏，窄终端改为上下堆叠。详情与表单按条目上的 `group` 组织“身份 / 运行策略 / 能力与权限 / 操作”分区，保留 Tools、Skills、默认取消确认、反馈及 name/description/instructions 真实光标编辑；每个 Agent 一级详情直接提供一个“全局启用”开关及同层保存/取消；策略/编辑/创建子表单不重复提供开关，往返保留全局草稿，子表单保存不顺带提交开关，全局配置异常时开关退化为只读事实行，统计仅表示候选而非当前可调用数量 |
 | `scale` | 有序强度选择，例如 `/effort` | 用 rounded slider 轨道展示档位与当前 knob，隐藏光标 |
+| `effort` | fullscreen `/effort` 推理强度面板 | 全宽贴底、无边框；标题显示已应用档位，轨道/标签显示预览档位并支持 hover/点击预览；Enter 应用，Esc 取消；inline 继续使用 `scale` |
 | `choice` | 阻塞式单选交互，例如 tool approval 和 `ask_user_questions` | 默认渲染 card、选项、可选 inline input 和 dismiss hint；fullscreen 的 `ask_user_questions` 使用全宽 question surface 与焦点说明多行预览，并保留 transcript 鼠标回看 |
 | `confirm` | 确认型命令，例如 `/clear`、`/compact`、`/undo` | 渲染标题、正文和确认/取消提示，Enter 确认操作高亮，隐藏光标 |
 | `config` | `/config` 四 Tab 配置中心（常规、模型与 Provider、工具、外观） | 统一渲染常规分组、provider/header/model 分层页面、主 Agent 工具开关、沙箱分组、内置主题与预览、按域错误、保存反馈和共享未保存确认，隐藏光标 |
@@ -660,7 +663,7 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/commands/help-command-handler.ts` | `HelpCommandHandler` | `/help`：info surface 与 Esc 关闭 |
 | `src/commands/config/handler.ts` 等 | `ConfigCommandHandler`、`FullscreenConfigCommandHandler`、`handleConfigPanelEvent`、`createConfigSurface` | `/config` 命令 glue、共享面板状态机与 surface 投影；fullscreen handler 只额外持有页面级分组焦点与常规内联编辑，领域事件组合共享实现；常规 Tab 内含系统提示词/状态栏/沙箱子视图 |
 | `src/commands/model-command-handler.ts` | `ModelCommandHandler` | `/model` 多模型 select、确认持久化 `llm.selectedModel` |
-| `src/commands/effort-command-handler.ts` | `EffortCommandHandler` | `/effort` scale surface，覆盖当前模型 `reasoning.effort` |
+| `src/commands/effort-command-handler.ts`、`src/commands/fullscreen/effort-command-handler.ts` | `EffortCommandHandler`、`FullscreenEffortCommandHandler` | `/effort` 的共享参数/错误路径与 fullscreen 全宽 effort surface；覆盖当前 session 的 reasoning effort |
 | `src/commands/mode-command-handler.ts` | `ModeCommandHandler`、`parseModeArgument` | `/mode` 选择或直接切换 normal/plan/shell/shell-local |
 | `src/commands/status-command-handler.ts` | `StatusCommandHandler`、`createStatusSurface` | `/status` 同步打开本地状态，异步查询 Codex 配额并隔离迟到结果 |
 | `src/commands/context-command-handler.ts` | `ContextCommandHandler`、`createContextUsageSurface` | `/context` 只读上下文占用面板 |
@@ -754,9 +757,10 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/render/footer/diff-surface/{projection,renderer}.ts` | `resolveDiffLayout`、`projectDiffDetailRows`、`diffPageBodyHeight`、`calculateDiffDetailMaxScroll`、`calculateDiffPageDetailMaxScroll`、`renderDiffSurface` | `/diff` 的共享投影与预算：面板与页面共用同一份详情行、unified/split 解析与滚动上界，`diffView` 偏好决定本帧布局 |
 | `src/render-fullscreen/pages/config-page.ts` | `renderConfigPage`、`configPageBodyHeight` | `/config` 整屏页面：4 Tab 外壳、常规分组/内联编辑、模型列表+详情、工具、外观预览、系统提示词/状态栏/沙箱/放弃确认与极小终端降级 |
 | `src/render-fullscreen/footer/question-surface.ts` | `renderQuestionSurface` | fullscreen 用户问题全宽底部 footer surface：tab、问题正文、焦点说明多行预览、Other 光标、内容预算与点击候选 |
-| `src/render-fullscreen/footer/surface.ts` | `renderFullscreenFooterSurface` | fullscreen footer 组合入口：question-surface/status-surface/context-surface 分派、共享 command surface、composer fallback、首行槽位与 footer 预算 |
+| `src/render-fullscreen/footer/surface.ts` | `renderFullscreenFooterSurface` | fullscreen footer 组合入口：question-surface/status-surface/context-surface/effort-surface 分派、共享 command surface、composer fallback、首行槽位与 footer 预算 |
 | `src/render-fullscreen/footer/status-surface.ts` | `renderFullscreenStatusSurface`、`projectStatusSurface`、`calculateStatusSurfaceNavigation` | fullscreen `/status` 全宽贴底 footer surface：概览宽窄布局、三页正文、tab 点击、正文滚轮、位置提示与滚动 metrics |
 | `src/render-fullscreen/footer/context-surface.ts` | `renderFullscreenContextSurface`、`CONTEXT_SURFACE_MAX_ROWS` | fullscreen `/context` 全宽贴底 footer surface：总览/明细宽窄布局、16 行上限、固定裁剪、无滚动/指针区域 |
+| `src/render-fullscreen/footer/effort-surface.ts` | `renderFullscreenEffortSurface` | fullscreen `/effort` 全宽贴底 footer surface：标题/已应用档位、渐变轨道、短标签、说明、键位提示与轨道/标签预览区域 |
 | `src/render/blocks/banner-renderer.ts` | `renderBanner` | 启动 banner：大字标题、紧凑 box、BTW 变体与宽度收缩 |
 | `src/render/blocks/message-renderer.ts` | `renderUserBlock`、`renderConversationReferenceBlock`、`renderAssistantBlock`、`renderShellBlock(Lines)`、`renderErrorBlock`、`renderCompactionNoticeBlock`、`renderLocalNoticeBlock`、`renderReasoningSummaryBlock`、各 `*MessageLines`、`renderShellMessageLines` | 各 role 的消息行与 block 渲染；shell 行/block primitive 供运行期投影复用 |
 | `src/render/blocks/pending-preview-renderer.ts` | `renderPendingAssistantLines` 与各 pending 子渲染 | thinking、tool call、并行子 Agent、streaming、reasoning 与 shell 输出的有界预览 |

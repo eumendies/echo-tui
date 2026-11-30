@@ -90,6 +90,18 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
     return constrainLayoutTail(renderScaleSurface(commandSurface, width, theme), options.maxLines);
   }
 
+  if (commandSurface.kind === 'effort') {
+    // fullscreen 专属 surface 不应出现在 inline；若被复用，退回等价 scale 卡片以保持联合类型完整。
+    return constrainLayoutTail(renderScaleSurface({
+      kind: 'scale',
+      title: `/effort · ${commandSurface.modelLabel}`,
+      leftLabel: 'fast',
+      rightLabel: 'deep',
+      options: commandSurface.options.map((option) => ({label: option.value, description: option.label})),
+      selectedIndex: commandSurface.selectedIndex
+    }, width, theme), options.maxLines);
+  }
+
   if (commandSurface.kind === 'choice') {
     return renderChoiceSurface(commandSurface, width, options.maxLines, theme);
   }

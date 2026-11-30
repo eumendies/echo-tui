@@ -155,6 +155,21 @@ function createSurfaceFixtures() {
       selectedIndex: 2,
     }],
 
+    effort: [{
+      kind: 'effort',
+      modelLabel: 'gpt-fixture',
+      appliedIndex: 2,
+      selectedIndex: 3,
+      options: [
+        {value: 'none', label: 'NONE', description: '不使用额外推理预算'},
+        {value: 'low', label: 'LOW', description: '偏向速度，适合简单任务'},
+        {value: 'medium', label: 'MED', description: '兼顾响应速度和推理深度'},
+        {value: 'high', label: 'HIGH', description: '投入更多推理，适合复杂任务'},
+        {value: 'xhigh', label: 'XHIGH', description: '更深入地分析多步问题'},
+        {value: 'max', label: 'MAX', description: '使用最高推理档位'}
+      ]
+    }],
+
     confirm: [{
       kind: 'confirm',
       title: '/clear',

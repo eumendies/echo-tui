@@ -2914,7 +2914,7 @@ test('effortCommandHandler shows selectable efforts, confirms, cancels, and repo
   assert.deepEqual(session.surface.options.map((option) => option.label), ['none', 'low', 'medium', 'high', 'xhigh', 'max']);
   assert.deepEqual(session.surface.options.map((option) => option.description), ['NONE', 'LOW', 'MED', 'HIGH', 'XHIGH', 'MAX']);
 
-  assert.match(renderSurfaceText(session.surface), /Enter 选择 · ←\/→ 移动/u);
+  assert.match(renderSurfaceText(session.surface), /Enter 应用 · ←\/→ 调整/u);
 
   effortCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_RIGHT }, host);
   assert.equal(calls.sessionUpdates[0].surface.selectedIndex, 3);

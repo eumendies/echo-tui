@@ -48,7 +48,8 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'select':
       return 'Enter 选择 · Up/Down 移动 · Esc 取消';
     case 'scale':
-      return 'Enter 选择 · ←/→ 移动 · Esc 取消';
+    case 'effort':
+      return 'Enter 应用 · ←/→ 调整 · Esc 取消';
     case 'confirm':
       // confirm 的可见操作行由 renderConfirmSurface 着色拼装；此处提供等价纯文本以保持入口完备。
       return `Enter ${surface.confirmLabel} · Esc ${surface.cancelLabel}`;

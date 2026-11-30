@@ -6,6 +6,7 @@
  * 能力，因此单个 handler 仍然只表达业务语义。
  */
 import {FullscreenConfigCommandHandler} from './config-command-handler';
+import {FullscreenEffortCommandHandler} from './effort-command-handler';
 import {FullscreenUsageCommandHandler} from './usage-command-handler';
 
 import type {MatchableCommandHandler} from '../../types/command';
@@ -18,6 +19,7 @@ export function createFullscreenCommandHandlers(handlers: MatchableCommandHandle
   return handlers.map((handler) => {
     if (handler.name === 'usage') return new FullscreenUsageCommandHandler();
     if (handler.name === 'config') return new FullscreenConfigCommandHandler();
+    if (handler.name === 'effort') return new FullscreenEffortCommandHandler();
     return handler;
   });
 }

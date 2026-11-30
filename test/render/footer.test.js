@@ -77,6 +77,22 @@ function completeCommandSurfaceFixture(surface) {
       return {activeTab: 'overview', title: 'AGENTS', mode: 'list', rows: [], selectedIndex: 0, tabs: [], ...surface};
     case 'scale':
       return {title: '刻度', leftLabel: '', rightLabel: '', options: [], selectedIndex: 0, ...surface};
+    case 'effort':
+      return {
+        kind: 'effort',
+        modelLabel: 'gpt-fixture',
+        appliedIndex: 2,
+        selectedIndex: 2,
+        options: [
+          {value: 'none', label: 'NONE', description: '不使用额外推理预算'},
+          {value: 'low', label: 'LOW', description: '偏向速度，适合简单任务'},
+          {value: 'medium', label: 'MED', description: '兼顾响应速度和推理深度'},
+          {value: 'high', label: 'HIGH', description: '投入更多推理，适合复杂任务'},
+          {value: 'xhigh', label: 'XHIGH', description: '更深入地分析多步问题'},
+          {value: 'max', label: 'MAX', description: '使用最高推理档位'}
+        ],
+        ...surface
+      };
     case 'choice':
       return {title: '选择', optionsTitle: '操作', options: [], focusedIndex: 0, ...surface};
     case 'confirm':
@@ -2799,8 +2815,8 @@ test('renderFooterLayout renders scale command surfaces', () => {
   assert.ok(plainLines.some((line) => line.includes('█')));
   assert.ok(plainLines.some((line) => line.includes('░')));
   assert.ok(plainLines.some((line) => line.includes('已选择')));
-  assert.ok(plainLines.some((line) => line.includes('Enter 选择')));
-  assert.ok(plainLines.some((line) => line.includes('←/→ 移动')));
+  assert.ok(plainLines.some((line) => line.includes('Enter 应用')));
+  assert.ok(plainLines.some((line) => line.includes('←/→ 调整')));
   assert.ok(!plainLines.some((line) => line.includes('Balanced reasoning')));
   assert.ok(layout.lines.some((line) => line.includes('\x1b[38;2;') && stripAnsi(line).includes('◉')));
   assert.ok(layout.lines.some((line) => line.includes('\x1b[38;2;') && stripAnsi(line).includes('MED')));

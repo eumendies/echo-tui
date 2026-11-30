@@ -43,7 +43,7 @@ TBD - created by archiving change expand-command-surface-pointer-interaction. Up
 - **THEN** 目标实体已不存在时，系统 SHALL 忽略该次命中
 
 ### Requirement: `/model` 与 `/mode` 的通用 select surface 支持 hover 与确认点击
-当前 command session 的 surface 为通用 `select`，且由 `/model` 或 `/mode` 提供有效可选项时，hover 命中可见 option SHALL 将该 option 设为当前选择并保留 surface；左键 activate 命中 option SHALL 执行与先选择该 option 后按 Enter 相同的既有确认语义。无效、不可见或 stale target SHALL NOT 修改 session 或底层模型、interaction mode 设置。`/effort` 的 scale surface SHALL 保持键盘专用，且不得因本需求生成可执行 hit region。
+当前 command session 的 surface 为通用 `select`，且由 `/model` 或 `/mode` 提供有效可选项时，hover 命中可见 option SHALL 将该 option 设为当前选择并保留 surface；左键 activate 命中 option SHALL 执行与先选择该 option 后按 Enter 相同的既有确认语义。无效、不可见或 stale target SHALL NOT 修改 session 或底层模型、interaction mode 设置。inline 后端的 `/effort` scale surface SHALL 保持键盘专用，不得生成可执行 hit region；fullscreen 后端的 `effort` surface SHALL 为轨道与档位标签发布命中区域，但这些命中 SHALL 只移动预览档位，不得直接应用、关闭或写入配置。
 
 #### Scenario: hover 选择模型或 mode option
 - **WHEN** 用户将鼠标移动到当前可见的 `/model` 或 `/mode` select option
@@ -55,10 +55,16 @@ TBD - created by archiving change expand-command-surface-pointer-interaction. Up
 - **THEN** 系统 SHALL 执行该命令既有的 Enter 确认语义
 - **THEN** 选择成功或失败后的 session 关闭、反馈、保存及状态更新 SHALL 保持原有 handler 语义
 
-#### Scenario: `/effort` 保持键盘专用
-- **WHEN** 当前 active command session 展示 `/effort` scale surface
+#### Scenario: inline `/effort` scale 保持键盘专用
+- **WHEN** inline 后端 active command session 展示 `/effort` scale surface
 - **THEN** 系统 SHALL NOT 为该 surface 输出可执行 pointer hit region 或启用仅属于它的鼠标报告
 - **THEN** 用户 SHALL 继续通过既有 Left、Right、Enter 与 Esc 键盘语义操作 effort
+
+#### Scenario: fullscreen effort 轨道点击只预览
+- **WHEN** fullscreen 后端 active command session 展示 `effort` surface 且用户 hover 或点击轨道/档位标签
+- **THEN** 系统 SHALL 把预览档位移动到命中项
+- **THEN** 系统 SHALL NOT 调用 `selectEffort`、关闭 session 或写入配置
+- **THEN** 只有 Enter SHALL 提交当前预览档位
 
 ### Requirement: `/resume` 支持会话 hover 与恢复点击
 `/resume` 的当前可见会话无论处于 list 还是 preview focus，hover SHALL 返回列表焦点、选中该会话、清除过期 notice，并仅在选择变化时按既有防抖规则请求其 preview；左键 activate 当前可见会话 SHALL 执行与先选中该会话后按 Enter 相同的恢复语义。删除确认、空列表和当前会话删除保护 SHALL NOT 产生会话恢复 hit region 或改变既有键盘安全语义。右侧预览滚轮 SHALL NOT 触发会话恢复。
