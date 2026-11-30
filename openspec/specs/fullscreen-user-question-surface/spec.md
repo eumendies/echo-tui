@@ -27,7 +27,7 @@ question surface 高度 SHALL 由内容决定，并 SHALL 受终端行数和 `MI
 
 #### Scenario: 长选项列表
 - **WHEN** 当前问题包含较多选项或较长 focus 说明，surface 内容超过可用高度
-- **THEN** surface SHALL 在预算内窗口化选项并保留焦点说明预览
+- **THEN** surface SHALL 在预算内窗口化选项，并在预算允许时保留焦点说明预览
 - **THEN** 当前焦点选项和 Other 输入光标 SHALL 保持可见
 - **THEN** transcript SHALL 至少保留 `MIN_TRANSCRIPT_ROWS` 行
 
@@ -37,7 +37,7 @@ question surface 高度 SHALL 由内容决定，并 SHALL 受终端行数和 `MI
 - **THEN** 系统 SHALL NOT 输出越界 surface 或使得光标落到屏幕外
 
 ### Requirement: surface 视觉细节
-fullscreen question surface SHALL 使用与 demo 一致的内区排版：左右保留内区 padding，焦点项的 selectionBackground 只覆盖内区内容，不覆盖左右 padding；tab SHALL 使用无方括号的主文本，已完成状态使用后缀 `✓`，SHALL NOT 使用前缀感叹号标记未完成。选项列表 SHALL 只显示 label 与 Other，不把 description 拼进列表行；焦点 option 的 description SHALL 在列表下方显示单行预览，SHALL NOT 提供独立说明详情入口。默认 choice card 的边框、description 下一行和 marker 规则 SHALL 保持不变。
+fullscreen question surface SHALL 使用与 demo 一致的内区排版：左右保留内区 padding，焦点项的 selectionBackground 只覆盖内区内容，不覆盖左右 padding；tab SHALL 使用无方括号的主文本，已完成状态使用后缀 `✓`，SHALL NOT 使用前缀感叹号标记未完成。选项列表 SHALL 只显示 label 与 Other，不把 description 拼进列表行；焦点 option 的 description SHALL 在列表下方按内区宽度折行显示为多行预览，surface SHALL 使用选项之后的剩余高度预算，预算不足时 SHALL 保留前若干行并以省略号标记截断，SHALL NOT 提供独立说明详情入口。默认 choice card 的边框、description 下一行和 marker 规则 SHALL 保持不变。
 
 #### Scenario: 焦点项高亮范围
 - **WHEN** question surface 的当前焦点 option 被渲染
@@ -50,11 +50,17 @@ fullscreen question surface SHALL 使用与 demo 一致的内区排版：左右�
 - **THEN** 已完成 tab SHALL 使用后缀 `✓`
 - **THEN** 未完成或提交 tab SHALL NOT 使用前缀感叹号
 
-#### Scenario: description 预览
-- **WHEN** question surface 渲染 option 列表
+#### Scenario: description 多行预览
+- **WHEN** question surface 渲染带 description 的焦点 option
 - **THEN** option description SHALL NOT 与 label 拼在同一列表行
-- **THEN** 焦点 option 的 description SHALL 在列表下方显示单行预览
+- **THEN** 焦点 option 的 description SHALL 在列表下方按宽度折行显示为多行预览
+- **THEN** 说明超过剩余高度预算时 SHALL 在最后可见行保留省略号
 - **THEN** surface SHALL NOT 提供独立说明详情入口
+
+#### Scenario: description 无剩余空间
+- **WHEN** 选项、Other、tab 和提示行已经占满 surface 预算
+- **THEN** surface SHALL 省略 description 预览，SHALL NOT 为说明挤掉焦点选项或 Other 输入
+- **THEN** 键位提示 SHALL 保持可见
 
 ### Requirement: 鼠标滚轮回看 transcript
 question surface 活跃时，fullscreen SHALL 继续发布会话窗口的视口滚轮区域。鼠标滚轮落在 transcript 区域 SHALL 按 `fullscreen-transcript-viewport` 的语义滚动已提交会话；滚轮落在 surface 选项、tab、提示行或非视口区域 SHALL NOT 改变问题 focus、草稿、tab、提交状态或答案。系统 SHALL NOT 要求用户使用 PgUp/PgDn；第一版 SHALL NOT 为 question surface 新增 PgUp/PgDn 回看语义。

@@ -131,14 +131,44 @@ test('question surface keeps the Other cursor visible and handles long content w
   assert.match(longOtherText, /…/u);
   assert.match(longOtherText, /结尾标记/u);
 
+});
+
+test('focused description wraps within the remaining budget', () => {
   const longDescription = `完整说明开始${'内容'.repeat(40)}说明结束`;
   const described = renderFullscreenFrameLayout(createState(createSurface({
     options: [{label: '长说明', description: longDescription, selected: false}],
     focusedIndex: 0
   })));
-  const describedText = stripAnsi(described.footer.lines.join('\n'));
+  const describedLines = described.footer.lines.map(stripAnsi);
+  const describedText = describedLines.join('\n');
   assert.match(describedText, /完整说明开始/u);
-  assert.doesNotMatch(describedText, /i 查看全文|说明结束/u);
+  assert.match(describedText, /说明结束/u);
+  assert.notEqual(
+    describedLines.find((line) => line.includes('完整说明开始')),
+    describedLines.find((line) => line.includes('说明结束'))
+  );
+
+  const truncated = renderFullscreenFrameLayout(createState(createSurface({
+    options: [{label: '长说明', description: `说明开头${'内容'.repeat(200)}说明结尾`, selected: false}],
+    focusedIndex: 0
+  }), {rows: 12}));
+  const truncatedText = stripAnsi(truncated.footer.lines.join('\n'));
+  assert.match(truncatedText, /说明开头/u);
+  assert.doesNotMatch(truncatedText, /说明结尾/u);
+  assert.match(truncatedText, /…/u);
+  assert.ok(truncated.footer.lines.length <= truncated.rows - MIN_TRANSCRIPT_ROWS);
+
+  const crowded = renderFullscreenFrameLayout(createState(createSurface({
+    options: Array.from({length: 8}, (_value, index) => ({
+      label: `选项 ${index + 1}`,
+      description: `说明 ${index + 1}`
+    })),
+    focusedIndex: 6
+  }), {rows: 12}));
+  const crowdedText = stripAnsi(crowded.footer.lines.join('\n'));
+  assert.match(crowdedText, /选项 7/u);
+  assert.doesNotMatch(crowdedText, /说明 7/u);
+  assert.match(crowdedText, /↑↓ 选项/u);
 });
 
 test('narrow and tiny question surfaces degrade without overflowing', () => {

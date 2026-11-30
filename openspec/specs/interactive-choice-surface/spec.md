@@ -160,7 +160,7 @@ choice surface SHALL 在调用方提供的高度预算内渲染。高度不足�
 - **THEN** footer SHALL NOT 产生额外物理行
 
 ### Requirement: choice surface 支持逐题用户问题
-choice surface SHALL 能被 `ask_user_questions` 复用来逐题显示用户问题。问题文本 SHALL 作为 choice surface 的正文区域显示，选项 SHALL 使用现有 option label 和 description 呈现规则；fullscreen question-surface 变体 SHALL 使用 surface 正文区域显示同一问题文本，MAY 将焦点 option 的 description 投影为列表下方单行预览；SHALL NOT 改变选项或描述的语义。默认 choice card SHALL 继续把 description 放在 label 下一行。
+choice surface SHALL 能被 `ask_user_questions` 复用来逐题显示用户问题。问题文本 SHALL 作为 choice surface 的正文区域显示，选项 SHALL 使用现有 option label 和 description 呈现规则；fullscreen question-surface 变体 SHALL 使用 surface 正文区域显示同一问题文本，MAY 将焦点 option 的 description 投影为列表下方按宽度折行的多行预览，并在剩余高度不足时以省略号截断；SHALL NOT 改变选项或描述的语义。默认 choice card SHALL 继续把 description 放在 label 下一行。
 
 #### Scenario: 显示 ask_user_questions 当前题
 - **WHEN** `ask_user_questions` 请求正在等待用户回答某一道题
@@ -180,6 +180,11 @@ choice surface SHALL 能被 `ask_user_questions` 复用来逐题显示用户问�
 - **WHEN** fullscreen question-surface 显示 `ask_user_questions` 当前题
 - **THEN** surface SHALL 显示问题正文、选项、description、Other 和当前 tab 状态
 - **THEN** surface SHALL NOT 改变选项顺序、选中状态或答案结构
+
+#### Scenario: fullscreen 多行说明
+- **WHEN** fullscreen question-surface 的焦点 option 包含长 description
+- **THEN** surface SHALL 在列表下方按宽度折行显示说明
+- **THEN** 超出剩余高度预算时 SHALL 以省略号截断最后可见行
 
 ### Requirement: choice surface 渲染内联文本输入项
 choice surface SHALL 能渲染带内联文本输入能力的 option。该 option SHALL 保持普通 option 的 marker、焦点态和边框布局，并 SHALL 在 label 后呈现输入区域。

@@ -528,7 +528,7 @@ fullscreen 还支持**整屏页面**：`src/render-fullscreen/pages/` 以 surfac
 
 `/config` 是第一个**交互方式随整屏页面改变**的配置类命令（`pages/config-page.ts`）：fullscreen 页面为 4 Tab（常规 / 模型与 Provider / 工具 / 外观），常规页按「设置分组 + 字段」双栏呈现，`view.focusedPane` 复用为分组/字段焦点；数值行 Enter 进入内联编辑（首次输入替换原值），沙箱作为常规 Tab 的子面板，`Esc` 按「编辑/确认 → 子页面 → 字段 → 分组 → 关闭」逐层返回。模型页复用既有 `ConfigPanelMode` 状态机，页面把当前 mode 投影为「Provider 列表 + 详情」；外观页携带完整 `TuiTheme`，直接复用主界面的 user/assistant Markdown、tool pair、boxed composer 与状态栏渲染生成示例会话，Enter 仍立即应用主题。fullscreen handler（`src/commands/fullscreen/config-command-handler.ts`）不复制领域状态机，而是组合共享 `ConfigCommandHandler` 的公开 `handleEvent`，只拦截常规页的分组导航、内联编辑与 Esc 层级；inline 面板保留原有键盘语义，只把 Tab strip 改为 4 项并在常规页增加「沙箱设置」入口行。
 
-fullscreen 的用户问题不再使用带边框的通用 choice card。`ChoiceCommandSurface.variant === 'question-surface'`（仅由 `UserQuestionPrompt` 声明）会在 `render-fullscreen/footer/surface.ts` 的 footer 组合入口中被分派到 `question-surface.ts`：全宽底部 footer surface 保留 transcript、tab、问题正文、选项 label、焦点说明预览和 Other 光标，内容高度受 footer 预算约束，至少为会话窗口保留 `MIN_TRANSCRIPT_ROWS`。焦点说明只显示列表下方的一行预览，不提供独立详情页。该 surface 不是遮挡型 overlay；question surface 活跃时 screen 层的 transcript wheel region 仍照常发布，滚轮落在 transcript 按视口语义回看，落在 surface 选项/tab/提示行不改变草稿。第一版不注册 PgUp/PgDn，inline 和其他 choice 使用方继续走共享 card renderer。
+fullscreen 的用户问题不再使用带边框的通用 choice card。`ChoiceCommandSurface.variant === 'question-surface'`（仅由 `UserQuestionPrompt` 声明）会在 `render-fullscreen/footer/surface.ts` 的 footer 组合入口中被分派到 `question-surface.ts`：全宽底部 footer surface 保留 transcript、tab、问题正文、选项 label、焦点说明预览和 Other 光标，内容高度受 footer 预算约束，至少为会话窗口保留 `MIN_TRANSCRIPT_ROWS`。焦点说明在列表下方按内区宽度折行，使用选项完成排版后的剩余预算；预算不足时在最后可见行以省略号截断，不提供独立详情页。该 surface 不是遮挡型 overlay；question surface 活跃时 screen 层的 transcript wheel region 仍照常发布，滚轮落在 transcript 按视口语义回看，落在 surface 选项/tab/提示行不改变草稿。第一版不注册 PgUp/PgDn，inline 和其他 choice 使用方继续走共享 card renderer。
 
 fullscreen 的 `/status` 同样由 `renderFullscreenFooterSurface` 分派到 `footer/status-surface.ts`：全宽贴底 footer surface 保留 transcript，使用无括号页签和主题底色，宽屏把运行信息与账户用量并排，窄屏按阅读顺序堆叠。surface 页签点击遵守鼠标开关，正文滚轮只滚动 status 页；transcript 滚轮仍由 fullscreen 视口处理。surface 渲染与 `SurfacePolicy.scrollMetrics` 共用 `projectStatusSurface` 的正文高度和滚动上界，避免 surface 末行滚不到。status 换页使用 `Tab` / `Shift+Tab`，不再使用左右键；inline 仍使用旧卡片，只同步键位语义。
 
@@ -630,7 +630,7 @@ flowchart TB
 | `hooks` | `/hooks` 生命周期 hook 管理面板 | 渲染事件、hook 条目、详情、编辑和测试状态；编辑态显示光标 |
 | `agents` | `/agents` Subagent 管理面板 | 列表用中文来源 Tab、短状态与范围统计定位 Agent，并把来源、能力模板与启停投影为条目上的 `badges`，由渲染层本地化成文案；约 96 列起使用列表/摘要左右分栏，窄终端改为上下堆叠。详情与表单按条目上的 `group` 组织“身份 / 运行策略 / 能力与权限 / 操作”分区，保留 Tools、Skills、默认取消确认、反馈及 name/description/instructions 真实光标编辑；每个 Agent 一级详情直接提供一个“全局启用”开关及同层保存/取消；策略/编辑/创建子表单不重复提供开关，往返保留全局草稿，子表单保存不顺带提交开关，全局配置异常时开关退化为只读事实行，统计仅表示候选而非当前可调用数量 |
 | `scale` | 有序强度选择，例如 `/effort` | 用 rounded slider 轨道展示档位与当前 knob，隐藏光标 |
-| `choice` | 阻塞式单选交互，例如 tool approval 和 `ask_user_questions` | 默认渲染 card、选项、可选 inline input 和 dismiss hint；fullscreen 的 `ask_user_questions` 使用全宽 question surface 与焦点说明单行预览，并保留 transcript 鼠标回看 |
+| `choice` | 阻塞式单选交互，例如 tool approval 和 `ask_user_questions` | 默认渲染 card、选项、可选 inline input 和 dismiss hint；fullscreen 的 `ask_user_questions` 使用全宽 question surface 与焦点说明多行预览，并保留 transcript 鼠标回看 |
 | `confirm` | 确认型命令，例如 `/clear`、`/compact`、`/undo` | 渲染标题、正文和确认/取消提示，Enter 确认操作高亮，隐藏光标 |
 | `config` | `/config` 四 Tab 配置中心（常规、模型与 Provider、工具、外观） | 统一渲染常规分组、provider/header/model 分层页面、主 Agent 工具开关、沙箱分组、内置主题与预览、按域错误、保存反馈和共享未保存确认，隐藏光标 |
 | `context` | `/context` 上下文占用详情 | fullscreen 使用全宽贴底 surface：宽屏总览/明细并排，窄屏堆叠，最多 16 行；inline 保留 context card。无滚动、滚轮或点击区域，任意非 `EXIT` 键关闭 |
@@ -753,7 +753,7 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/render/footer/copy-surface/{preview,renderer}.ts` | `renderCopySurface`、`projectCopyPreviewRows`、`copyPagePreviewWidth`、`copyPageBodyHeight`、`calculateCopyPreviewMaxScroll`、`calculateCopyPagePreviewMaxScroll` | `/copy` 的共享折行投影与预算：面板右栏与页面预览共用同一份源文本折行，页面主体高度与滚动上界只有一份推导 |
 | `src/render/footer/diff-surface/{projection,renderer}.ts` | `resolveDiffLayout`、`projectDiffDetailRows`、`diffPageBodyHeight`、`calculateDiffDetailMaxScroll`、`calculateDiffPageDetailMaxScroll`、`renderDiffSurface` | `/diff` 的共享投影与预算：面板与页面共用同一份详情行、unified/split 解析与滚动上界，`diffView` 偏好决定本帧布局 |
 | `src/render-fullscreen/pages/config-page.ts` | `renderConfigPage`、`configPageBodyHeight` | `/config` 整屏页面：4 Tab 外壳、常规分组/内联编辑、模型列表+详情、工具、外观预览、系统提示词/状态栏/沙箱/放弃确认与极小终端降级 |
-| `src/render-fullscreen/footer/question-surface.ts` | `renderQuestionSurface` | fullscreen 用户问题全宽底部 footer surface：tab、问题正文、焦点说明单行预览、Other 光标、内容预算与点击候选 |
+| `src/render-fullscreen/footer/question-surface.ts` | `renderQuestionSurface` | fullscreen 用户问题全宽底部 footer surface：tab、问题正文、焦点说明多行预览、Other 光标、内容预算与点击候选 |
 | `src/render-fullscreen/footer/surface.ts` | `renderFullscreenFooterSurface` | fullscreen footer 组合入口：question-surface/status-surface/context-surface 分派、共享 command surface、composer fallback、首行槽位与 footer 预算 |
 | `src/render-fullscreen/footer/status-surface.ts` | `renderFullscreenStatusSurface`、`projectStatusSurface`、`calculateStatusSurfaceNavigation` | fullscreen `/status` 全宽贴底 footer surface：概览宽窄布局、三页正文、tab 点击、正文滚轮、位置提示与滚动 metrics |
 | `src/render-fullscreen/footer/context-surface.ts` | `renderFullscreenContextSurface`、`CONTEXT_SURFACE_MAX_ROWS` | fullscreen `/context` 全宽贴底 footer surface：总览/明细宽窄布局、16 行上限、固定裁剪、无滚动/指针区域 |

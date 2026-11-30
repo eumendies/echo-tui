@@ -25,7 +25,7 @@ type SurfaceRow = {
 
 type SurfaceUnit = {
   cursorColumn?: number; // 相对 footer 的 0-based 光标列。
-  lines: SurfaceRow[]; // 选项行；当前每个 unit 只产出一行，焦点说明在列表下方单独渲染。
+  lines: SurfaceRow[]; // 选项行；当前每个 unit 只产出一行，焦点说明在列表下方单独渲染为多行。
   optionIndex: number; // 对应 surface.options 的绝对下标。
   target: FooterMouseTarget; // 点击 option 的语义 target。
 };
@@ -56,7 +56,6 @@ export function renderQuestionSurface(
 
   const prompt = renderPrompt(surface, innerWidth, theme);
   const allUnits = renderOptionUnits(surface, innerWidth, theme, gutter);
-  const preview = renderFocusedDescriptionPreview(surface, innerWidth);
   const hint = sanitizeTerminalText(questionSurfaceHint(surface));
   const focusedUnitIndex = Math.max(0, allUnits.findIndex((unit) => unit.optionIndex === surface.focusedIndex));
   const bodyBudget = Math.max(1, normalizedMaxRows - 1);
@@ -68,9 +67,8 @@ export function renderQuestionSurface(
     units: allUnits
   });
   const bodyRows = [...header, ...tabs.rows, ...visiblePrompt, ...units.flatMap((unit) => unit.lines)];
-  if (preview && bodyRows.length < bodyBudget) {
-    bodyRows.push({content: tokenText(theme, 'accent', preview)});
-  }
+  const descriptionRows = renderFocusedDescriptionRows(surface, innerWidth, Math.max(0, bodyBudget - bodyRows.length));
+  bodyRows.push(...descriptionRows.map((line) => ({content: tokenText(theme, 'accent', line)})));
   const rows: SurfaceRow[] = [...bodyRows];
 
   // 内容没有顶满时留一行呼吸空间；矮屏优先保留内容。
@@ -119,12 +117,27 @@ function tinySurface(width: number, theme: FooterTheme, hint: string): FooterLay
   return {lines: [line], cursorRow: 0, cursorColumn: 0, showCursor: false};
 }
 
-/** 列表下方只展示焦点项的一句预览，不提供独立详情视图。 */
-function renderFocusedDescriptionPreview(surface: ChoiceCommandSurface, width: number): string {
+/**
+ * 列表下方按内区宽度展示焦点项说明；只使用选项之后的剩余行，超预算时在末行加省略号。
+ */
+function renderFocusedDescriptionRows(surface: ChoiceCommandSurface, width: number, maxRows: number): string[] {
+  if (maxRows <= 0) {
+    return [];
+  }
+
   const description = surface.options[surface.focusedIndex]?.description;
-  const lines = description ? wrapTextToWidth(description, width) : [];
-  const first = lines[0] ?? '';
-  return (lines.length > 1 ? first.match(/^.*[。！？]/u)?.[0] : undefined) || first;
+  if (!description) {
+    return [];
+  }
+
+  const lines = wrapTextToWidth(description, width);
+  if (lines.length <= maxRows) {
+    return lines;
+  }
+
+  const visible = lines.slice(0, maxRows);
+  visible[maxRows - 1] = clampPlainText(`${visible[maxRows - 1]}…`, width);
+  return visible;
 }
 
 /** 统一清理模型提供的文本，避免控制字符破坏 surface 行。 */
@@ -196,7 +209,7 @@ function renderPrompt(surface: ChoiceCommandSurface, width: number, theme: Foote
   }));
 }
 
-/** 生成选项单元；列表只显示 label，焦点说明由列表下方单行预览承担。 */
+/** 生成选项单元；列表只显示 label，焦点说明由列表下方多行预览承担。 */
 function renderOptionUnits(surface: ChoiceCommandSurface, width: number, theme: FooterTheme, gutter: number): SurfaceUnit[] {
   const multi = surface.selectionMode === 'multiple';
 
