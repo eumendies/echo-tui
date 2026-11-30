@@ -509,6 +509,30 @@ test('fullscreen selection copies the dragged row and highlights exactly that ro
   assert.equal(stripAnsi(painted).trimEnd(), expected);
 });
 
+test('fullscreen selection copies hyperlink text without OSC sequences', () => {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({rows: 12});
+  renderInFullscreen(renderer, state);
+  const snapshot = renderer.renderRecords({
+    records: [{role: 'assistant', text: 'see [docs](https://example.com/docs) now'}],
+    ...state
+  });
+
+  const windowRows = snapshot.regions.find((region) => region.target.action === 'select').rowEnd;
+  const rows = frameRows(output.writes);
+  const targetRow = [...rows.keys()].find((row) => row <= windowRows && stripAnsi(rows.get(row)).includes('docs (https://example.com/docs)'));
+  assert.ok(targetRow);
+  assert.ok(rows.get(targetRow).includes('\x1b]8;;https://example.com/docs\x1b\\'));
+
+  const expected = stripAnsi(rows.get(targetRow)).trimEnd();
+  renderer.selection.beginSelection(targetRow, 1);
+  const copied = renderer.selection.endSelection(targetRow, 200);
+
+  assert.equal(copied, expected);
+  assert.ok(!copied.includes('\x1b]8;'));
+});
+
 test('fullscreen selection keeps covering the same text after scrolling back', () => {
   const output = createOutput();
   const renderer = createFullscreenAppRenderer(output);

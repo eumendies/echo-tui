@@ -283,7 +283,14 @@ function renderMarkdownBlock(block: MarkdownBlock, width: number, prefix: string
  */
 function renderHeading(block: Extract<MarkdownBlock, { kind: 'heading' }>, width: number, prefix: string, theme: TuiTheme): string[] {
   const style = block.level <= 2 ? (text: string): string => markdownStyle(theme, 'heading', text) : (text: string): string => markdownStyle(theme, 'bold', text);
-  return renderStyledLine({ prefix, spans: [{ text: block.text, style }], theme, width });
+  const spans = parseInlineSpans(block.text, theme).map((span) => {
+    const inner = span.style;
+    return {
+      ...span,
+      style: inner ? (text: string): string => style(inner(text)) : style
+    };
+  });
+  return renderStyledLine({ prefix, spans, theme, width });
 }
 
 /**

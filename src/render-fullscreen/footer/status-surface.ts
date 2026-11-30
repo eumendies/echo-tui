@@ -6,7 +6,7 @@
  */
 import * as ansi from '../../terminal/ansi';
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
-import {displayWidth, safeRenderWidth} from '../../render/layout';
+import {displayWidth, safeRenderWidth, stripAnsi} from '../../render/layout';
 import {colorBackground, resolveFooterTheme, tokenText, type FooterTheme} from '../../render/colors';
 import {renderMarkdownLinesWithOptions} from '../../render/markdown';
 import {renderStyledLine} from '../../render/markdown/styled-line';
@@ -487,8 +487,4 @@ function paintSurfaceRow(content: string, gutter: number, innerWidth: number, sa
   const line = `${gutterCell}${inner}${gutterCell}`;
 
   return displayWidth(line) > safeWidth ? clampPlainText(stripAnsi(line), safeWidth) : line;
-}
-
-function stripAnsi(text: string): string {
-  return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
 }

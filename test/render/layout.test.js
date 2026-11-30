@@ -113,6 +113,14 @@ test('displayWidth fast-paths printable ASCII while keeping ANSI, tab, and newli
   assert.equal(displayWidth('👨‍👩‍👧‍👦'), 2);
 });
 
+test('displayWidth and stripAnsi ignore OSC 8 hyperlink sequences', () => {
+  const line = `\x1b]8;;https://example.com\x1b\\docs\x1b]8;;\x1b\\`;
+
+  assert.equal(stripAnsi(line), 'docs');
+  assert.equal(displayWidth(line), 4);
+  assert.equal(displayWidth(`中${line}`), 6);
+});
+
 test('renderComposer returns wrapped lines and cursor coordinates', () => {
   const composer = createComposer('abcd');
 

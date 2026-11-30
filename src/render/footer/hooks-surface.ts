@@ -249,7 +249,7 @@ function renderEntryDetailRows(commandSurface: HooksCommandSurface, contentWidth
 function renderEntryRow(entry: LifecycleHookDraftEntry, index: number, active: boolean, contentWidth: number, theme: FooterTheme): string {
   const pill = entry.enabled ? tokenText(theme, 'success', '● 启用') : tokenText(theme, 'off', '○ 禁用');
   const label = `#${index + 1} ${pill} ${entry.timeoutMs}ms`;
-  const commandWidth = Math.max(1, contentWidth - displayWidth(stripAnsiForWidth(label)) - 6);
+  const commandWidth = Math.max(1, contentWidth - displayWidth(label) - 6);
   const description = clampPlainText(entry.command || '<empty command>', commandWidth);
   return renderSelectableRow(label, description, active, contentWidth, theme);
 }
@@ -498,8 +498,4 @@ function getIndentedContentWidth(width: number): number {
 
 function renderRail(width: number, theme: FooterTheme): string {
   return tokenText(theme, 'accentDeep', '─'.repeat(Math.max(0, width)));
-}
-
-function stripAnsiForWidth(text: string): string {
-  return text.replace(/\u001b\[[0-9;]*m/g, '');
 }

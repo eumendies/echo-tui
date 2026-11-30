@@ -465,6 +465,17 @@ test('renderTranscriptLines projects user, assistant, error, local notice, and r
   assert.ok(lines.some((line) => line.startsWith('◇ 我会先检查上下文。')));
 });
 
+test('renderTranscriptLines validates hyperlink targets after display sanitization', () => {
+  const lines = renderTranscriptLines([
+    { role: 'assistant', text: '[docs](https://exa\u0007mple.com)' }
+  ], 80);
+  const rendered = lines.join('\n');
+
+  assert.match(stripAnsi(rendered), /docs \(https:\/\/example\.com\)/);
+  assert.ok(rendered.includes('\x1b]8;;https://example.com\x1b\\'));
+  assert.ok(!rendered.includes('\u0007'));
+});
+
 test('renderTranscriptLines projects an interrupted tool pair as a failed tool result', () => {
   const lines = renderTranscriptLines([
     {

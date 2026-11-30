@@ -1,4 +1,5 @@
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
+import * as ansi from '../../terminal/ansi';
 import {markdownStyle} from '../colors';
 import {charWidth, displayWidth, safeRenderWidth, splitGraphemes, stripAnsi} from '../layout';
 import {mergeAdjacentSpans, type StyledSpan, type TextStyle} from './markdown-inline';
@@ -47,7 +48,7 @@ function renderStyledLine(options: RenderStyledLineOptions): string[] {
         flushLine();
       }
 
-      currentSpans.push({text: char, style: span.style});
+      currentSpans.push({text: char, style: span.style, link: span.link});
       currentWidth += widthOfChar;
     }
   }
@@ -61,7 +62,10 @@ function renderStyledLine(options: RenderStyledLineOptions): string[] {
  */
 function renderPhysicalLine(prefix: string, contentPrefix: string, spans: StyledSpan[], theme: TuiTheme, lineStyle?: TextStyle): string {
   const renderedSpans = mergeAdjacentSpans(spans)
-    .map((span) => (span.style ? span.style(span.text) : span.text))
+    .map((span) => {
+      const rendered = span.style ? span.style(span.text) : span.text;
+      return span.link ? ansi.hyperlink(span.link, rendered) : rendered;
+    })
     .join('');
   const content = `${contentPrefix}${renderedSpans}`;
   return `${styleRolePrefix(prefix, theme)}${lineStyle ? lineStyle(content) : content}`;

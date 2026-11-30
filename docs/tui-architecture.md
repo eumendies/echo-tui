@@ -193,9 +193,9 @@ slash runtime 通过三类稳定边界协调本地命令：
 | Anthropic agent | 单次 provider turn adapter。基于官方 Anthropic SDK 构造 Messages API stream request，把 system 合并到顶层，工具历史投影为 `tool_use` / `tool_result` content blocks，读取 text/thinking/tool 分片，并在 thinking `content_block_stop` 时发出 reasoning 完成事件，使用协议必需的内置 `max_tokens` | `src/agent/anthropic/agent.ts`、`src/agent/anthropic/transcript-converter.ts` |
 | Gemini agent | 单次 provider turn adapter。零第三方 SDK 依赖：内置 `fetch` + SSE 行解析向 `<baseURL>/models/<model>:streamGenerateContent?alt=sse` 发起请求，用 `x-goog-api-key` 鉴权并合并 preset headers；错误消息除通用模式脱敏外还按当前 provider 的真实凭据字面值擦除。transcript 投影出顶层 `systemInstruction` 与 `contents`，同轮思考块、正文与并行 `functionCall` 聚合成一条 `model` content，相邻 `tool_result` 聚合为 `functionResponse`；工具 schema 走 `parametersJsonSchema` 保留完整 JSON Schema。reasoning effort 映射为 `thinkingConfig`（2.5 用 `thinkingBudget`，3/4 用 `thinkingLevel`，显式 none 关闭思考），压缩摘要携带工具定义并用 `toolConfig.functionCallingConfig.mode: NONE` 禁止调用。`functionCall` 缺失 `id` 时按 turn 内序号合成 id，并避让历史 transcript 已占用的 id，保证同一会话跨轮唯一；工具参数同时计入输出速率统计。思考文本以 draft 上报、完成时提交一次 `reasoning_summary`，思考块与 `thoughtSignature` 落盘为 `gemini_thinking` extension record 供下一轮原样回传，签名按 model turn 独立归属回填，历史其他 provider 的无签名工具调用由转换器补 `skip_thought_signature_validator` 哨兵。提示词级 `promptFeedback.blockReason` 直接判为内容策略拒绝，不进入流式重试 | `src/agent/gemini/agent.ts`、`src/agent/gemini/transcript-converter.ts`、`src/agent/gemini/tool-converter.ts` |
 | fake agent | 测试注入和显式开发 fixture，从传入 transcript records 中取最新 user record 作为模拟响应来源，模拟 thinking delay 与逐字 streaming | `src/agent/fake/agent.ts` |
-| Markdown renderer | 把 assistant 原始 Markdown 文本按当前终端宽度投影为 ANSI styled lines；支持常见 LLM Markdown 子集，代码块直接高亮不画框，且不改变 transcript 原文 | `src/render/markdown.ts` |
-| Markdown inline parser | 解析普通段落、列表、引用和 table cell 共享的 inline code、bold、italic、link span | `src/render/markdown-inline.ts` |
-| Markdown table renderer | 识别 GFM 风格 pipe table，计算列宽并渲染无外框 Unicode 内部分隔线表格；也处理 table cell inline spans、宽字符换行和极窄 fallback | `src/render/markdown-table.ts` |
+| Markdown renderer | 把 assistant 原始 Markdown 文本按当前终端宽度投影为 ANSI styled lines；支持常见 LLM Markdown 子集、OSC 8 hyperlink、heading inline span 和保守裸 URL，代码块直接高亮不画框，且不改变 transcript 原文 | `src/render/markdown.ts` |
+| Markdown inline parser | 解析普通段落、列表、引用、heading 和 table cell 共享的 inline code、bold、italic、link/裸 URL span；link 目标白名单校验与 span 解析同处一个模块 | `src/render/markdown-inline.ts` |
+| Markdown table renderer | 识别 GFM 风格 pipe table，计算列宽并渲染无外框 Unicode 内部分隔线表格；也处理 table cell inline spans、cell 级 hyperlink 闭合、宽字符换行和极窄 fallback | `src/render/markdown-table.ts` |
 | syntax highlighter | render-only 的通用跨行高亮器，所有语言共用一套 lexical rules，识别字符串、注释、数字、关键字、函数名、变量、操作符和标点，输出 semantic span 供 wrapping 与 ANSI 应用 | `src/render/syntax-highlight.ts` |
 | render theme | 完整 TUI theme 数据模型与应用层。`theme-config.ts` 负责数据模型、默认常量、内置 JSON、读取、归一化和 base theme 保存；`colors.ts` 集中负责 color/style 到 ANSI 的应用 helper，配置层不反向依赖 render 层 | `src/config/theme-config.ts`、`src/render/colors.ts` |
 
@@ -455,6 +455,14 @@ Context offloading 的交互式回归由人工执行，至少覆盖：
 - `/config` 的「沙箱」Tab 可视化编辑 `tools.sandbox`(档位/网络/额外可写目录),保存原子写入并发布新配置 revision,下一条 bash 命令即时生效;非法档位或路径就地报错不落盘
 
 ## Markdown 渲染
+
+Markdown link 的可见投影仍保留 `label (url)` 或裸 URL 原文，但 `StyledSpan` 会携带已校验的目标 URL；普通段落、列表、引用、heading 和 table cell 在最终物理行组装时把该 span 包成 OSC 8 hyperlink。每行独立 open/close，跨行链接或 cell 换行不会把后续文本纳入同一链接。仅 `http:`、`https:`、`mailto:` 生成 OSC 8；相对路径、非白名单 scheme、控制字符、超过 2048 字符的目标和无效值保持普通文本。支持 OSC 8 的终端可用 `Cmd+click` / `Ctrl+click` 打开，不支持时终端忽略序列并继续显示原文，不新增配置项或应用内点击区域。
+
+OSC 8 是零宽控制序列：`stripAnsi()` 同时移除 CSI 与 OSC，`displayWidth()` 不把其参数字节计入列宽。fullscreen 行缓冲保存带 OSC 8 的渲染行，拖选复制会剥离控制序列；浮层截断在仍有 open hyperlink 时补 close，选区高亮原样透传 OSC token，避免覆盖层或 padding 继承链接。BEL 与 ST 都是合法 OSC 终止符，token 切分和 open/close 识别使用同一套规则。
+
+heading 复用同一套 inline span 解析，link 同时保留 heading 强调样式与 link 颜色。Markdown link 目标使用平衡圆括号扫描，`Foo_(bar)` 不会被第一个 `)` 截断；目标无法闭合时不生成截断链接。裸 `http://` / `https://` URL 只在普通 inline 文本中识别，不进入 inline code、fenced code block、已有 Markdown link 目标或 table 结构；中文标点与全角右括号立即结束 URL，ASCII 句末标点和未配对右括号在尾部保守剥离。link 与裸 URL 候选在一次 inline 投影开始时统一收集，解析游标只向前推进，避免每个 span 重扫剩余文本。
+
+交互式 transcript 先执行 `sanitizeTerminalText`，再进入 Markdown 解析和 URL 校验；因此校验和点击目标都是用户实际看到的净化后地址，直接传入原始控制字符的 renderer 调用仍会拒绝链接。极窄 table 的 raw source fallback 是既有安全降级，不解析 inline link，因此该极端宽度下链接保持普通文本。
 
 ## 渲染后端分层
 

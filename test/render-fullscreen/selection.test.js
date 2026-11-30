@@ -9,6 +9,8 @@ const {
   selectionColumnRange,
   shiftSelection
 } = require('../../src/render-fullscreen/transcript/selection');
+const ansi = require('../../src/terminal/ansi');
+const {displayWidth, stripAnsi} = require('../../src/render/layout');
 
 const BACKGROUND = '48;5;23';
 
@@ -59,6 +61,15 @@ test('extractSelectionText strips ANSI, keeps wide characters whole, and trims l
   assert.equal(extractSelectionText(['中文字'], {anchor: {line: 0, column: 3}, head: {line: 0, column: 4}}), '文');
   // 从宽字符后半格开始拖：整字归属起点列，只取后续字符。
   assert.equal(extractSelectionText(['中文字'], {anchor: {line: 0, column: 2}, head: {line: 0, column: 3}}), '文');
+});
+
+test('extractSelectionText strips OSC 8 hyperlink sequences', () => {
+  const line = ansi.hyperlink('https://example.com', 'docs');
+
+  assert.equal(
+    extractSelectionText([line], {anchor: {line: 0, column: 1}, head: {line: 0, column: 4}}),
+    'docs'
+  );
 });
 
 test('extractSelectionText returns empty text for a click and clamps beyond the buffer', () => {
@@ -124,4 +135,23 @@ test('highlightSelectionLine pads short lines so a multi-line selection stays a 
 test('highlightSelectionLine leaves an invalid column range byte-identical', () => {
   const line = '\x1b[36m✓ done\x1b[0m';
   assert.equal(highlightSelectionLine(line, 6, 5, BACKGROUND), line);
+});
+
+test('highlightSelectionLine preserves OSC 8 tokens and keeps their width zero', () => {
+  const line = ansi.hyperlink('https://example.com', 'docs');
+  const highlighted = highlightSelectionLine(line, 1, 4, BACKGROUND);
+
+  assert.equal(stripAnsi(highlighted), 'docs');
+  assert.equal(displayWidth(highlighted), 4);
+  assert.equal((highlighted.match(/\x1b]8;;https:\/\/example\.com\x1b\\/g) || []).length, 1);
+  assert.equal((highlighted.match(/\x1b]8;;\x1b\\/g) || []).length, 1);
+});
+
+test('highlightSelectionLine closes an open hyperlink before padding', () => {
+  const line = '\x1b]8;;https://example.com\x1b\\ab';
+  const highlighted = highlightSelectionLine(line, 1, 4, BACKGROUND);
+  const close = highlighted.indexOf('\x1b]8;;\x1b\\');
+
+  assert.equal(close > 0, true);
+  assert.equal(highlighted.indexOf('  '), close + '\x1b]8;;\x1b\\'.length);
 });

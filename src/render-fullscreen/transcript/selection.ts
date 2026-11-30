@@ -5,6 +5,7 @@
  * 流式追加和头部裁剪而变化，只有缓冲行稳定。本模块只做纯计算，
  * 不持有状态也不写终端，列切片与样式恢复因此可以单独单测。
  */
+import * as ansi from '../../terminal/ansi';
 import {charWidth, splitGraphemes, stripAnsi} from '../../render/layout';
 
 /** 选区端点。 */
@@ -24,9 +25,6 @@ export type OrderedSelection = {
   start: SelectionPoint; // 文档顺序靠前的端点。
   end: SelectionPoint; // 文档顺序靠后的端点。
 };
-
-// 行内只可能出现 SGR：本项目不产出 OSC 8 超链接，也没有光标类 CSI 混进渲染行。
-const SGR_TOKEN = /(\x1b\[[0-9;]*m)/;
 
 /** 按文档顺序排列两个端点；同一行按列比较。 */
 export function orderSelection(selection: TranscriptSelection): OrderedSelection {
@@ -133,11 +131,20 @@ export function highlightSelectionLine(line: string, startColumn: number, endCol
   let column = 1;
   let inside = false;
   let lineBackground = '49';
+  let hyperlinkOpen = false;
 
-  for (const part of line.split(SGR_TOKEN)) {
+  for (const part of ansi.splitAnsiTokens(line)) {
     if (part.startsWith('\x1b[')) {
       lineBackground = parseBackground(part) ?? lineBackground;
       output += inside ? part + sgr(background) : part;
+      continue;
+    }
+
+    if (ansi.isAnsiToken(part)) {
+      hyperlinkOpen = ansi.isHyperlinkOpenToken(part)
+        ? true
+        : ansi.isHyperlinkCloseToken(part) ? false : hyperlinkOpen;
+      output += part;
       continue;
     }
 
@@ -157,6 +164,11 @@ export function highlightSelectionLine(line: string, startColumn: number, endCol
   // 行尾到选区起点之间的空白沿用行内背景，不能用选中底色填。
   const padFrom = Math.max(column, startColumn);
   const padCount = padFrom <= endColumn ? endColumn - padFrom + 1 : 0;
+
+  if (hyperlinkOpen && (padFrom > column || padCount > 0)) {
+    output += ansi.closeHyperlink();
+    hyperlinkOpen = false;
+  }
 
   if (padFrom > column) {
     output += ' '.repeat(padFrom - column);

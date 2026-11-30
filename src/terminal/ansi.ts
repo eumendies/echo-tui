@@ -1,4 +1,11 @@
 const ESC = '\x1b[';
+const OSC = '\x1b]';
+const ST = '\x1b\\';
+
+// 解析 styled line 时同时识别 CSI（SGR/光标）与 OSC；OSC 8 的 URI 中不允许出现 ESC/BEL。
+const ANSI_TOKEN_PATTERN = /(\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))/;
+const CSI_SEQUENCE_PATTERN = /\x1b\[[0-9;?]*[A-Za-z]/g;
+const OSC_SEQUENCE_PATTERN = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 
 // 这里集中放 ANSI 控制序列，避免业务代码里散落裸 escape code。
 /**
@@ -282,4 +289,55 @@ export function bgGreen(text: string): string {
  */
 export function reset(): string {
   return `${ESC}0m`;
+}
+
+/**
+ * 生成终端原生 OSC 8 hyperlink。目标必须已由 Markdown 层校验，避免把
+ * 外部输入直接拼进控制序列。
+ */
+export function hyperlink(uri: string, text: string): string {
+  return `${OSC}8;;${uri}${ST}${text}${closeHyperlink()}`;
+}
+
+/**
+ * 关闭当前 OSC 8 hyperlink；截断或提前结束链接文本时必须显式调用。
+ */
+export function closeHyperlink(): string {
+  return `${OSC}8;;${ST}`;
+}
+
+/**
+ * 按 CSI/OSC 控制序列切分 styled line，保留控制 token 供调用方原样透传。
+ */
+export function splitAnsiTokens(text: string): string[] {
+  return text.split(ANSI_TOKEN_PATTERN);
+}
+
+/**
+ * 判断切分结果是否为 CSI/OSC 控制序列 token，而不是可见文本。
+ */
+export function isAnsiToken(token: string): boolean {
+  return token.startsWith(ESC) || token.startsWith(OSC);
+}
+
+/**
+ * 判断 OSC 8 open token 是否携带非空目标；close token 与普通 OSC 返回 false。
+ */
+export function isHyperlinkOpenToken(token: string): boolean {
+  const match = /^\x1b]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)$/.exec(token);
+  return Boolean(match && match[1] !== '');
+}
+
+/**
+ * 判断 token 是否为 OSC 8 close；用于在 styled line 中跟踪 hyperlink 状态。
+ */
+export function isHyperlinkCloseToken(token: string): boolean {
+  return /^\x1b]8;[^;]*;(?:\x07|\x1b\\)$/.test(token);
+}
+
+/**
+ * 移除 CSI 与 OSC 控制序列，只保留终端可见文本。
+ */
+export function stripAnsiSequences(text: string): string {
+  return text.replace(CSI_SEQUENCE_PATTERN, '').replace(OSC_SEQUENCE_PATTERN, '');
 }

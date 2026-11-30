@@ -11,6 +11,16 @@ const { getCommittableStreamingText } = require('../../src/render/blocks/streami
 const fgCode = (style) => `\x1b[38;2;${colorToRgb(style.foreground).join(';')}m`;
 const MARKDOWN = DEFAULT_TUI_THEME.markdown.styles;
 const SYNTAX = DEFAULT_TUI_THEME.syntax;
+const OSC8_OPEN = /\x1b]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+const OSC8_CLOSE = /\x1b]8;[^;]*;\x1b\\/g;
+
+function hyperlinkTargets(line) {
+  return [...line.matchAll(OSC8_OPEN)].map((match) => match[1]).filter(Boolean);
+}
+
+function countMatches(line, pattern) {
+  return [...line.matchAll(pattern)].length;
+}
 
 test('renderMarkdownLines projects headings, paragraphs, lists, quotes, and rules', () => {
   const lines = renderMarkdownLines(
@@ -87,6 +97,135 @@ test('renderMarkdownLines keeps inline style ANSI from affecting display width',
   for (const line of lines) {
     assert.ok(displayWidth(line) <= safeRenderWidth(width));
   }
+});
+
+test('renderMarkdownLines emits OSC 8 for Markdown links without changing visible width', () => {
+  const line = renderMarkdownLines('see [docs](https://example.com/docs) now', 80, '◆ ')[0];
+
+  assert.equal(stripAnsi(line), '◆ see docs (https://example.com/docs) now');
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/docs']);
+  assert.equal(countMatches(line, OSC8_CLOSE), 1);
+  assert.equal(displayWidth(line), displayWidth(stripAnsi(line)));
+});
+
+test('renderMarkdownLines emits OSC 8 for links in lists and quotes', () => {
+  const lines = renderMarkdownLines('- [list](https://example.com/list)\n> [quote](https://example.com/quote)', 80, '◆ ');
+  const targets = lines.flatMap(hyperlinkTargets);
+
+  assert.deepEqual(targets, ['https://example.com/list', 'https://example.com/quote']);
+  assert.ok(lines.every((line) => hyperlinkTargets(line).length === countMatches(line, OSC8_CLOSE)));
+});
+
+test('renderMarkdownLines closes each wrapped link line independently', () => {
+  const lines = renderMarkdownLines('[a very long link label with a target](https://example.com/docs)', 20, '◆ ');
+
+  assert.ok(lines.length > 1);
+  for (const line of lines) {
+    assert.equal(hyperlinkTargets(line).length, 1);
+    assert.equal(countMatches(line, OSC8_CLOSE), 1);
+    assert.equal(displayWidth(line), displayWidth(stripAnsi(line)));
+  }
+});
+
+test('renderMarkdownLines closes a table cell hyperlink before the column separator', () => {
+  const lines = renderMarkdownLines(
+    ['| Link | Value |', '| --- | --- |', '| [docs](https://example.com/docs) | ok |'].join('\n'),
+    80,
+    '◆ '
+  );
+  const row = lines.find((line) => stripAnsi(line).includes('docs (https://example.com/docs)'));
+
+  assert.ok(row);
+  assert.deepEqual(hyperlinkTargets(row), ['https://example.com/docs']);
+  assert.ok(row.indexOf('\x1b]8;;\x1b\\') < row.indexOf('│'));
+});
+
+test('renderMarkdownLines only emits OSC 8 for allowed URL schemes', () => {
+  for (const target of ['http://example.com', 'https://example.com', 'mailto:user@example.com']) {
+    const line = renderMarkdownLines(`[link](${target})`, 80, '◆ ')[0];
+    assert.deepEqual(hyperlinkTargets(line), [target]);
+  }
+
+  for (const target of ['javascript:alert(1)', 'data:text/plain,x', 'file:///tmp/x', './relative']) {
+    const line = renderMarkdownLines(`[link](${target})`, 80, '◆ ')[0];
+    assert.equal(hyperlinkTargets(line).length, 0, target);
+    assert.ok(!line.includes('\x1b]8;'), target);
+  }
+});
+
+test('renderMarkdownLines removes control characters from unsafe link targets', () => {
+  const line = renderMarkdownLines('[link](https://example.com/\x1b]8;;bad)', 80, '◆ ')[0];
+
+  assert.equal(hyperlinkTargets(line).length, 0);
+  assert.ok(!line.includes('\x1b]8;'));
+  assert.equal(stripAnsi(line), '◆ link (https://example.com/]8;;bad)');
+});
+
+test('renderMarkdownLines renders heading inline styles and links', () => {
+  const line = renderMarkdownLines('## 查看 [文档](https://example.com/docs) `code` **bold**', 80, '◆ ')[0];
+
+  assert.equal(stripAnsi(line), '◆ 查看 文档 (https://example.com/docs) code bold');
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/docs']);
+  assert.ok(line.includes(`${fgCode(MARKDOWN.heading)}`));
+  assert.ok(line.includes(`${fgCode(MARKDOWN.inlineCode)}code`));
+  assert.ok(line.includes('\x1b[1mbold'));
+});
+
+test('renderMarkdownLines autolinks bare HTTP(S) URLs and trims trailing punctuation', () => {
+  const line = renderMarkdownLines('访问 https://example.com/docs。 和 https://example.com/next). 结束', 80, '◆ ')[0];
+
+  assert.equal(stripAnsi(line), '◆ 访问 https://example.com/docs。 和 https://example.com/next). 结束');
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/docs', 'https://example.com/next']);
+});
+
+test('renderMarkdownLines keeps balanced parentheses in bare URLs', () => {
+  const line = renderMarkdownLines('A https://example.com/a_(b) B', 80, '◆ ')[0];
+
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/a_(b)']);
+  assert.equal(stripAnsi(line), '◆ A https://example.com/a_(b) B');
+});
+
+test('renderMarkdownLines keeps balanced parentheses in Markdown link targets', () => {
+  const line = renderMarkdownLines('[wiki](https://example.com/Foo_(bar))', 80, '◆ ')[0];
+
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/Foo_(bar)']);
+  assert.equal(stripAnsi(line), '◆ wiki (https://example.com/Foo_(bar))');
+});
+
+test('renderMarkdownLines stops bare URLs at Chinese punctuation', () => {
+  for (const punctuation of ['。', '，', '、', '；', '：', '！', '？', '）']) {
+    const line = renderMarkdownLines(`https://example.com/path${punctuation}后面`, 80, '◆ ')[0];
+
+    assert.deepEqual(hyperlinkTargets(line), ['https://example.com/path'], punctuation);
+    assert.equal(stripAnsi(line), `◆ https://example.com/path${punctuation}后面`);
+  }
+});
+
+test('renderMarkdownLines degrades overlong hyperlink targets to text', () => {
+  const target = `https://example.com/${'a'.repeat(3000)}`;
+  const bare = renderMarkdownLines(target, 80, '◆ ').join('\n');
+  const markdown = renderMarkdownLines(`[long](${target})`, 80, '◆ ').join('\n');
+
+  assert.equal(hyperlinkTargets(bare).length, 0);
+  assert.equal(hyperlinkTargets(markdown).length, 0);
+  assert.ok(stripAnsi(markdown).includes('long (https://example.com/'));
+});
+
+test('renderMarkdownLines intentionally leaves narrow table fallback unlinked', () => {
+  const text = ['| A | B | C |', '| --- | --- | --- |', '| [link](https://example.com) | 1 | 2 |'].join('\n');
+  const lines = renderMarkdownLines(text, 12, '◆ ');
+
+  assert.ok(lines.every((line) => !line.includes('\x1b]8;')));
+  assert.ok(lines.map(stripAnsi).join('\n').includes('[link]('));
+});
+
+test('renderMarkdownLines does not autolink code or duplicate Markdown link targets', () => {
+  const codeLines = renderMarkdownLines('`https://example.com`\n\n```\nhttps://example.com\n```', 80, '◆ ');
+  const markdownLink = renderMarkdownLines('[https://a.example](https://b.example)', 80, '◆ ')[0];
+
+  assert.ok(codeLines.every((line) => !line.includes('\x1b]8;')));
+  assert.deepEqual(hyperlinkTargets(markdownLink), ['https://b.example']);
+  assert.equal(stripAnsi(markdownLink), '◆ https://a.example (https://b.example)');
 });
 
 test('renderMarkdownLines keeps syntax highlight ANSI from affecting display width', () => {

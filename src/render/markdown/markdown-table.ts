@@ -1,4 +1,5 @@
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
+import * as ansi from '../../terminal/ansi';
 import {markdownStyle} from '../colors';
 import { charWidth, displayWidth, safeRenderWidth, splitGraphemes, stripAnsi } from '../layout';
 import { mergeAdjacentSpans, parseInlineSpans, type StyledSpan, type TextStyle } from './markdown-inline';
@@ -374,7 +375,7 @@ function wrapCell(spans: StyledSpan[], width: number): CellLine[] {
         flush();
       }
 
-      currentSpans.push({ text: char, style: span.style });
+      currentSpans.push({ text: char, style: span.style, link: span.link });
       currentWidth += widthOfChar;
     }
   }
@@ -388,7 +389,10 @@ function renderAlignedCellLine(line: CellLine, width: number, alignment: TableAl
   const leftPadding = alignment === 'right' ? padding : alignment === 'center' ? Math.floor(padding / 2) : 0;
   const rightPadding = padding - leftPadding;
   const rendered = mergeAdjacentSpans(line.spans)
-    .map((span) => (span.style ? span.style(span.text) : span.text))
+    .map((span) => {
+      const styled = span.style ? span.style(span.text) : span.text;
+      return span.link ? ansi.hyperlink(span.link, styled) : styled;
+    })
     .join('');
   return `${' '.repeat(leftPadding)}${rendered}${' '.repeat(rightPadding)}`;
 }

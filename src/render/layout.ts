@@ -155,7 +155,7 @@ export function safeRenderWidth(width: number): number {
  *
  */
 export function stripAnsi(text: string): string {
-  return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+  return ansi.stripAnsiSequences(text);
 }
 
 /**

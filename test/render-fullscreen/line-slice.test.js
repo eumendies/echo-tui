@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const {truncateStyledLine} = require('../../src/render-fullscreen/overlay/line-slice');
 const {displayWidth, stripAnsi} = require('../../src/render/layout');
+const ansi = require('../../src/terminal/ansi');
 
 test('plain line is truncated to exactly the requested columns', () => {
   assert.equal(truncateStyledLine('abcdef', 3), 'abc\x1b[0m');
@@ -43,4 +44,32 @@ test('padding after a styled prefix does not inherit its background', () => {
 
   assert.equal(stripAnsi(sliced), 'ab  ');
   assert.ok(sliced.indexOf('\x1b[0m') < sliced.indexOf('  '));
+});
+
+test('truncating a hyperlink closes it before reset and padding', () => {
+  const line = ansi.hyperlink('https://example.com', '\x1b[36mabcdef\x1b[39m');
+  const sliced = truncateStyledLine(line, 3);
+
+  assert.equal(stripAnsi(sliced), 'abc');
+  assert.equal(displayWidth(sliced), 3);
+  assert.equal((sliced.match(/\x1b]8;;\x1b\\/g) || []).length, 1);
+  assert.ok(sliced.indexOf('\x1b]8;;\x1b\\') < sliced.indexOf('\x1b[0m'));
+});
+
+test('truncating before hyperlink text closes the open link', () => {
+  const line = `\x1b]8;;https://example.com\x1b\\中文\x1b]8;;\x1b\\`;
+  const sliced = truncateStyledLine(line, 1);
+
+  assert.equal(stripAnsi(sliced), ' ');
+  assert.equal(displayWidth(sliced), 1);
+  assert.equal((sliced.match(/\x1b]8;;\x1b\\/g) || []).length, 1);
+});
+
+test('exactly filled line still closes an unterminated hyperlink', () => {
+  const line = '\x1b]8;;https://example.com\x07abc';
+  const sliced = truncateStyledLine(line, 3);
+
+  assert.equal(stripAnsi(sliced), 'abc');
+  assert.equal(displayWidth(sliced), 3);
+  assert.equal(sliced, '\x1b]8;;https://example.com\x07abc\x1b]8;;\x1b\\');
 });
