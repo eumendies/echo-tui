@@ -151,13 +151,21 @@
 
 ### Requirement: 本地任务界面与完成通知
 
-系统 SHALL 提供 `/tasks`，通过 CommandHost 领域端口列出当前会话的后台任务、查看有界日志尾部并停止任务。列表 SHALL 合并当前会话的管理器条目与该 session transcript 中 tool_result.details 的合法后台任务引用；按 session_id 过滤，按 (session_id, owner_instance_id, task_id) 去重，持有句柄的管理器条目优先。只有文件引用的条目 SHALL 作为只读历史展示，不允许停止。列表和详情 SHALL 在进入时取快照，并支持 r 手动刷新；SHALL NOT 接入 activity tick 或启动自动轮询。该命令 SHALL 沿用普通 slash command 的响应期排队规则，不新增模型工具或独立输入循环。任务完成 SHALL 最多产生一次完成通知，SHALL NOT 自动启动模型推理或向原调用追加第二个 tool result。通知 SHALL 在任务终态发布时立即提交给通知投递通道；提供瞬时通知投影的后端 SHALL 使用瞬时通知且 SHALL NOT 因响应占用而排队，SHALL NOT 为完成通知追加 transcript 记录；无浮层后端 SHALL 按 `notice-delivery` 的回退规则追加一条记录，并沿用该记录的排队语义。通知主行 SHALL 包含有界单行命令摘要与终态语义，说明 SHALL 在可用空间内包含退出码或停止原因及 `/tasks` 指引；通知 SHALL NOT 展示内部 task ID。任务所属 session 与当前 session 不一致时，系统 SHALL NOT 投递或显示完成通知。后台任务运行期错误 SHALL 继续使用可追溯记录，不属于完成通知。第一版 SHALL NOT 在底栏展示后台任务数量。
+系统 SHALL 提供 `/tasks`，通过 CommandHost 领域端口列出当前会话的后台任务、查看有界日志尾部并停止任务。列表 SHALL 合并当前会话的管理器条目与该 session transcript 中 tool_result.details 的合法后台任务引用；按 session_id 过滤，按 (session_id, owner_instance_id, task_id) 去重，持有句柄的管理器条目优先。只有文件引用的条目 SHALL 作为只读历史展示，不允许停止。列表和详情 SHALL 在进入时取快照，并支持 r 手动刷新；SHALL NOT 接入 activity tick 或启动自动轮询。在 fullscreen 后端，`/tasks` SHALL 以整屏页面呈现同一份 surface：列表层 SHALL 在宽终端分栏给出任务列表与焦点任务摘要、窄终端让列表铺满宽度，详情层 SHALL 以「摘要 + 日志窗口」呈现并在窗口不足时保留日志尾部，停止确认层 SHALL 复用详情主体；呈现方式 SHALL NOT 改变 surface 字段、选中项解析、快照语义或按键语义，SHALL NOT 新增滚动、鼠标或左右选择语义，inline 后端的可见输出 SHALL 保持不变。该命令 SHALL 沿用普通 slash command 的响应期排队规则，不新增模型工具或独立输入循环。任务完成 SHALL 最多产生一次完成通知，SHALL NOT 自动启动模型推理或向原调用追加第二个 tool result。通知 SHALL 在任务终态发布时立即提交给通知投递通道；提供瞬时通知投影的后端 SHALL 使用瞬时通知且 SHALL NOT 因响应占用而排队，SHALL NOT 为完成通知追加 transcript 记录；无浮层后端 SHALL 按 `notice-delivery` 的回退规则追加一条记录，并沿用该记录的排队语义。通知主行 SHALL 包含有界单行命令摘要与终态语义，说明 SHALL 在可用空间内包含退出码或停止原因及 `/tasks` 指引；通知 SHALL NOT 展示内部 task ID。任务所属 session 与当前 session 不一致时，系统 SHALL NOT 投递或显示完成通知。后台任务运行期错误 SHALL 继续使用可追溯记录，不属于完成通知。第一版 SHALL NOT 在底栏展示后台任务数量。
 
 #### Scenario: 查看和停止任务
 - **WHEN** 用户打开 `/tasks` 并选择运行任务
 - **THEN** 界面 SHALL 展示命令摘要、运行状态、耗时和日志入口，不单独展示内部任务 ID
 - **AND** 用户 SHALL 能查看有界日志尾部、按 r 手动刷新、确认停止或用 Esc 取消
 - **AND** 停止操作 SHALL 按任务身份查找当前实例句柄，而不是执行模型提供的任意 PID
+
+#### Scenario: fullscreen 整屏页面呈现
+- **WHEN** fullscreen 后端打开 `/tasks`
+- **THEN** 页面 SHALL 占满终端全部行数，并给出标题、副标题、栏头与键位提示
+- **THEN** 列表层 SHALL 在宽终端分栏给出任务列表与焦点任务摘要，窄终端让列表铺满宽度
+- **THEN** 详情层 SHALL 以「摘要 + 日志窗口」呈现，日志窗口不足时保留尾部并标注可见区间
+- **THEN** 停止确认层 SHALL 复用详情主体并追加警示行，SHALL NOT 引入按钮条或左右选择
+- **THEN** 页面 SHALL NOT 新增按键语义、SHALL NOT 改写 surface 数据
 
 #### Scenario: 列表与详情结构
 - **WHEN** 用户打开 `/tasks`
@@ -282,3 +290,4 @@
 - **THEN** 系统 SHALL 展示命令或有界单行命令摘要，不要求用户理解或输入内部 task ID
 - **AND** 完成通知 SHALL 保留任务的真实终态或停止原因
 - **AND** 系统 SHALL 继续按内部任务身份执行停止和历史关联
+

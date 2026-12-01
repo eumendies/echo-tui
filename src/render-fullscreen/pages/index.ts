@@ -14,6 +14,7 @@ import { hooksPageBodyHeight } from './hooks-page';
 import { mcpPageBodyHeight } from './mcp-page';
 import { memoryPageBodyHeight } from './memory-page';
 import { skillsPageBodyHeight } from './skills-page';
+import { tasksPageBodyHeight } from './tasks-page';
 import { usagePageBodyHeight } from '../../render/footer/usage-surface/page-windows';
 import { renderConfigPage } from './config-page';
 import { renderCopyPage } from './copy-page';
@@ -25,6 +26,7 @@ import { renderMcpPage } from './mcp-page';
 import { renderMemoryPage } from './memory-page';
 import { renderSkillsPage } from './skills-page';
 import { renderResumePage } from './resume-page';
+import { renderTasksPage } from './tasks-page';
 import { renderUsagePage } from './usage-page';
 
 import type { CommandSurface, SurfaceContentView, SurfaceViewSnapshot } from '../../types/command';
@@ -38,7 +40,7 @@ export type RenderPageSurfaceOptions = {
   view?: SurfaceViewSnapshot; // 当前 command session 的视图态。
 };
 
-const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents', 'mcp', 'memory', 'skills', 'hooks']);
+const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents', 'mcp', 'memory', 'skills', 'hooks', 'tasks']);
 
 /** 是否已有整屏页面实现；供组合根推导页面预算与断言分派一致。 */
 export function isPageSurface(kind: CommandSurface['kind']): boolean {
@@ -100,6 +102,11 @@ export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): nu
     return hooksPageBodyHeight(surface, rows);
   }
 
+  if (surface.kind === 'tasks') {
+    // 列表层多出栏头与栏头下的空行；详情与停止确认共用同一份单栏预算。
+    return tasksPageBodyHeight(surface, rows);
+  }
+
   // 确认页既不滚动也不分页，可用高度只用于端口类型完整；给整屏高度，避免再引入一个魔法数。
   return Math.max(1, rows);
 }
@@ -144,6 +151,8 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
       return renderSkillsPage(surface, renderOptions);
     case 'hooks':
       return renderHooksPage(surface, renderOptions);
+    case 'tasks':
+      return renderTasksPage(surface, renderOptions);
     default:
       return null;
   }

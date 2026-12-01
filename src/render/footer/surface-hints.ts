@@ -76,7 +76,7 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'hooks':
       return hooksHint(surface, context.width);
     case 'tasks':
-      return tasksHint(surface);
+      return tasksHint(surface, context.width);
     case 'skills':
       return skillsHint(surface, context.width);
     case 'status':
@@ -320,16 +320,18 @@ function candidatesFor(surface: HooksCommandSurface): string[] {
 
 /**
  * tasks 面板：列表、详情与停止确认三层键位互不相同。
+ *
+ * 整屏页面把可用列数传进来，此时按宽度逐级收起说明与次要动作；inline 卡片不给宽度，
+ * 仍得到完整提示（卡片自己按内宽裁剪）。
  */
-function tasksHint(surface: TasksCommandSurface): string {
-  switch (surface.mode) {
-    case 'list':
-      return '↑↓ 选择 · Enter 查看 · r 刷新 · Esc 关闭';
-    case 'detail':
-      return 'r 刷新 · s 停止(仅运行中) · Esc 返回';
-    case 'confirmStop':
-      return 'Enter 确认停止 · Esc 取消';
-  }
+function tasksHint(surface: TasksCommandSurface, width = Number.POSITIVE_INFINITY): string {
+  const candidates = surface.mode === 'list'
+    ? ['↑↓ 选择 · Enter 查看 · r 刷新 · Esc 关闭', '↑↓ 选择 · Enter 查看 · Esc 关闭', 'Enter 查看 · Esc 关闭', 'Esc 关闭']
+    : surface.mode === 'detail'
+      ? ['r 刷新 · s 停止(仅运行中) · Esc 返回', 'r 刷新 · s 停止 · Esc 返回', 's 停止 · Esc 返回', 'Esc 返回']
+      : ['Enter 确认停止 · Esc 取消', 'Enter 确认 · Esc 取消', 'Esc 取消'];
+
+  return candidates.find((hint) => displayWidth(hint) <= width) ?? candidates[candidates.length - 1];
 }
 
 /**

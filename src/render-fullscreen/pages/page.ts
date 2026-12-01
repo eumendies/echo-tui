@@ -47,7 +47,7 @@ export type StackedListLayout = {
 export type PagePreviewRow = {
   bold: boolean; // 是否加粗。
   text: string; // 未着色文本；超宽时按可见列截断。
-  token: 'white' | 'muted' | 'accent' | 'accentStrong'; // 主题语气。
+  token: keyof FooterTheme['colors']; // 主题前景色；用哪一种由各页面按自己的语义决定。
 };
 
 /** 页面最后一行的键位提示行号；其余行由各渲染器自行安排。 */

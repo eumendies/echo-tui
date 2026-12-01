@@ -21,8 +21,13 @@ const TASKS_SUMMARY_LOG_LINES = 4;
 // 每行固定 2 列前缀(焦点条位 + 空格):切换焦点时内容列不会左右跳动。
 const TASKS_ROW_PREFIX_WIDTH = 2;
 
-/** 后台任务的领域身份是 taskId；渲染层据此把选中标识投影为可见下标。 */
-function taskIdOf(task: BackgroundTaskView): string {
+/**
+ * 后台任务的领域身份是 taskId；渲染层据此把选中标识投影为可见下标。
+ *
+ * 卡片与整屏页面共用这一份：surface 只携带 `selectedId`，两边都必须按同一个身份求下标，
+ * 否则同一份快照在两种呈现下会选中不同的任务。
+ */
+export function taskIdOf(task: BackgroundTaskView): string {
   return task.reference.taskId;
 }
 
@@ -288,7 +293,12 @@ function formatTaskState(task: BackgroundTaskView): string {
   }
 }
 
-function formatElapsed(elapsedMs: number | null): string {
+/**
+ * 快照耗时：毫秒 → `840ms` / `78s` / `3m 12s`，未知时为破折号。
+ *
+ * 卡片与整屏页面共用同一口径，避免同一条任务在两处显示不同的量级。
+ */
+export function formatElapsed(elapsedMs: number | null): string {
   if (elapsedMs === null || !Number.isFinite(elapsedMs)) {
     return '—';
   }
