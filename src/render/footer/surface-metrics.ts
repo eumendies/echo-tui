@@ -6,7 +6,7 @@ import {calculateCopyPreviewMaxScroll} from './copy-surface/renderer';
 import {calculateDiffPageDetailMaxScroll} from './diff-surface/projection';
 import {calculateDiffDetailMaxScroll} from './diff-surface/renderer';
 import {calculateFilePickerPagePreviewMaxScroll, calculateFilePickerPreviewMaxScroll} from './file-picker-surface';
-import {calculateHooksDetailMaxScroll} from './hooks-surface';
+import {calculateHooksDetailMaxScroll, hooksPageDetailLayout, projectHooksCommandRows} from './hooks-surface';
 import {memoryPageDetailWindowSize, projectMemoryDetailRows} from './memory-surface';
 import {calculatePageColumns} from './page-columns';
 import {calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePagePreviewWidth} from './resume-surface/preview';
@@ -128,6 +128,19 @@ function surfaceScrollMetrics(surface: CommandSurface, viewport: SurfaceViewport
   }
 
   if (surface.kind === 'hooks') {
+    // 页面与面板的正文宽度、主体高度不同：上界必须按呈现方式各取同一份折行投影与窗口行数。
+    if (viewport.presentation === 'page') {
+      const entry = surface.entries[clampIndex(surface.entryIndex, surface.entries.length)];
+
+      if (surface.mode !== 'entryDetail' || !entry || surface.editTarget === 'command') {
+        return {domain, maxScroll: 0, windowSize: 1};
+      }
+
+      const windowSize = hooksPageDetailLayout(maxLines).commandRows;
+      const rows = projectHooksCommandRows(entry.command, calculatePageColumns(width).contentWidth);
+      return {domain, maxScroll: Math.max(0, rows.length - windowSize), windowSize};
+    }
+
     const maxScroll = calculateHooksDetailMaxScroll(surface, width, maxLines);
     return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
   }

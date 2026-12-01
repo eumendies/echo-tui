@@ -11,18 +11,31 @@
 import * as ansi from '../../terminal/ansi';
 import { resolveFooterTheme, tokenText, type FooterTheme } from '../../render/colors';
 import { formatSource } from '../../render/footer/agents-surface/status';
-import { budgetRows, clampCellText, composeColumns, remainingRowsMarker, renderFocusableCell } from '../../render/footer/cells';
+import { clampCellText, composeColumns, renderFocusableCell } from '../../render/footer/cells';
 import { calculatePageColumns, isPageTooSmall } from '../../render/footer/page-columns';
 import { SKILL_EFFORT_DEFAULT_LABEL, renderSkillPolicyValue, skillStateLabel } from '../../render/footer/skills-surface';
 import { surfaceHint } from '../../render/footer/surface-hints';
 import { clampPlainText, padVisibleText } from '../../render/footer/text';
-import { calculateSelectedWindowStart, clampIndex } from '../../render/footer/window';
+import { clampIndex } from '../../render/footer/window';
 import { displayWidth, safeRenderWidth, wrapWordsToWidth } from '../../render/layout';
-import { createPageLayout, pageAlignRow, pageHeading, pageJoinColumns, renderPageTitle, ROW_RULE_TOP, ROW_TITLE, rowHints, rowRuleBottom } from './page';
+import {
+  clipPreviewRows,
+  createPageLayout,
+  PAGE_PREVIEW_INDENT,
+  pageAlignRow,
+  pageHeading,
+  pageJoinColumns,
+  renderPageTitle,
+  resolveStackedListLayout,
+  ROW_RULE_TOP,
+  ROW_TITLE,
+  rowHints,
+  rowRuleBottom
+} from './page';
 
 import type { CommandSkillSurfaceInfo, SkillsCommandActiveField, SkillsCommandSurface } from '../../types/command';
 import type { FooterLayout } from '../../types/render';
-import type { PageSurfaceRenderOptions } from './page';
+import type { PagePreviewRow, PageSurfaceRenderOptions, StackedListLayout } from './page';
 
 const ROW_SUBTITLE = 2; // 标题规则下的副标题行：左侧策略说明，右侧列表可见区间。
 const ROW_HEADS = 4; // 表格栏头；与主体之间保留一行空白。
@@ -37,17 +50,12 @@ const COMPACT_STATE_WIDTH = 2; // 窄屏只留圆点，来源与另一策略列�
 const SOURCE_WIDTH = 4; // `内置` / `项目` / `用户` 的统一列宽。
 const MODEL_WIDTH = 12; // 固定表格列宽：`‹当前模型›` 需要 10 列，留 2 列余量给 profile id。
 const EFFORT_WIDTH = 11; // `‹模型默认›` 需要 10 列，`renderSkillPolicyValue` 再让出一列安全宽度。
-const PREVIEW_INDENT = '  '; // 预览列内容与栏头同一起点。
 const COLUMN_GAP = 2; // 表格列间距；栏头与数据行共用。
 const CELL_PREFIX = '  '; // 行首留白（两列）：栏头与所有数据行共用，焦点竖条占用其中一列。
 const CELL_PREFIX_WIDTH = 2; // `CELL_PREFIX` 的可见列数。
 const COMPACT_FIELD_MIN_WIDTH = 10;
 const COMPACT_FIELD_MAX_WIDTH = 16;
 const COMPACT_FIELD_RATIO = 0.38;
-const STACKED_PREVIEW_MIN_ROWS = 3;
-const STACKED_PREVIEW_MAX_ROWS = 5;
-const STACKED_PREVIEW_SWITCH_ROWS = 11; // 主体高度低于此值时预览只留 3 行，把行数让给列表。
-const STACKED_LIST_MIN_ROWS = 3; // 堆叠时列表至少保留的行数，预览不得把列表挤成一行。
 const POLICY_NOTE = '策略仅用于显式 /<skill-name> 调用';
 const EMPTY_NOTE = '当前没有发现可用 skill。';
 
@@ -70,18 +78,6 @@ type HeadCell = {
   focused: boolean; // 活动字段所在列：加粗高亮，其余列弱化。
   label: string; // 列标题；窄屏的启停列没有标题，只占位。
   width: number; // 列宽，与数据行同源。
-};
-
-type ListLayout = {
-  capacity: number; // 列表一屏可见行数。
-  previewRows: number; // 堆叠模式下列表下方的预览行数；分栏模式为 0。
-  start: number; // 列表窗口起点。
-};
-
-type PreviewRow = {
-  bold: boolean; // 是否加粗。
-  text: string; // 未着色文本；超出列宽时按可见字符截断。
-  token: 'white' | 'muted' | 'accent' | 'accentStrong'; // 主题语气。
 };
 
 /** 页面主体高度：终端行数减去页面固定外壳行数。 */
@@ -109,7 +105,7 @@ export function renderSkillsPage(surface: SkillsCommandSurface, options: PageSur
   const bodyTop = skills.length === 0 ? ROW_SUBTITLE : bodyBottom - capacity + 1;
   const selectedIndex = clampIndex(surface.selectedIndex, skills.length);
   const columns = skills.length === 0 ? undefined : resolveListColumns(contentWidth);
-  const layout = resolveListLayout(skills.length, selectedIndex, capacity, columns !== undefined);
+  const layout = resolveStackedListLayout(skills.length, selectedIndex, capacity, columns !== undefined, true);
   const enabledCount = skills.filter((skill) => skill.enabled).length;
   const titleSuffix = skills.length === 0 ? '' : `${enabledCount}/${skills.length} 启用`;
   // 可见区间只在列表溢出时出现；分母是该窗口的可见行数，不是终端高度。
@@ -164,18 +160,6 @@ function resolveListColumns(contentWidth: number): SkillsPageColumns | undefined
 
   // 断点已经保证右栏宽度：91 列时右栏仍有 29 列，不需要再判一次下限。
   return {leftWidth, rightWidth: contentWidth - leftWidth - SPLIT_PAGE_DIVIDER_WIDTH};
-}
-
-/**
- * 列表窗口与预览行数：分栏时列表吃满主体高度；堆叠时先让出预览块与一行分隔，
- * 但列表至少保留 {@link STACKED_LIST_MIN_ROWS} 行，避免窄屏只剩一行可选。
- */
-function resolveListLayout(count: number, selectedIndex: number, bodyHeight: number, split: boolean): ListLayout {
-  const preferred = bodyHeight < STACKED_PREVIEW_SWITCH_ROWS ? STACKED_PREVIEW_MIN_ROWS : STACKED_PREVIEW_MAX_ROWS;
-  const previewRows = split ? 0 : Math.min(preferred, Math.max(0, bodyHeight - STACKED_LIST_MIN_ROWS - 1));
-  const capacity = Math.max(1, bodyHeight - (split ? 0 : previewRows + 1));
-
-  return {capacity, previewRows, start: calculateSelectedWindowStart(count, selectedIndex, capacity)};
 }
 
 /**
@@ -261,7 +245,7 @@ function projectBody(
   skills: CommandSkillSurfaceInfo[],
   selectedIndex: number,
   activeField: SkillsCommandActiveField,
-  layout: ListLayout,
+  layout: StackedListLayout,
   columns: SkillsPageColumns | undefined,
   contentWidth: number,
   theme: FooterTheme
@@ -346,7 +330,7 @@ function projectRow(
 
 /** 分栏预览：名称、来源与状态、折行描述，以及两条显式策略取值。 */
 function projectWidePreview(skill: CommandSkillSurfaceInfo, width: number, budget: number, theme: FooterTheme): string[] {
-  const rows: PreviewRow[] = [
+  const rows: PagePreviewRow[] = [
     {text: skill.name, token: 'white', bold: true},
     {text: `${formatSource(skill.sourceKind)} · ${skillStateLabel(skill.enabled)}`, token: 'muted', bold: false},
     {text: '', token: 'muted', bold: false}
@@ -354,7 +338,7 @@ function projectWidePreview(skill: CommandSkillSurfaceInfo, width: number, budge
 
   if (skill.description !== '') {
     // 折行宽度必须与裁剪宽度一致：预览列统一带缩进，按整列宽折行会让每行都被再截一次。
-    wrapWordsToWidth(skill.description, Math.max(1, width - displayWidth(PREVIEW_INDENT)))
+    wrapWordsToWidth(skill.description, Math.max(1, width - displayWidth(PAGE_PREVIEW_INDENT)))
       .forEach((text) => rows.push({text, token: 'accent', bold: false}));
   }
 
@@ -368,10 +352,10 @@ function projectWidePreview(skill: CommandSkillSurfaceInfo, width: number, budge
 /** 堆叠预览：一行「名称 · 来源 · 状态」加折行描述；策略列已经在表格里，不重复。 */
 function projectStackedPreview(skill: CommandSkillSurfaceInfo, budget: number, width: number, theme: FooterTheme): string[] {
   const summary = `${skill.name} · ${formatSource(skill.sourceKind)} · ${skillStateLabel(skill.enabled)}`;
-  const rows: PreviewRow[] = [{text: summary, token: 'accentStrong', bold: true}];
+  const rows: PagePreviewRow[] = [{text: summary, token: 'accentStrong', bold: true}];
 
   if (skill.description !== '') {
-    wrapWordsToWidth(skill.description, Math.max(1, width - displayWidth(PREVIEW_INDENT)))
+    wrapWordsToWidth(skill.description, Math.max(1, width - displayWidth(PAGE_PREVIEW_INDENT)))
       .forEach((text) => rows.push({text, token: 'accent', bold: false}));
   }
 
@@ -387,25 +371,6 @@ function policySummary(skill: CommandSkillSurfaceInfo, field: SkillsCommandActiv
   return skill.reasoningEffortOverride ? `${skill.reasoningEffortOverride}（固定）` : SKILL_EFFORT_DEFAULT_LABEL;
 }
 
-/** 预览按预算裁剪：统一补预览列缩进，超出时末行换成剩余行数，避免静默截断。 */
-function clipPreviewRows(rows: PreviewRow[], width: number, budget: number, theme: FooterTheme): string[] {
-  const textWidth = Math.max(1, width - displayWidth(PREVIEW_INDENT));
-  const {hidden, visible} = budgetRows(rows, budget);
-  const cells = visible.map((row) => {
-    if (row.text === '') {
-      return '';
-    }
-
-    const text = clampCellText(row.text, textWidth);
-    return `${PREVIEW_INDENT}${tokenText(theme, row.token, row.bold ? ansi.bold(text) : text)}`;
-  });
-
-  if (hidden > 0) {
-    cells.push(ansi.dim(`${PREVIEW_INDENT}${clampCellText(remainingRowsMarker(hidden), textWidth)}`));
-  }
-
-  return cells;
-}
 
 /** 空态：surface 给出的说明与两个目录模板，首行正文语气、其余弱化。 */
 function projectEmptyBody(lines: string[] | undefined, capacity: number, width: number, theme: FooterTheme): string[] {

@@ -74,7 +74,7 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'agents':
       return agentsHint(surface);
     case 'hooks':
-      return hooksHint(surface);
+      return hooksHint(surface, context.width);
     case 'tasks':
       return tasksHint(surface);
     case 'skills':
@@ -262,28 +262,60 @@ function agentsHint(surface: AgentsCommandSurface): string {
 
 /**
  * hooks 面板：行内编辑优先于层级；事件列表只能查看 Hook。
+ *
+ * 整屏页面把可用列数传进来，此时按宽度逐级收起次要动作；inline 卡片不给宽度，
+ * 仍得到完整提示（卡片自己按内宽裁剪），因此两处的可见输出都不会被对方约束。
  */
-function hooksHint(surface: HooksCommandSurface): string {
+function hooksHint(surface: HooksCommandSurface, width = Number.POSITIVE_INFINITY): string {
+  return candidatesFor(surface).find((hint) => displayWidth(hint) <= width) ?? 'Esc 取消';
+}
+
+/** 提示候选串：从全量排到只留主操作，取第一条放得下的。 */
+function candidatesFor(surface: HooksCommandSurface): string[] {
   if (surface.mode === 'events') {
-    return '↑/↓ 选择事件 · Enter 查看 Hook · Esc 取消';
+    return [
+      '↑/↓ 选择事件 · Enter 查看 Hook · Esc 取消',
+      '↑/↓ 选择 · Enter 查看 · Esc 取消',
+      '↑/↓ 选择 · Enter 查看',
+      'Esc 取消'
+    ];
   }
 
   if (surface.editTarget === 'command') {
-    return '编辑命令 · ←/→ 移动光标 · Enter 确认 · Esc 返回';
+    return [
+      '编辑命令 · ←/→ 移动光标 · Enter 确认 · Esc 返回',
+      '编辑命令 · Enter 确认 · Esc 返回',
+      'Enter 确认 · Esc 取消'
+    ];
   }
 
   if (surface.editTarget === 'timeoutMs') {
-    return '编辑超时时间 · Enter 确认 · Esc 返回';
+    return ['编辑超时时间 · Enter 确认 · Esc 返回', 'Enter 确认 · Esc 取消'];
   }
 
   if (surface.mode === 'entryDetail') {
     // 命令正文折行后靠左右键纵向滚动阅读，首行才宣传该键位。
     return surface.detailIndex === 0
-      ? '↑/↓ 移动 · ←/→ 查看命令 · Enter 编辑 · Esc 返回'
-      : '↑/↓ 移动 · Enter 编辑/执行/保存 · Esc 返回';
+      ? [
+          '↑/↓ 移动 · ←/→ 查看命令 · Enter 编辑 · Esc 返回',
+          '↑/↓ 移动 · ←/→ 滚动 · Enter 编辑 · Esc',
+          '↑/↓ 移动 · Enter 编辑 · Esc 返回',
+          'Enter 编辑 · Esc 返回'
+        ]
+      : [
+          '↑/↓ 移动 · Enter 编辑/执行/保存 · Esc 返回',
+          '↑/↓ 移动 · Enter 执行 · Esc 返回',
+          'Enter 执行 · Esc 返回'
+        ];
   }
 
-  return '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 取消';
+  return [
+    '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 取消',
+    '↑/↓ 选择 · Enter 执行 · d 删除 · t 测试 · Esc',
+    'Enter 执行 · d 删除 · t 测试 · Esc',
+    'd 删除 · t 测试 · Esc',
+    'Esc 取消'
+  ];
 }
 
 /**

@@ -63,3 +63,9 @@ export function resolvePageMasterColumns(contentWidth: number): PageMasterColumn
 
   return {leftWidth, rightWidth: Math.max(1, contentWidth - leftWidth - PAGE_MASTER_DIVIDER_WIDTH)};
 }
+
+// 管理页面为什么各自带左栏几何，而不复用上面这份比例：
+// 左栏放什么决定它的下限——`/agents`、`/mcp` 放「名称 + 详情」，28–42 列够用；
+// `/skills` 的五列表格固定部分就要 41 列，`/hooks` 的 24 列事件名加计数要 35 列。
+// 把比例抽成 `resolveNarrowMasterColumns(min, max, ratio)` 只是把三组常量挪到调用点，
+// 分栏断点与行形状的判据仍在各页，因此这里只共享「同一种行形状」的那一份推导。

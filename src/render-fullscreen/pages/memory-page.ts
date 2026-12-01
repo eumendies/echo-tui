@@ -9,7 +9,6 @@
 import * as ansi from '../../terminal/ansi';
 import { resolveFooterTheme, tokenText, type FooterTheme } from '../../render/colors';
 import {
-  budgetRows,
   clampCellText,
   composeColumns,
   FIELD_LABEL_GAP,
@@ -17,7 +16,6 @@ import {
   normalizeBlockText,
   padLeftVisibleText,
   projectSingleLineEditor,
-  remainingRowsMarker,
   resolveCursorWindow,
   renderFactCell,
   renderFocusableCell,
@@ -37,7 +35,7 @@ import { clampPlainText, padVisibleText } from '../../render/footer/text';
 import { createSelectedWindowRows } from '../../render/footer/window';
 import { displayWidth, safeRenderWidth, wrapWordsToWidth } from '../../render/layout';
 import { resolveSelectionIndex } from '../../types/command';
-import { createPageLayout, pageAlignRow, pageHeading, pageJoinColumns, renderPageTitle, ROW_RULE_TOP, ROW_TITLE, rowHints, rowRuleBottom } from './page';
+import { clipPreviewRows, createPageLayout, pageAlignRow, pageHeading, pageJoinColumns, renderPageTitle, ROW_RULE_TOP, ROW_TITLE, rowHints, rowRuleBottom } from './page';
 
 import type {
   MemoryCommandPreview,
@@ -412,18 +410,8 @@ function projectPreviewCells(preview: MemoryCommandPreview | undefined, width: n
   rows.push({text: '', token: 'muted', bold: false});
   wrapWordsToWidth(normalizeBlockText(preview.text), width).forEach((text) => rows.push({text, token: 'accent', bold: false}));
 
-  const {hidden, visible} = budgetRows(rows, budget);
-  const cells = visible.map((row) => {
-    const text = clampCellText(row.text, width);
-
-    return row.text === '' ? '' : tokenText(theme, row.token, row.bold ? ansi.bold(text) : text);
-  });
-
-  if (hidden > 0) {
-    cells.push(ansi.dim(clampCellText(remainingRowsMarker(hidden), width)));
-  }
-
-  return cells;
+  // 右栏与正文同起点，不额外缩进：共享裁剪器按 0 缩进工作。
+  return clipPreviewRows(rows, width, budget, theme, '');
 }
 
 /** 单行投影：事实走定宽标签列，开关、条目与动作共用双列行。 */

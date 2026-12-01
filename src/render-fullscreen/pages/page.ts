@@ -6,8 +6,9 @@
  */
 import * as ansi from '../../terminal/ansi';
 import { renderFocusBar, tokenText, type FooterTheme } from '../../render/colors';
-import { normalizeSingleLineText } from '../../render/footer/cells';
+import { budgetRows, clampCellText, normalizeSingleLineText, remainingRowsMarker } from '../../render/footer/cells';
 import { clampPlainText, padVisibleText } from '../../render/footer/text';
+import { calculateSelectedWindowStart } from '../../render/footer/window';
 import { displayWidth } from '../../render/layout';
 
 import type { TuiTheme } from '../../config/theme-config';
@@ -27,6 +28,27 @@ export const ROW_COLUMN_HEAD = 3; // 双栏栏头。
 export const ROW_BODY = 5; // 双栏主体首行。
 export const ROW_PREVIEW_META = 6; // 预览列的次要信息行。
 export const ROW_PREVIEW_BODY = 8; // 预览正文首行。
+
+const STACKED_PREVIEW_MIN_ROWS = 3; // 主体过矮时预览只留的行数。
+const STACKED_PREVIEW_MAX_ROWS = 5; // 单栏堆叠预览的上限。
+const STACKED_PREVIEW_SWITCH_ROWS = 11; // 主体高度低于此值时收缩预览，把行数让给列表。
+const STACKED_LIST_MIN_ROWS = 3; // 堆叠时列表至少保留的行数，预览不得把列表挤成一行。
+
+/** 预览列内容与栏头同一起点；单栏堆叠与分栏右栏共用。 */
+export const PAGE_PREVIEW_INDENT = '  ';
+
+export type StackedListLayout = {
+  capacity: number; // 列表一屏可见行数。
+  previewRows: number; // 单栏堆叠预览行数；分栏或不需要预览时为 0。
+  start: number; // 列表窗口起点。
+};
+
+/** 预览行：文本、语气与加粗；折行与裁剪由调用方按栏宽决定。 */
+export type PagePreviewRow = {
+  bold: boolean; // 是否加粗。
+  text: string; // 未着色文本；超宽时按可见列截断。
+  token: 'white' | 'muted' | 'accent' | 'accentStrong'; // 主题语气。
+};
 
 /** 页面最后一行的键位提示行号；其余行由各渲染器自行安排。 */
 export function rowHints(rows: number): number {
@@ -97,4 +119,55 @@ export function pageAlignRow(left: string, right: string, width: number): string
 /** 双栏拼接：左栏补到列宽，中间一条竖线，再放右栏。 */
 export function pageJoinColumns(left: string, right: string, leftWidth: number, rightWidth: number, theme: FooterTheme): string {
   return `${padVisibleText(left, leftWidth)} ${tokenText(theme, 'frame', '│')} ${padVisibleText(right, rightWidth)}`;
+}
+
+/**
+ * 列表窗口与堆叠预览行数：分栏时列表吃满主体高度；单栏堆叠时先让出预览块与一行空行，
+ * 但列表至少保留 {@link STACKED_LIST_MIN_ROWS} 行，避免窄屏只剩一行可选。
+ *
+ * `wantsPreview` 表达「该层是否有预览」：没有预览的视图（例如 `/hooks` 的 events 层）
+ * 在单栏下不该为预览让出行数。
+ */
+export function resolveStackedListLayout(
+  count: number,
+  selectedIndex: number,
+  bodyHeight: number,
+  split: boolean,
+  wantsPreview: boolean
+): StackedListLayout {
+  const preferred = bodyHeight < STACKED_PREVIEW_SWITCH_ROWS ? STACKED_PREVIEW_MIN_ROWS : STACKED_PREVIEW_MAX_ROWS;
+  const previewRows = split || !wantsPreview ? 0 : Math.min(preferred, Math.max(0, bodyHeight - STACKED_LIST_MIN_ROWS - 1));
+  const capacity = Math.max(1, bodyHeight - previewRows - (previewRows > 0 ? 1 : 0));
+
+  return {capacity, previewRows, start: calculateSelectedWindowStart(count, selectedIndex, capacity)};
+}
+
+/**
+ * 预览按预算裁剪：统一补预览列缩进，超出时末行换成剩余行数，避免静默截断。
+ *
+ * 缩进可关掉（`indent === ''`）：`/memory` 的右栏与正文同起点，不额外缩进。
+ */
+export function clipPreviewRows(
+  rows: PagePreviewRow[],
+  width: number,
+  budget: number,
+  theme: FooterTheme,
+  indent = PAGE_PREVIEW_INDENT
+): string[] {
+  const textWidth = Math.max(1, width - displayWidth(indent));
+  const {hidden, visible} = budgetRows(rows, budget);
+  const cells = visible.map((row) => {
+    if (row.text === '') {
+      return '';
+    }
+
+    const text = clampCellText(row.text, textWidth);
+    return `${indent}${tokenText(theme, row.token, row.bold ? ansi.bold(text) : text)}`;
+  });
+
+  if (hidden > 0) {
+    cells.push(ansi.dim(`${indent}${clampCellText(remainingRowsMarker(hidden), textWidth)}`));
+  }
+
+  return cells;
 }
