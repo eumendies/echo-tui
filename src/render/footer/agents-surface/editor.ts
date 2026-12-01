@@ -9,7 +9,7 @@ import * as ansi from '../../../terminal/ansi';
 import { displayWidth } from '../../layout';
 import { activeBackground, renderFocusBar, tokenText, type FooterTheme } from '../../colors';
 import { clampPlainText, padVisibleText } from '../text';
-import { calculateColumnGap, calculateRightColumnWidth, clampCellText, splitEditorText } from './text';
+import { calculateColumnGap, calculateRightColumnWidth, clampCellText, splitEditorText } from '../cells';
 
 import type { AgentsCommandSurface } from '../../../types/command';
 

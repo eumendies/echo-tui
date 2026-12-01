@@ -6,6 +6,7 @@
  */
 import * as ansi from '../../terminal/ansi';
 import { renderFocusBar, tokenText, type FooterTheme } from '../../render/colors';
+import { normalizeSingleLineText } from '../../render/footer/cells';
 import { clampPlainText, padVisibleText } from '../../render/footer/text';
 import { displayWidth } from '../../render/layout';
 
@@ -40,6 +41,26 @@ export function rowRuleBottom(rows: number): number {
 /** 主体内容的最后一行（不含下方分隔线与键位提示）。 */
 export function rowBodyBottom(rows: number): number {
   return Math.max(0, rows - 3);
+}
+
+/**
+ * 页面标题行：层级标题加粗，右侧附加弱化后缀。
+ *
+ * 后缀（范围统计、未保存提示）放不下时整块让位给标题，避免标题被压成省略号；
+ * 后缀自身可再受比例上限约束，调用方给不出的上限按整行宽度处理。
+ */
+export function renderPageTitle(theme: FooterTheme, width: number, title: string, suffix = '', maxSuffixWidth = width): string {
+  const text = normalizeSingleLineText(suffix);
+  const right = text === '' ? '' : tokenText(theme, 'muted', clampPlainText(text, Math.max(0, Math.floor(maxSuffixWidth))));
+  const rightWidth = displayWidth(right);
+  const reserve = rightWidth > 0 && width - rightWidth - 2 >= 1 ? rightWidth + 2 : 0;
+  const heading = tokenText(theme, 'white', ansi.bold(clampPlainText(normalizeSingleLineText(title), Math.max(1, width - reserve))));
+
+  if (reserve === 0) {
+    return heading;
+  }
+
+  return `${heading}${' '.repeat(Math.max(0, width - displayWidth(heading) - rightWidth))}${right}`;
 }
 
 /** 组装页面布局：页面恒不显示光标，行数由调用方保证等于终端行数。 */

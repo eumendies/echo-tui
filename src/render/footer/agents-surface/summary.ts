@@ -8,7 +8,7 @@ import * as ansi from '../../../terminal/ansi';
 import { displayWidth, wrapTextToWidth, wrapWordsToWidth } from '../../layout';
 import { tokenText, type FooterTheme } from '../../colors';
 import { clampPlainTextKeepEnd, padVisibleText } from '../text';
-import { clampCellText, normalizeBlockText, normalizeSingleLineText } from './text';
+import { budgetRows, clampCellText, normalizeBlockText, normalizeSingleLineText } from '../cells';
 import { formatSource, resolveStatus } from './status';
 
 import type { AgentsCommandSummary } from '../../../types/command';
@@ -39,15 +39,6 @@ function summaryMetadata(summary: AgentsCommandSummary): string {
   const status = summary.status ? resolveStatus(summary.status) : undefined;
   const source = summary.sourceKind ? formatSource(summary.sourceKind) : '';
   return [status ? `${status.marker} ${status.label}` : '', source].filter(Boolean).join(' · ');
-}
-
-/** 行数超出预算时保留前 `budget - 1` 行，末行位置留给调用方的提示文案。 */
-function budgetRows<T>(rows: readonly T[], budget: number): {hidden: number; visible: T[]} {
-  if (budget <= 0) {
-    return {hidden: 0, visible: []};
-  }
-  const visible = rows.length > budget ? rows.slice(0, Math.max(0, budget - 1)) : [...rows];
-  return {hidden: rows.length - visible.length, visible};
 }
 
 /** 页面类摘要的行预算提示；卡片用另一套「更多」文案，因此只有页面两处共用。 */

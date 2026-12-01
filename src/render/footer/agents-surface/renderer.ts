@@ -11,7 +11,7 @@ import { clampPlainText, padVisibleText } from '../text';
 import { normalizeLineLimit } from '../window';
 import { surfaceHint } from '../surface-hints';
 import { projectAgentsBody, resolveAgentsListColumns } from './body';
-import { clampStyledParts, normalizeSingleLineText } from './text';
+import { clampStyledParts, normalizeSingleLineText } from '../cells';
 import { collectAgentsMessages, formatStats } from './status';
 
 import type { AgentsCommandSurface } from '../../../types/command';

@@ -128,6 +128,7 @@ export type {
   CommandMcpPromptInfo,
   CommandMcpServerFacts,
   CommandMcpServerInfo,
+  McpCommandServerSummary,
   McpCommandSurface,
   McpInventorySection,
   McpSurfaceView

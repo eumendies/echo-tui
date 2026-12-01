@@ -7,6 +7,11 @@ import { safeRenderWidth } from '../layout';
 
 export const PAGE_MIN_COLUMNS = 30; // 窄于此值只能显示一行尺寸提示。
 export const PAGE_MIN_ROWS = 14; // 矮于此值放不下页面外壳与一行主体。
+export const PAGE_MASTER_MIN_CONTENT_WIDTH = 87; // 主从双栏所需的最小正文宽度：/agents 与 /mcp 页面共用。
+export const PAGE_MASTER_DIVIDER_WIDTH = 3; // 两栏之间的 ` │ ` 固定占 3 列。
+export const PAGE_MASTER_LEFT_MIN_WIDTH = 28; // 左栏下限，保证名称与状态不被压成省略号。
+export const PAGE_MASTER_LEFT_MAX_WIDTH = 42; // 左栏上限，避免宽终端里列表被拉得过长。
+export const PAGE_MASTER_LEFT_RATIO = 0.38; // 左栏占正文宽度的比例，其余交给右栏。
 
 export type PageColumns = {
   margin: number; // 左右页边距列数。
@@ -32,4 +37,29 @@ export function calculatePageColumns(columns: number): PageColumns {
 /** 页面是否窄或矮到只能显示一行尺寸提示。 */
 export function isPageTooSmall(columns: number, rows: number): boolean {
   return safeRenderWidth(columns) < PAGE_MIN_COLUMNS || rows < PAGE_MIN_ROWS;
+}
+
+export type PageMasterColumns = {
+  leftWidth: number; // 左栏列宽。
+  rightWidth: number; // 右栏列宽；两栏之间的分隔列已扣除。
+};
+
+/**
+ * 主从双栏的列宽预算。
+ *
+ * 管理类页面（列表 + 详情/摘要）共用同一组断点与比例：同一终端下 `/agents` 与 `/mcp`
+ * 必须给出同一个分栏结论，否则一个分栏、另一个堆叠，看起来像渲染错误。
+ * 调用方仍各自决定「哪些视图才可能分栏」。
+ */
+export function resolvePageMasterColumns(contentWidth: number): PageMasterColumns | undefined {
+  if (contentWidth < PAGE_MASTER_MIN_CONTENT_WIDTH) {
+    return undefined;
+  }
+
+  const leftWidth = Math.min(
+    PAGE_MASTER_LEFT_MAX_WIDTH,
+    Math.max(PAGE_MASTER_LEFT_MIN_WIDTH, Math.floor((contentWidth - PAGE_MASTER_DIVIDER_WIDTH) * PAGE_MASTER_LEFT_RATIO))
+  );
+
+  return {leftWidth, rightWidth: Math.max(1, contentWidth - leftWidth - PAGE_MASTER_DIVIDER_WIDTH)};
 }

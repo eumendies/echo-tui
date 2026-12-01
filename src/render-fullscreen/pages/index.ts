@@ -10,12 +10,14 @@ import { copyPageBodyHeight, copyPageHasNotice } from '../../render/footer/copy-
 import { diffPageBodyHeight, diffPageHasNotice } from '../../render/footer/diff-surface/projection';
 import { resumePageBodyHeight } from '../../render/footer/resume-surface/preview';
 import { filePickerPageHasNotice, filePickerPagePreviewHeight } from '../../render/footer/file-picker-surface';
+import { mcpPageBodyHeight } from './mcp-page';
 import { usagePageBodyHeight } from '../../render/footer/usage-surface/page-windows';
 import { renderConfigPage } from './config-page';
 import { renderCopyPage } from './copy-page';
 import { renderConfirmPage } from './confirm-page';
 import { renderDiffPage } from './diff-page';
 import { renderFilePickerPage } from './file-picker-page';
+import { renderMcpPage } from './mcp-page';
 import { renderResumePage } from './resume-page';
 import { renderUsagePage } from './usage-page';
 
@@ -30,7 +32,7 @@ export type RenderPageSurfaceOptions = {
   view?: SurfaceViewSnapshot; // 当前 command session 的视图态。
 };
 
-const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents']);
+const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents', 'mcp']);
 
 /** 是否已有整屏页面实现；供组合根推导页面预算与断言分派一致。 */
 export function isPageSurface(kind: CommandSurface['kind']): boolean {
@@ -72,6 +74,11 @@ export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): nu
     return agentsPageBodyHeight(surface, rows);
   }
 
+  if (surface.kind === 'mcp') {
+    // 总览与清单多出栏头与栏头下的空行，主体高度因此各减一档。
+    return mcpPageBodyHeight(surface, rows);
+  }
+
   // 确认页既不滚动也不分页，可用高度只用于端口类型完整；给整屏高度，避免再引入一个魔法数。
   return Math.max(1, rows);
 }
@@ -108,6 +115,8 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
       return renderConfigPage(surface, renderOptions);
     case 'agents':
       return renderAgentsPage(surface, renderOptions);
+    case 'mcp':
+      return renderMcpPage(surface, renderOptions);
     default:
       return null;
   }

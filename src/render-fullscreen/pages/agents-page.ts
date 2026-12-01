@@ -12,12 +12,12 @@ import * as ansi from '../../terminal/ansi';
 import { activeBackground, resolveFooterTheme, tokenText, type FooterTheme } from '../../render/colors';
 import { projectAgentsBody, resolveAgentsListColumns, resolveRowIndex } from '../../render/footer/agents-surface/body';
 import { collectAgentsMessages, formatStats } from '../../render/footer/agents-surface/status';
-import { clampStyledParts, normalizeSingleLineText } from '../../render/footer/agents-surface/text';
+import { clampStyledParts, normalizeSingleLineText } from '../../render/footer/cells';
 import { calculatePageColumns, isPageTooSmall } from '../../render/footer/page-columns';
 import { surfaceHint } from '../../render/footer/surface-hints';
 import { clampPlainText } from '../../render/footer/text';
-import { displayWidth, safeRenderWidth } from '../../render/layout';
-import { createPageLayout, pageAlignRow, pageHeading, pageJoinColumns, ROW_TITLE, rowBodyBottom, rowHints, rowRuleBottom } from './page';
+import { safeRenderWidth } from '../../render/layout';
+import { createPageLayout, pageAlignRow, pageHeading, pageJoinColumns, renderPageTitle, ROW_TITLE, rowBodyBottom, rowHints, rowRuleBottom } from './page';
 
 import type { AgentsCommandSurface } from '../../types/command';
 import type { FooterLayout } from '../../types/render';
@@ -63,7 +63,13 @@ export function renderAgentsPage(surface: AgentsCommandSurface, options: PageSur
   // 栏宽与断点来自共享推导：同一终端下页面与卡片必须得到同一个分栏结论。
   const columns = resolveAgentsListColumns(surface, contentWidth);
 
-  lines[ROW_TITLE] = indent + renderTitle(surface, theme, contentWidth);
+  lines[ROW_TITLE] = indent + renderPageTitle(
+    theme,
+    contentWidth,
+    surface.title,
+    surface.mode === 'list' ? formatStats(surface) : '',
+    Math.floor(contentWidth * SUMMARY_STATS_MAX_RATIO)
+  );
   if (isList) lines[ROW_TABS] = indent + renderTabs(surface, theme, contentWidth);
   lines[ROW_RULE] = indent + tokenText(theme, 'frame', '─'.repeat(contentWidth));
   if (isList) lines[ROW_HEADS] = indent + renderHeads(surface, {columns, contentWidth}, theme);
@@ -109,19 +115,6 @@ export function renderAgentsPage(surface: AgentsCommandSurface, options: PageSur
     cursorRow: bodyTop + body.cursorRow,
     showCursor: true
   };
-}
-
-/** 标题行：层级标题加粗，列表层级右对齐范围统计；统计放不下时整块让位给标题。 */
-function renderTitle(surface: AgentsCommandSurface, theme: FooterTheme, width: number): string {
-  const stats = surface.mode === 'list' ? normalizeSingleLineText(formatStats(surface)) : '';
-  const right = stats === ''
-    ? ''
-    : tokenText(theme, 'muted', clampPlainText(stats, Math.max(0, Math.floor(width * SUMMARY_STATS_MAX_RATIO))));
-  const rightWidth = displayWidth(right);
-  const reserve = rightWidth > 0 && width - rightWidth - 2 >= 1 ? rightWidth + 2 : 0;
-  const title = tokenText(theme, 'white', ansi.bold(clampPlainText(normalizeSingleLineText(surface.title), Math.max(1, width - reserve))));
-  if (reserve === 0) return title;
-  return `${title}${' '.repeat(Math.max(0, width - displayWidth(title) - rightWidth))}${right}`;
 }
 
 /** 来源 Tab strip：当前范围整块底色高亮，其余范围弱化；放不下的范围整段丢弃。 */

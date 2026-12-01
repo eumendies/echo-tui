@@ -4,7 +4,7 @@
  * command 层只提供 `active`、`shadowed`、`project` 这类领域取值；状态标签、符号、
  * 语气与范围统计文案都在这里生成，卡片与整屏页面因此共用同一套词汇。
  */
-import { normalizeSingleLineText } from './text';
+import { normalizeSingleLineText } from '../cells';
 
 import type { AgentsCommandSurface, SurfaceBadge } from '../../../types/command';
 

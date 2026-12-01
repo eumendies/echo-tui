@@ -6,17 +6,18 @@
  */
 import * as ansi from '../../../terminal/ansi';
 import { displayWidth } from '../../layout';
-import { activeBackground, renderFocusBar, tokenText, type FooterTheme } from '../../colors';
+import { tokenText, type FooterTheme } from '../../colors';
 import { sectionTitle } from '../config-panel-rows';
 import { padVisibleText } from '../text';
 import { createSelectedWindowRows } from '../window';
 import {
-  calculateColumnGap,
-  calculateRightColumnWidth,
   clampCellText,
-  normalizeSingleLineText,
-  padLeftVisibleText
-} from './text';
+  normalizeFocusEntry,
+  padLeftVisibleText,
+  renderFocusableCell,
+  renderSelectableCell,
+  splitRowColumns
+} from '../cells';
 import { formatBadge, resolveStatus } from './status';
 
 import type {
@@ -36,36 +37,6 @@ const SECTION_LABELS: Record<AgentsCommandSection, string> = {
 /** 条目的主文本：事实与开关用 label，条目与动作用 title。 */
 export function entryLabel(focus: SurfaceFocusEntry): string {
   return focus.kind === 'fact' || focus.kind === 'toggle' ? focus.entry.label : focus.entry.title;
-}
-
-/** 外部文本可能带终端控制字符：只在渲染前清理主次文本，业务字段本身不改。 */
-export function normalizeEntry(focus: SurfaceFocusEntry): SurfaceFocusEntry {
-  if (focus.kind === 'fact') {
-    // 值与备注同样来自文件路径、诊断等外部文本，必须一起压成单行，
-    // 否则内嵌换行会让实际终端行数超出 footer 的预算计算。
-    return {
-      ...focus,
-      entry: {
-        ...focus.entry,
-        label: normalizeSingleLineText(focus.entry.label),
-        value: normalizeSingleLineText(focus.entry.value),
-        ...(focus.entry.note === undefined ? {} : {note: normalizeSingleLineText(focus.entry.note)})
-      }
-    };
-  }
-
-  if (focus.kind === 'toggle') {
-    return {...focus, entry: {...focus.entry, label: normalizeSingleLineText(focus.entry.label)}};
-  }
-
-  return {
-    ...focus,
-    entry: {
-      ...focus.entry,
-      title: normalizeSingleLineText(focus.entry.title),
-      ...(focus.entry.detail === undefined ? {} : {detail: normalizeSingleLineText(focus.entry.detail)})
-    }
-  };
 }
 
 /** 分区标题复用配置面板原语，保持管理面板之间一致的视觉层级。 */
@@ -98,27 +69,6 @@ export function renderRowCell(focus: SurfaceFocusEntry, active: boolean, content
   return renderFieldRowCell({id: focus.entry.id, label: focus.entry.label, value: ''}, active, contentWidth, theme);
 }
 
-type RowColumns = {
-  detailWidth: number; // 右列（状态、值或备注）可用列宽。
-  gapWidth: number; // 左右列之间的保留间隔。
-  labelWidth: number; // 左列（标签或名称）列宽。
-  prefix: string; // 焦点行留出焦点竖条后的行首缩进。
-  rowWidth: number; // 扣除焦点竖条后的整行宽度。
-};
-
-/**
- * 左右两列的公共列宽推导：列表单元格、工具多选行与字段行只有样式不同，列宽算法一致。
- *
- * `naturalLabelWidth` 由调用方给出，因为工具行要在标签前额外算上 `● ` 标记的宽度。
- */
-function splitRowColumns(contentWidth: number, active: boolean, naturalLabelWidth: number, detailText: string): RowColumns {
-  const rowWidth = Math.max(1, contentWidth - (active ? 1 : 0));
-  const prefix = active ? ' ' : '  ';
-  const detailWidth = calculateRightColumnWidth(displayWidth(detailText), naturalLabelWidth, rowWidth, displayWidth(prefix));
-  const labelWidth = Math.max(0, rowWidth - detailWidth);
-  return {detailWidth, gapWidth: calculateColumnGap(labelWidth, displayWidth(prefix), detailWidth), labelWidth, prefix, rowWidth};
-}
-
 /** 工具多选沿用 Skills surface 的实心/空心圆点，不使用复选框字形。 */
 export function renderToolRowCell(item: SurfaceItem, active: boolean, contentWidth: number, theme: FooterTheme): string {
   const detail = item.detail || '';
@@ -148,24 +98,6 @@ export function renderFieldRowCell(fact: SurfaceFact, active: boolean, contentWi
   return renderFocusableCell(body, active, contentWidth, theme);
 }
 
-/** 返回未加外框的可聚焦单元格，供全宽行与宽屏左栏共享。 */
-export function renderSelectableCell(
-  label: string,
-  description: string | undefined,
-  active: boolean,
-  width: number,
-  theme: FooterTheme,
-  token: 'accent' | 'danger' | 'warning' | 'success' | 'muted'
-): string {
-  const detail = description || '';
-  const {detailWidth, gapWidth, labelWidth, prefix} = splitRowColumns(width, active, displayWidth(label), detail);
-  const visibleLabel = clampCellText(label, Math.max(0, labelWidth - displayWidth(prefix) - gapWidth));
-  const labelText = tokenText(theme, active ? 'accentStrong' : token, active ? ansi.bold(visibleLabel) : visibleLabel);
-  const detailText = detailWidth > 0 ? ansi.dim(clampCellText(detail, detailWidth)) : '';
-  const body = `${padVisibleText(`${prefix}${labelText}`, labelWidth)}${padLeftVisibleText(detailText, detailWidth)}`;
-  return renderFocusableCell(body, active, width, theme);
-}
-
 /**
  * 列表单元格：左侧是名称，右侧是状态投影加附加标记。
  * Agent 与诊断行共用同一形状——诊断行只是没有标记，因此不需要单独的行原语。
@@ -193,20 +125,8 @@ export function renderListWindowCells(entries: SurfaceFocusEntry[], selectedInde
       const hint = clampCellText(`  ${entry.direction === 'up' ? '↑' : '↓'} ${entry.count} 更多`, width);
       return padVisibleText(ansi.dim(hint), width);
     }
-    return renderListCell(normalizeEntry(entry.item), entry.index === selectedIndex, width, theme);
+    return renderListCell(normalizeFocusEntry(entry.item), entry.index === selectedIndex, width, theme);
   });
-}
-
-/** 左右两栏逐行拼接：两侧各自补到列宽，中间放调用方提供的分隔串。 */
-export function composeColumns(left: string, right: string, leftWidth: number, rightWidth: number, divider: string): string {
-  return `${padVisibleText(left, leftWidth)}${divider}${padVisibleText(right, rightWidth)}`;
-}
-
-/** 焦点行加 `▌` 与整行底色；非焦点行只补到列宽。 */
-export function renderFocusableCell(body: string, active: boolean, width: number, theme: FooterTheme): string {
-  if (!active) return padVisibleText(body, width);
-  const rowWidth = Math.max(1, width - 1);
-  return `${renderFocusBar(theme)}${activeBackground(theme, padVisibleText(body, rowWidth))}`;
 }
 
 /** 供 body 层取分区标签；未知分区回落到原始标识。 */

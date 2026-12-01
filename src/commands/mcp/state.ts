@@ -1,8 +1,10 @@
 import {validateMcpConfigEditDraft} from '../../config/mcp-config';
+import {resolveFocusId} from '../../types/command';
 
 import type {
   CommandMcpInventoryItem,
   CommandMcpServerFacts,
+  McpCommandServerSummary,
   McpInventorySection,
   McpSurfaceView,
   SurfaceContent,
@@ -299,11 +301,83 @@ function validateDraft(draft: McpConfigEditDraft): McpConfigEditIssue[] {
   return validateMcpConfigEditDraft(draft);
 }
 
+/** 按 view 选择当前视图的内容集合；handler 与摘要投影共用同一份入口。 */
+function selectContent(data: McpPanelData): SurfaceContent {
+  switch (data.view) {
+    case 'overview':
+      return createOverviewContent(data);
+    case 'server':
+      return createServerContent(data);
+    case 'entries':
+      return createEntriesContent(data);
+    case 'entryDetail':
+      return createEntryDetailContent(data);
+    case 'inventory':
+      return createInventoryContent(data);
+    case 'discardConfirm':
+      return createConfirmContent(data, 'discard');
+    case 'deleteConfirm':
+      return createConfirmContent(data, 'delete');
+    case 'error':
+      return createErrorContent(data);
+  }
+}
+
+/** 总览行 id 形如 `server:<草稿 id>`；据它取回对应的草稿 server。 */
+function findServerByRowId(data: McpPanelData, rowId: string): McpServerEditDraft | undefined {
+  return data.draft.servers.find((server) => `server:${server.id}` === rowId);
+}
+
+const CAPABILITY_KEYS = ['tools', 'resources', 'prompts'] as const;
+
+/**
+ * 当前视图选中 server 的运行事实摘要。
+ *
+ * 总览按选中行取、server 视图取当前 server；焦点落在开关或动作行时缺省，
+ * 页面据此收起右栏，而不是猜测最近一次看过的 server。
+ */
+function createViewSummary(data: McpPanelData, content: SurfaceContent): McpCommandServerSummary | undefined {
+  if (data.view === 'overview') {
+    const rowId = resolveFocusId(content, data.overviewId);
+    return summarizeServer(data, findServerByRowId(data, rowId));
+  }
+
+  if (data.view === 'server') {
+    return summarizeServer(data, currentServer(data));
+  }
+
+  return undefined;
+}
+
+function summarizeServer(data: McpPanelData, server: McpServerEditDraft | undefined): McpCommandServerSummary | undefined {
+  if (!server) {
+    return undefined;
+  }
+
+  const facts = getServerFacts(data, server);
+  const base = {enabled: data.draft.enabled && server.enabled, name: server.name, transport: server.transport};
+
+  if (!facts || !facts.initialized) {
+    return {...base, capabilities: [], diagnostics: facts?.diagnostics ?? [], initialized: false};
+  }
+
+  return {
+    ...base,
+    capabilities: CAPABILITY_KEYS.filter((key) => facts.capabilities[key]),
+    counts: {prompts: facts.promptCount, resources: facts.resourceCount, templates: facts.resourceTemplateCount, tools: facts.toolCount},
+    diagnostics: facts.diagnostics,
+    initialized: true,
+    readOnlyToolCount: facts.readOnlyToolCount
+  };
+}
+
 export {
   CONFIRM_ACCEPT_ID,
   CONFIRM_CANCEL_ID,
   SECRET_MASK,
   SAVE_ROW_ID,
+  createViewSummary,
+  selectContent,
   createDraftFingerprint,
   createServerSummary,
   currentEntryDefinition,
@@ -312,6 +386,7 @@ export {
   createEntriesContent,
   createEntryDetailContent,
   createErrorContent,
+  findServerByRowId,
   createInventoryContent,
   createOverviewContent,
   createServerContent,

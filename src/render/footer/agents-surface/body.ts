@@ -6,12 +6,14 @@
  * 因此两种呈现共享同一份窗口与分区逻辑，只在几何上不同。
  */
 import * as ansi from '../../../terminal/ansi';
+import { composeColumns, normalizeFocusEntry } from '../cells';
+import { resolvePageMasterColumns } from '../page-columns';
 import { createSelectedWindowRows } from '../window';
 import { resolveSelectionIndex } from '../../../types/command';
-import { composeColumns, entryLabel, normalizeEntry, renderEmptyCell, renderListWindowCells, renderRowCell, renderSectionTitle, sectionLabelOf } from './rows';
+import { entryLabel, renderEmptyCell, renderListWindowCells, renderRowCell, renderSectionTitle, sectionLabelOf } from './rows';
 import { renderSummaryBodyCells, renderSummaryCells, renderSummaryCellsWrapped } from './summary';
 import { renderEditingFieldCell, renderInstructionsEditorCells } from './editor';
-import { normalizeEditorText } from './text';
+import { normalizeEditorText } from '../cells';
 
 import type { AgentsCommandSurface } from '../../../types/command';
 import type { FooterTheme } from '../../colors';
@@ -23,12 +25,6 @@ export type AgentsBodyProjection = {
   showCursor: boolean; // 文本编辑态才显示真实终端光标。
 };
 
-// 列表改为主从双栏所需的最小正文宽度：卡片与整屏页面同源，避免页面在更窄处提前分栏。
-const AGENTS_WIDE_CONTENT_MIN_WIDTH = 87;
-const LIST_DIVIDER_WIDTH = 3; // 两栏之间的 ` │ ` 固定占 3 列。
-const LIST_LEFT_MAX_WIDTH = 42; // 左栏上限，避免宽终端里列表被拉得过长。
-const LIST_LEFT_MIN_WIDTH = 28; // 左栏下限，保证名称与状态至少不被压成省略号。
-const LIST_LEFT_RATIO = 0.38; // 左栏占正文宽度的比例，其余交给摘要。
 const SUMMARY_BODY_MIN_ROWS = 4; // 正文块存在时优先保留的行数（含标签行），避免被长摘要挤没。
 
 /** 左右分栏的几何：右侧宽度为 0 表示该呈现方式不分栏。 */
@@ -46,12 +42,11 @@ export type AgentsListColumns = {
  * 因此调用方不必重复判断。
  */
 export function resolveAgentsListColumns(surface: AgentsCommandSurface, contentWidth: number): {leftWidth: number; rightWidth: number} | undefined {
-  if (surface.mode !== 'list' || !surface.summary || contentWidth < AGENTS_WIDE_CONTENT_MIN_WIDTH) {
+  if (surface.mode !== 'list' || !surface.summary) {
     return undefined;
   }
 
-  const leftWidth = Math.min(LIST_LEFT_MAX_WIDTH, Math.max(LIST_LEFT_MIN_WIDTH, Math.floor((contentWidth - LIST_DIVIDER_WIDTH) * LIST_LEFT_RATIO)));
-  return {leftWidth, rightWidth: Math.max(1, contentWidth - leftWidth - LIST_DIVIDER_WIDTH)};
+  return resolvePageMasterColumns(contentWidth);
 }
 
 export type AgentsBodyOptions = {
@@ -183,7 +178,7 @@ function projectRowsWindow(
     }
 
     const active = windowRow.index === selectedIndex;
-    const focus = normalizeEntry(windowRow.item);
+    const focus = normalizeFocusEntry(windowRow.item);
     if (showSections && focus.group && focus.group !== previousSection) {
       cells.push(renderSectionTitle(sectionLabelOf(focus.group), contentWidth, theme));
     }
