@@ -110,8 +110,8 @@ const SURFACE_GOLDEN = {
   },
   'hooks-entries': {
     48: '905a4470ce7fe6b316d8b8985fc972397171b486',
-    80: '052598f8200e5d53e5ec60a4238bf0b576294c4b',
-    120: '1e71a67d1aab61df0deda4a559217a2280461e4b',
+    80: 'a1a977d0a1cbcdf0b5ddc05e8d12d95400d1b7cf',
+    120: 'bca7a183c3b0a259c84eea425807e150f4e6af09',
   },
   'hooks-entry-detail': {
     48: 'b3be5a7007f5d1b4f63b5ac2cd3d749cd5df7b96',
@@ -119,9 +119,9 @@ const SURFACE_GOLDEN = {
     120: '61b912201abc1073d9d2ff467d4e0142db1a488e',
   },
   'hooks-events': {
-    48: '3535d787a765421613d67c8be80d4a7fcb8dab9e',
-    80: '503992fa70aa8c97c0f5833bf822af1dba243ac5',
-    120: '92fcceb87fb7f74af1a020bd80afa7af4a1a9b4b',
+    48: 'b27db6d06c9ceb10cc4ec2fa5d12ddeb6ab770b7',
+    80: '118fe45f00b207df5ea74524f1ee66dce80351a0',
+    120: '752dae4ef0479d06b5b9db1da825988ba5167f3a',
   },
   'info': {
     48: '3c26414d06171fc635f32234b50878d2f44af3c8',

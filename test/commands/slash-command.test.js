@@ -3461,6 +3461,10 @@ test('hooksCommandHandler opens, edits, saves, and cancels draft state', () => {
   hooksCommandHandler.handleEvent(cancelSession, {type: INPUT_EVENTS.MOVE_DOWN}, cancel.host);
   hooksCommandHandler.handleEvent(cancel.host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, cancel.host);
   hooksCommandHandler.handleEvent(cancel.host.session.getActive(), {type: INPUT_EVENTS.TEXT, value: ' '}, cancel.host);
+  // 条目列表是二级菜单：第一次 Esc 只退回事件总览，第二次才放弃草稿并关闭面板。
+  hooksCommandHandler.handleEvent(cancel.host.session.getActive(), {type: INPUT_EVENTS.ESCAPE}, cancel.host);
+  assert.equal(cancel.calls.sessionCloses, 0);
+  assert.equal(cancel.host.session.getActive().surface.mode, 'events');
   hooksCommandHandler.handleEvent(cancel.host.session.getActive(), {type: INPUT_EVENTS.ESCAPE}, cancel.host);
   assert.equal(cancel.calls.sessionCloses, 1);
   assert.equal(cancel.calls.savedHookDrafts.length, 0);

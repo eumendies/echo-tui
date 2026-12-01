@@ -100,6 +100,12 @@ export class HooksCommandHandler implements CommandHandler<HooksManageData> {
         return undefined;
       }
 
+      // 条目列表属于事件总览的下一层：Esc 只退回上一层，草稿随 data 一起保留。
+      if (data.mode === 'entries') {
+        this.updateSession(host, {...data, detailIndex: 0, entryIndex: 0, error: undefined, mode: 'events', test: undefined});
+        return undefined;
+      }
+
       host.session.close();
       return undefined;
     }

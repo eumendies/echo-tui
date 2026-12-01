@@ -267,17 +267,18 @@ function agentsHint(surface: AgentsCommandSurface): string {
  * 仍得到完整提示（卡片自己按内宽裁剪），因此两处的可见输出都不会被对方约束。
  */
 function hooksHint(surface: HooksCommandSurface, width = Number.POSITIVE_INFINITY): string {
-  return candidatesFor(surface).find((hint) => displayWidth(hint) <= width) ?? 'Esc 取消';
+  const candidates = candidatesFor(surface);
+  return candidates.find((hint) => displayWidth(hint) <= width) ?? candidates[candidates.length - 1];
 }
 
 /** 提示候选串：从全量排到只留主操作，取第一条放得下的。 */
 function candidatesFor(surface: HooksCommandSurface): string[] {
   if (surface.mode === 'events') {
     return [
-      '↑/↓ 选择事件 · Enter 查看 Hook · Esc 取消',
-      '↑/↓ 选择 · Enter 查看 · Esc 取消',
+      '↑/↓ 选择事件 · Enter 查看 Hook · Esc 关闭',
+      '↑/↓ 选择 · Enter 查看 · Esc 关闭',
       '↑/↓ 选择 · Enter 查看',
-      'Esc 取消'
+      'Esc 关闭'
     ];
   }
 
@@ -310,11 +311,11 @@ function candidatesFor(surface: HooksCommandSurface): string[] {
   }
 
   return [
-    '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 取消',
+    '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 返回',
     '↑/↓ 选择 · Enter 执行 · d 删除 · t 测试 · Esc',
     'Enter 执行 · d 删除 · t 测试 · Esc',
     'd 删除 · t 测试 · Esc',
-    'Esc 取消'
+    'Esc 返回'
   ];
 }
 

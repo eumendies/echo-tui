@@ -303,9 +303,9 @@ test('状态行按错误、synthetic test、配置诊断的优先级取值', () 
 test('键位提示按可用列数降级，inline 卡片仍拿完整提示', () => {
   const surface = createEntriesSurface();
 
-  assert.equal(surfaceHint(surface), '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 取消');
+  assert.equal(surfaceHint(surface), '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 返回');
   assert.equal(surfaceHint(surface, {width: 41}), 'Enter 执行 · d 删除 · t 测试 · Esc');
-  assert.equal(surfaceHint(createEventsSurface(), {width: 41}), '↑/↓ 选择事件 · Enter 查看 Hook · Esc 取消');
+  assert.equal(surfaceHint(createEventsSurface(), {width: 41}), '↑/↓ 选择事件 · Enter 查看 Hook · Esc 关闭');
   assert.equal(surfaceHint(createDetailSurface(), {width: 41}), '↑/↓ 移动 · ←/→ 滚动 · Enter 编辑 · Esc');
   assert.equal(surfaceHint(createDetailSurface({editTarget: 'command'}), {width: 41}), '编辑命令 · Enter 确认 · Esc 返回');
 
