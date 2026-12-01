@@ -7,7 +7,7 @@ import { renderCopySurface } from './copy-surface/renderer';
 import { renderDiffSurface } from './diff-surface/renderer';
 import { renderFilePickerSurface } from './file-picker-surface';
 import { renderHooksSurface } from './hooks-surface';
-import { renderAgentsSurface } from './agents-surface';
+import { renderAgentsSurface } from './agents-surface/renderer';
 import { renderMcpSurface } from './mcp-surface';
 import { renderMemorySurface } from './memory-surface';
 import { renderResumeSurface } from './resume-surface/renderer';

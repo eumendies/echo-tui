@@ -7,7 +7,8 @@ import {
   GENERAL_SUBAGENT_TOOL_CEILING,
   READONLY_SUBAGENT_TOOL_CEILING
 } from '../agent/subagent/definition';
-import {SUBAGENT_EFFORT_POLICIES} from '../agent/subagent/manifest';
+import {MAX_CUSTOM_SUBAGENT_BODY_BYTES, MAX_CUSTOM_SUBAGENT_DESCRIPTION_CODE_POINTS, SUBAGENT_EFFORT_POLICIES} from '../agent/subagent/manifest';
+import {MAX_SUBAGENT_NAME_CODE_POINTS, isBuiltinSubagentName, isValidSubagentName} from '../agent/subagent/name';
 import {selectSubagentEnablement} from '../agent/subagent/settings';
 
 import type {ComposerState} from '../types/composer';
@@ -98,6 +99,7 @@ const AGENTS_TABS: AgentsCommandSurface['tabs'] = [
 const CUSTOM_FORM_ROW_IDS = ['name', 'description', 'model', 'effort', 'capability', 'tools', 'skills', 'mcp', 'instructions', 'save', 'cancel'] as const;
 const BUILTIN_FORM_ROW_IDS = ['policy', 'model', 'effort', 'skills', 'save', 'remove', 'cancel'] as const;
 const NEXT_TURN_FEEDBACK = '✓ 已保存，将在下一次 assistant turn 生效';
+const INSTRUCTIONS_PREVIEW_MAX_CHARS = 1200; // 列表摘要只带正文预览：整篇 instructions 可达 32 KB。
 
 /** 把 controller 状态投影为与文件系统完全隔离的 Agents surface 快照。 */
 function createAgentsSurface(data: AgentsManageData): AgentsCommandSurface {
@@ -336,6 +338,8 @@ function createListSummary(data: AgentsManageData, selectedId: string): AgentsCo
       ...(description ? {description} : {}),
       diagnostics: item.diagnostics.map((diagnostic) => diagnostic.message),
       fields,
+      // 内置 prompt 由代码拥有、不在快照里，因此只有可解析的自定义定义才带正文预览。
+      ...(draft?.instructions ? {instructionsPreview: previewInstructions(draft.instructions)} : {}),
       sourceKind: item.sourceKind,
       status: item.status,
       title: item.name
@@ -477,8 +481,7 @@ function loadEnablement(data: AgentsManageData, name: string): AgentsEnablement 
 function createCustomFormContent(data: AgentsManageData): SurfaceContent {
   const form = data.customForm!;
   const draft = form.draft;
-  const ceiling = new Set(getToolCeiling(draft.capability));
-  const disallowed = draft.tools.filter((tool) => !ceiling.has(tool));
+  const disallowed = findDisallowedTools(draft);
   return {entries: [
     {group: 'identity', kind: 'fact', entry: {id: 'name', label: 'name', value: draft.name || '<必填>', readonly: form.kind === 'edit'}},
     {group: 'identity', kind: 'fact', entry: {id: 'description', label: 'description', value: draft.description || '<必填>'}},
@@ -1013,6 +1016,20 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
     this.update(host, {...data, customForm: {draft: cloneDraft(draft), original: cloneDraft(draft), fieldIndex: 0, fingerprint, kind, returnMode, scope}, builtinForm: undefined, mode: 'form', selectedId: '', error: undefined, feedback: undefined});
   }
 
+  /**
+   * 字段级校验失败时把原因写进 error 行并停在表单；通过时返回 false 让调用方继续。
+   *
+   * `patch` 用于顺带清掉已经打开的确认页：保存路径从确认页回到表单时不再显示旧确认。
+   */
+  private rejectInvalidDraft(data: AgentsManageData, form: AgentsCustomForm, host: CommandHost, patch: Partial<AgentsManageData> = {}): boolean {
+    const invalid = validateCustomDraft(form);
+    if (invalid === undefined) {
+      return false;
+    }
+    this.update(host, {...data, ...patch, error: invalid});
+    return true;
+  }
+
   /** 来源异常时留在详情并报告原因，不进入无法保存或修复的只读表单。 */
   private beginBuiltinForm(data: AgentsManageData, scope: AgentManagementScope, name: BuiltinSubagentName, host: CommandHost): void {
     const source = data.snapshot.overrides.find((candidate) => candidate.sourceKind === scope);
@@ -1027,6 +1044,7 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
 
   private beginCreateConfirmation(data: AgentsManageData, host: CommandHost): void {
     const form = data.customForm!;
+    if (this.rejectInvalidDraft(data, form, host)) return;
     const validation = host.agents.validate(form.scope, form.draft.name, toManifest(form.draft));
     if (!validation.ok) {
       this.update(host, {...data, error: formatMutationError(validation)});
@@ -1064,6 +1082,8 @@ export class AgentsCommandHandler implements CommandHandler<AgentsManageData> {
         this.handleEscape(data, host);
         return;
       }
+      // 字段级问题先拦在本地：存储层只回 manifest 码与英文，用户看不出该改哪个字段。
+      if (this.rejectInvalidDraft(data, custom, host, {confirm: undefined, mode: 'form'})) return;
       if (custom.kind === 'edit' && !custom.fingerprint) {
         this.update(host, {...data, error: '缺少打开文件时的内容指纹，请返回列表刷新。'});
         return;
@@ -1122,6 +1142,42 @@ function createEmptyDraft(): AgentsCommandDraft {
   return {capability: 'readonly', description: '', effort: 'inherit', instructions: '', mcp: false, name: '', tools: ['read_files', 'glob', 'grep']};
 }
 
+/**
+ * 表单草稿的字段级校验：只拦「用户能立刻改掉」的问题。
+ *
+ * 受控写入端口用文件级校验兜底，序列化失败只会折成通用的 `invalid_manifest`，
+ * 因此必填项、保留名与能力上限这类能定位到字段的问题必须在落盘前用中文说明。
+ */
+function validateCustomDraft(form: AgentsCustomForm): string | undefined {
+  const draft = form.draft;
+  if (form.kind === 'create') {
+    if (!isValidSubagentName(draft.name)) {
+      return `name 必填：小写字母或数字开头，只能包含小写字母、数字、连字符或下划线（最多 ${MAX_SUBAGENT_NAME_CODE_POINTS} 字符）`;
+    }
+    if (isBuiltinSubagentName(draft.name)) {
+      return `name「${draft.name}」是内置 Agent 保留名，请换一个名称`;
+    }
+  }
+  const description = draft.description.trim();
+  if (description === '') {
+    return 'description 必填：一句话说明这个 Agent 能做什么';
+  }
+  if (Array.from(description).length > MAX_CUSTOM_SUBAGENT_DESCRIPTION_CODE_POINTS) {
+    return `description 最多 ${MAX_CUSTOM_SUBAGENT_DESCRIPTION_CODE_POINTS} 字符`;
+  }
+  if (draft.instructions.trim() === '') {
+    return 'instructions 必填：这是 Agent 的角色正文';
+  }
+  if (Buffer.byteLength(draft.instructions, 'utf8') > MAX_CUSTOM_SUBAGENT_BODY_BYTES) {
+    return `instructions 超过 ${MAX_CUSTOM_SUBAGENT_BODY_BYTES} 字节上限`;
+  }
+  const disallowed = findDisallowedTools(draft);
+  if (disallowed.length > 0) {
+    return `${draft.capability === 'readonly' ? '只读' : '通用'}能力不允许这些工具：${disallowed.join(', ')}；请先在 Tools 取消勾选`;
+  }
+  return undefined;
+}
+
 function fromManifest(name: string, manifest: Readonly<CustomSubagentManifest>): AgentsCommandDraft {
   return {name, capability: manifest.capability, description: manifest.description, effort: manifest.effort, instructions: manifest.instructions, mcp: manifest.mcp, ...(manifest.modelProfileId ? {modelProfileId: manifest.modelProfileId} : {}), ...(manifest.skillNames !== undefined ? {skillNames: [...manifest.skillNames]} : {}), tools: [...manifest.tools]};
 }
@@ -1142,6 +1198,21 @@ function getDraftSkillNames(data: AgentsManageData): string[] | undefined {
 
 function getToolCeiling(capability: AgentsCommandDraft['capability']): string[] {
   return [...(capability === 'readonly' ? READONLY_SUBAGENT_TOOL_CEILING : GENERAL_SUBAGENT_TOOL_CEILING)];
+}
+
+/** 草稿中超出当前 capability 上限的工具：表单提示、工具多选标记与落盘前校验共用。 */
+function findDisallowedTools(draft: AgentsCommandDraft): string[] {
+  const ceiling = new Set(getToolCeiling(draft.capability));
+  return draft.tools.filter((tool) => !ceiling.has(tool));
+}
+
+/** 列表摘要携带的正文预览：超出上限时截断并标注剩余字符数，避免每帧折行整篇正文。 */
+function previewInstructions(instructions: string): string {
+  if (instructions.length <= INSTRUCTIONS_PREVIEW_MAX_CHARS) {
+    return instructions;
+  }
+  const chars = Array.from(instructions);
+  return `${chars.slice(0, INSTRUCTIONS_PREVIEW_MAX_CHARS).join('')}\n… 其余 ${chars.length - INSTRUCTIONS_PREVIEW_MAX_CHARS} 字符未预览`;
 }
 
 function cycleOptionalValue(current: string | undefined, values: string[], direction: number): string | undefined {

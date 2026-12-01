@@ -203,6 +203,61 @@ export function wrapText(text: string, width: number, prefix = ''): string[] {
 }
 
 /**
+ * 按词折行：在空白处分词，尽量不把英文单词或路径拦腰截断。
+ *
+ * 前缀语义与 `wrapTextToWidth` 一致（每行都带 `prefix`，且计入可用宽度）；
+ * 单个词比整行还宽时退回逐 grapheme 折行，保证长路径、长标识也不会越界。
+ */
+export function wrapWordsToWidth(text: string, usableWidth: number, prefix = ''): string[] {
+  const safeWidth = Math.max(1, Math.floor(usableWidth));
+  const prefixWidth = displayWidth(prefix);
+  const lines: string[] = [];
+
+  for (const sourceLine of text.split('\n')) {
+    let line = prefix;
+    let column = prefixWidth;
+
+    for (const token of sourceLine.split(/(\s+)/u)) {
+      if (token === '') continue;
+      const isSpace = /^\s+$/u.test(token);
+      const segment = isSpace ? ' ' : token;
+      const segmentWidth = displayWidth(segment);
+
+      if (column + segmentWidth > safeWidth && column > prefixWidth) {
+        lines.push(line);
+        line = prefix;
+        column = prefixWidth;
+        // 折行处的空白直接丢弃，避免续行以空格开头。
+        if (isSpace) continue;
+      }
+
+      if (column + segmentWidth <= safeWidth) {
+        line += segment;
+        column += segmentWidth;
+        continue;
+      }
+
+      for (const char of splitGraphemes(segment)) {
+        let widthOfChar = char === '\t' ? tabWidthAt(column) : charWidth(char);
+        if (column + widthOfChar > safeWidth && column > prefixWidth) {
+          lines.push(line);
+          line = prefix;
+          column = prefixWidth;
+          widthOfChar = char === '\t' ? tabWidthAt(column) : charWidth(char);
+        }
+
+        line += char === '\t' ? ' '.repeat(widthOfChar) : char;
+        column += widthOfChar;
+      }
+    }
+
+    lines.push(line);
+  }
+
+  return lines.length > 0 ? lines : [prefix];
+}
+
+/**
  * 按精确可用宽度折行，不做终端安全列扣减；供已经自行预留边界的框内文本使用。
  */
 export function wrapTextToWidth(text: string, usableWidth: number, prefix = ''): string[] {

@@ -25,6 +25,7 @@ export type AgentsCommandSummary = {
   description?: string; // Agent 定义描述或动作说明；诊断文本只出现在 diagnostics。
   diagnostics: string[]; // 当前选中物理项的有界诊断；无诊断时为空数组。
   fields: AgentsCommandSummaryField[]; // 按重要性排序的策略、权限与来源字段。
+  instructionsPreview?: string; // 选中定义的有界正文预览；只在空间充裕的呈现方式里折行显示。
   sourceKind?: 'builtin' | AgentManagementScope; // Agent 或 scope 动作对应的来源层级。
   status?: string; // 当前选中 Agent 的 canonical 状态，renderer 负责本地化显示。
   title: string; // 摘要标题，通常是 Agent 名称或动作名称。

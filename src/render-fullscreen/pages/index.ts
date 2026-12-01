@@ -4,6 +4,7 @@
  * 呈现方式是渲染后端的决定，surface 数据与 command handler 都不携带该信息。
  */
 import { surfaceScrollDomain } from '../../render/footer/surface-metrics';
+import { agentsPageBodyHeight, renderAgentsPage } from './agents-page';
 import { configPageBodyHeight } from './config-page';
 import { copyPageBodyHeight, copyPageHasNotice } from '../../render/footer/copy-surface/preview';
 import { diffPageBodyHeight, diffPageHasNotice } from '../../render/footer/diff-surface/projection';
@@ -29,9 +30,11 @@ export type RenderPageSurfaceOptions = {
   view?: SurfaceViewSnapshot; // 当前 command session 的视图态。
 };
 
+const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents']);
+
 /** 是否已有整屏页面实现；供组合根推导页面预算与断言分派一致。 */
 export function isPageSurface(kind: CommandSurface['kind']): boolean {
-  return kind === 'resume' || kind === 'confirm' || kind === 'file_picker' || kind === 'usage' || kind === 'copy' || kind === 'diff' || kind === 'config';
+  return PAGE_SURFACE_KINDS.has(kind);
 }
 
 /** 页面呈现下内容区的可用行数；提示行会再让出一行，与渲染器的切片保持同源。 */
@@ -62,6 +65,11 @@ export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): nu
 
   if (surface.kind === 'config') {
     return configPageBodyHeight(rows);
+  }
+
+  if (surface.kind === 'agents') {
+    // 列表层级比子层级多一行栏头下的空行，主体高度因此各减一档。
+    return agentsPageBodyHeight(surface, rows);
   }
 
   // 确认页既不滚动也不分页，可用高度只用于端口类型完整；给整屏高度，避免再引入一个魔法数。
@@ -98,6 +106,8 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
       return renderDiffPage(surface, renderOptions);
     case 'config':
       return renderConfigPage(surface, renderOptions);
+    case 'agents':
+      return renderAgentsPage(surface, renderOptions);
     default:
       return null;
   }
