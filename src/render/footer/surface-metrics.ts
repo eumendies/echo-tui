@@ -7,6 +7,8 @@ import {calculateDiffPageDetailMaxScroll} from './diff-surface/projection';
 import {calculateDiffDetailMaxScroll} from './diff-surface/renderer';
 import {calculateFilePickerPagePreviewMaxScroll, calculateFilePickerPreviewMaxScroll} from './file-picker-surface';
 import {calculateHooksDetailMaxScroll} from './hooks-surface';
+import {memoryPageDetailWindowSize, projectMemoryDetailRows} from './memory-surface';
+import {calculatePageColumns} from './page-columns';
 import {calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePagePreviewWidth} from './resume-surface/preview';
 import {calculateResumePanelPreviewMaxScroll} from './resume-surface/renderer';
 import {calculateStatusNavigation} from './status-surface';
@@ -128,6 +130,17 @@ function surfaceScrollMetrics(surface: CommandSurface, viewport: SurfaceViewport
   if (surface.kind === 'hooks') {
     const maxScroll = calculateHooksDetailMaxScroll(surface, width, maxLines);
     return {domain, maxScroll, windowSize: Math.max(1, maxLines)};
+  }
+
+  if (surface.kind === 'memory') {
+    // 只有整屏页面的详情层支持正文滚动；offset 来自视图端口，上界与页面投影同源。
+    if (viewport.presentation !== 'page' || surface.detailContent === undefined) {
+      return {domain, maxScroll: 0, windowSize: 1};
+    }
+
+    const windowSize = memoryPageDetailWindowSize(surface, maxLines);
+    const rows = projectMemoryDetailRows(surface.detailContent, calculatePageColumns(width).contentWidth);
+    return {domain, maxScroll: Math.max(0, rows.length - windowSize), windowSize};
   }
 
   if (surface.kind === 'status') {

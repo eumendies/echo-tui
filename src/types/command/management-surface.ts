@@ -1,7 +1,7 @@
 import type {BackgroundTaskView} from '../background-task';
 import type {LifecycleHookDraftEntry, LifecycleHookEventName, LifecycleHookTestResult} from '../hooks';
 import type {AgentMemoryScope} from '../memory';
-import type {SurfaceContent} from './item';
+import type {SurfaceContent, SurfaceStatus} from './item';
 import type {SurfaceEntityId} from './selection';
 
 export type MemoryCommandSurfaceMode = 'list' | 'edit' | 'deleteConfirm';
@@ -22,8 +22,20 @@ export type MemoryItemCounts = {
 };
 
 export type MemoryCatalogForm = {
-  fields: {label: string; text: string; cursor: number}[];
+  fields: {label: string; text: string; cursor: number; multiline?: boolean}[]; // cursor 是 grapheme 下标；multiline 表示该字段按段落编辑。
   selectedIndex: number;
+};
+
+/**
+ * 列表层焦点条目的完整内容预览：列表行只有截断后的单行文本，右栏需要原文。
+ * 字段都是领域取值，范围与状态文案由渲染层本地化。
+ */
+export type MemoryCommandPreview = {
+  title?: string; // 有名称的实体（catalog）给出名称；记忆正文没有名称，渲染层使用固定标签。
+  text: string; // 完整正文或 catalog 描述；折行与截断由渲染层完成。
+  itemCount?: number; // catalog 内的条目数；非 catalog 条目缺省。
+  scope?: 'user' | 'global' | 'project'; // 条目所属范围；一级菜单与动作行缺省。
+  status?: SurfaceStatus; // 与列表行一致的启停状态。
 };
 
 export type MemoryCommandSurface = {
@@ -35,8 +47,10 @@ export type MemoryCommandSurface = {
   content: SurfaceContent; // 当前层级的事实、开关、条目与动作；列布局由渲染层自行决定。
   selectedId: SurfaceEntityId; // 当前焦点行的领域 id；行集合刷新后不复用位置。
   detailContent?: string; // 详情层正文原文，按宽度折行由渲染层完成。
-  // 一级类型的条目统计不再挂在 surface 上：计数已随条目 detail 下发，这里只保留数据层使用。
+  itemCounts?: MemoryItemCounts; // 一级菜单与副标题使用的 canonical 计数；inline 卡片仍读条目 detail。
+  preview?: MemoryCommandPreview; // 列表层焦点条目的完整内容；详情层用 detailContent，不重复投影。
   catalogForm?: MemoryCatalogForm; // catalog 新建/编辑的多字段表单状态。
+  editingId?: string; // 正在编辑的既有条目 id；缺省表示新建，供页面区分标题。
   editText?: string; // 普通编辑器的可见文本。
   editCursor?: number; // 普通编辑器的 grapheme 光标位置。
   error?: string; // 最近一次校验或持久化失败的中文说明。

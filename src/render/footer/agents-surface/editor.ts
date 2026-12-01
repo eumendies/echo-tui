@@ -9,14 +9,9 @@ import * as ansi from '../../../terminal/ansi';
 import { displayWidth } from '../../layout';
 import { activeBackground, renderFocusBar, tokenText, type FooterTheme } from '../../colors';
 import { clampPlainText, padVisibleText } from '../text';
-import { calculateColumnGap, calculateRightColumnWidth, clampCellText, splitEditorText } from '../cells';
+import { calculateColumnGap, calculateRightColumnWidth, clampCellText, projectSingleLineEditor, resolveCursorWindow, splitEditorText, splitLogicalRows } from '../cells';
 
 import type { AgentsCommandSurface } from '../../../types/command';
-
-export type EditorProjection = {
-  cursorColumn: number; // 投影文本内的可见光标列。
-  text: string; // 围绕光标裁剪后的单行文本。
-};
 
 export type AgentsEditorProjection = {
   cells: string[]; // 已着色、未加外框的正文行。
@@ -24,54 +19,6 @@ export type AgentsEditorProjection = {
   cursorRow: number; // 光标在 cells 内的行号。
   showCursor: boolean; // 编辑态为 true。
 };
-
-/** 把单行编辑内容裁剪到光标附近，并保持 grapheme 与终端列宽边界。 */
-export function projectSingleLineEditor(text: string, cursor: number, width: number): EditorProjection {
-  const chars = splitEditorText(text.replace(/\n/gu, ' '));
-  const cursorIndex = Math.min(Math.max(0, cursor), chars.length);
-  let start = cursorIndex;
-  while (start > 0) {
-    const candidate = chars.slice(start - 1, cursorIndex).join('');
-    const markerWidth = start - 1 > 0 ? 1 : 0;
-    if (displayWidth(candidate) + markerWidth > Math.max(0, width - 1)) break;
-    start -= 1;
-  }
-  const leftMarker = start > 0 ? '…' : '';
-  const before = chars.slice(start, cursorIndex).join('');
-  let end = cursorIndex;
-  while (end < chars.length) {
-    const candidate = chars.slice(start, end + 1).join('');
-    const rightMarkerWidth = end + 1 < chars.length ? 1 : 0;
-    if (displayWidth(leftMarker) + displayWidth(candidate) + rightMarkerWidth > width) break;
-    end += 1;
-  }
-  const rightMarker = end < chars.length ? '…' : '';
-  return {
-    cursorColumn: displayWidth(leftMarker) + displayWidth(before),
-    text: `${leftMarker}${chars.slice(start, end).join('')}${rightMarker}`
-  };
-}
-
-export function createLogicalLines(chars: string[], cursor: number): {cursorColumn: number; cursorRow: number; lines: string[]} {
-  const lines = [''];
-  let row = 0;
-  let cursorRow = 0;
-  let cursorColumn = 0;
-  for (let index = 0; index <= chars.length; index += 1) {
-    if (index === cursor) {
-      cursorRow = row;
-      cursorColumn = splitEditorText(lines[row]).length;
-    }
-    if (index === chars.length) break;
-    if (chars[index] === '\n') {
-      row += 1;
-      lines[row] = '';
-    } else {
-      lines[row] += chars[index];
-    }
-  }
-  return {cursorColumn, cursorRow, lines};
-}
 
 /**
  * 行内字段编辑态：保持右列对齐，并额外为行尾光标保留一列，防止光标落到外框或页边距上。
@@ -103,22 +50,20 @@ export function renderInstructionsEditorCells(
 ): AgentsEditorProjection {
   const clusters = splitEditorText(text);
   const cursor = Math.min(Math.max(0, surface.editCursor || 0), clusters.length);
-  const logical = createLogicalLines(clusters, cursor);
-  const fullVisibleCount = bodyBudget;
-  const provisionalStart = Math.min(Math.max(0, logical.cursorRow - fullVisibleCount + 1), Math.max(0, logical.lines.length - fullVisibleCount));
-  const showUpHint = provisionalStart > 0 && fullVisibleCount > 1;
-  const visibleCount = Math.max(1, fullVisibleCount - Number(showUpHint));
-  const start = Math.min(Math.max(0, logical.cursorRow - visibleCount + 1), Math.max(0, logical.lines.length - visibleCount));
-  const visible = logical.lines.slice(start, start + visibleCount);
+  // 卡片编辑器不折行：长行交给 `projectSingleLineEditor` 横向开窗，光标行内位置用 grapheme 下标。
+  const logical = splitLogicalRows(clusters, cursor);
+  const lines = logical.rows.map((row) => row.text);
+  const {start, visibleCount, showUpHint} = resolveCursorWindow(lines.length, logical.cursorRow, bodyBudget);
+  const visible = lines.slice(start, start + visibleCount);
   const cells = visible.map((line, index) => {
     const absoluteRow = start + index;
     const projected = absoluteRow === logical.cursorRow
-      ? projectSingleLineEditor(line, logical.cursorColumn, contentWidth)
+      ? projectSingleLineEditor(line, logical.cursorIndex, contentWidth)
       : {text: clampPlainText(line, contentWidth), cursorColumn: 0};
     return projected.text;
   });
-  const activeLine = logical.lines[logical.cursorRow] || '';
-  const activeProjection = projectSingleLineEditor(activeLine, logical.cursorColumn, contentWidth);
+  const activeLine = lines[logical.cursorRow] || '';
+  const activeProjection = projectSingleLineEditor(activeLine, logical.cursorIndex, contentWidth);
   if (showUpHint) cells.unshift(ansi.dim(`  ↑ ${start} 行`));
   return {
     cells,

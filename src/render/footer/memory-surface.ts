@@ -15,6 +15,7 @@ const MEMORY_MAX_VISIBLE = 8;
 
 const MEMORY_DETAIL_MAX_LINES = 10;
 const EDIT_CONTENT_COLUMN_OFFSET = 2;
+export const MEMORY_PAGE_DETAIL_LABEL_ROWS = 1; // 页面详情层的 `正文` 标签行。
 
 type BodyRenderResult = {
   rows: string[]; // 正文渲染行，已含边框列。
@@ -82,7 +83,7 @@ function renderBody(surface: MemoryCommandSurface, box: number, theme: FooterThe
 
 /** 详情正文按正文列宽折行并限高，保证尾部动作行始终可见。 */
 function renderDetailContent(content: string, box: number, theme: FooterTheme): string[] {
-  const lines = wrapTextToWidth(sanitizeTerminalText(content), contentWidth(box));
+  const lines = projectMemoryDetailRows(content, contentWidth(box));
   const visible = lines.slice(0, MEMORY_DETAIL_MAX_LINES);
   const rows = visible.map((text) => line(box, tokenText(theme, 'accent', text), theme));
 
@@ -91,6 +92,24 @@ function renderDetailContent(content: string, box: number, theme: FooterTheme): 
   }
 
   return rows;
+}
+
+/**
+ * 详情正文按给定列宽折行：卡片与页面的行数投影、页面滚动上界都读这一份，
+ * 否则同一段文本在两处会得到不同的行数。
+ */
+export function projectMemoryDetailRows(content: string, width: number): string[] {
+  return wrapTextToWidth(sanitizeTerminalText(content), width);
+}
+
+/** 详情底部的焦点动作行数：页面正文窗口与页面合成共用同一份口径。 */
+export function memoryDetailActionRows(surface: MemoryCommandSurface, bodyHeight: number): number {
+  return Math.max(1, Math.min(surface.content.entries.length, Math.max(0, bodyHeight - MEMORY_PAGE_DETAIL_LABEL_ROWS)));
+}
+
+/** 页面详情正文的可见行数：先让出 `正文` 标签行与底部的焦点条目行。 */
+export function memoryPageDetailWindowSize(surface: MemoryCommandSurface, bodyHeight: number): number {
+  return Math.max(1, bodyHeight - MEMORY_PAGE_DETAIL_LABEL_ROWS - memoryDetailActionRows(surface, bodyHeight));
 }
 
 /**

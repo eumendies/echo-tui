@@ -6,14 +6,18 @@
  * 否则 ANSI 序列会被逐字符截断逻辑误算。
  */
 import * as ansi from '../../terminal/ansi';
-import { displayWidth } from '../layout';
+import { charWidth, displayWidth } from '../layout';
 import { activeBackground, renderFocusBar, tokenText, type FooterTheme } from '../colors';
 import { padVisibleText } from './text';
 
-import type { SurfaceFocusEntry } from '../../types/command';
+import type { SurfaceFact, SurfaceFocusEntry } from '../../types/command';
 
 const LEFT_COLUMN_MAX_RATIO = 0.45; // 左列最多占可用宽度的比例，其余留给右值。
 const SPLIT_COLUMN_GAP = 2; // 左右列之间的固定间隔列数。
+const FIELD_LABEL_RATIO = 0.36; // 表单字段标签列占行宽的比例。
+const FIELD_LABEL_MIN_WIDTH = 9; // 标签列下限。
+const FIELD_LABEL_MAX_WIDTH = 22; // 标签列上限，超出后交给值列。
+export const FIELD_LABEL_GAP = 2; // 标签列与值列之间的固定间隔；管理页面共用同一列间距。
 
 export type RowColumns = {
   detailWidth: number; // 右列（状态、值或备注）可用列宽。
@@ -21,6 +25,23 @@ export type RowColumns = {
   labelWidth: number; // 左列（标签或名称）列宽。
   prefix: string; // 焦点行留出焦点竖条后的行首缩进。
   rowWidth: number; // 扣除焦点竖条后的整行宽度。
+};
+
+export type EditorProjection = {
+  cursorColumn: number; // 投影文本内的可见光标列。
+  text: string; // 围绕光标裁剪后的单行文本。
+};
+
+export type LogicalRow = {
+  start: number; // 该行首字符在 grapheme 序列中的下标。
+  text: string; // 该行的可见文本；折行模式下已按宽度断开。
+};
+
+export type LogicalRowsProjection = {
+  cursorColumn: number; // 光标在当前行内的可见列。
+  cursorIndex: number; // 光标在当前行内的 grapheme 下标。
+  cursorRow: number; // 光标所在的逻辑行。
+  rows: LogicalRow[]; // 按换行与可选折行切开的所有行。
 };
 
 /** 将外部文本中的终端控制字符替换为空格，业务行保持单行且不允许注入 ANSI/OSC。 */
@@ -200,4 +221,138 @@ export function budgetRows<T>(rows: readonly T[], budget: number): {hidden: numb
 
   const visible = rows.length > budget ? rows.slice(0, Math.max(0, budget - 1)) : [...rows];
   return {hidden: rows.length - visible.length, visible};
+}
+
+/**
+ * 单行编辑窗口：把缓冲裁剪到光标附近，并保持 grapheme 与终端列宽边界。
+ *
+ * 约定给光标右侧留一列余量（`width - 1`），因此调用方不必再为「光标压在边框上」单独处理。
+ * 多行缓冲按单行投影：换行先替换成空格。
+ */
+export function projectSingleLineEditor(text: string, cursor: number, width: number, reserveCursorColumns = 1): EditorProjection {
+  const chars = splitEditorText(text.replace(/\n/gu, ' '));
+  const cursorIndex = Math.min(Math.max(0, cursor), chars.length);
+  let start = cursorIndex;
+  const leftBudget = Math.max(0, width - Math.max(0, reserveCursorColumns));
+
+  while (start > 0) {
+    const candidate = chars.slice(start - 1, cursorIndex).join('');
+    const markerWidth = start - 1 > 0 ? 1 : 0;
+
+    if (displayWidth(candidate) + markerWidth > leftBudget) break;
+    start -= 1;
+  }
+
+  const leftMarker = start > 0 ? '…' : '';
+  const before = chars.slice(start, cursorIndex).join('');
+  let end = cursorIndex;
+
+  while (end < chars.length) {
+    const candidate = chars.slice(start, end + 1).join('');
+    const rightMarkerWidth = end + 1 < chars.length ? 1 : 0;
+
+    if (displayWidth(leftMarker) + displayWidth(candidate) + rightMarkerWidth > width) break;
+    end += 1;
+  }
+
+  const rightMarker = end < chars.length ? '…' : '';
+
+  return {
+    cursorColumn: displayWidth(leftMarker) + displayWidth(before),
+    text: `${leftMarker}${chars.slice(start, end).join('')}${rightMarker}`
+  };
+}
+
+/** 管理表单的定宽标签列：同一行宽下所有管理页面必须给出同一列宽。 */
+export function resolveFieldLabelWidth(rowWidth: number): number {
+  return Math.min(FIELD_LABEL_MAX_WIDTH, Math.max(FIELD_LABEL_MIN_WIDTH, Math.floor(rowWidth * FIELD_LABEL_RATIO)));
+}
+
+/**
+ * 多行编辑器按逻辑行切分：默认保留原始换行，给出 `wrapWidth` 时超宽行按 grapheme 折行。
+ * 光标同时给出行内 grapheme 下标（单行编辑器入参）与可见列（页面光标定位），
+ * 两种消费方因此不必各算一遍。
+ */
+export function splitLogicalRows(chars: readonly string[], cursor: number, wrapWidth?: number): LogicalRowsProjection {
+  const limit = wrapWidth === undefined ? Number.POSITIVE_INFINITY : Math.max(1, Math.floor(wrapWidth));
+  const rows: LogicalRow[] = [{text: '', start: 0}];
+  let column = 0;
+  let rowStart = 0;
+  let rowLength = 0; // 当前行的 grapheme 数，用于推算下一行首字符下标。
+
+  for (let index = 0; index < chars.length; index += 1) {
+    const char = chars[index];
+
+    if (char === '\n') {
+      rowStart = index + 1;
+      rowLength = 0;
+      rows.push({text: '', start: rowStart});
+      column = 0;
+      continue;
+    }
+
+    const size = charWidth(char);
+
+    if (column > 0 && column + size > limit) {
+      rowStart += rowLength;
+      rowLength = 0;
+      rows.push({text: '', start: rowStart});
+      column = 0;
+    }
+
+    const row = rows[rows.length - 1];
+    row.text += char;
+    rowLength += 1;
+    column += size;
+  }
+
+  const index = Math.min(Math.max(0, cursor), chars.length);
+  let cursorRow = 0;
+
+  for (let row = 0; row < rows.length; row += 1) {
+    if (rows[row].start > index) break;
+    cursorRow = row;
+  }
+
+  const cursorIndex = index - rows[cursorRow].start;
+  const cells = splitEditorText(rows[cursorRow].text);
+
+  return {
+    cursorColumn: displayWidth(cells.slice(0, cursorIndex).join('')),
+    cursorIndex,
+    cursorRow,
+    rows
+  };
+}
+
+/**
+ * 编辑器可见窗口：始终包含光标行，滚动时优先把光标行放在底部。
+ * 需要多让一行给「↑ N 行」提示时，`showUpHint` 与 `visibleCount` 已经扣好。
+ */
+export function resolveCursorWindow(rowCount: number, cursorRow: number, budget: number): {start: number; visibleCount: number; showUpHint: boolean} {
+  const limit = Math.max(1, budget);
+  const provisionalStart = Math.min(Math.max(0, cursorRow - limit + 1), Math.max(0, rowCount - limit));
+  const showUpHint = provisionalStart > 0 && limit > 1;
+  const visibleCount = Math.max(1, limit - Number(showUpHint));
+  const start = Math.min(Math.max(0, cursorRow - visibleCount + 1), Math.max(0, rowCount - visibleCount));
+  return {start, visibleCount, showUpHint};
+}
+
+/**
+ * 只读事实行：标签列固定、值列在剩余宽度内贴右。
+ *
+ * `/mcp` 的 server 表单与 `/memory` 的 catalog 元信息共用这一份，避免同一种「表单字段」
+ * 在两个管理页面里给出不同的列宽或对齐。
+ */
+export function renderFactCell(fact: SurfaceFact, active: boolean, width: number, theme: FooterTheme): string {
+  const prefix = active ? ' ' : '  ';
+  const rowWidth = Math.max(1, width - (active ? 1 : 0));
+  const labelWidth = resolveFieldLabelWidth(rowWidth);
+  const valueWidth = Math.max(0, rowWidth - displayWidth(prefix) - labelWidth - FIELD_LABEL_GAP);
+  const labelToken = fact.tone === 'danger' ? 'danger' : fact.tone === 'warning' ? 'warning' : fact.readonly ? 'muted' : 'accent';
+  const labelText = clampCellText(normalizeSingleLineText(fact.label), labelWidth);
+  const label = tokenText(theme, active ? 'accentStrong' : labelToken, active ? ansi.bold(labelText) : labelText);
+  const value = ansi.dim(padLeftVisibleText(clampCellText(normalizeSingleLineText(fact.value || '未设置'), valueWidth), valueWidth));
+  const body = `${padVisibleText(`${prefix}${label}`, displayWidth(prefix) + labelWidth)}${' '.repeat(FIELD_LABEL_GAP)}${value}`;
+  return renderFocusableCell(body, active, width, theme);
 }

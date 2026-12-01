@@ -45,7 +45,7 @@ Up 与 Down SHALL 只在当前层级的条目与动作之间移动焦点，Enter
 
 user memory 详情层与 agent item 详情层 SHALL 展示完整内容、启停开关、编辑动作和删除动作。agent catalog 详情层 SHALL 展示 catalog 名称、描述、启停状态和 item 列表，并 SHALL 提供新增 item、编辑 catalog、删除 catalog 三个动作。
 
-每个列表层 SHALL 常驻一个新增动作，使空列表也能通过激活该动作进入新建流程。删除 SHALL 只由删除动作触发，并 SHALL 进入包含“取消”和“删除”两个可聚焦选项的确认层，默认焦点 SHALL 落在“取消”。启停 SHALL 同时支持 Enter 与 Space，Space SHALL 作为开关和列表条目的快捷切换保留。disabled 对象 SHALL 保留在管理列表中。新增与编辑 SHALL 在 memory 卡片内使用可见真实终端光标维护草稿。
+每个列表层 SHALL 常驻一个新增动作，使空列表也能通过激活该动作进入新建流程。删除 SHALL 只由删除动作触发，并 SHALL 进入包含“取消”和“删除”两个可聚焦选项的确认层，默认焦点 SHALL 落在“取消”。启停 SHALL 同时支持 Enter 与 Space，Space SHALL 作为开关和列表条目的快捷切换保留。disabled 对象 SHALL 保留在管理列表中。新增与编辑 SHALL 在 memory 呈现（inline 卡片或 fullscreen 整屏页面）内使用可见真实终端光标维护草稿；整屏页面的详情层 SHALL 允许通过 `PgUp`/`PgDn` 翻页阅读完整正文，翻页 SHALL NOT 移动当前焦点，进入另一条记忆或返回列表时阅读位置 SHALL 归零。
 
 #### Scenario: 选择 memory 类型
 - **WHEN** 用户提交 `/memory`
@@ -76,57 +76,14 @@ user memory 详情层与 agent item 详情层 SHALL 展示完整内容、启停�
 - **THEN** 详情层 SHALL 展示未截断的完整内容
 - **THEN** 详情层 SHALL 提供启停开关、编辑动作和删除动作
 
+#### Scenario: 整屏页面翻页阅读正文
+- **WHEN** user memory 或 agent item 的正文行数超过整屏页面详情窗口
+- **THEN** 页面 SHALL 显示 `正文` 标签与当前可见行区间
+- **THEN** `PgUp`/`PgDn` SHALL 只改变阅读位置，不移动当前焦点
+- **THEN** 进入另一条记忆或返回列表后再次进入时，阅读位置 SHALL 从首行开始
+
 #### Scenario: 一级菜单统计全部 item
 - **WHEN** `/memory` 显示 global、project agent memory item count
-- **THEN** count SHALL 包含 enabled 和 disabled items
-
-#### Scenario: 浏览 agent catalog 和 item
-- **WHEN** 用户进入 agent memory 管理
-- **THEN** catalog 列表层 SHALL 显示 catalog 所属 global、project scope 和 enabled 状态
-- **THEN** 用户在选中 catalog 上按 Enter SHALL 进入 catalog 详情层
-- **THEN** catalog 详情层 SHALL 显示该 catalog 的全部 enabled 和 disabled items 及各自 enabled 状态
-- **THEN** catalog 详情层 SHALL 显示 catalog 名称、描述与启停状态
-
-#### Scenario: 编辑 agent catalog 和 item
-- **WHEN** 用户通过 catalog 详情层的编辑动作编辑 catalog 元数据，或通过 item 详情层的编辑动作编辑内容
-- **THEN** surface SHALL 在 memory 卡片内使用可见真实光标维护草稿
-- **THEN** 成功保存后 SHALL 刷新对应 catalog 或 item 列表并回到进入编辑前的层级
-
-#### Scenario: 切换 agent catalog 状态
-- **WHEN** 用户在 agent catalog 列表中对选中项按下 Space 或 Enter
-- **THEN** 系统 SHALL 持久化相反的 enabled 状态
-- **THEN** 当前 surface 和 `/memory` session cache SHALL 使用保存后的 catalog 列表更新
-
-#### Scenario: 切换 agent item 状态
-- **WHEN** 用户在 agent item 详情层或 agent item 列表中对选中项按下 Space 或触发展开开关
-- **THEN** 系统 SHALL 持久化相反的 enabled 状态并更新该 item 的 `updatedAt`
-- **THEN** 当前 surface 和 `/memory` session cache SHALL 使用保存后的 item 列表更新
-
-#### Scenario: 删除确认默认取消
-- **WHEN** 用户在详情层选择删除动作
-- **THEN** 系统 SHALL 打开包含“取消”和“删除”两个可聚焦选项的确认层
-- **THEN** 默认焦点 SHALL 落在“取消”
-- **THEN** 用户移动焦点到“删除”并按 Enter 后，系统 SHALL 执行删除
-- **THEN** 用户按 Esc SHALL 关闭确认层并保留原数据
-
-#### Scenario: 详情返回恢复父列表焦点
-- **WHEN** 用户从 user memory 详情、catalog 详情或 item 详情按 Esc 返回父列表
-- **THEN** 焦点 SHALL 落在进入详情前的同一实体
-- **THEN** 系统 SHALL NOT 把焦点重置到列表首项
-
-#### Scenario: 条目集合刷新后焦点不错位
-- **WHEN** 用户新增、删除或启停某一项后列表被重新读取
-- **THEN** 焦点 SHALL 继续指向同一实体，或在该实体消失时回落到已定义边界
-- **THEN** 系统 SHALL NOT 因条目位置变化把焦点移到相邻实体
-
-#### Scenario: 取消编辑不改变已保存数据
-- **WHEN** 用户正在编辑任一 user、agent memory 草稿并按下 Esc
-- **THEN** 系统 SHALL 丢弃未保存草稿并返回上一层
-- **THEN** 已保存的 memory 文件 SHALL 保持不变
-
-#### Scenario: 保存失败保留管理状态
-- **WHEN** user 或 agent memory mutation 无法保存
-- **THEN** 系统 SHALL 保持当前管理 surface 打开并显示可读错误
-- **THEN** 编辑操作的未保存草稿 SHALL 保留供用户修正或取消
-- **THEN** 启停失败 SHALL NOT 改变当前 surface 或 session cache 中的 enabled 状态
+- **THEN** 一级菜单 SHALL 统计包含 disabled 在内的全部条目
+- **THEN** 整屏页面 SHALL 以本地化单位呈现该计数，inline 卡片 SHALL 保持既有文案
 

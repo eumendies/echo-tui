@@ -14,9 +14,12 @@ import {
   budgetRows,
   clampCellText,
   composeColumns,
+  FIELD_LABEL_GAP,
   normalizeFocusEntry,
   normalizeSingleLineText,
-  padLeftVisibleText,
+  projectSingleLineEditor,
+  resolveFieldLabelWidth,
+  renderFactCell,
   renderFocusableCell,
   renderSelectableCell,
   splitEditorText
@@ -25,11 +28,11 @@ import { calculatePageColumns, isPageTooSmall, resolvePageMasterColumns } from '
 import { surfaceHint } from '../../render/footer/surface-hints';
 import { clampPlainText, padVisibleText } from '../../render/footer/text';
 import { createSelectedWindowRows } from '../../render/footer/window';
-import { charWidth, displayWidth, safeRenderWidth, wrapWordsToWidth } from '../../render/layout';
+import { displayWidth, safeRenderWidth, wrapWordsToWidth } from '../../render/layout';
 import { resolveSelectionIndex } from '../../types/command';
 import { createPageLayout, pageAlignRow, pageHeading, pageJoinColumns, renderPageTitle, ROW_RULE_TOP, ROW_TITLE, rowHints, rowRuleBottom } from './page';
 
-import type { McpCommandServerSummary, McpCommandSurface, McpSurfaceView, SurfaceFact, SurfaceFocusEntry } from '../../types/command';
+import type { McpCommandServerSummary, McpCommandSurface, McpSurfaceView, SurfaceFocusEntry } from '../../types/command';
 import type { FooterLayout } from '../../types/render';
 import type { PageSurfaceRenderOptions } from './page';
 
@@ -37,10 +40,6 @@ const ROW_SUBTITLE = 2; // 标题规则下的副标题行；内容为空时整�
 const ROW_HEADS = 4; // 两栏栏头；与正文之间再留一行空白。
 const PAGE_CHROME_ROWS = 7; // 标题、规则、副标题、空行、规则、状态行与提示行。
 const LIST_CHROME_ROWS = 9; // 分栏视图多出栏头与栏头下的空行。
-const FIELD_LABEL_RATIO = 0.36; // 表单字段标签列占行宽的比例。
-const FIELD_LABEL_MIN_WIDTH = 9; // 标签列下限。
-const FIELD_LABEL_MAX_WIDTH = 22; // 标签列上限，超出后交给值列。
-const FIELD_LABEL_GAP = 2; // 标签列与值列之间的固定间隔。
 const CAPABILITY_LABELS = {prompts: 'Prompts', resources: 'Resources', tools: 'Tools'} as const;
 
 type McpPageColumns = {
@@ -398,7 +397,7 @@ function renderFocusCell(surface: McpCommandSurface, focus: SurfaceFocusEntry, a
   }
 
   if (focus.kind === 'fact') {
-    return renderFieldCell(focus.entry, active, width, theme);
+    return renderFactCell(focus.entry, active, width, theme);
   }
 
   if (focus.kind === 'item') {
@@ -421,42 +420,20 @@ function renderFocusCell(surface: McpCommandSurface, focus: SurfaceFocusEntry, a
 }
 
 /**
- * 字段行：标签列宽度固定，值列在剩余宽度内贴右。
- *
- * 行宽拉到整屏后，若值紧跟标签，一眼看过去像停在页面中间；贴右后与动作行的提示、
- * inline 卡片的右列落在同一条右边线上，长值也只在值列预算内截断。
- */
-function renderFieldCell(fact: SurfaceFact, active: boolean, width: number, theme: FooterTheme): string {
-  const prefix = active ? ' ' : '  ';
-  const rowWidth = Math.max(1, width - (active ? 1 : 0));
-  const labelWidth = fieldLabelWidth(rowWidth);
-  const valueWidth = Math.max(0, rowWidth - displayWidth(prefix) - labelWidth - FIELD_LABEL_GAP);
-  const labelToken = fact.tone === 'warning' ? 'warning' : fact.readonly ? 'muted' : 'accent';
-  const labelText = clampCellText(normalizeSingleLineText(fact.label), labelWidth);
-  const label = tokenText(theme, active ? 'accentStrong' : labelToken, active ? ansi.bold(labelText) : labelText);
-  const value = ansi.dim(padLeftVisibleText(clampCellText(normalizeSingleLineText(fact.value || '未设置'), valueWidth), valueWidth));
-  const body = `${padVisibleText(`${prefix}${label}`, displayWidth(prefix) + labelWidth)}${' '.repeat(FIELD_LABEL_GAP)}${value}`;
-  return renderFocusableCell(body, active, width, theme);
-}
-
-function fieldLabelWidth(rowWidth: number): number {
-  return Math.min(FIELD_LABEL_MAX_WIDTH, Math.max(FIELD_LABEL_MIN_WIDTH, Math.floor(rowWidth * FIELD_LABEL_RATIO)));
-}
-
-/**
  * 编辑态：把缓冲画进值列并给出真实光标列。
  * 密钥缓冲只投影固定掩码，原文与长度都不交给布局；空缓冲显示占位说明而不是掩码。
  */
 function projectEditingCell(surface: McpCommandSurface, focus: SurfaceFocusEntry, width: number, theme: FooterTheme): {cell: string; cursorColumn: number} {
   const prefix = ' ';
   const rowWidth = Math.max(1, width - 1);
-  const labelWidth = fieldLabelWidth(rowWidth);
+  const labelWidth = resolveFieldLabelWidth(rowWidth);
   const valueWidth = Math.max(0, rowWidth - displayWidth(prefix) - labelWidth - FIELD_LABEL_GAP);
   const masked = surface.editMasked === true;
   const buffer = normalizeSingleLineText(surface.editText ?? '');
   const placeholder = masked && buffer === '' ? '留空不改动' : '';
   const text = placeholder !== '' ? placeholder : masked ? (buffer === '' ? '' : '••••') : buffer;
-  const window = projectEditWindow(text, placeholder !== '' ? 0 : splitEditorText(text).length, valueWidth);
+  // reserve 0：页面值列本来就贴着正文右边线，不需要再为光标留一列。
+  const window = projectSingleLineEditor(text, placeholder !== '' ? 0 : splitEditorText(text).length, valueWidth, 0);
   // 值与只读态一样贴右：输入时缓冲从右边线向左增长，光标始终在文本末尾。
   const leading = ' '.repeat(Math.max(0, valueWidth - displayWidth(window.text)));
   const labelText = focus.kind === 'fact' || focus.kind === 'toggle' ? focus.entry.label : focus.entry.title;
@@ -466,53 +443,8 @@ function projectEditingCell(surface: McpCommandSurface, focus: SurfaceFocusEntry
   return {
     cell: renderFocusableCell(body, true, width, theme),
     // 焦点行在 body 之前还有一列焦点竖条，光标列必须把它算进去。
-    cursorColumn: 1 + displayWidth(prefix) + labelWidth + FIELD_LABEL_GAP + leading.length + window.caretColumn
+    cursorColumn: 1 + displayWidth(prefix) + labelWidth + FIELD_LABEL_GAP + leading.length + window.cursorColumn
   };
-}
-
-/**
- * 单行编辑窗口：从光标向前保留尽量多的字符，超宽时丢弃开头并补省略号。
- * 光标列相对窗口起点，调用方再加上前缀、标签列与间隔即得到整行光标列。
- */
-function projectEditWindow(text: string, caretIndex: number, width: number): {text: string; caretColumn: number} {
-  const safeWidth = Math.max(0, Math.floor(width));
-
-  if (safeWidth === 0) {
-    return {text: '', caretColumn: 0};
-  }
-
-  const chars = splitEditorText(text);
-  const caret = Math.min(Math.max(0, caretIndex), chars.length);
-  let start = caret;
-  let used = 0;
-
-  // 循环里始终为「起始处被丢弃，需要补一个省略号」预留一列。
-  while (start > 0) {
-    const size = charWidth(chars[start - 1]);
-
-    if (used + size + (start > 1 ? 1 : 0) > safeWidth) break;
-    used += size;
-    start -= 1;
-  }
-
-  const head = start > 0 ? '…' : '';
-  const left = `${head}${chars.slice(start, caret).join('')}`;
-  let tail = '';
-  let remaining = safeWidth - displayWidth(left);
-
-  for (const char of chars.slice(caret)) {
-    const size = charWidth(char);
-
-    if (size > remaining) {
-      if (remaining > 0) tail += '…';
-      break;
-    }
-
-    tail += char;
-    remaining -= size;
-  }
-
-  return {text: `${left}${tail}`, caretColumn: displayWidth(left)};
 }
 
 function countServerRows(entries: readonly SurfaceFocusEntry[]): number {

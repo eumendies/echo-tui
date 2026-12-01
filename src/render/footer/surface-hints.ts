@@ -68,7 +68,7 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'context':
       return '上下文占用详情 · 按任意键关闭';
     case 'memory':
-      return memoryHint(surface);
+      return memoryHint(surface, context.pannable === true);
     case 'mcp':
       return mcpHint(surface);
     case 'agents':
@@ -186,7 +186,7 @@ function baseChoiceHint(surface: ChoiceCommandSurface): string {
 /**
  * memory 面板：编辑态与确认态是模态，其余按 section 区分可用动作。
  */
-function memoryHint(surface: MemoryCommandSurface): string {
+function memoryHint(surface: MemoryCommandSurface, pannable = false): string {
   if (surface.mode === 'edit') {
     return surface.catalogForm
       ? '↑/↓ 切换字段 · Enter 保存 · Ctrl+J 换行 · Esc 取消'
@@ -202,7 +202,7 @@ function memoryHint(surface: MemoryCommandSurface): string {
   }
 
   if (surface.section === 'user-detail' || surface.section === 'item-detail') {
-    return '↑/↓ 选择 · Enter/Space 激活 · Esc 返回';
+    return `↑/↓ 选择 · Enter/Space 激活${pannable ? ' · PgUp/PgDn 正文' : ''} · Esc 返回`;
   }
 
   return '↑/↓ 选择 · Enter 打开 · Space 启停 · Esc 返回';

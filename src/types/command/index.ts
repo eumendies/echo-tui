@@ -115,6 +115,7 @@ export type {
   HooksCommandSurface,
   HooksCommandSurfaceTest,
   MemoryCatalogForm,
+  MemoryCommandPreview,
   MemoryCommandSection,
   MemoryCommandSurface,
   MemoryCommandSurfaceMode,
