@@ -23,7 +23,7 @@ import {
   isGeneralConfigDirty,
   isModelConfigDirty,
   isSandboxConfigDirty,
-  markGeneralConfigSaved,
+  saveGeneralConfigDraft,
   markModelConfigSaved,
   markSandboxConfigSaved,
   withSystemPromptSnapshot,
@@ -48,11 +48,6 @@ import type {
 } from '../../types/command';
 import type {InputEvent} from '../../types/input';
 import type {ConfigCommandData} from './state';
-
-/** 常规设置的保存结果：成功时携带已标记的状态与展示反馈。 */
-type GeneralSaveOutcome =
-  | {ok: true; state: GeneralConfigState; feedback: string}
-  | {ok: false; error: string};
 
 function createModelListState(requestId: number, result: CommandConfigListModelsResult): NonNullable<ConfigCommandState['modelList']> {
   if (result.ok) {
@@ -230,7 +225,7 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
         this.update({...data, general: {state: nextState}, sandboxOpen: true}, host);
         return;
       } else if (selectedRow === 'save') {
-        const outcome = this.saveGeneralDraft(nextState, host);
+        const outcome = saveGeneralConfigDraft(nextState, host.config.saveSettings);
         nextState = outcome.ok ? outcome.state : {...nextState, error: outcome.error};
       }
     }
@@ -238,25 +233,6 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
     nextState.selectedIndex = clamp(nextState.selectedIndex, 0, getGeneralConfigRowIds(nextState).length - 1);
 
     this.update({...data, general: {state: nextState}}, host);
-  }
-
-  /**
-   * 保存常规草稿：常规页与状态栏子面板共用同一套写入与反馈，
-   * 避免某个入口漏掉「渲染模式需重启生效」的提示。
-   */
-  private saveGeneralDraft(state: GeneralConfigState, host: CommandHost): GeneralSaveOutcome {
-    const renderModeChanged = state.savedRenderMode !== state.draft.renderMode;
-    const result = host.config.saveSettings(state.draft);
-
-    if (!result.ok) {
-      return {ok: false, error: result.error || '无法保存常规设置'};
-    }
-
-    const feedback = renderModeChanged
-      ? '✓ 常规设置已保存；渲染模式需重启 echo-tui 生效'
-      : '✓ 常规设置已保存';
-
-    return {ok: true, state: {...markGeneralConfigSaved(state), feedback}, feedback};
   }
 
   /**
@@ -316,7 +292,7 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
         return;
       }
 
-      const outcome = this.saveGeneralDraft(general, host);
+      const outcome = saveGeneralConfigDraft(general, host.config.saveSettings);
 
       if (!outcome.ok) {
         this.update({...data, statusLine: {...nextState, error: outcome.error}}, host);

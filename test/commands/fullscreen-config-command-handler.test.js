@@ -17,7 +17,7 @@ function createHarness() {
     store
   });
   const handler = new FullscreenConfigCommandHandler();
-  const calls = {renders: 0, savedSettings: []};
+  const calls = {renders: 0, savedSettings: [], saveError: undefined};
   const runtime = createCommandRuntime({
     resolveSlashCommand: () => handler,
     viewStore: store,
@@ -35,7 +35,7 @@ function createHarness() {
         readSandboxDraft: () => ({mode: 'workspace-write', network: true, extraWritablePaths: []}),
         saveSettings(draft) {
           calls.savedSettings.push(structuredClone(draft));
-          return {ok: true};
+          return calls.saveError ? {ok: false, error: calls.saveError} : {ok: true};
         },
         readSystemPrompt: () => ({
           ok: true,
@@ -147,6 +147,56 @@ test('sandbox opens from the general group and Esc returns to the group list', a
   await harness.send(INPUT_EVENTS.ESCAPE);
   assert.equal(harness.surface().view, 'general');
   assert.equal(harness.store.focusedPane(), 'content');
+});
+
+test('the save group persists straight from the list and keeps the list focus', async () => {
+  const harness = createHarness();
+  // 「保存」是第七个分组：从第一个分组向下六次移到它。
+  for (let index = 1; index < 7; index += 1) {
+    await harness.send(INPUT_EVENTS.MOVE_DOWN);
+  }
+
+  assert.equal(getGeneralConfigRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'save');
+  assert.equal(harness.store.focusedPane(), 'list');
+
+  await harness.send(INPUT_EVENTS.SUBMIT);
+
+  assert.equal(harness.calls.savedSettings.length, 1);
+  assert.equal(harness.store.focusedPane(), 'list');
+  assert.match(harness.surface().state.feedback, /常规设置已保存/);
+  assert.equal(harness.surface().state.error, undefined);
+});
+
+test('the save group never opens an empty detail pane', async () => {
+  const harness = createHarness();
+  for (let index = 1; index < 7; index += 1) {
+    await harness.send(INPUT_EVENTS.MOVE_DOWN);
+  }
+
+  await harness.send(INPUT_EVENTS.MOVE_RIGHT);
+
+  assert.equal(harness.store.focusedPane(), 'list');
+  assert.equal(harness.calls.savedSettings.length, 0);
+  assert.equal(getGeneralConfigRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'save');
+});
+
+test('a failed save keeps the error on the page and Enter retries in place', async () => {
+  const harness = createHarness();
+  for (let index = 1; index < 7; index += 1) {
+    await harness.send(INPUT_EVENTS.MOVE_DOWN);
+  }
+
+  harness.calls.saveError = '磁盘已满';
+  await harness.send(INPUT_EVENTS.SUBMIT);
+  assert.equal(harness.surface().state.error, '磁盘已满');
+  assert.equal(harness.calls.savedSettings.length, 1);
+
+  // 失败不清焦点也不锁输入：同一位置再按 Enter 即重试。
+  harness.calls.saveError = undefined;
+  await harness.send(INPUT_EVENTS.SUBMIT);
+  assert.equal(harness.surface().state.error, undefined);
+  assert.match(harness.surface().state.feedback, /常规设置已保存/);
+  assert.equal(harness.calls.savedSettings.length, 2);
 });
 
 test('Tab moves to models and Enter keeps the provider list while opening the form', async () => {

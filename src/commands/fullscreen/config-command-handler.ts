@@ -7,7 +7,7 @@
 import { HISTORY_RENDER_LINE_LIMIT_OPTIONS } from '../../config/app-settings-config';
 import { INPUT_EVENTS } from '../../input/event-types';
 import { ConfigCommandHandler } from '../config/handler';
-import { createConfigSurface, getGeneralConfigGroups, getGeneralConfigRowIds } from '../config/state';
+import { createConfigSurface, getGeneralConfigGroups, getGeneralConfigRowIds, saveGeneralConfigDraft } from '../config/state';
 
 import type { ConfigCommandData, GeneralConfigGroup } from '../config/state';
 import type { InputEvent } from '../../types/input';
@@ -183,6 +183,18 @@ export class FullscreenConfigCommandHandler implements CommandHandler<ConfigComm
       if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
         const nextGroup = this.moveGroup(groups, currentGroup, event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1);
         this.updateGeneral(data, {...cloneGeneral(general), error: undefined, feedback: undefined, selectedIndex: rows.indexOf(nextGroup.rowIds[0])}, host);
+        return true;
+      }
+
+      // 「保存」组只有一行动作、没有可浏览的详情：列表上 Enter 直接落盘，焦点留在列表；
+      // 左右方向键也不再切到右栏，避免进入一个没有任何内容的详情区。
+      if (rows[selectedIndex] === 'save') {
+        if (event.type === INPUT_EVENTS.SUBMIT) {
+          const outcome = saveGeneralConfigDraft(general, host.config.saveSettings);
+          this.updateGeneral(data, outcome.ok
+            ? outcome.state
+            : {...cloneGeneral(general), error: outcome.error, feedback: undefined}, host);
+        }
         return true;
       }
 

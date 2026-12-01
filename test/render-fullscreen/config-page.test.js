@@ -143,6 +143,46 @@ test('group focus enters fields, moves inside the group, and renders inline edit
   assert.match(editing.lines.map(stripAnsi).join('\n'), /75▏/);
 });
 
+test('the save group drops the detail column and rewrites the hint as an action', () => {
+  const surface = generalSurface();
+  const rows = getGeneralConfigRowIds(surface.state);
+  const layout = render({...surface, state: {...surface.state, selectedIndex: rows.indexOf('save')}});
+  const text = layout.lines.map(stripAnsi);
+
+  assert.match(text.join('\n'), /设置分组/);
+  assert.doesNotMatch(text.join('\n'), /设置详情/);
+  assert.doesNotMatch(text.join('\n'), /保存常规设置/);
+  // 状态行说明这一行会直接落盘，键位行给出 Enter 保存。
+  assert.match(text[22], /Enter 直接写入 ~\/\.echo\/config\.json/);
+  assert.match(text[23], /Enter 保存/);
+  for (const line of layout.lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(100));
+  }
+});
+
+test('hiding the detail column keeps the group list at its split width', () => {
+  const surface = generalSurface();
+  const rows = getGeneralConfigRowIds(surface.state);
+  // 列表项本身不带右栏：取竖线左侧并按可见文本裁剪尾部空白，才能和单栏时的同一行对比。
+  const listWidth = (rowId) => {
+    const layout = render({...surface, state: {...surface.state, selectedIndex: rows.indexOf(rowId)}});
+    const line = layout.lines.find((candidate) => stripAnsi(candidate).includes('会话与界面'));
+    return displayWidth(stripAnsi(line).split('│')[0].trimEnd());
+  };
+
+  assert.equal(listWidth('save'), listWidth('sandbox'));
+});
+
+test('the save group is tinted so it stands apart from the setting groups', () => {
+  const footerTheme = resolveFooterTheme(theme);
+  const layout = render(generalSurface());
+  const line = (label) => layout.lines.find((candidate) => stripAnsi(candidate).includes(label));
+
+  // 保存项在未选中时就用 accent，普通分组仍是正文色。
+  assert.ok(line('保存').includes(tokenText(footerTheme, 'accent', '保存')));
+  assert.ok(line('工具与审批').includes(tokenText(footerTheme, 'text', '工具与审批')));
+});
+
 test('the models page shows the provider list and detail side by side', () => {
   const state = {
     draft: {

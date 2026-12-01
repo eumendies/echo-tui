@@ -6,6 +6,7 @@ import {REASONING_EFFORTS} from '../../types/agent';
 
 import type {
   AppearanceConfigState,
+  CommandConfigSaveResult,
   ConfigCommandState,
   ConfigCommandSurface,
   ConfigFormRow,
@@ -463,6 +464,35 @@ function markGeneralConfigSaved(state: GeneralConfigState): GeneralConfigState {
   };
 }
 
+/** 常规草稿落盘结果：成功携带已标记保存的草稿，失败只携带原因，由调用方决定呈现位置。 */
+type GeneralSaveOutcome =
+  | {ok: true; state: GeneralConfigState; feedback: string} // 已落盘并清掉 error 的草稿。
+  | {ok: false; error: string}; // 写入失败原因；草稿保持不变。
+
+/**
+ * 写入常规草稿并生成反馈文案。
+ *
+ * 常规页、状态栏显示项子面板与 fullscreen 页面共用同一实现，避免某个入口漏掉
+ * 「渲染模式需重启生效」这条提示，也避免落盘点分散后彼此漂移。
+ */
+function saveGeneralConfigDraft(
+  state: GeneralConfigState,
+  saveSettings: (draft: AppSettings) => CommandConfigSaveResult
+): GeneralSaveOutcome {
+  const renderModeChanged = state.savedRenderMode !== state.draft.renderMode;
+  const result = saveSettings(state.draft);
+
+  if (!result.ok) {
+    return {ok: false, error: result.error || '无法保存常规设置'};
+  }
+
+  const feedback = renderModeChanged
+    ? '✓ 常规设置已保存；渲染模式需重启 echo-tui 生效'
+    : '✓ 常规设置已保存';
+
+  return {ok: true, state: {...markGeneralConfigSaved(state), feedback}, feedback};
+}
+
 function getConfigRows(state: ConfigCommandState): ConfigFormRow[] {
   const provider = state.draft.providers[state.providerIndex];
 
@@ -611,6 +641,7 @@ export {
   markGeneralConfigSaved,
   markModelConfigSaved,
   markSandboxConfigSaved,
+  saveGeneralConfigDraft,
   setConfigModelReasoningEffort
   ,withSystemPromptSnapshot
 };

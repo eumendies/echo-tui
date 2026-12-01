@@ -171,8 +171,11 @@ function renderGeneralBody(state: GeneralConfigState, options: {bodyHeight: numb
     ...renderFieldWindow(fieldWindow, state, selectedRow, focus === 'content', rightWidth, theme)
   ];
   const lines: string[] = [];
+  // 「保存」组只有一行动作，没有可浏览的字段：宽屏也只渲染左栏，右栏整块留空，
+  // 左栏宽度与分栏时保持一致，切换分组时列表不发生形变。
+  const showDetail = currentGroup?.id !== 'save';
 
-  if (split) {
+  if (split && showDetail) {
     const head = pageJoinColumns(
       pageHeading(theme, '设置分组', focus === 'list', leftWidth),
       pageHeading(theme, '设置详情', focus === 'content', rightWidth),
@@ -184,8 +187,8 @@ function renderGeneralBody(state: GeneralConfigState, options: {bodyHeight: numb
     for (let index = 0; index < bodyHeight - 1; index += 1) {
       lines.push(indent + pageJoinColumns(leftLines[index] ?? '', rightLines[index] ?? '', leftWidth, rightWidth, theme));
     }
-  } else if (focus === 'list') {
-    lines.push(indent + pageHeading(theme, '设置分组', true, contentWidth));
+  } else if (split || focus === 'list') {
+    lines.push(indent + pageHeading(theme, '设置分组', focus === 'list', split ? leftWidth : contentWidth));
     lines.push(...leftLines.slice(0, bodyHeight - 1).map((line) => line === '' ? '' : indent + line));
   } else {
     lines.push(indent + pageHeading(theme, '设置详情', true, contentWidth));
@@ -196,7 +199,7 @@ function renderGeneralBody(state: GeneralConfigState, options: {bodyHeight: numb
     lines,
     status: state.error || state.feedback || (state.inlineEdit ? `编辑 ${describeGeneralConfigRow(state, state.inlineEdit.rowId).label} · Enter 确认 · Esc 取消` : hintForGeneralRow(selectedRow)),
     tone: state.error ? 'danger' : state.inlineEdit ? 'muted' : 'muted',
-    hint: renderGeneralHints(focus, contentWidth, theme)
+    hint: renderGeneralHints(focus, selectedRow, contentWidth, theme)
   };
 }
 
@@ -209,7 +212,10 @@ function renderGroupList(groups: ReturnType<typeof getGeneralConfigGroups>, sele
     }
 
     const current = row.index === selectedIndex;
-    const label = tokenText(theme, current ? 'accentStrong' : 'text', current ? ansi.bold(row.item.label) : row.item.label);
+    // 「保存」是分组列表里唯一的动作项：非选中时也用强调色，与设置分组一眼区分；
+    // 选中态仍沿用 accentStrong + 竖条 + 背景，焦点语言在两类分组之间保持一致。
+    const tone = current ? 'accentStrong' : row.item.id === 'save' ? 'accent' : 'text';
+    const label = tokenText(theme, tone, current ? ansi.bold(row.item.label) : row.item.label);
 
     // 非选中行保留两列前导空白，与「竖条 + 空格」同宽，焦点移动时文字不位移。
     if (!current) {
@@ -272,16 +278,21 @@ function renderTwoColumnRow(label: string, value: string, current: boolean, focu
 }
 
 function hintForGeneralRow(rowId: string | undefined): string {
+  if (rowId === 'save') return 'Enter 直接写入 ~/.echo/config.json';
   if (rowId === 'historyRenderLineLimit') return '控制恢复会话时渲染的消息行数，不影响模型上下文';
   if (rowId === 'renderMode') return '全屏渲染使用 alternate screen；切换后需要重启 echo-tui 生效';
   if (rowId === 'activeTurnMessagePolicy') return '下一轮生效；即时引导不强停工具';
   return '沙箱、状态栏与系统提示词通过 Enter 打开子页面';
 }
 
-function renderGeneralHints(focus: 'list' | 'content', width: number, theme: FooterTheme): string {
+function renderGeneralHints(focus: 'list' | 'content', selectedRow: string | undefined, width: number, theme: FooterTheme): string {
   const key = (name: string, label: string, token?: keyof FooterTheme['colors']) => pageKeyHint(theme, name, label, token);
+  // 「保存」组在列表上直接执行，键位行也必须改成动作语义，不能继续写「→/Enter 字段」。
+  const listCandidates = selectedRow === 'save'
+    ? [[key('Enter', '保存'), key('↑↓', '分组'), key('Tab', '切页'), key('Esc', '关闭')], [key('Enter', '保存'), key('Esc', '关闭')]]
+    : [[key('Tab', '切页'), key('↑↓', '分组'), key('→/Enter', '字段'), key('Esc', '关闭')], [key('↑↓', '分组'), key('→', '字段'), key('Esc', '关闭')]];
   const candidates = focus === 'list'
-    ? [[key('Tab', '切页'), key('↑↓', '分组'), key('→/Enter', '字段'), key('Esc', '关闭')], [key('↑↓', '分组'), key('→', '字段'), key('Esc', '关闭')]]
+    ? listCandidates
     : [[key('↑↓', '选择'), key('Enter', '编辑/打开'), key('←', '分组'), key('Tab', '切页')], [key('↑↓', '选择'), key('←/Esc', '分组'), key('Tab', '切页')]];
   return candidates.map((parts) => parts.join('  ')).find((hint) => displayWidth(hint) <= width) ?? key('Esc', '返回');
 }
