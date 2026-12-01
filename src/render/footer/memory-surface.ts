@@ -3,6 +3,7 @@ import {sanitizeTerminalText} from '../../terminal/control-chars';
 import {displayWidth, wrapTextToWidth} from '../layout';
 import {activeBackground, renderFocusBar, tokenText, type FooterTheme} from '../colors';
 import {clampPlainText, padVisibleText} from './text';
+import {remainingRowsMarker} from './cells';
 import {createSelectedWindowRows} from './window';
 import {actionRow, bottom, boxWidth, contentWidth, dimHint, enablementText, kvRow, line, moreRow, renderDot, splitRow, top} from './config-panel-rows';
 import {surfaceHint} from './surface-hints';
@@ -88,7 +89,7 @@ function renderDetailContent(content: string, box: number, theme: FooterTheme): 
   const rows = visible.map((text) => line(box, tokenText(theme, 'accent', text), theme));
 
   if (lines.length > MEMORY_DETAIL_MAX_LINES) {
-    rows.push(line(box, ansi.dim(`… 还有 ${lines.length - MEMORY_DETAIL_MAX_LINES} 行`), theme));
+    rows.push(line(box, ansi.dim(remainingRowsMarker(lines.length - MEMORY_DETAIL_MAX_LINES)), theme));
   }
 
   return rows;

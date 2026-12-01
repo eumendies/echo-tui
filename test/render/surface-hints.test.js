@@ -150,6 +150,19 @@ test('skills 提示说明当前字段，左右键语义随之变化', () => {
   assert.match(surface('effort'), /当前字段 effort/u);
 });
 
+test('skills 提示只在给出列数时降级，inline 卡片仍拿到完整文案', () => {
+  const surface = {kind: 'skills', activeField: 'model', title: 't', skills: [], selectedIndex: 0, emptyLines: []};
+
+  assert.match(surfaceHint(surface), /仅限slash调用/u, '缺省不限宽');
+  assert.match(surfaceHint(surface, {width: 100}), /仅限slash调用/u);
+  assert.doesNotMatch(surfaceHint(surface, {width: 60}), /仅限slash调用/u);
+  assert.match(surfaceHint(surface, {width: 60}), /Tab 切换 · ←\/→ 调整 · Space 启停 · Enter 保存 · Esc 取消/u);
+  assert.match(surfaceHint(surface, {width: 40}), /Space 启停 · Enter 保存 · Esc 取消/u);
+  // 最后两档按可见宽度排：`Enter 保存 · Esc 取消` 占 21 列，再窄就只剩退出键。
+  assert.match(surfaceHint(surface, {width: 24}), /Enter 保存 · Esc 取消/u);
+  assert.equal(surfaceHint(surface, {width: 20}), 'Esc 取消');
+});
+
 test('usage 提示只在内容超出窗口时列出翻页与跳转键', () => {
   for (const view of ['daily', 'dayModels']) {
     const still = surfaceHint({kind: 'usage', view, title: 't', dailyUsage: [], modelUsage: [], selectedIndex: 0, offset: 0}, {pannable: false});

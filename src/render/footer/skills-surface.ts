@@ -10,7 +10,14 @@ const WIDE_BOX_HORIZONTAL_MARGIN = 4;
 const SKILLS_MAX_VISIBLE = 8;
 const MODEL_LABEL_MAX_WIDTH = 32;
 const EFFORT_LABEL_MAX_WIDTH = 12;
-const DEFAULT_EFFORT_LABEL = '模型默认';
+
+/** 未固定推理强度时的可见取值；卡片与整屏页面共用同一措辞。 */
+export const SKILL_EFFORT_DEFAULT_LABEL = '模型默认';
+
+/** 启停状态的可见文案；圆点、粗体等视觉表达由各渲染器自行叠加。 */
+export function skillStateLabel(enabled: boolean): string {
+  return enabled ? '启用' : '停用';
+}
 
 /**
  * 渲染 skills 管理面板；renderer 只投影 session 快照，启停和模型策略保存由命令 handler 完成。
@@ -98,8 +105,8 @@ function renderSkillRow(skill: CommandSkillSurfaceInfo, active: boolean, activeF
   const modelBudget = Math.max(1, Math.min(MODEL_LABEL_MAX_WIDTH, policyBudget - effortBudget));
   const nameText = clampPlainText(skill.name, nameBudget);
   const name = `${tokenText(theme, nameToken, active ? ansi.bold(nameText) : nameText)}`;
-  const model = renderPolicyValue(skill.modelLabel, modelBudget, Boolean(skill.modelProfileId), active && activeField === 'model', theme);
-  const effort = renderPolicyValue(skill.reasoningEffortOverride ?? DEFAULT_EFFORT_LABEL, effortBudget, skill.reasoningEffortOverride !== undefined, active && activeField === 'effort', theme);
+  const model = renderSkillPolicyValue(skill.modelLabel, modelBudget, Boolean(skill.modelProfileId), active && activeField === 'model', theme);
+  const effort = renderSkillPolicyValue(skill.reasoningEffortOverride ?? SKILL_EFFORT_DEFAULT_LABEL, effortBudget, skill.reasoningEffortOverride !== undefined, active && activeField === 'effort', theme);
   const description = `${skill.sourceKind} · ${skill.description}`;
   const prefix = `${pill}  ${model}  ${effort}  ${name}`;
   const descriptionWidth = rowContentWidth - displayWidth(` ${prefix}  `);
@@ -118,7 +125,7 @@ function renderSkillRow(skill: CommandSkillSurfaceInfo, active: boolean, activeF
 /**
  * 渲染 skill 行内策略值；选中行的活动字段使用更强样式，缺省动态策略保持弱化。
  */
-function renderPolicyValue(label: string, width: number, fixed: boolean, focused: boolean, theme: FooterTheme): string {
+export function renderSkillPolicyValue(label: string, width: number, fixed: boolean, focused: boolean, theme: FooterTheme): string {
   if (focused) {
     const text = width >= 3
       ? `‹${clampPlainText(label, width - 2)}›`
@@ -134,11 +141,13 @@ function renderPolicyValue(label: string, width: number, fixed: boolean, focused
  * 渲染固定宽度的开关 pill，使名称列保持对齐。
  */
 function renderPill(enabled: boolean, theme: FooterTheme): string {
+  const label = skillStateLabel(enabled);
+
   if (enabled) {
-    return tokenText(theme, 'success', `${ansi.bold('●')} 启用`);
+    return tokenText(theme, 'success', `${ansi.bold('●')} ${label}`);
   }
 
-  return tokenText(theme, 'off', '○ 停用');
+  return tokenText(theme, 'off', `○ ${label}`);
 }
 
 /**

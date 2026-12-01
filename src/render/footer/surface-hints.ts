@@ -78,7 +78,7 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'tasks':
       return tasksHint(surface);
     case 'skills':
-      return skillsHint(surface);
+      return skillsHint(surface, context.width);
     case 'status':
       return statusHint(surface);
     case 'usage':
@@ -302,10 +302,22 @@ function tasksHint(surface: TasksCommandSurface): string {
 
 /**
  * skills 面板：提示需说明当前字段，因为左右键语义随字段切换。
+ *
+ * 整屏页面把可用列数传进来，此时按宽度逐级收起说明与次要动作；inline 卡片不给宽度，
+ * 仍得到完整提示（卡片自己按内宽裁剪），因此两处的可见输出都不会被对方约束。
  */
-function skillsHint(surface: SkillsCommandSurface): string {
+function skillsHint(surface: SkillsCommandSurface, width = Number.POSITIVE_INFINITY): string {
   const field = surface.activeField === 'model' ? '模型' : 'effort';
-  return `当前字段 ${field} · Tab 切换 · ←/→ 调整 (仅限slash调用) · Space 启停 · Enter 保存 · Esc 取消`;
+  const candidates = [
+    `当前字段 ${field} · Tab 切换 · ←/→ 调整 (仅限slash调用) · Space 启停 · Enter 保存 · Esc 取消`,
+    `当前字段 ${field} · Tab 切换 · ←/→ 调整 · Space 启停 · Enter 保存 · Esc 取消`,
+    `Tab 切换 · ←/→ 调整 · Space 启停 · Enter 保存 · Esc 取消`,
+    `Tab 切换 · Space 启停 · Enter 保存 · Esc 取消`,
+    `Space 启停 · Enter 保存 · Esc 取消`,
+    `Enter 保存 · Esc 取消`
+  ];
+
+  return candidates.find((hint) => displayWidth(hint) <= width) ?? 'Esc 取消';
 }
 
 /**

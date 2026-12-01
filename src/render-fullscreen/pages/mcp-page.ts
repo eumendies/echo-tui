@@ -18,6 +18,7 @@ import {
   normalizeFocusEntry,
   normalizeSingleLineText,
   projectSingleLineEditor,
+  remainingRowsMarker,
   resolveFieldLabelWidth,
   renderFactCell,
   renderFocusableCell,
@@ -308,7 +309,7 @@ function projectErrorCells(surface: McpCommandSurface, width: number, budget: nu
     return wrapWordsToWidth(normalizeSingleLineText(text), width).map((line) => tokenText(theme, 'warning', clampCellText(line, width)));
   });
   const {hidden, visible} = budgetRows(rows, budget);
-  return hidden > 0 ? [...visible, ansi.dim(clampCellText(`… 还有 ${hidden} 行`, width))] : visible;
+  return hidden > 0 ? [...visible, ansi.dim(clampCellText(remainingRowsMarker(hidden), width))] : visible;
 }
 
 /**
@@ -361,7 +362,7 @@ function projectServerFacts(summary: McpCommandServerSummary | undefined, width:
   });
 
   if (hidden > 0) {
-    cells.push(ansi.dim(clampCellText(`… 还有 ${hidden} 行`, width)));
+    cells.push(ansi.dim(clampCellText(remainingRowsMarker(hidden), width)));
   }
 
   // 只有首条诊断也进了正文才算「已有诊断可读」：后续诊断被裁时不必在状态行重复首条。
@@ -383,7 +384,7 @@ function clipSideRows(
   });
 
   if (hidden > 0) {
-    cells.push(ansi.dim(clampCellText(`… 还有 ${hidden} 行`, width)));
+    cells.push(ansi.dim(clampCellText(remainingRowsMarker(hidden), width)));
   }
 
   return cells;

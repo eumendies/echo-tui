@@ -224,6 +224,16 @@ export function budgetRows<T>(rows: readonly T[], budget: number): {hidden: numb
 }
 
 /**
+ * 「还有 N 行」提示的纯文本：卡片、右栏摘要与整屏页面共用同一句话。
+ *
+ * 只给文案，不做裁剪与着色：调用方的可用宽度、缩进与语气各不相同，
+ * 统一在那边处理才不会在 ANSI 序列中间截断。
+ */
+export function remainingRowsMarker(hidden: number): string {
+  return `… 还有 ${hidden} 行`;
+}
+
+/**
  * 单行编辑窗口：把缓冲裁剪到光标附近，并保持 grapheme 与终端列宽边界。
  *
  * 约定给光标右侧留一列余量（`width - 1`），因此调用方不必再为「光标压在边框上」单独处理。

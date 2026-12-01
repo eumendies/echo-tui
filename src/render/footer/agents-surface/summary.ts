@@ -8,7 +8,7 @@ import * as ansi from '../../../terminal/ansi';
 import { displayWidth, wrapTextToWidth, wrapWordsToWidth } from '../../layout';
 import { tokenText, type FooterTheme } from '../../colors';
 import { clampPlainTextKeepEnd, padVisibleText } from '../text';
-import { budgetRows, clampCellText, normalizeBlockText, normalizeSingleLineText } from '../cells';
+import { budgetRows, clampCellText, normalizeBlockText, normalizeSingleLineText, remainingRowsMarker } from '../cells';
 import { formatSource, resolveStatus } from './status';
 
 import type { AgentsCommandSummary } from '../../../types/command';
@@ -39,11 +39,6 @@ function summaryMetadata(summary: AgentsCommandSummary): string {
   const status = summary.status ? resolveStatus(summary.status) : undefined;
   const source = summary.sourceKind ? formatSource(summary.sourceKind) : '';
   return [status ? `${status.marker} ${status.label}` : '', source].filter(Boolean).join(' · ');
-}
-
-/** 页面类摘要的行预算提示；卡片用另一套「更多」文案，因此只有页面两处共用。 */
-function remainingRowsMarker(hidden: number): string {
-  return `… 还有 ${hidden} 行`;
 }
 
 /** 摘要行裁剪在着色之前完成，避免在 ANSI 序列中间截断，也避免超宽时静默丢失样式。 */

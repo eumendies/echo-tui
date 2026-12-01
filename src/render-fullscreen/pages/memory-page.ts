@@ -17,6 +17,7 @@ import {
   normalizeBlockText,
   padLeftVisibleText,
   projectSingleLineEditor,
+  remainingRowsMarker,
   resolveCursorWindow,
   renderFactCell,
   renderFocusableCell,
@@ -419,7 +420,7 @@ function projectPreviewCells(preview: MemoryCommandPreview | undefined, width: n
   });
 
   if (hidden > 0) {
-    cells.push(ansi.dim(clampCellText(`… 还有 ${hidden} 行`, width)));
+    cells.push(ansi.dim(clampCellText(remainingRowsMarker(hidden), width)));
   }
 
   return cells;

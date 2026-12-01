@@ -12,6 +12,7 @@ import { resumePageBodyHeight } from '../../render/footer/resume-surface/preview
 import { filePickerPageHasNotice, filePickerPagePreviewHeight } from '../../render/footer/file-picker-surface';
 import { mcpPageBodyHeight } from './mcp-page';
 import { memoryPageBodyHeight } from './memory-page';
+import { skillsPageBodyHeight } from './skills-page';
 import { usagePageBodyHeight } from '../../render/footer/usage-surface/page-windows';
 import { renderConfigPage } from './config-page';
 import { renderCopyPage } from './copy-page';
@@ -20,6 +21,7 @@ import { renderDiffPage } from './diff-page';
 import { renderFilePickerPage } from './file-picker-page';
 import { renderMcpPage } from './mcp-page';
 import { renderMemoryPage } from './memory-page';
+import { renderSkillsPage } from './skills-page';
 import { renderResumePage } from './resume-page';
 import { renderUsagePage } from './usage-page';
 
@@ -34,7 +36,7 @@ export type RenderPageSurfaceOptions = {
   view?: SurfaceViewSnapshot; // 当前 command session 的视图态。
 };
 
-const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents', 'mcp', 'memory']);
+const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents', 'mcp', 'memory', 'skills']);
 
 /** 是否已有整屏页面实现；供组合根推导页面预算与断言分派一致。 */
 export function isPageSurface(kind: CommandSurface['kind']): boolean {
@@ -86,6 +88,11 @@ export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): nu
     return memoryPageBodyHeight(surface, rows);
   }
 
+  if (surface.kind === 'skills') {
+    // 表格与预览同屏：主体高度只由页面外壳推导，与列表是否溢出无关。
+    return skillsPageBodyHeight(rows);
+  }
+
   // 确认页既不滚动也不分页，可用高度只用于端口类型完整；给整屏高度，避免再引入一个魔法数。
   return Math.max(1, rows);
 }
@@ -126,6 +133,8 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
       return renderMcpPage(surface, renderOptions);
     case 'memory':
       return renderMemoryPage(surface, renderOptions);
+    case 'skills':
+      return renderSkillsPage(surface, renderOptions);
     default:
       return null;
   }
