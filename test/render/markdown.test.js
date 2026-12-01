@@ -247,15 +247,36 @@ test('renderMarkdownLines renders pipe tables with unicode internal separators',
   );
   const plainLines = lines.map((line) => stripAnsi(line));
 
-  assert.equal(plainLines.length, 4);
+  assert.equal(plainLines.length, 5);
   assert.match(plainLines[0], /^◆ Name\s+│ Count │\s+Notes\s+$/);
   assert.match(plainLines[1], /^  ─+┼─+┼─+$/);
   assert.match(plainLines[2], /^  alpha\s+│\s+1 │\s+short\s+$/);
-  assert.match(plainLines[3], /^  beta\s+│\s+23 │ longer wrapped note$/);
+  assert.match(plainLines[3], /^  ─+┼─+┼─+$/);
+  assert.match(plainLines[4], /^  beta\s+│\s+23 │ longer wrapped note$/);
   assert.ok(plainLines.every((line) => !line.includes('|')));
 
   for (const line of lines) {
     assert.ok(displayWidth(line) <= safeRenderWidth(80));
+  }
+});
+
+test('renderMarkdownLines separates every body row without cutting wrapped cells', () => {
+  const lines = renderMarkdownLines(
+    ['| 名称 | 说明 |', '| --- | --- |', '| 渲染层 | 一个很长的中文说明用于换行 |', '| 输入层 | 短 |'].join('\n'),
+    26,
+    '◆ '
+  );
+  const plainLines = lines.map((line) => stripAnsi(line));
+
+  assert.equal(plainLines.length, 6);
+  // 表头下方与两个逻辑行之间各有一条分隔线，单行表格不会再额外加线。
+  assert.match(plainLines[1], /^  ─+┼─+$/);
+  assert.ok(plainLines[3].includes('说明用于换行'));
+  assert.match(plainLines[4], /^  ─+┼─+$/);
+  assert.equal(plainLines.filter((line) => line.includes('┼')).length, 2);
+
+  for (const line of lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(26));
   }
 });
 
@@ -309,10 +330,11 @@ test('renderMarkdownLines keeps long text table columns readable', () => {
 test('renderMarkdownLines keeps table separators aligned with emoji cells', () => {
   const lines = renderMarkdownLines(['| Status | Note |', '| --- | --- |', '| ✅ | done |', '| 🙂 | ok |', '| 👨‍👩‍👧‍👦 | family |'].join('\n'), 80, '◆ ');
   const plainLines = lines.map((line) => stripAnsi(line));
-  const separatorColumns = [plainLines[0], plainLines[2], plainLines[3], plainLines[4]].map((line) => displayWidth(line.slice(0, line.indexOf('│'))));
+  const rowLines = plainLines.filter((line) => !line.includes('┼'));
+  const separatorColumns = rowLines.map((line) => displayWidth(line.slice(0, line.indexOf('│'))));
 
   assert.deepEqual(separatorColumns, [9, 9, 9, 9]);
-  assert.equal(displayWidth(plainLines[1].slice(0, plainLines[1].indexOf('┼'))), 9);
+  assert.ok(plainLines.filter((line) => line.includes('┼')).every((line) => displayWidth(line.slice(0, line.indexOf('┼'))) === 9));
   assert.ok(plainLines.some((line) => line.includes('✅')));
   assert.ok(plainLines.some((line) => line.includes('🙂')));
   assert.ok(plainLines.some((line) => line.includes('👨‍👩‍👧‍👦')));
@@ -329,7 +351,7 @@ test('renderMarkdownLines aligns tables with supplementary-plane and VS16 chars'
     '◆ '
   );
   const plainLines = lines.map((line) => stripAnsi(line));
-  const firstColumnWidths = [plainLines[0], plainLines[2], plainLines[3], plainLines[4], plainLines[5], plainLines[6]]
+  const firstColumnWidths = plainLines.filter((line) => !line.includes('┼'))
     .map((line) => displayWidth(line.slice(0, line.indexOf('│'))));
 
   // 所有行的第一列边界必须落在同一列：CJK 扩展 B 与 VS16 emoji 按 2 列、文本呈现符号按 1 列。
@@ -347,7 +369,7 @@ test('renderMarkdownLines keeps zero-width chars from shifting table borders', (
     '◆ '
   );
   const plainLines = lines.map((line) => stripAnsi(line));
-  const firstColumnWidths = [plainLines[0], plainLines[2], plainLines[3]]
+  const firstColumnWidths = plainLines.filter((line) => !line.includes('┼'))
     .map((line) => displayWidth(line.slice(0, line.indexOf('│'))));
 
   // 组合音标与 ZWSP 不占列：cafe 视觉宽度 4（c+组合音标=1），列宽 4，边界一致。

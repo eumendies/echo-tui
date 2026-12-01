@@ -121,6 +121,8 @@ export function isMarkdownTableRowCandidate(line: string | undefined): boolean {
 /**
  * 渲染 Markdown table 为无外框 Unicode 内部分隔线表格。
  *
+ * 分隔线出现在表头下方和每个逻辑行之间；逻辑行因换行产生的续行仍属于同一行，不会被横线切断，
+ * 因此表格高度随行数线性增长（b 行正文渲染为 2b + 1 行）。
  */
 export function renderMarkdownTable(table: MarkdownTable, width: number, prefix: string, theme: TuiTheme = DEFAULT_TUI_THEME): string[] {
   const safeWidth = safeRenderWidth(width);
@@ -137,7 +139,10 @@ export function renderMarkdownTable(table: MarkdownTable, width: number, prefix:
   const widths = computeColumnWidths(table, availableContentWidth);
   const headerLines = renderTableRow(table.header, table.alignments, widths, prefix, theme, (text) => markdownStyle(theme, 'tableHeader', text));
   const divider = renderDivider(widths, continuationPrefix, theme);
-  const bodyLines = table.rows.flatMap((row) => renderTableRow(row, table.alignments, widths, continuationPrefix, theme));
+  const bodyLines = table.rows.flatMap((row, rowIndex) => {
+    const rowLines = renderTableRow(row, table.alignments, widths, continuationPrefix, theme);
+    return rowIndex === 0 ? rowLines : [divider, ...rowLines];
+  });
 
   return [...headerLines, divider, ...bodyLines];
 }

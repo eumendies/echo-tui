@@ -195,7 +195,7 @@ slash runtime 通过三类稳定边界协调本地命令：
 | fake agent | 测试注入和显式开发 fixture，从传入 transcript records 中取最新 user record 作为模拟响应来源，模拟 thinking delay 与逐字 streaming | `src/agent/fake/agent.ts` |
 | Markdown renderer | 把 assistant 原始 Markdown 文本按当前终端宽度投影为 ANSI styled lines；支持常见 LLM Markdown 子集、OSC 8 hyperlink、heading inline span 和保守裸 URL，代码块直接高亮不画框，且不改变 transcript 原文 | `src/render/markdown.ts` |
 | Markdown inline parser | 解析普通段落、列表、引用、heading 和 table cell 共享的 inline code、bold、italic、link/裸 URL span；link 目标白名单校验与 span 解析同处一个模块 | `src/render/markdown-inline.ts` |
-| Markdown table renderer | 识别 GFM 风格 pipe table，计算列宽并渲染无外框 Unicode 内部分隔线表格；也处理 table cell inline spans、cell 级 hyperlink 闭合、宽字符换行和极窄 fallback | `src/render/markdown-table.ts` |
+| Markdown table renderer | 识别 GFM 风格 pipe table，计算列宽并渲染无外框 Unicode 内部分隔线表格——表头下方与每个逻辑行之间各有一条分隔线，单元格换行产生的续行不切断；也处理 table cell inline spans、cell 级 hyperlink 闭合、宽字符换行和极窄 fallback | `src/render/markdown/markdown-table.ts` |
 | syntax highlighter | render-only 的通用跨行高亮器，所有语言共用一套 lexical rules，识别字符串、注释、数字、关键字、函数名、变量、操作符和标点，输出 semantic span 供 wrapping 与 ANSI 应用 | `src/render/syntax-highlight.ts` |
 | render theme | 完整 TUI theme 数据模型与应用层。`theme-config.ts` 负责数据模型、默认常量、内置 JSON、读取、归一化和 base theme 保存；`colors.ts` 集中负责 color/style 到 ANSI 的应用 helper，配置层不反向依赖 render 层 | `src/config/theme-config.ts`、`src/render/colors.ts` |
 
@@ -578,7 +578,7 @@ flowchart LR
     wrap --> ansi_lines["ANSI styled terminal lines"]
 ```
 
-表格渲染拆在 `src/render/markdown-table.ts`，避免 Markdown renderer 变成单文件引擎。parser 只在连续 header + delimiter 被确认后生成 table block；streaming boundary scanner 与最终 parser 共享 fence/table 判定，并保留 draft 末块、table header candidate、未闭合 fence/table，以及 table 后仅有空白行的部分。只有后续非空 block 到达后 table 才成为稳定 source prefix，避免新增 row 改变已经焊入 scrollback 的列宽。table renderer 支持有/无外侧 pipe、escaped pipe、对齐、row cell count 归一化、中文宽字符 display width 和 cell wrap，使用无外框 Unicode 内部分隔线；终端过窄时降级为普通 pipe 文本投影。
+表格渲染拆在 `src/render/markdown/markdown-table.ts`，避免 Markdown renderer 变成单文件引擎。parser 只在连续 header + delimiter 被确认后生成 table block；streaming boundary scanner 与最终 parser 共享 fence/table 判定，并保留 draft 末块、table header candidate、未闭合 fence/table，以及 table 后仅有空白行的部分。只有后续非空 block 到达后 table 才成为稳定 source prefix，避免新增 row 改变已经焊入 scrollback 的列宽。table renderer 支持有/无外侧 pipe、escaped pipe、对齐、row cell count 归一化、中文宽字符 display width 和 cell wrap，使用无外框 Unicode 内部分隔线，表头下方和每个逻辑行之间各有一条，单元格换行产生的续行不切断，因此 b 行正文渲染为 2b + 1 行；终端过窄时降级为普通 pipe 文本投影。
 
 代码块遵循用户体验约束：fenced code block 不画边框、不做卡片、不显示语言标签，只把代码内容直接高亮并保留原始缩进。`src/render/syntax-highlight.ts` 提供 render-only 的通用跨行高亮器，以完整 code block 为输入维护未闭合字符串和块注释的跨行状态，输出 semantic `StyledSpan[]` 再复用 display-width aware wrapping。代码块内部不解析 inline Markdown。streaming 中遇到未闭合 fenced code block 时，renderer 把 fence 后内容视为持续到 draft 末尾的代码块。
 
