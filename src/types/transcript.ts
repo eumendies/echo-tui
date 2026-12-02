@@ -471,6 +471,19 @@ export type TranscriptSessionDeleteResult =
       error?: string; // 仅 I/O 失败时携带的脱敏用户可见原因。
     };
 
+export type TranscriptSessionRelocateResult =
+  | {
+      ok: true; // 表示目标 journal 已可加载且源 journal 已移除。
+      sessionId: string; // 迁移后仍然稳定的会话身份，与迁移前一致。
+      fromCwd: string; // 迁移前所属的项目分区目录。
+      toCwd: string; // 迁移后所属的项目分区目录。
+    }
+  | {
+      ok: false; // 表示没有发生迁移，任何成功路径之外均不得视为已搬迁。
+      reason: 'missing' | 'conflict' | 'failed'; // 区分源不存在或身份不符、目标已占用与 I/O 失败。
+      error?: string; // 仅 I/O 失败时携带的脱敏用户可见原因。
+    };
+
 export type TranscriptProjectMetadata = {
   schemaVersion: number;
   cwd: string;
@@ -491,4 +504,5 @@ export type TranscriptStore = {
   loadSessionPreview: (cwd: string, sessionId: string) => Promise<TranscriptSessionPreview | null>;
   deleteSession: (cwd: string, sessionId: string) => TranscriptSessionDeleteResult; // 删除当前 cwd 中已验证的历史 journal，并尽力同步 index。
   updateSessionIndex: (cwd: string, reference: TranscriptSessionJournalReference, state: TranscriptSessionIndexState) => void; // 使用轻量事实更新可重建索引，不重放完整 journal。
+  relocateSession: (fromCwd: string, toCwd: string, sessionId: string) => TranscriptSessionRelocateResult; // 把已验证 session 搬到目标分区并改写首行 cwd；提交点是源 journal 已移除。
 };

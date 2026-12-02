@@ -64,9 +64,11 @@ type AgentLoopRunState = ToolConcurrencyRuntime & {
 
 /**
  * 创建 provider-neutral agent loop runtime；该层拥有配置/工具加载和 tool-call continuation 状态机。
+ *
+ * `cwd` 接受 getter 以便运行期切换工作目录；每次 run 只取一次快照，使同一次运行的
+ * system prompt 目录、AGENTS.md 指令链、skill 目录与工具根始终指向同一个事实。
  */
-function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUserConfigSnapshot}, mcpManager?: McpManager, observation: Observation = disabledObservation, usageStore?: UsageStore): RunAgent {
-  const cwdHash = createUsageCwdHash(cwd);
+function createAgentLoopRuntime(cwd: string | (() => string), configContext: {capture(): AgentUserConfigSnapshot}, mcpManager?: McpManager, observation: Observation = disabledObservation, usageStore?: UsageStore): RunAgent {
   if (!configContext) {
     throw new Error('Agent runtime 必须注入用户配置 Context');
   }
@@ -74,7 +76,7 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
   /**
    * 初始化单次调用的 loop 状态；provider、配置和 registry 由统一装配入口提供。
    */
-  function initializeRunState(interactionMode: InteractionMode, abortSignal: AbortSignal | undefined, executionMode: AgentExecutionMode, compactionThresholdRatio: number, skillCatalogContextRatio: number, agentInstructionFileName: AgentInstructionFileName, toolPolicy: AgentToolPolicy, getSandboxModeOverride: () => SandboxModeOverride | undefined, conversationKind: AgentConversationKind, configSnapshot: AgentUserConfigSnapshot, modelProfileId?: string, reasoningEffortOverride?: LlmConfig['reasoningEffort'], subagentPort?: SubagentToolPort, sessionId?: string, backgroundTaskManager?: BackgroundTaskManager): AgentLoopRunState {
+  function initializeRunState(runCwd: string, interactionMode: InteractionMode, abortSignal: AbortSignal | undefined, executionMode: AgentExecutionMode, compactionThresholdRatio: number, skillCatalogContextRatio: number, agentInstructionFileName: AgentInstructionFileName, toolPolicy: AgentToolPolicy, getSandboxModeOverride: () => SandboxModeOverride | undefined, conversationKind: AgentConversationKind, configSnapshot: AgentUserConfigSnapshot, modelProfileId?: string, reasoningEffortOverride?: LlmConfig['reasoningEffort'], subagentPort?: SubagentToolPort, sessionId?: string, backgroundTaskManager?: BackgroundTaskManager): AgentLoopRunState {
     // 只读 subagent 名称集合在 run 启动时固定；并发分类不得在运行中重新读取目录。
     const readonlySubagentNames = subagentPort
       ? new Set(subagentPort.listDefinitions()
@@ -87,12 +89,12 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
     // MCP 只读工具名称集合同样在 run 启动时固定,与本次 registry 同源;普通审批与只读运行准入共用同一份事实。
     const readonlyMcpToolNames = mcpManager ? mcpManager.listReadonlyToolNames() : undefined;
     // 单次 assistant run 只在启动时物化 Skill 快照；primary catalog、use_skill 与全部子 scope 共用同源。
-    const skillSnapshot = captureSkillSnapshot(createSkillManager({cwd}));
+    const skillSnapshot = captureSkillSnapshot(createSkillManager({cwd: runCwd}));
     const {agent, config, registry} = prepareAgent({
       backgroundTaskManager,
       configSnapshot,
       mainAgentTools: configSnapshot.getMainAgentToolsConfig(),
-      cwd,
+      cwd: runCwd,
       executionMode,
       mcpManager,
       modelProfileId,
@@ -107,7 +109,7 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
     const materials = resolveProviderPromptMaterials({
       agentInstructionFileName,
       config,
-      cwd,
+      cwd: runCwd,
       executionMode,
       ...(sandboxModeOverride ? {sandboxModeOverride} : {}),
       registry,
@@ -166,6 +168,9 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
   /** 运行独立活跃记录区；仅显式转移的输入快照允许原地裁剪，采纳压缩须先完成同步持久化回调。 */
   const runAgentLoop: RunAgent = async function runAgentLoop(session: AgentSessionInput, callbacks: AgentCallbacks = {}): Promise<string> {
     let baseRecordIndex = session.baseRecordIndex ?? 0;
+    // 工作目录在这次 run 内固定：它同时决定工具根、system prompt 目录与 usage 账本分区。
+    const runCwd = typeof cwd === 'function' ? cwd() : cwd;
+    const cwdHash = createUsageCwdHash(runCwd);
     const initialActiveStart = Math.max(0, (session.compaction?.activeStartIndex ?? baseRecordIndex) - baseRecordIndex);
     // 默认保留调用方输入，但不让运行闭包继续持有其完整 records；转移的独立快照只保留唯一记录区。
     if (session.recordsOwnership === 'transfer') {
@@ -238,14 +243,14 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
       ? createSubagentToolPort({
           callbacks,
           configSnapshot,
-          createRuntime: (inheritedContext, definition) => createSubagentLoopRuntime(cwd, inheritedContext, definition, observation, usageStore, mcpManager),
-          cwd,
+          createRuntime: (inheritedContext, definition) => createSubagentLoopRuntime(runCwd, inheritedContext, definition, observation, usageStore, mcpManager),
+          cwd: runCwd,
           executionMode,
           get interactionMode() { return interactionMode; },
           getInheritedContext: () => ({
             agentInstructions: state.agentInstructions,
             basePrompt: state.basePrompt,
-            memoryPrompt: currentMemoryPrompt || resolveMemoryPrompt(cwd, state.contextWindow),
+            memoryPrompt: currentMemoryPrompt || resolveMemoryPrompt(runCwd, state.contextWindow),
             skillCatalogContextRatio,
             skillSnapshot: state.skillSnapshot
           }),
@@ -260,7 +265,7 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
       : undefined;
 
     try {
-      state = initializeRunState(interactionMode, abortSignal, executionMode, compactionThresholdRatio, skillCatalogContextRatio, appSettings.agentInstructionFileName, toolPolicy, () => sandboxModeOverride, conversationKind, configSnapshot, session.modelProfileId, session.reasoningEffortOverride, subagentPort, session.sessionId, session.backgroundTaskManager);
+      state = initializeRunState(runCwd, interactionMode, abortSignal, executionMode, compactionThresholdRatio, skillCatalogContextRatio, appSettings.agentInstructionFileName, toolPolicy, () => sandboxModeOverride, conversationKind, configSnapshot, session.modelProfileId, session.reasoningEffortOverride, subagentPort, session.sessionId, session.backgroundTaskManager);
     } catch (error: unknown) {
       throw normalizeError(error, '无法加载 LLM 配置');
     }
@@ -294,7 +299,7 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
           agentInstructions: state.agentInstructions,
           basePrompt: state.basePrompt,
           compaction: compactionState,
-          cwd,
+          cwd: runCwd,
           memoryPrompts: memoryPrompt.sections,
           sandboxNote: state.sandboxNote ?? undefined,
           sessionJournalPath: session.sessionJournalPath,
@@ -382,7 +387,7 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
       throwIfAborted(abortSignal);
       applySteeringMessage();
       // 记忆投影先于压缩解析：同一次迭代里的压缩请求与普通请求必须共用同一份前导材料。
-      const memoryPrompt = resolveMemoryPrompt(cwd, state.contextWindow);
+      const memoryPrompt = resolveMemoryPrompt(runCwd, state.contextWindow);
       currentMemoryPrompt = memoryPrompt;
 
       await maybeCompact(memoryPrompt);
@@ -398,7 +403,7 @@ function createAgentLoopRuntime(cwd: string, configContext: {capture(): AgentUse
         agentInstructions: state.agentInstructions,
         basePrompt: state.basePrompt,
         compaction: compactionState,
-        cwd,
+        cwd: runCwd,
         memoryPrompts: memoryPrompt.sections,
         sandboxNote: state.sandboxNote ?? undefined,
         sessionJournalPath: session.sessionJournalPath,

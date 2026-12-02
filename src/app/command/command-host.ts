@@ -13,6 +13,7 @@ import {createSkillsCommandPort} from './skills-command-port';
 import {createStatusCommandPorts, createStatusSnapshot} from './status-command-ports';
 import {createConfigCommandPorts} from './config-command-port';
 import {createCopyableRecords, createTranscriptCommandPort} from './transcript-command-ports';
+import {createWorkspaceCommandPort} from './workspace-command-port';
 import type {CommandHostApp} from '../../types/command';
 import type {TransientNotice} from '../../types/notice';
 import type {UserConfigContext} from '../../config/user-config-context';
@@ -68,6 +69,7 @@ function createCommandHost(options: CommandHostOptions): CommandHostApp {
     btw,
     notice: {notify: notifyNotice},
     transcript: createTranscriptCommandPort({appContext, renderRecords, renderResizeRecovery}),
+    workspace: createWorkspaceCommandPort({appContext, repaint: renderResizeRecovery}),
     background: createBackgroundCommandPort(appContext),
     reference: createConversationReferenceCommandPort({appContext, render, usageStore, userConfigContext}),
     clipboard: {writeText: writeClipboardText},

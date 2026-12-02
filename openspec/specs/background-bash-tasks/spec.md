@@ -119,18 +119,23 @@
 
 ### Requirement: 会话离开与应用退出清理任务
 
-系统 SHALL 在清空当前会话、成功切换到其他会话或成功 fork 后离开源会话时，清理离开会话的运行任务。正常应用退出 SHALL 清理全部运行任务并关闭文件。清理 SHALL 尽力终止命令进程组，先优雅终止再强制终止，等待 SHALL 有界。系统 SHALL NOT 宣称保证 SIGKILL、断电或逃离进程组后的全部后代进程清理。
+系统 SHALL 在清空当前会话、成功切换到其他会话、成功 fork 或成功迁移会话工作目录后离开源会话时，清理离开会话的运行任务。正常应用退出 SHALL 清理全部运行任务并关闭文件。清理 SHALL 尽力终止命令进程组，先优雅终止再强制终止，等待 SHALL 有界。系统 SHALL NOT 宣称保证 SIGKILL、断电或逃离进程组后的全部后代进程清理。
 
 #### Scenario: 清空或切换会话
-- **WHEN** `/clear`、`/resume` 或 `/fork` 成功改变当前会话身份
+- **WHEN** `/clear`、`/resume`、`/fork` 或 `/cd` 成功改变当前会话身份
 - **THEN** 离开会话的任务 SHALL 被停止收尾，新会话 SHALL 不继承进程控制
 - **AND** 旧任务迟到回调 SHALL NOT 修改新会话 transcript、footer 或通知
 - **AND** 已完成任务文件 SHALL 保留为历史引用
 
 #### Scenario: 会话切换取消或失败
-- **WHEN** 用户取消切换，或新会话加载/创建失败而仍留在原会话
+- **WHEN** 用户取消切换，或新会话加载/创建失败，或 `/cd` 的会话迁移未能提交而仍留在原会话
 - **THEN** 原会话后台任务 SHALL 继续运行
 - **AND** 系统 SHALL NOT 仅因尝试切换而停止任务
+
+#### Scenario: 空会话迁移目录
+- **WHEN** `/cd` 在尚无持久化 journal 的会话中成功改变工作目录
+- **THEN** 系统 SHALL 仍按离开源会话处理受管任务
+- **AND** 已启动任务的既有文件引用 SHALL 保持可读
 
 #### Scenario: 正常退出
 - **WHEN** 用户正常退出应用，包括 Ctrl+C 或 Ctrl+D 的既有退出路径

@@ -18,6 +18,7 @@ const { INPUT_EVENTS } = require('../../src/input/event-types');
 const { DEFAULT_TUI_THEME, createTuiTheme } = require('../../src/config/theme-config');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {SESSION_PREVIEW_TEXT_LIMIT, createTranscriptStore} = require('../../src/persistence/transcript-store');
+const {createSessionModelSettingsStore} = require('../../src/persistence/session-model-settings-store');
 const {createEditFileToolHandler} = require('../../src/tools/edit-file-tool-handler');
 
 function createContext(overrides = {}) {
@@ -260,6 +261,20 @@ function createFakeTranscriptStore(initialSessions = []) {
     return {ok: true, sessionId};
   }
 
+  function relocateSession(fromCwd, toCwd, sessionId) {
+    const source = getSessions(fromCwd);
+    const index = source.findIndex((candidate) => candidate.reference.sessionId === sessionId);
+    if (index < 0) {
+      return {ok: false, reason: 'missing'};
+    }
+
+    const [entry] = source.splice(index, 1);
+    entry.session = {...entry.session, cwd: toCwd};
+    entry.reference = {...entry.reference, cwd: toCwd};
+    getSessions(toCwd).push(entry);
+    return {ok: true, sessionId, fromCwd, toCwd};
+  }
+
   function getSessionFilePath(cwd, sessionId) {
     return `/tmp/${sessionId}.jsonl`;
   }
@@ -270,6 +285,7 @@ function createFakeTranscriptStore(initialSessions = []) {
     getSessionFilePath,
     listSessionSummaries,
     deleteSession,
+    relocateSession,
     loadSession,
     loadSessionReadOnly,
     loadSessionPreview,
@@ -3520,4 +3536,183 @@ test('AppContext status line falls back to parallel subagent activity without a 
   assert.equal(renderState.pending.kind, 'subagents');
   assert.equal(renderState.statusLine.activity.kind, 'working');
   assert.equal(typeof renderState.statusLine.activity.elapsedMs, 'number');
+});
+
+/** 目录切换测试都真实调用 process.chdir，必须用 realpath 化的临时目录并在 finally 恢复。 */
+function createCwdSwitchHarness() {
+  const originalCwd = process.cwd();
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-cwd-switch-root-'));
+  const fromCwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'echo-cwd-switch-from-')));
+  const toCwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'echo-cwd-switch-to-')));
+  const transcriptStore = createTranscriptStore({rootDir});
+  const settingsStore = createSessionModelSettingsStore(transcriptStore);
+
+  process.chdir(fromCwd);
+
+  return {
+    fromCwd,
+    toCwd,
+    transcriptStore,
+    settingsStore,
+    restore() {
+      process.chdir(originalCwd);
+    }
+  };
+}
+
+test('switchCwd migrates the current session journal and keeps appending in the new directory', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.transcriptContext.appendRecord({role: 'user', text: 'hello'});
+    const sessionId = context.transcriptContext.getCurrentSessionId();
+    context.setContextUsage({usedTokens: 100, contextWindow: 1000, source: 'provider'});
+
+    const result = context.switchCwd(harness.toCwd);
+
+    assert.deepEqual(result, {ok: true, cwd: harness.toCwd, changed: true, migrated: true});
+    // /resume 走命令端口时会补一次 clearContextUsage；switchCwd 绕过了端口，必须自己清。
+    assert.equal(context.getContextUsage(), null);
+    assert.equal(process.cwd(), harness.toCwd);
+    assert.equal(context.getCurrentCwd(), harness.toCwd);
+    assert.equal(context.transcriptContext.getCurrentSessionId(), sessionId);
+    assert.deepEqual(context.transcriptContext.getResidentRecords().map((record) => record.text), ['hello']);
+    assert.equal(fs.existsSync(harness.transcriptStore.getSessionFilePath(harness.fromCwd, sessionId)), false);
+    assert.equal(fs.existsSync(harness.transcriptStore.getSessionFilePath(harness.toCwd, sessionId)), true);
+
+    context.transcriptContext.appendRecord({role: 'assistant', text: 'next'});
+    assert.deepEqual(
+      harness.transcriptStore.loadSession(harness.toCwd, sessionId).session.records.map((record) => record.text),
+      ['hello', 'next']
+    );
+    assert.equal(harness.transcriptStore.loadSession(harness.fromCwd, sessionId), null);
+  } finally {
+    harness.restore();
+  }
+});
+
+test('switchCwd carries session sidecars and keeps the session usable after reload', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const relaunch = [];
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.attachToolApprovalPrompt({
+      clearForNewSession() {},
+      discardSession() {},
+      inheritToNewSession() {},
+      relocateSession(fromCwd, toCwd, sessionId) {
+        relaunch.push({fromCwd, toCwd, sessionId});
+      },
+      restoreForSession() {}
+    });
+    context.transcriptContext.appendRecord({role: 'user', text: 'hello'});
+    const sessionId = context.transcriptContext.getCurrentSessionId();
+    harness.settingsStore.write(harness.fromCwd, {
+      sessionId,
+      modelProfileId: 'profile-a',
+      reasoningEffortOverride: 'none'
+    });
+
+    assert.equal(context.switchCwd(harness.toCwd).ok, true);
+
+    assert.deepEqual(relaunch, [{fromCwd: harness.fromCwd, toCwd: harness.toCwd, sessionId}]);
+    const moved = harness.settingsStore.read(harness.toCwd, sessionId);
+    assert.equal(moved.kind, 'found');
+    assert.equal(moved.settings.modelProfileId, 'profile-a');
+    assert.equal(moved.settings.reasoningEffortOverride, 'none');
+    assert.deepEqual(harness.settingsStore.read(harness.fromCwd, sessionId), {kind: 'missing'});
+  } finally {
+    harness.restore();
+  }
+});
+
+test('switchCwd on an empty session only changes the working directory', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.setContextUsage({usedTokens: 42, contextWindow: 1000, source: 'provider'});
+
+    const result = context.switchCwd(harness.toCwd);
+
+    assert.deepEqual(result, {ok: true, cwd: harness.toCwd, changed: true, migrated: false});
+    assert.equal(context.getContextUsage(), null);
+    assert.equal(process.cwd(), harness.toCwd);
+    assert.equal(context.transcriptContext.getCurrentSessionId(), null);
+    assert.deepEqual(fs.readdirSync(harness.toCwd), []);
+
+    // 首次提交必须落在新分区，而不是回填源目录。
+    context.transcriptContext.appendRecord({role: 'user', text: 'first'});
+    const sessionId = context.transcriptContext.getCurrentSessionId();
+    assert.equal(context.getCurrentCwd(), harness.toCwd);
+    assert.equal(harness.transcriptStore.loadSession(harness.fromCwd, sessionId), null);
+    assert.equal(harness.transcriptStore.loadSession(harness.toCwd, sessionId).session.records.length, 1);
+  } finally {
+    harness.restore();
+  }
+});
+
+test('switchCwd keeps the working directory and session when the journal cannot be relocated', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.transcriptContext.appendRecord({role: 'user', text: 'hello'});
+    const sessionId = context.transcriptContext.getCurrentSessionId();
+    fs.rmSync(harness.transcriptStore.getSessionFilePath(harness.fromCwd, sessionId));
+
+    const result = context.switchCwd(harness.toCwd);
+
+    assert.equal(result.ok, false);
+    assert.match(result.error, /已不存在/);
+    assert.equal(process.cwd(), harness.fromCwd);
+    assert.equal(context.getCurrentCwd(), harness.fromCwd);
+    assert.equal(context.transcriptContext.getCurrentSessionId(), sessionId);
+    assert.equal(fs.existsSync(harness.transcriptStore.getSessionFilePath(harness.toCwd, sessionId)), false);
+  } finally {
+    harness.restore();
+  }
+});
+
+test('switchCwd reports no change when the target is already the current directory', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.transcriptContext.appendRecord({role: 'user', text: 'hello'});
+    const journalPath = context.transcriptContext.getCurrentSessionJournalPath();
+    const before = fs.readFileSync(journalPath, 'utf8');
+
+    assert.deepEqual(context.switchCwd(harness.fromCwd), {
+      ok: true,
+      cwd: harness.fromCwd,
+      changed: false,
+      migrated: false
+    });
+    assert.equal(fs.readFileSync(journalPath, 'utf8'), before);
+  } finally {
+    harness.restore();
+  }
 });

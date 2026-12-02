@@ -3,6 +3,7 @@ import type {CommandMcpPromptInfo} from '../types/command';
 import type {AgentInstructionFileName} from '../types/agent';
 import { createBuiltInAgentWorkflowHandlers } from './agent-workflows/agent-workflow-command-handler';
 import { ClearCommandHandler } from './clear-command-handler';
+import { CdCommandHandler } from './cd-command-handler';
 import { BtwCommandHandler } from './btw-command-handler';
 import { AgentsCommandHandler } from './agents-command-handler';
 import { CompactCommandHandler } from './compact-command-handler';
@@ -50,6 +51,7 @@ export function createDefaultSlashCommandHandlers(getAgentInstructionFileName?: 
     new DiffCommandHandler(),
     new UndoCommandHandler(),
     new ForkCommandHandler(),
+    new CdCommandHandler(),
     new ResumeCommandHandler(),
     new ReferenceCommandHandler(),
     new McpCommandHandler(),

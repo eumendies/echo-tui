@@ -245,7 +245,7 @@ test('createCommandHost composes the complete command protocol from domain ports
   assert.deepEqual(Object.keys(host).sort(), [
     'agents', 'assistant', 'background', 'btw', 'clipboard', 'config', 'context', 'diff', 'hooks',
     'mcp', 'memory', 'mode', 'model', 'notice', 'reference', 'skills', 'status', 'theme', 'transcript',
-    'ui', 'undo', 'usage', 'view'
+    'ui', 'undo', 'usage', 'view', 'workspace'
   ]);
   for (const method of ['listSessionSummaries', 'loadSessionPreview', 'cancelPreparation', 'prepare', 'prepareForSubmission']) {
     assert.equal(typeof host.reference[method], 'function', method);

@@ -10,6 +10,7 @@ const HELP_SURFACE: InfoCommandSurface = {
     '编辑：Ctrl+A/E 行首/行尾 · Ctrl+U/K/W 快速删除 · Ctrl/Alt+←/→ 按词移动 · Ctrl/Alt+Delete 删后一词',
     '控制：Ctrl+T 调节 model/effort · Shift+Tab 工具授权 · Esc 中断 response 或关闭当前面板 · Ctrl+C/Ctrl+D 退出',
     '提示：输入 / 显示命令/skill 候选 · Tab 补全 · Up/Down 选择',
+    '会话：/cd <path> 切换目录并把当前会话迁移过去',
     '工作流：/init 生成或评审当前指令文件 · /review 审查当前代码变更',
     '旁路：/btw [问题] 打开临时只读多轮会话 · Esc 丢弃并返回主会话',
     'Skills：/<skill-name> [arguments] 调用已启用 skill'

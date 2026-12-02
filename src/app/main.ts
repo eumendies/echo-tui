@@ -16,20 +16,22 @@ import {createApp} from './create-app';
  */
 function run(): void {
   // TUI 组合根只创建一个用户配置来源，并把同一实例注入所有消费者。
-  const cwd = process.cwd();
   const userConfigContext = new UserConfigContext();
   const mcpManager = new McpManager({loadConfig: () => userConfigContext.capture().getMcpConfig()});
-  const debug = createDebugContext({cwd});
+  // 诊断日志归属启动目录：它是进程排障事实，不跟随 `/cd` 改变。
+  const debug = createDebugContext({cwd: process.cwd()});
   const usageStore = createUsageStore();
+  // hooks 与 agent runtime 都按当前工作目录取值：`/cd` 后新目录必须对后续 run 与 hook 生效。
   const hooks = createLifecycleHookDispatcher({
     config: userConfigContext.capture().getLifecycleHookConfig(),
-    cwd
+    cwd: () => process.cwd()
   });
   // 诊断首行写到 stderr：fullscreen 模式下 stdout 属于 alternate screen 帧，不能被旁路文本污染。
   const observation = createObservation(debug, hooks, process.stderr);
 
   createApp(
-    createAgentLoopRuntime(cwd, userConfigContext, mcpManager, observation, usageStore),
+    // 与 create-app 的 AppContext 保持同一注入形态：传 getter，让 `/cd` 后的新 run 读到当前目录。
+    createAgentLoopRuntime(() => process.cwd(), userConfigContext, mcpManager, observation, usageStore),
     mcpManager,
     hooks,
     observation,

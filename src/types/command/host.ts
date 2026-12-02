@@ -149,6 +149,18 @@ export type CommandReferenceSubmissionResult =
       error?: string; // 仅失败状态携带的脱敏展示文案。
     };
 
+export type CommandWorkspaceSwitchResult =
+  | {
+      ok: true; // 表示目标目录已生效。
+      cwd: string; // 切换后生效的工作目录绝对路径。
+      changed: boolean; // false 表示目标就是当前目录，未迁移也未重放会话。
+      migrated: boolean; // true 表示已落盘会话的 journal 随之搬到了新分区。
+    }
+  | {
+      ok: false; // 表示工作目录与会话均保持切换前的状态。
+      error: string; // 经过脱敏、可直接展示在错误 surface 中的中文原因。
+    };
+
 /**
  * command handler 可用的受控 app 协议。
  * 每个域端口由 app/command 下的对应 factory 装配；handler 只应读取自身需要的端口。
@@ -170,6 +182,10 @@ export type CommandHostApp = {
     listCopyableRecords(): CopyableMessageRecord[] | null; // 完整有效历史的可复制消息；历史读取失败时为 null。
     listSessionSummaries(): TranscriptSessionSummary[];
     loadSessionPreview(candidate: TranscriptSessionSummary): Promise<TranscriptSessionPreview | null>;
+  };
+  workspace: {
+    getCurrent(): string; // 返回当前工作目录绝对路径，供 handler 解析相对路径与展示。
+    switchTo(target: string): CommandWorkspaceSwitchResult; // 解析并迁移到目标目录；解析与目录校验都在端口内完成。
   };
   notice: {
     notify(notice: TransientNotice): void; // 瞬时通知：只显示、不落盘；命令完成后的一次性反馈用它。

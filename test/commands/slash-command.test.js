@@ -11,6 +11,7 @@ const {getGeneralConfigRowIds, getStatusLineConfigRowIds} = require('../../src/c
 const {DEFAULT_APP_SETTINGS, validateAppSettingsDraft} = require('../../src/config/app-settings-config');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const { ContextCommandHandler } = require('../../src/commands/context-command-handler');
+const { CdCommandHandler } = require('../../src/commands/cd-command-handler');
 const { CopyCommandHandler } = require('../../src/commands/copy-command-handler');
 const { DiffCommandHandler } = require('../../src/commands/diff-command-handler');
 const { EffortCommandHandler } = require('../../src/commands/effort-command-handler');
@@ -637,7 +638,7 @@ test('resolveSlashCommand asks handlers in order and returns the first match', (
 test('createDefaultSlashCommandHandlers wires handlers in order', () => {
   const handlers = createDefaultHandlersForTest();
 
-  assert.equal(handlers.length, 26);
+  assert.equal(handlers.length, 27);
   assert.equal(handlers.some((handler) => handler.name === 'skill'), false);
   assert.equal(handlers[0].name, 'help');
   assert.equal(handlers[1].name, 'btw');
@@ -654,16 +655,17 @@ test('createDefaultSlashCommandHandlers wires handlers in order', () => {
   assert.equal(handlers[13].name, 'diff');
   assert.equal(handlers[14].name, 'undo');
   assert.equal(handlers[15].name, 'fork');
-  assert.equal(handlers[16].name, 'resume');
-  assert.equal(handlers[17].name, 'reference');
-  assert.equal(handlers[18].name, 'mcp');
-  assert.equal(handlers[19].name, 'memory');
-  assert.equal(handlers[20].name, 'agents');
-  assert.equal(handlers[21].name, 'hooks');
-  assert.equal(handlers[22].name, 'skills');
-  assert.equal(handlers[23].name, 'init');
-  assert.equal(handlers[24].name, 'review');
-  assert.equal(handlers[25].name, undefined);
+  assert.equal(handlers[16].name, 'cd');
+  assert.equal(handlers[17].name, 'resume');
+  assert.equal(handlers[18].name, 'reference');
+  assert.equal(handlers[19].name, 'mcp');
+  assert.equal(handlers[20].name, 'memory');
+  assert.equal(handlers[21].name, 'agents');
+  assert.equal(handlers[22].name, 'hooks');
+  assert.equal(handlers[23].name, 'skills');
+  assert.equal(handlers[24].name, 'init');
+  assert.equal(handlers[25].name, 'review');
+  assert.equal(handlers[26].name, undefined);
   assert.equal(handlers[0] instanceof HelpCommandHandler, true);
   assert.equal(handlers[1] instanceof BtwCommandHandler, true);
   assert.equal(handlers[2] instanceof ConfigCommandHandler, true);
@@ -679,16 +681,17 @@ test('createDefaultSlashCommandHandlers wires handlers in order', () => {
   assert.equal(handlers[13] instanceof DiffCommandHandler, true);
   assert.equal(handlers[14] instanceof UndoCommandHandler, true);
   assert.equal(handlers[15] instanceof ForkCommandHandler, true);
-  assert.equal(handlers[16] instanceof ResumeCommandHandler, true);
-  assert.equal(handlers[17] instanceof ReferenceCommandHandler, true);
-  assert.equal(handlers[18] instanceof McpCommandHandler, true);
-  assert.equal(handlers[19] instanceof MemoryCommandHandler, true);
-  assert.equal(handlers[20] instanceof AgentsCommandHandler, true);
-  assert.equal(handlers[21] instanceof HooksCommandHandler, true);
-  assert.equal(handlers[22] instanceof SkillsCommandHandler, true);
-  assert.equal(handlers[23] instanceof AgentWorkflowCommandHandler, true);
+  assert.equal(handlers[16] instanceof CdCommandHandler, true);
+  assert.equal(handlers[17] instanceof ResumeCommandHandler, true);
+  assert.equal(handlers[18] instanceof ReferenceCommandHandler, true);
+  assert.equal(handlers[19] instanceof McpCommandHandler, true);
+  assert.equal(handlers[20] instanceof MemoryCommandHandler, true);
+  assert.equal(handlers[21] instanceof AgentsCommandHandler, true);
+  assert.equal(handlers[22] instanceof HooksCommandHandler, true);
+  assert.equal(handlers[23] instanceof SkillsCommandHandler, true);
   assert.equal(handlers[24] instanceof AgentWorkflowCommandHandler, true);
-  assert.equal(handlers[25] instanceof SkillInvocationCommandHandler, true);
+  assert.equal(handlers[25] instanceof AgentWorkflowCommandHandler, true);
+  assert.equal(handlers[26] instanceof SkillInvocationCommandHandler, true);
 });
 
 test('statusCommandHandler navigates session details and refreshes only the local snapshot', () => {
@@ -2515,6 +2518,7 @@ test('createSlashCommandDescriptors derives display metadata from handlers', () 
     { name: 'diff', description: '查看当前文件差异' },
     { name: 'undo', description: '回退上一轮文件修改和会话记录' },
     { name: 'fork', description: '分叉当前会话' },
+    { name: 'cd', description: '切换目录并迁移当前会话' },
     { name: 'resume', description: '恢复历史会话' },
     { name: 'reference', description: '引用历史对话' },
     { name: 'mcp', description: '查看和管理 MCP servers' },

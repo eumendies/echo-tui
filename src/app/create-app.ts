@@ -103,7 +103,8 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
   });
 
   // AppContext 只组合语义 context，具体状态由子 context 持有。
-  const appContext = new AppContext(terminal, transcriptStore, process.cwd, process.version, theme, undefined, userConfigContext, backgroundTasks);
+  // 显式延迟读取：`/cd` 会改变进程工作目录，装配处必须表达"每次读取当前值"而不是启动期快照。
+  const appContext = new AppContext(terminal, transcriptStore, () => process.cwd(), process.version, theme, undefined, userConfigContext, backgroundTasks);
   // 视图态（焦点区域与内容偏移）由单一实例持有，渲染与 command handler 共享同一份快照。
   const viewStore = new SurfaceViewStore();
   const toolResultStore = createToolResultStore({cwd: () => appContext.getCurrentCwd()});

@@ -231,3 +231,46 @@ test('clearing the transcript does not attempt to persist an unbound session', (
   assert.equal(writes.length, 1);
   assert.equal(toolApproval.isAllowAllForSession(), false);
 });
+
+test('relocating approvals copies them to the target and clears the source', (t) => {
+  const {context, store} = createHarness(t);
+  const sessionId = createSessionWithRecord(context);
+  const toCwd = '/tmp/echo_tui/approval-persistence-moved';
+  store.write(CWD, {sessionId, allowAll: false, tools: ['apply_patch'], bashCommands: ['npm test']});
+  const {toolApproval} = createToolApproval(context, store);
+
+  toolApproval.relocateSession(CWD, toCwd, sessionId);
+
+  const moved = store.read(toCwd, sessionId);
+  assert.equal(moved.kind, 'found');
+  assert.deepEqual(moved.approvals.tools, ['apply_patch']);
+  assert.deepEqual(moved.approvals.bashCommands, ['npm test']);
+  assert.deepEqual(store.read(CWD, sessionId), {kind: 'missing'});
+});
+
+test('relocating approvals keeps the source sidecar when the target write fails', (t) => {
+  const {context, store} = createHarness(t);
+  const sessionId = createSessionWithRecord(context);
+  const toCwd = '/tmp/echo_tui/approval-persistence-write-failed';
+  store.write(CWD, {sessionId, allowAll: false, tools: ['apply_patch'], bashCommands: []});
+  const failures = [];
+  const toolApproval = new ToolApprovalPrompt(() => {}, {
+    getCwd: () => context.getCurrentCwd(),
+    getSessionId: () => context.transcriptContext.getCurrentSessionId(),
+    onPersistError: (error, operation) => failures.push({error, operation}),
+    store: {
+      ...store,
+      write() {
+        throw new Error('disk full');
+      }
+    }
+  });
+
+  toolApproval.relocateSession(CWD, toCwd, sessionId);
+
+  // 先删源再写目标会让授权两边一起消失；写入失败时必须把源留在原地。
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].operation, 'write');
+  assert.equal(store.read(CWD, sessionId).kind, 'found');
+  assert.deepEqual(store.read(toCwd, sessionId), {kind: 'missing'});
+});

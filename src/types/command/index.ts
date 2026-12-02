@@ -88,7 +88,8 @@ export type {
   CommandSelectEffortResult,
   CommandSelectModelResult,
   CommandSelectThemeResult,
-  CommandSkillInvocationResult
+  CommandSkillInvocationResult,
+  CommandWorkspaceSwitchResult
 } from './host';
 
 export type {

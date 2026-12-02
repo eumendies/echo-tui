@@ -231,6 +231,43 @@ class ToolApprovalPrompt {
     }
   }
 
+  /**
+   * 把会话授权 sidecar 搬到目标项目分区，供工作目录迁移后继续沿用已批准项。
+   *
+   * 调用方此时已经提交了 journal 迁移，因此这里任何失败都只降级成"目标分区没有 sidecar"：
+   * 目标写入失败时保留源文件——先删源再写目标会让授权两边一起消失；旧分区已不再列出该会话，
+   * 遗留的 sidecar 无法被正常路径读到，但至少留住了人工恢复的可能。
+   */
+  relocateSession(fromCwd: string, toCwd: string, sessionId: string): void {
+    const persistence = this.persistence;
+
+    if (!persistence) {
+      return;
+    }
+
+    const result = persistence.store.read(fromCwd, sessionId);
+
+    if (result.kind === 'found') {
+      try {
+        persistence.store.write(toCwd, {
+          sessionId,
+          allowAll: result.approvals.allowAll,
+          tools: result.approvals.tools,
+          bashCommands: result.approvals.bashCommands
+        });
+      } catch (error: unknown) {
+        persistence.onPersistError?.(error, 'write');
+        return;
+      }
+    }
+
+    try {
+      persistence.store.remove(fromCwd, sessionId);
+    } catch (error: unknown) {
+      persistence.onPersistError?.(error, 'write');
+    }
+  }
+
   /** 覆盖内存授权集合，只被恢复路径使用。 */
   private applySessionApprovals(allowAll: boolean, tools: string[], bashCommands: string[]): void {
     this.allowAllForSession = allowAll;

@@ -25,7 +25,7 @@ import type {AgentToolPolicy} from '../../types/agent';
 import type {BackgroundTaskManager} from '../../types/background-task';
 import type {ToolApprovalSettings} from '../../config/app-settings-config';
 import type {DiffSourceResult} from '../../types/diff';
-import type {CommandSurface, SlashCommandDescriptor} from '../../types/command';
+import type {CommandSurface, CommandWorkspaceSwitchResult, SlashCommandDescriptor} from '../../types/command';
 import type {InputEvent} from '../../types/input';
 import type {RenderState, SlashSuggestionState, StatusLineModelRenderState} from '../../types/render';
 import type {ToolExecutionResult} from '../../types/tool';
@@ -41,6 +41,7 @@ type SessionApprovalsLifecycle = {
   clearForNewSession: () => void; // 新会话边界清空内存授权。
   discardSession: (sessionId: string) => void; // 尽力删除已删除历史会话的授权 sidecar。
   inheritToNewSession: () => void; // 把当前授权写入新会话 sidecar，用于 /fork 继承。
+  relocateSession: (fromCwd: string, toCwd: string, sessionId: string) => void; // 把授权 sidecar 搬到新项目分区，用于工作目录迁移。
   restoreForSession: () => void; // 从当前会话 sidecar 恢复授权，用于 /resume。
 };
 
@@ -57,6 +58,19 @@ type AppSettingsApplyResult = {
 
 function isInteractionMode(value: unknown): value is InteractionMode {
   return value === 'normal' || value === 'plan' || value === 'shell' || value === 'shell-local';
+}
+
+/** 只把受控失败原因映射成文案；store 已给出的具体原因（读取、改写、移动）由调用方优先透出。 */
+function createCwdSwitchFailureMessage(reason: 'missing' | 'conflict' | 'failed'): string {
+  if (reason === 'conflict') {
+    return '目标目录已存在同名会话记录';
+  }
+
+  if (reason === 'missing') {
+    return '当前会话记录已不存在';
+  }
+
+  return '无法迁移会话记录';
 }
 
 /**
@@ -531,6 +545,61 @@ class AppContext {
   }
 
   /**
+   * 切换会话工作目录，并把已落盘会话的持久化状态迁到目标分区。
+   *
+   * journal 迁移先于 chdir：迁移是最可能失败的步骤，它失败时工作目录完全没动过、无需回滚；
+   * 反过来 chdir 失败时用一次反向迁移把 journal 搬回原分区。
+   * 迁移成功后复用 `/resume` 的同一恢复事务，因此 journal、两个 sidecar、context usage 与重绘不会分叉。
+   */
+  switchCwd(toCwd: string): CommandWorkspaceSwitchResult {
+    const fromCwd = this.getCurrentCwd();
+
+    if (fromCwd === toCwd) {
+      return {ok: true, cwd: toCwd, changed: false, migrated: false};
+    }
+
+    const sessionId = this.transcriptContext.getCurrentSessionId();
+
+    if (sessionId) {
+      const relocated = this.transcriptContext.transcriptStore.relocateSession(fromCwd, toCwd, sessionId);
+
+      if (!relocated.ok) {
+        return {ok: false, error: relocated.error || createCwdSwitchFailureMessage(relocated.reason)};
+      }
+    }
+
+    try {
+      process.chdir(toCwd);
+    } catch {
+      if (sessionId && !this.transcriptContext.transcriptStore.relocateSession(toCwd, fromCwd, sessionId).ok) {
+        // 反向迁移也失败：journal 留在目标分区而工作目录没变。继续持有旧指针会让后续写入落到错误分区，
+        // 因此解绑当前会话，让用户可以去目标目录用 /resume 找回它。
+        this.clearTranscriptRecords();
+        return {ok: false, error: `无法切换到该目录，会话已留在 ${toCwd} 分区，可在该目录用 /resume 恢复`};
+      }
+
+      return {ok: false, error: '无法切换到该目录'};
+    }
+
+    if (sessionId) {
+      this.relocateSessionSidecars(fromCwd, toCwd, sessionId);
+
+      // journal 已经落到新分区：恢复失败时如实上报，不把已迁移的会话谎称留在原处。
+      if (!this.loadTranscriptSession(sessionId)) {
+        return {ok: false, error: '会话已迁移，但无法在新目录重新加载'};
+      }
+    } else {
+      this.conversationReferenceContext.clear();
+      this.pendingMessageContext.clear();
+    }
+
+    // 两条分支都要清：旧目录的 provider 用量与新的工作目录没有关系。
+    this.clearContextUsage();
+
+    return {ok: true, cwd: toCwd, changed: true, migrated: Boolean(sessionId)};
+  }
+
+  /**
    * 删除非当前的历史 transcript，并在 journal 提交后尽力回收对应 sidecar。
    */
   deleteTranscriptSession(sessionId: string): TranscriptSessionDeleteResult {
@@ -590,6 +659,32 @@ class AppContext {
    */
   attachToolApprovalPrompt(lifecycle: SessionApprovalsLifecycle): void {
     this.toolApprovalLifecycle = lifecycle;
+  }
+
+  /**
+   * 把两个按 session 派生的 sidecar 复制到目标分区。
+   * 迁移提交点已经过去，因此任一失败都只降级该缓存：模型回落全局默认，授权从空集合开始。
+   */
+  private relocateSessionSidecars(fromCwd: string, toCwd: string, sessionId: string): void {
+    try {
+      const settings = this.sessionModelSettingsStore.read(fromCwd, sessionId);
+
+      if (settings.kind === 'found') {
+        this.sessionModelSettingsStore.write(toCwd, {
+          sessionId,
+          modelProfileId: settings.settings.modelProfileId,
+          ...(settings.settings.reasoningEffortOverride !== undefined
+            ? {reasoningEffortOverride: settings.settings.reasoningEffortOverride}
+            : {})
+        });
+      }
+
+      this.sessionModelSettingsStore.remove(fromCwd, sessionId);
+    } catch {
+      // settings sidecar 只服务恢复；写入失败不阻塞迁移，留待后续正常提交时再同步。
+    }
+
+    this.toolApprovalLifecycle?.relocateSession(fromCwd, toCwd, sessionId);
   }
 
   /**
