@@ -161,6 +161,16 @@ export type CommandWorkspaceSwitchResult =
       error: string; // 经过脱敏、可直接展示在错误 surface 中的中文原因。
     };
 
+export type CommandWorkspacePathResult =
+  | {
+      ok: true; // 表示该写法已解析成绝对路径。
+      path: string; // 解析后的绝对路径；相对写法已按当前工作目录展开。
+    }
+  | {
+      ok: false; // 表示该写法不受支持，调用方应放弃后续操作。
+      error: string; // 可直接展示的中文原因，与 `switchTo` 的失败文案同源。
+    };
+
 /**
  * command handler 可用的受控 app 协议。
  * 每个域端口由 app/command 下的对应 factory 装配；handler 只应读取自身需要的端口。
@@ -185,7 +195,10 @@ export type CommandHostApp = {
   };
   workspace: {
     getCurrent(): string; // 返回当前工作目录绝对路径，供 handler 解析相对路径与展示。
+    resolvePath(raw: string): CommandWorkspacePathResult; // 把用户写的路径解析成绝对路径；执行与参数提示共用同一套 `~` 语义。
     switchTo(target: string): CommandWorkspaceSwitchResult; // 解析并迁移到目标目录；解析与目录校验都在端口内完成。
+    listDirectories(absolutePath: string): string[]; // 列出直接子目录名并按名称排序；读取失败返回空数组，供参数提示使用。
+    isDirectory(absolutePath: string): boolean; // 该绝对路径当前是否指向已存在的目录，供参数完整性判定使用。
   };
   notice: {
     notify(notice: TransientNotice): void; // 瞬时通知：只显示、不落盘；命令完成后的一次性反馈用它。

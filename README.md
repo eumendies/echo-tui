@@ -95,12 +95,12 @@ macOS 上 `Option` 即 `Alt`：iTerm2 与 Terminal.app 默认把 `Option+←/→
 | `/help` | 查看帮助 |
 | `/config` | 配置常规偏好、模型、主 Agent 工具、沙箱和主题 |
 | `/model` `/effort` | 切换当前会话的模型和推理等级 |
-| `/mode` | 切换交互模式 |
+| `/mode` | 切换交互模式（支持 `normal`\|`plan`\|`shell`\|`shell-local` 参数提示） |
 | `/status` | 查看当前项目、模型和会话状态 |
 | `/context` `/usage` | 查看上下文占用和本地 Token 用量 |
 | `/clear` `/compact` `/resume` | 开始新会话、压缩上下文、恢复历史会话 |
 | `/fork` | 从当前会话创建一个独立的对话分支 |
-| `/cd` | 切换工作目录并把当前会话迁移过去 |
+| `/cd` | 切换工作目录并把当前会话迁移过去（输入路径时提示子目录） |
 | `/reference` | 把一个历史会话作为下一条消息的参考 |
 | `/diff` `/undo` | 查看文件改动、回退上一轮改动 |
 | `/tasks` | 查看后台任务 |

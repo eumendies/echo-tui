@@ -46,7 +46,18 @@ function runAgent(session, callbacks) {
 
 const app = createApp(
   runAgent,
-  {close: async () => {}, getDiagnostics: () => [], listTools: () => [], reload: async () => {}},
+  // 建议在参数阶段也会读取命令清单，因此 stub 需要补上 prompt 目录这些只读方法。
+  {
+    close: async () => {},
+    getDiagnostics: () => [],
+    listTools: () => [],
+    listPrompts: () => [],
+    listServerNames: () => [],
+    listReadonlyToolNames: () => [],
+    listResources: () => [],
+    listResourceTemplates: () => [],
+    reload: async () => {}
+  },
   {emit() {}, updateConfig() {}},
   disabledObservation,
   {appendEvent: () => null, listDailyUsage: () => []},

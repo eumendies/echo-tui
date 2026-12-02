@@ -25,9 +25,9 @@ import type {AgentToolPolicy} from '../../types/agent';
 import type {BackgroundTaskManager} from '../../types/background-task';
 import type {ToolApprovalSettings} from '../../config/app-settings-config';
 import type {DiffSourceResult} from '../../types/diff';
-import type {CommandSurface, CommandWorkspaceSwitchResult, SlashCommandDescriptor} from '../../types/command';
+import type {CommandArgumentSuggestionWorkspace, CommandSurface, CommandWorkspaceSwitchResult, SlashCommandDescriptor} from '../../types/command';
 import type {InputEvent} from '../../types/input';
-import type {RenderState, SlashSuggestionState, StatusLineModelRenderState} from '../../types/render';
+import type {RenderState, StatusLineModelRenderState} from '../../types/render';
 import type {ToolExecutionResult} from '../../types/tool';
 import type {TranscriptForkResult, TranscriptRecord, TranscriptSessionDeleteResult, TranscriptStore, UserTranscriptMetadata} from '../../types/transcript';
 import type {SessionModelSettingsStore} from '../../types/session-model-settings';
@@ -93,7 +93,7 @@ class AppContext {
   readonly renderContext: RenderContext;
   private theme: TuiTheme;
   private appSettingsSnapshot: UserConfigSnapshot;
-  private slashSuggestionContext: SlashSuggestionContext;
+  private slashSuggestions: SlashSuggestionContext; // 建议状态；构造期给空清单，命令 runtime 就绪后由 configureSlashSuggestions 替换。
   private interactionMode: InteractionMode;
   private contextUsage: ContextUsage | null;
   private mcpBootstrapStatus: 'idle' | 'initializing' | 'ready';
@@ -145,7 +145,8 @@ class AppContext {
     this.interactionMode = initialAppSettings.defaultInteractionMode;
     this.contextUsage = null;
     this.mcpBootstrapStatus = 'idle';
-    this.slashSuggestionContext = new SlashSuggestionContext([], {
+    // 引导期还没有任何命令声明参数候选，参数阶段不可达，因此不注入工作目录能力。
+    this.slashSuggestions = new SlashSuggestionContext(this.composerContext, [], {
       hasActiveCommandSession: () => false,
       isAssistantTurnActive: () => this.turnContext.canInterruptAssistantTurn()
     });
@@ -269,7 +270,7 @@ class AppContext {
     const appSettings = this.userConfigContext.capture().getAppSettings();
     const commandSurface = options.commandSurface ?? null;
     const modelTuningSnapshot = commandSurface ? null : this.modelTuningContext.getRenderState();
-    const slashSuggestions = commandSurface || modelTuningSnapshot || this.mcpBootstrapStatus === 'initializing' ? null : this.getSlashSuggestionState();
+    const slashSuggestions = commandSurface || modelTuningSnapshot || this.mcpBootstrapStatus === 'initializing' ? null : this.slashSuggestions.getState();
     const model = commandSurface
       ? undefined
       : modelTuningSnapshot
@@ -447,83 +448,30 @@ class AppContext {
   }
 
   /**
-   * 配置 composer 编辑态 slash 命令提示；AppContext 仍是 main.ts 唯一直接持有的语义 context。
+   * 建议状态的只读入口。
+   *
+   * 渲染与输入仲裁链直接读取它，不再经过 AppContext 转发方法：
+   * 补全要写 composer，这段逻辑本来就属于建议 context 自己。
    */
-  configureSlashSuggestions(commands: SlashCommandDescriptor[] | (() => SlashCommandDescriptor[]), hasActiveCommandSession: () => boolean): void {
-    this.slashSuggestionContext = new SlashSuggestionContext(commands, {
-      hasActiveCommandSession,
-      isAssistantTurnActive: () => this.turnContext.canInterruptAssistantTurn()
+  get slashSuggestionContext(): SlashSuggestionContext {
+    return this.slashSuggestions;
+  }
+
+  /**
+   * 装配 composer 编辑态 slash 建议；命令清单与只读能力由组合根在运行时提供。
+   *
+   * 必须在 command runtime 就绪后调用，因此这里重建一次实例而不是构造期固定。
+   */
+  configureSlashSuggestions(options: {
+    commands: SlashCommandDescriptor[] | (() => SlashCommandDescriptor[]);
+    hasActiveCommandSession: () => boolean;
+    workspace?: CommandArgumentSuggestionWorkspace;
+  }): void {
+    this.slashSuggestions = new SlashSuggestionContext(this.composerContext, options.commands, {
+      hasActiveCommandSession: options.hasActiveCommandSession,
+      isAssistantTurnActive: () => this.turnContext.canInterruptAssistantTurn(),
+      workspace: options.workspace
     });
-  }
-
-  /**
-   * 返回当前 composer 对应的 slash suggestion 渲染状态。
-   */
-  getSlashSuggestionState(): SlashSuggestionState | null {
-    return this.slashSuggestionContext.getState(this.composerContext.getText());
-  }
-
-  /**
-   * 处理 composer 编辑态 slash suggestion 事件；返回事件是否已被消费。
-   */
-  handleSlashSuggestionEvent(event: InputEvent): boolean {
-    const composerText = this.composerContext.getText();
-
-    if (!this.slashSuggestionContext.isVisible(composerText)) {
-      return false;
-    }
-
-    if (event.type === INPUT_EVENTS.MOVE_UP) {
-      this.slashSuggestionContext.moveSelection(composerText, -1);
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.MOVE_DOWN) {
-      this.slashSuggestionContext.moveSelection(composerText, 1);
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.TAB || event.type === INPUT_EVENTS.SUBMIT) {
-      const completedText = this.slashSuggestionContext.completeSelection(composerText, {appendSpace: event.type === INPUT_EVENTS.TAB});
-
-      if (completedText) {
-        this.composerContext.leaveHistoryBrowsing();
-        this.composerContext.setText(completedText);
-        this.slashSuggestionContext.resetSelection();
-      }
-
-      return event.type === INPUT_EVENTS.TAB;
-    }
-
-    return false;
-  }
-
-  /**
-   * 处理 slash 建议的鼠标命中；点击只完成命令文本，不复用 Enter 的提交语义。
-   */
-  handleSlashSuggestionPointer(index: number, activate: boolean): boolean {
-    const composerText = this.composerContext.getText();
-
-    if (!this.slashSuggestionContext.isVisible(composerText)) {
-      return false;
-    }
-
-    const focused = this.slashSuggestionContext.selectIndex(composerText, index);
-
-    if (!activate) {
-      return focused;
-    }
-
-    const completedText = this.slashSuggestionContext.completeSelection(composerText, {appendSpace: true});
-
-    if (!completedText) {
-      return focused;
-    }
-
-    this.composerContext.leaveHistoryBrowsing();
-    this.composerContext.setText(completedText);
-    this.slashSuggestionContext.resetSelection();
-    return true;
   }
 
   /**

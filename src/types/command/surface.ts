@@ -9,6 +9,8 @@ import type {EffortCommandSurface} from './effort-surface';
 
 import type {SurfaceEntityId} from './selection';
 
+import type {CommandArgumentSuggester} from './argument-suggestion';
+
 export type CommandSurfaceOption = {
   label: string;
   description?: string;
@@ -34,6 +36,7 @@ export type SlashCommandDescriptor = {
   name: string;
   description: string;
   allowDuringAssistantTurn?: boolean; // 指示 active assistant turn 期间是否允许展示并立即启动该命令。
+  suggestArguments?: CommandArgumentSuggester; // 该命令的参数候选来源；省略时参数阶段不显示建议。
 };
 
 /** 信息面板接受的退出键位；键位文案由 render 层按该语义生成。 */

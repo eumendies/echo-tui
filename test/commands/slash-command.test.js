@@ -2498,7 +2498,9 @@ test('configCommandHandler shows unsupported and redacted list models errors', a
 });
 
 test('createSlashCommandDescriptors derives display metadata from handlers', () => {
-  const descriptors = createSlashCommandDescriptors(createDefaultHandlersForTest());
+  // descriptor 可能携带参数候选函数；这里只验证展示元数据，函数由命令自己的测试覆盖。
+  const descriptors = createSlashCommandDescriptors(createDefaultHandlersForTest())
+    .map(({suggestArguments: _suggestArguments, ...descriptor}) => descriptor);
 
   assert.equal(descriptors.some((descriptor) => descriptor.name === 'skill'), false);
   assert.deepEqual(descriptors, [

@@ -3,6 +3,7 @@ import type {AgentToolPolicy, ReasoningEffort} from '../agent';
 import type {InputEvent, MouseWheelDirection} from '../input';
 import type {FooterMouseTarget, FooterWheelPane} from '../render';
 import type {UserTranscriptMetadata} from '../transcript';
+import type {CommandArgumentSuggester} from './argument-suggestion';
 import type {CommandHostApp} from './host';
 import type {CommandSurface} from './surface';
 
@@ -21,6 +22,7 @@ export type CommandHandler<TData extends object = Record<string, unknown>> = {
   name?: string;
   description?: string;
   allowDuringAssistantTurn?: boolean; // 指示该 handler 是否可与 active assistant turn 并行启动。
+  suggestArguments?: CommandArgumentSuggester; // 该命令的参数候选来源；省略时参数阶段不显示建议。
   match?(text: string): boolean;
   start(text: string, host: CommandHost): void | CommandStartResult;
   handleEvent?(session: CommandSession<TData>, event: InputEvent, host: CommandHost): void | Promise<void>;

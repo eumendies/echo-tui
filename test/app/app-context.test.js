@@ -584,10 +584,13 @@ test('AppContext owns slash suggestion state and exposes it through render state
   let activeCommandSession = false;
   const context = createContext();
 
-  context.configureSlashSuggestions([
+  context.configureSlashSuggestions({
+    commands: [
     { name: 'help', description: '查看帮助' },
     { name: 'model', description: '切换模型' }
-  ], () => activeCommandSession);
+  ],
+    hasActiveCommandSession: () => activeCommandSession
+  });
 
   composerOps.setText(context.composerContext.composer, '/');
   assert.deepEqual(context.createRenderState().slashSuggestions, {
@@ -598,10 +601,10 @@ test('AppContext owns slash suggestion state and exposes it through render state
     ]
   });
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
   assert.equal(context.createRenderState().slashSuggestions.selectedIndex, 1);
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.ESCAPE }), false);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.ESCAPE }), false);
   assert.equal(context.createRenderState().slashSuggestions.selectedIndex, 1);
   composerOps.setText(context.composerContext.composer, '');
   assert.equal(context.createRenderState().slashSuggestions, null);
@@ -614,9 +617,9 @@ test('AppContext owns slash suggestion state and exposes it through render state
     ]
   });
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.TAB }), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.TAB }), true);
   assert.equal(composerOps.getText(context.composerContext.composer), '/model ');
 
   activeCommandSession = true;
@@ -626,27 +629,33 @@ test('AppContext owns slash suggestion state and exposes it through render state
 test('AppContext completes selected slash suggestion before submit', () => {
   const context = createContext();
 
-  context.configureSlashSuggestions([
+  context.configureSlashSuggestions({
+    commands: [
     { name: 'help', description: '查看帮助' },
     { name: 'model', description: '切换模型' }
-  ], () => false);
+  ],
+    hasActiveCommandSession: () => false
+  });
 
   composerOps.setText(context.composerContext.composer, '/');
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.SUBMIT }), false);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.SUBMIT }), false);
   assert.equal(composerOps.getText(context.composerContext.composer), '/model');
 });
 
 test('AppContext filters slash suggestions by active assistant turn instead of broad response lock', () => {
   let activeCommandSession = false;
   const context = createContext();
-  context.configureSlashSuggestions([
+  context.configureSlashSuggestions({
+    commands: [
     {name: 'help', description: '查看帮助', allowDuringAssistantTurn: true},
     {name: 'status', description: '查看状态', allowDuringAssistantTurn: true},
     {name: 'model', description: '切换模型'},
     {name: 'review', description: '审查变更'}
-  ], () => activeCommandSession);
+  ],
+    hasActiveCommandSession: () => activeCommandSession
+  });
   context.beginUserTurn('question');
   context.beginAssistantTurn();
 
@@ -655,22 +664,25 @@ test('AppContext filters slash suggestions by active assistant turn instead of b
     {label: '/help', description: '查看帮助'},
     {label: '/status', description: '查看状态'}
   ]);
-  assert.equal(context.handleSlashSuggestionEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
-  assert.equal(context.handleSlashSuggestionEvent({type: INPUT_EVENTS.TAB}), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({type: INPUT_EVENTS.TAB}), true);
   assert.equal(composerOps.getText(context.composerContext.composer), '/status ');
 
   composerOps.setText(context.composerContext.composer, '/he');
-  assert.equal(context.handleSlashSuggestionEvent({type: INPUT_EVENTS.SUBMIT}), false);
+  assert.equal(context.slashSuggestionContext.handleEvent({type: INPUT_EVENTS.SUBMIT}), false);
   assert.equal(composerOps.getText(context.composerContext.composer), '/help');
 
   activeCommandSession = true;
   assert.equal(context.createRenderState().slashSuggestions, null);
 
   const nonAssistantBusy = createContext();
-  nonAssistantBusy.configureSlashSuggestions([
+  nonAssistantBusy.configureSlashSuggestions({
+    commands: [
     {name: 'help', description: '查看帮助', allowDuringAssistantTurn: true},
     {name: 'model', description: '切换模型'}
-  ], () => false);
+  ],
+    hasActiveCommandSession: () => false
+  });
   nonAssistantBusy.turnContext.beginManualCompaction();
   composerOps.setText(nonAssistantBusy.composerContext.composer, '/');
   assert.deepEqual(nonAssistantBusy.createRenderState().slashSuggestions.options.map((option) => option.label), ['/help', '/model']);
@@ -1848,7 +1860,10 @@ test('AppContext tunes model and effort without changing composer draft or histo
 
   withTemporaryModelConfig(config, ({readConfig}) => {
     const context = createContext();
-    context.configureSlashSuggestions([{name: 'model', description: '切换模型'}], () => false);
+    context.configureSlashSuggestions({
+    commands: [{name: 'model', description: '切换模型'}],
+    hasActiveCommandSession: () => false
+  });
     context.composerContext.setText('/mo');
     context.composerContext.recordInput(composerOps.captureSnapshot(composerOps.createComposer('older prompt')));
     context.setContextUsage({usedTokens: 10, contextWindow: 100, source: 'provider'});

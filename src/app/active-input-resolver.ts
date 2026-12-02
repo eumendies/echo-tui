@@ -324,9 +324,9 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
     },
     {
       id: 'slash-suggestion',
-      isActive: () => options.appContext.getMcpBootstrapStatus() !== 'initializing' && options.appContext.getSlashSuggestionState() !== null,
+      isActive: () => options.appContext.getMcpBootstrapStatus() !== 'initializing' && options.appContext.slashSuggestionContext.isVisible(),
       handleEvent(event) {
-        const handled = options.appContext.handleSlashSuggestionEvent(event);
+        const handled = options.appContext.slashSuggestionContext.handleEvent(event);
         if (handled) {
           options.render();
         }
@@ -336,7 +336,7 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
         if (target.kind !== 'slash_suggestion') {
           return false;
         }
-        const handled = options.appContext.handleSlashSuggestionPointer(target.index, activate);
+        const handled = options.appContext.slashSuggestionContext.handlePointer(target.index, activate);
         if (handled) {
           options.render();
         }

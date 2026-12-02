@@ -89,6 +89,7 @@ export type {
   CommandSelectModelResult,
   CommandSelectThemeResult,
   CommandSkillInvocationResult,
+  CommandWorkspacePathResult,
   CommandWorkspaceSwitchResult
 } from './host';
 
@@ -177,6 +178,14 @@ export type {
   SelectCommandSurface,
   SlashCommandDescriptor
 } from './surface';
+
+export type {
+  CommandArgumentSuggestion,
+  CommandArgumentSuggestionInput,
+  CommandArgumentSuggestionResult,
+  CommandArgumentSuggestionWorkspace,
+  CommandArgumentSuggester
+} from './argument-suggestion';
 
 export type {
   CommandHandler,

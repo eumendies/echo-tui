@@ -361,15 +361,17 @@ function createApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleH
     viewStore
   });
 
-  appContext.configureSlashSuggestions(
-    () => [
+  appContext.configureSlashSuggestions({
+    commands: () => [
       ...createSlashCommandDescriptors(slashCommandHandlers),
       ...commandHost.skills.listEnabledSkillDescriptors(),
       ...commandHost.mcp.listPromptCommands()
     ]
       .filter((descriptor, index, descriptors) => descriptors.findIndex((item) => item.name === descriptor.name) === index),
-    () => commandRuntime.hasActiveSession()
-  );
+    hasActiveCommandSession: () => commandRuntime.hasActiveSession(),
+    // 参数候选与命令执行共用同一份工作目录能力，不另造一套。
+    workspace: commandHost.workspace
+  });
 
   // 提交控制器是命令消息与普通 composer 的共同入口，依赖已组装的 commandRuntime。
   const submissionController = new ComposerSubmissionController({

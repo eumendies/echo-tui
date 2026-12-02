@@ -100,9 +100,9 @@ function createHarness(overrides = {}) {
     },
     {
       id: 'slash',
-      isActive: () => appContext.getSlashSuggestionState() !== null,
+      isActive: () => appContext.slashSuggestionContext.isVisible(),
       handleEvent(event) {
-        const handled = appContext.handleSlashSuggestionEvent(event);
+        const handled = appContext.slashSuggestionContext.handleEvent(event);
         if (handled) calls.push('render');
         return handled;
       }
@@ -188,15 +188,18 @@ test('InputEventController consumes terminal pointer reports before modal or com
 test('AppContext completes a hovered slash suggestion without submitting it', () => {
   const appContext = createAppContext();
   appContext.setMcpBootstrapStatus('ready');
-  appContext.configureSlashSuggestions([
+  appContext.configureSlashSuggestions({
+    commands: [
     {name: 'help', description: '帮助'},
     {name: 'history', description: '历史'}
-  ], () => false);
+  ],
+    hasActiveCommandSession: () => false
+  });
   appContext.composerContext.setText('/h');
 
-  assert.equal(appContext.handleSlashSuggestionPointer(1, false), true);
-  assert.equal(appContext.getSlashSuggestionState().selectedIndex, 1);
-  assert.equal(appContext.handleSlashSuggestionPointer(1, true), true);
+  assert.equal(appContext.slashSuggestionContext.handlePointer(1, false), true);
+  assert.equal(appContext.slashSuggestionContext.getState().selectedIndex, 1);
+  assert.equal(appContext.slashSuggestionContext.handlePointer(1, true), true);
   assert.equal(composerOps.getText(appContext.composerContext.composer), '/history ');
 });
 
@@ -519,9 +522,12 @@ test('InputEventController handles tuning, approval shortcut, slash completion, 
   harness.controller.handleEvent({type: INPUT_EVENTS.SHIFT_TAB});
   assert.deepEqual(harness.calls, ['render', 'render', 'toggle-approval']);
 
-  harness.appContext.configureSlashSuggestions([
+  harness.appContext.configureSlashSuggestions({
+    commands: [
     {name: 'help', description: 'Show help'}
-  ], () => false);
+  ],
+    hasActiveCommandSession: () => false
+  });
   harness.appContext.composerContext.setText('/he');
   harness.controller.handleEvent({type: INPUT_EVENTS.TAB});
   assert.equal(composerOps.getText(harness.appContext.composerContext.composer), '/help ');

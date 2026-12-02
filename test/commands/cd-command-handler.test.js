@@ -1,8 +1,19 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const os = require('node:os');
 
 const {CdCommandHandler} = require('../../src/commands/cd-command-handler');
+const {resolveWorkspacePath} = require('../../src/app/command/workspace-command-port');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
+
+/** 参数建议用的工作目录桩：`/work/app` 下有 docs 与 src，当前目录与 src 已存在。 */
+function createSuggestionWorkspace(cwd = '/work/app') {
+  return {
+    resolvePath: (raw) => resolveWorkspacePath(raw, cwd),
+    listDirectories: (directory) => directory === cwd ? ['docs', 'src'] : [],
+    isDirectory: (target) => target === cwd || target === `${cwd}/src`
+  };
+}
 
 function createHost(options = {}) {
   const calls = {appended: [], closed: 0, opened: [], stopped: [], switches: []};
@@ -145,4 +156,103 @@ test('cd handler closes its surface on submit or escape', () => {
   handler.handleEvent(null, {type: INPUT_EVENTS.MOVE_UP}, host);
 
   assert.equal(calls.closed, 2);
+});
+
+test('cd suggests directories with a parent entry when the argument is empty', () => {
+  const result = new CdCommandHandler().suggestArguments({
+    argumentText: '',
+    workspace: createSuggestionWorkspace()
+  });
+
+  assert.deepEqual(result, {
+    options: [
+      {label: '../', completion: '/cd ../'},
+      {label: 'docs/', completion: '/cd docs/'},
+      {label: 'src/', completion: '/cd src/'}
+    ],
+    argumentComplete: true
+  });
+});
+
+test('cd filters directory candidates by prefix and drops the parent entry', () => {
+  const result = new CdCommandHandler().suggestArguments({
+    argumentText: 'sr',
+    workspace: createSuggestionWorkspace()
+  });
+
+  assert.deepEqual(result, {
+    options: [{label: 'src/', completion: '/cd src/'}],
+    // 参数还是 `sr` 而不是 `src`，尚未构成可提交的完整目录。
+    argumentComplete: false
+  });
+});
+
+test('cd keeps the tilde form and resolves it against home', () => {
+  const home = os.homedir();
+  const result = new CdCommandHandler().suggestArguments({
+    argumentText: '~/co',
+    workspace: {
+      resolvePath: (raw) => resolveWorkspacePath(raw, '/work/app'),
+      listDirectories: (directory) => directory === home ? ['code'] : [],
+      isDirectory: () => false
+    }
+  });
+
+  assert.deepEqual(result.options, [
+    {label: 'code/', completion: '/cd ~/code/'}
+  ]);
+  assert.equal(result.argumentComplete, false);
+});
+
+test('cd keeps the relative form and resolves it against the current directory', () => {
+  const result = new CdCommandHandler().suggestArguments({
+    argumentText: '../oth',
+    workspace: {
+      resolvePath: (raw) => resolveWorkspacePath(raw, '/work/app'),
+      listDirectories: (directory) => directory === '/work' ? ['other'] : [],
+      isDirectory: () => false
+    }
+  });
+
+  assert.deepEqual(result.options, [
+    {label: 'other/', completion: '/cd ../other/'}
+  ]);
+});
+
+test('cd omits the parent entry at the filesystem root', () => {
+  const workspace = {
+    resolvePath: (raw) => resolveWorkspacePath(raw, '/work/app'),
+    listDirectories: () => ['tmp'],
+    isDirectory: () => true
+  };
+  const atRoot = new CdCommandHandler().suggestArguments({argumentText: '/', workspace});
+  const atDoubleSlash = new CdCommandHandler().suggestArguments({argumentText: '//', workspace});
+
+  assert.deepEqual(atRoot.options, [{label: 'tmp/', completion: '/cd /tmp/'}]);
+  // `//` 同样解析到根，`../` 不能出现。
+  assert.deepEqual(atDoubleSlash.options, [{label: 'tmp/', completion: '/cd //tmp/'}]);
+});
+
+test('cd offers no candidates for a home shorthand the executor rejects', () => {
+  const result = new CdCommandHandler().suggestArguments({
+    argumentText: '~other/co',
+    workspace: createSuggestionWorkspace()
+  });
+
+  // 执行层把 `~user` 判为不支持的写法；建议层不能一边列目录一边在提交时报错。
+  assert.deepEqual(result, {options: [], argumentComplete: false});
+});
+
+test('cd reports completeness from the resolved target', () => {
+  const suggestions = new CdCommandHandler().suggestArguments({
+    argumentText: 'src',
+    workspace: createSuggestionWorkspace()
+  });
+  const missing = new CdCommandHandler().suggestArguments({
+    argumentText: 'nope',
+    workspace: createSuggestionWorkspace()
+  });
+
+  assert.equal(suggestions.argumentComplete, true);
+  assert.equal(missing.argumentComplete, false);
 });

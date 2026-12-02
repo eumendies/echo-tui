@@ -76,7 +76,9 @@ export function createSlashCommandDescriptors(handlers: MatchableCommandHandler[
     .map((handler) => ({
       name: handler.name,
       description: handler.description,
-      ...(handler.allowDuringAssistantTurn ? {allowDuringAssistantTurn: true} : {})
+      ...(handler.allowDuringAssistantTurn ? {allowDuringAssistantTurn: true} : {}),
+      // 参数候选跟着 handler 走：descriptor 仍是纯数据，核心层按命令名分派而不是认识具体命令。
+      ...(handler.suggestArguments ? {suggestArguments: handler.suggestArguments} : {})
     }));
 }
 

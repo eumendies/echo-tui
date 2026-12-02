@@ -67,10 +67,14 @@ function createRouting(popoverConsumers, state) {
       conversationReferenceContext: {isPreparing: () => false},
       modelTuningContext: {isActive: () => false},
       getMcpBootstrapStatus: () => 'idle',
-      getSlashSuggestionState: () => null,
       handleModelTuningEvent: () => false,
-      handleSlashSuggestionEvent: () => false,
-      handleSlashSuggestionPointer: () => false
+      // 建议状态现在是独立 context，resolver 直接读它的三个能力。
+      slashSuggestionContext: {
+        getState: () => null,
+        isVisible: () => false,
+        handleEvent: () => false,
+        handlePointer: () => false
+      }
     },
     autoUpdate: {getSurface: () => null, handleEvent: () => true, hasActiveRequest: () => state.autoUpdateActive},
     cancelReferencePreparation() {},
