@@ -8,7 +8,7 @@ const {createViewCommandPort} = require('../../src/app/command/view-command-port
 const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
 const {FullscreenConfigCommandHandler} = require('../../src/commands/fullscreen/config-command-handler');
 const {createFullscreenCommandHandlers} = require('../../src/commands/fullscreen');
-const {getGeneralConfigRowIds} = require('../../src/commands/config/state');
+const {getFullscreenGeneralRowIds} = require('../../src/commands/fullscreen/general-config-rows');
 
 function createHarness() {
   const store = new SurfaceViewStore();
@@ -17,7 +17,7 @@ function createHarness() {
     store
   });
   const handler = new FullscreenConfigCommandHandler();
-  const calls = {renders: 0, savedSettings: [], saveError: undefined};
+  const calls = {combined: [], renders: 0, savedSandbox: [], savedSettings: [], saveError: undefined};
   const runtime = createCommandRuntime({
     resolveSlashCommand: () => handler,
     viewStore: store,
@@ -33,8 +33,17 @@ function createHarness() {
         readSettings: () => structuredClone(DEFAULT_APP_SETTINGS),
         listApprovalModelProfiles: () => [],
         readSandboxDraft: () => ({mode: 'workspace-write', network: true, extraWritablePaths: []}),
-        saveSettings(draft) {
-          calls.savedSettings.push(structuredClone(draft));
+        saveConfigDomains(changes) {
+          calls.combined.push(changes);
+
+          if (changes.settings) {
+            calls.savedSettings.push(structuredClone(changes.settings));
+          }
+
+          if (changes.sandbox) {
+            calls.savedSandbox.push(structuredClone(changes.sandbox));
+          }
+
           return calls.saveError ? {ok: false, error: calls.saveError} : {ok: true};
         },
         readSystemPrompt: () => ({
@@ -60,7 +69,6 @@ function createHarness() {
         }),
         readToolsDraft: () => ({disabledTools: []}),
         listToolCatalog: () => [],
-        saveSandboxDraft: () => ({ok: true}),
         listModels: () => Promise.resolve({ok: true, models: []})
       },
       theme: {listThemes: () => [], selectTheme: () => ({ok: true})},
@@ -83,7 +91,7 @@ test('the fullscreen handler starts on the general group list with four tabs', (
   assert.equal(session.view, 'general');
   assert.deepEqual(session.tabs.map((tab) => tab.id), ['general', 'models', 'tools', 'appearance']);
   assert.equal(harness.store.focusedPane(), 'list');
-  assert.equal(getGeneralConfigRowIds(session.state)[session.state.selectedIndex], 'renderMode');
+  assert.equal(getFullscreenGeneralRowIds(session.state)[session.state.selectedIndex], 'renderMode');
 
   return (async () => {
     const tabs = [];
@@ -101,13 +109,13 @@ test('general group navigation and inline editing stay inside the current group'
 
   await harness.send(INPUT_EVENTS.MOVE_DOWN);
   const general = harness.surface();
-  assert.equal(getGeneralConfigRowIds(general.state)[general.state.selectedIndex], 'compactionThreshold');
+  assert.equal(getFullscreenGeneralRowIds(general.state)[general.state.selectedIndex], 'compactionThreshold');
 
   await harness.send(INPUT_EVENTS.MOVE_RIGHT);
   assert.equal(harness.store.focusedPane(), 'content');
 
   await harness.send(INPUT_EVENTS.MOVE_DOWN);
-  assert.equal(getGeneralConfigRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'skillCatalogRatio');
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'skillCatalogRatio');
 
   await harness.send(INPUT_EVENTS.SUBMIT);
   assert.equal(harness.surface().state.inlineEdit.rowId, 'skillCatalogRatio');
@@ -128,25 +136,44 @@ test('general group navigation and inline editing stay inside the current group'
   assert.equal(harness.surface().state.inlineEdit.rowId, 'compactionThreshold');
 });
 
-test('sandbox opens from the general group and Esc returns to the group list', async () => {
+test('sandbox rows stay on the general page and Esc returns to the group list', async () => {
   const harness = createHarness();
   const groups = ['会话与界面', '上下文与预算', '工具与审批', '项目与提示词', '状态栏', '沙箱'];
   for (let index = 1; index < groups.length; index += 1) {
     await harness.send(INPUT_EVENTS.MOVE_DOWN);
   }
 
-  assert.equal(getGeneralConfigRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'sandbox');
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'sandbox:mode');
 
-  // 分组层 Enter 进入字段区，再 Enter 打开沙箱子面板。
   await harness.send(INPUT_EVENTS.SUBMIT);
   assert.equal(harness.store.focusedPane(), 'content');
 
+  // 沙箱首行直接切换档位，不打开子视图。
+  const before = harness.surface().state.sandbox.mode;
   await harness.send(INPUT_EVENTS.SUBMIT);
-  assert.equal(harness.surface().view, 'sandbox');
+  assert.notEqual(harness.surface().state.sandbox.mode, before);
+  assert.equal(harness.surface().view, 'general');
 
   await harness.send(INPUT_EVENTS.ESCAPE);
-  assert.equal(harness.surface().view, 'general');
+  assert.equal(harness.store.focusedPane(), 'list');
+});
+
+test('unhandled keys on the general page do not re-clamp the expanded row set', async () => {
+  const harness = createHarness();
+  // 进入沙箱组并进入字段区；首行是沙箱档位，索引已经超过 inline 行表长度。
+  for (let index = 1; index < 6; index += 1) {
+    await harness.send(INPUT_EVENTS.MOVE_DOWN);
+  }
+
+  await harness.send(INPUT_EVENTS.SUBMIT);
   assert.equal(harness.store.focusedPane(), 'content');
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'sandbox:mode');
+
+  // Home 与普通字符在字段区没有语义，不能把焦点截回 inline 行表的范围内。
+  await harness.send(INPUT_EVENTS.MOVE_HOME);
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'sandbox:mode');
+  await harness.send(INPUT_EVENTS.TEXT, 'x');
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'sandbox:mode');
 });
 
 test('the save group persists straight from the list and keeps the list focus', async () => {
@@ -156,15 +183,47 @@ test('the save group persists straight from the list and keeps the list focus', 
     await harness.send(INPUT_EVENTS.MOVE_DOWN);
   }
 
-  assert.equal(getGeneralConfigRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'save');
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'save');
   assert.equal(harness.store.focusedPane(), 'list');
 
   await harness.send(INPUT_EVENTS.SUBMIT);
 
-  assert.equal(harness.calls.savedSettings.length, 1);
+  // 常规与沙箱走同一次事务提交，而不是两次写盘。
+  assert.equal(harness.calls.combined.length, 1);
+  assert.deepEqual(harness.calls.combined[0].sandbox.extraWritablePaths, []);
+  assert.equal(harness.calls.combined[0].settings.compactionThresholdRatio, DEFAULT_APP_SETTINGS.compactionThresholdRatio);
   assert.equal(harness.store.focusedPane(), 'list');
-  assert.match(harness.surface().state.feedback, /常规设置已保存/);
+  assert.match(harness.surface().state.feedback, /已保存/);
   assert.equal(harness.surface().state.error, undefined);
+});
+
+test('sandbox paths can be added and removed from the general page', async () => {
+  const harness = createHarness();
+  // 移到沙箱组并进入字段区；首行是沙箱档位。
+  for (let index = 1; index < 6; index += 1) {
+    await harness.send(INPUT_EVENTS.MOVE_DOWN);
+  }
+
+  await harness.send(INPUT_EVENTS.SUBMIT);
+  assert.equal(harness.store.focusedPane(), 'content');
+
+  // 组内下移两次到「添加可写目录」，Enter 打开行内输入。
+  await harness.send(INPUT_EVENTS.MOVE_DOWN);
+  await harness.send(INPUT_EVENTS.MOVE_DOWN);
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'sandbox:addPath');
+
+  await harness.send(INPUT_EVENTS.SUBMIT);
+  assert.equal(harness.surface().state.inlineEdit.rowId, 'sandbox:addPath');
+  await harness.send(INPUT_EVENTS.TEXT, '/tmp/echo-extra');
+  await harness.send(INPUT_EVENTS.SUBMIT);
+
+  assert.deepEqual(harness.surface().state.sandbox.extraWritablePaths, ['/tmp/echo-extra']);
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'sandbox:path:0');
+
+  // 目录行 Enter 直接移除，焦点回到添加行。
+  await harness.send(INPUT_EVENTS.SUBMIT);
+  assert.deepEqual(harness.surface().state.sandbox.extraWritablePaths, []);
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'sandbox:addPath');
 });
 
 test('the save group never opens an empty detail pane', async () => {
@@ -177,7 +236,7 @@ test('the save group never opens an empty detail pane', async () => {
 
   assert.equal(harness.store.focusedPane(), 'list');
   assert.equal(harness.calls.savedSettings.length, 0);
-  assert.equal(getGeneralConfigRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'save');
+  assert.equal(getFullscreenGeneralRowIds(harness.surface().state)[harness.surface().state.selectedIndex], 'save');
 });
 
 test('a failed save keeps the error on the page and Enter retries in place', async () => {
@@ -195,7 +254,7 @@ test('a failed save keeps the error on the page and Enter retries in place', asy
   harness.calls.saveError = undefined;
   await harness.send(INPUT_EVENTS.SUBMIT);
   assert.equal(harness.surface().state.error, undefined);
-  assert.match(harness.surface().state.feedback, /常规设置已保存/);
+  assert.match(harness.surface().state.feedback, /已保存/);
   assert.equal(harness.calls.savedSettings.length, 2);
 });
 

@@ -537,8 +537,8 @@ function createToolsDriver(options = {}) {
           savedTools.push(toolsDraft);
           return {ok: true};
         },
-        saveSettings(draft) {
-          savedSettings.push(structuredClone(draft));
+        saveConfigDomains(changes) {
+          savedSettings.push(structuredClone(changes.settings));
           return {ok: true};
         },
         readSandboxDraft: () => ({mode: 'off', network: false, extraWritablePaths: []}),
@@ -794,9 +794,9 @@ function createHistoryBudgetDriver(options = {}) {
         listToolCatalog: () => [],
         readSandboxDraft: () => ({mode: 'off', network: false, extraWritablePaths: []}),
         ...createSystemPromptPort(),
-        saveSettings(draft) {
+        saveConfigDomains(changes) {
           try {
-            context.saveAppSettingsDraft(draft);
+            context.saveConfigDomains(changes);
             return {ok: true};
           } catch (error) {
             return {ok: false, error: error.message};
@@ -912,7 +912,10 @@ test('history budget draft survives tabs and explicit save merges latest root wi
   assert.equal(driver.surface().view, 'general');
   assert.equal(driver.surface().state.selectedIndex, saveIndex);
   assert.match(driver.surface().state.feedback, /常规设置已保存/);
-  assert.equal(driver.surface().state.initialDraftFingerprint, JSON.stringify(driver.surface().state.draft));
+  assert.equal(
+    driver.surface().state.initialDraftFingerprint,
+    JSON.stringify({draft: driver.surface().state.draft, sandbox: driver.surface().state.sandbox})
+  );
   assert.equal(driver.surface().tabs.find((tab) => tab.id === 'general').status, undefined);
   assert.equal(driver.surface().tabs.find((tab) => tab.id === 'models').status, 'dirty');
   assert.equal(driver.context.capture().getAppSettings().historyRenderLineLimit, 0);

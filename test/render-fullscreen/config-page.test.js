@@ -6,7 +6,8 @@ const {DEFAULT_APP_SETTINGS, DEFAULT_RENDER_PREFERENCES} = require('../../src/co
 const {createComposer} = require('../../src/input/composer');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
 const {resolveFooterTheme, tokenText} = require('../../src/render/colors');
-const {getGeneralConfigGroups, getGeneralConfigRowIds} = require('../../src/commands/config/state');
+const {getFullscreenGeneralRowIds} = require('../../src/commands/fullscreen/general-config-rows');
+const {attachSandboxDraft, createInitialGeneralConfigState} = require('../../src/commands/config/state');
 const {surfaceScrollMetrics} = require('../../src/render/footer/surface-metrics');
 const {pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/pages');
 const {composeFullscreenFrame, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
@@ -42,14 +43,13 @@ function generalState(overrides = {}) {
     savedRenderMode: 'inline',
     selectedIndex: 0,
     systemPromptSummary: {kind: 'builtin'},
-    sandboxSummary: '工作区可写 · 网络开 · 1 个目录',
     ...overrides
   };
 }
 
 function generalSurface(overrides = {}) {
   const state = generalState(overrides);
-  const rows = getGeneralConfigRowIds(state);
+  const rows = getFullscreenGeneralRowIds(state);
   return {
     kind: 'config',
     view: 'general',
@@ -158,14 +158,14 @@ test('group focus enters fields, moves inside the group, and renders inline edit
   assert.match(content.lines.map(stripAnsi).join('\n'), /▌ 设置详情/);
   assert.match(content.lines.map(stripAnsi).join('\n'), /▌ 渲染模式/);
 
-  const rows = getGeneralConfigRowIds(surface.state);
+  const rows = getFullscreenGeneralRowIds(surface.state);
   const editing = render({...surface, state: {...surface.state, selectedIndex: rows.indexOf('compactionThreshold'), inlineEdit: {replace: true, rowId: 'compactionThreshold', text: '75'}}}, {view: {focusedPane: 'content', scroll: {}}});
-  assert.match(editing.lines.map(stripAnsi).join('\n'), /75▏/);
+  assert.match(editing.lines.map(stripAnsi).join('\n'), /75█/);
 });
 
 test('the save group drops the detail column and rewrites the hint as an action', () => {
   const surface = generalSurface();
-  const rows = getGeneralConfigRowIds(surface.state);
+  const rows = getFullscreenGeneralRowIds(surface.state);
   const layout = render({...surface, state: {...surface.state, selectedIndex: rows.indexOf('save')}});
   const text = layout.lines.map(stripAnsi);
 
@@ -182,7 +182,7 @@ test('the save group drops the detail column and rewrites the hint as an action'
 
 test('hiding the detail column keeps the group list at its split width', () => {
   const surface = generalSurface();
-  const rows = getGeneralConfigRowIds(surface.state);
+  const rows = getFullscreenGeneralRowIds(surface.state);
   // 列表项本身不带右栏：取竖线左侧并按可见文本裁剪尾部空白，才能和单栏时的同一行对比。
   const listWidth = (rowId) => {
     const layout = render({...surface, state: {...surface.state, selectedIndex: rows.indexOf(rowId)}});
@@ -289,6 +289,83 @@ test('a long theme label keeps the appearance divider column stable', () => {
 
   assertSplitColumnsAligned(layout, width);
   assert.match(stripAnsi(layout.lines[6]), /● Echo Default/);
+});
+
+function formSurface(models, formIndex = 0) {
+  return {
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [
+      {kind: 'preset'},
+      {kind: 'field', field: 'apiKey'},
+      {kind: 'headers'},
+      ...models.map((_model, modelIndex) => ({kind: 'model', modelIndex})),
+      {kind: 'addModel'},
+      {kind: 'listModels'},
+      {kind: 'deleteProvider'},
+      {kind: 'save'}
+    ],
+    state: {
+      draft: {
+        providers: [{id: 'chat', label: 'Chat', preset: 'openai-chat-compatible-api', apiKey: 'key', models}],
+        selectedModelId: models[0]?.id,
+        rootConfig: {}
+      },
+      editBuffer: '',
+      editReplacePending: false,
+      formIndex,
+      headerDetailIndex: 0,
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'form',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  };
+}
+
+function rightPane(layout) {
+  return layout.lines.map((line) => stripAnsi(line.split('│')[1] ?? '')).join('\n');
+}
+
+test('the models form separates connection fields, models and actions', () => {
+  const models = [{id: 'm1', model: 'gpt-chat'}, {id: 'm2', model: 'gpt-mini'}];
+  const layout = render(formSurface(models), {rows: 26, view: {focusedPane: 'content', scroll: {}}});
+  const right = rightPane(layout);
+
+  assert.match(right, /连接信息 ─+/);
+  assert.match(right, /模型 \(2\) ─+/);
+  // 分区顺序：连接信息 → 模型 → 操作。
+  assert.ok(right.indexOf('连接信息') < right.indexOf('模型 (2)'));
+  assert.ok(right.indexOf('模型 (2)') < right.indexOf('删除 Provider'));
+
+  // 焦点落在模型项时，分区标题仍留在窗口内。
+  const focused = rightPane(render(formSurface(models, 3), {rows: 26, view: {focusedPane: 'content', scroll: {}}}));
+  assert.match(focused, /模型 \(2\) ─+/);
+  assert.match(focused, /▌.*gpt-chat/);
+
+  // 窄屏单栏沿用同一组分区标题。
+  const narrow = render(formSurface(models), {width: 80, rows: 24}).lines.map(stripAnsi).join('\n');
+  assert.match(narrow, /连接信息 ─+/);
+  assert.match(narrow, /模型 \(2\) ─+/);
+});
+
+test('a long models form shrinks its window instead of overflowing the pane', () => {
+  const width = 100;
+  const models = Array.from({length: 20}, (_value, index) => ({id: `m${index}`, model: `model-${index}`}));
+  const layout = render(formSurface(models), {rows: 22, view: {focusedPane: 'content', scroll: {}}});
+  const right = rightPane(layout);
+
+  assertSplitColumnsAligned(layout, width);
+  assert.match(right, /模型 \(20\) ─+/);
+  assert.match(right, /更多/);
+  // 焦点在首条配置项时，窗口仍从连接信息开始，不因收缩而丢掉标题。
+  assert.match(right, /连接信息 ─+/);
+  assert.match(right, /Provider 类型/);
 });
 
 test('model page action rows use action and danger colors', () => {
@@ -432,25 +509,29 @@ test('tools and appearance pages render toggles and a theme preview', () => {
   assert.doesNotMatch(hiddenStatusText, /echo_tui/);
 });
 
-test('the sandbox subpage renders its rows and the discard page centers the options', () => {
-  const sandbox = render({
-    kind: 'config',
-    view: 'sandbox',
-    activeTab: 'general',
-    tabs: TABS,
-    state: {draft: {mode: 'read-only', network: false, extraWritablePaths: ['/tmp/a']}, initialDraftFingerprint: '', selectedIndex: 0}
-  });
+test('the sandbox group renders on the general page and the discard page centers the options', () => {
+  const state = attachSandboxDraft(
+    createInitialGeneralConfigState(DEFAULT_APP_SETTINGS),
+    {mode: 'read-only', network: false, extraWritablePaths: ['/tmp/a']}
+  );
+  state.selectedIndex = getFullscreenGeneralRowIds(state).indexOf('sandbox:mode');
+  const sandbox = render({kind: 'config', view: 'general', activeTab: 'general', tabs: TABS, state});
   assert.match(sandbox.lines.map(stripAnsi).join('\n'), /沙箱档位\s+只读/);
-  assert.match(sandbox.lines.map(stripAnsi).join('\n'), /保存沙箱设置/);
-  assert.ok(sandbox.lines.join('\n').includes(tokenText(resolveFooterTheme(theme), 'danger', '  ↳ /tmp/a')));
+  assert.match(sandbox.lines.map(stripAnsi).join('\n'), /↳ \/tmp\/a/);
+  assert.match(sandbox.lines.map(stripAnsi).join('\n'), /\+ 添加可写目录/);
+  // 目录行是可删除动作，保留 danger 色，避免与普通「打开」行动作混淆。
+  const pathLine = sandbox.lines.find((line) => stripAnsi(line).includes('↳ /tmp/a'));
+  assert.ok(pathLine.includes(tokenText(resolveFooterTheme(theme), 'danger', '↳ /tmp/a')));
 
-  const discard = render({kind: 'config', view: 'discardConfirm', activeTab: 'general', tabs: TABS, dirtyTabs: ['常规', '沙箱'], selectedIndex: 0});
+  const discard = render({kind: 'config', view: 'discardConfirm', activeTab: 'general', tabs: TABS, dirtyTabs: ['常规'], selectedIndex: 0});
   assert.match(discard.lines.map(stripAnsi).join('\n'), /放弃未保存的更改/);
   assert.match(discard.lines.map(stripAnsi).join('\n'), /继续编辑/);
   assert.ok(discard.lines.join('\n').includes(tokenText(resolveFooterTheme(theme), 'danger', '放弃并关闭')));
+  // 确认页从主体第一行开始，不再垂直居中。
+  assert.equal(stripAnsi(discard.lines[4]).trim(), '放弃未保存的更改？');
 });
 
-test('system prompt and status line subpages render as full pages', () => {
+test('system prompt subpages render as full pages', () => {
   const menu = render({
     kind: 'config',
     view: 'systemPrompt',
@@ -481,18 +562,6 @@ test('system prompt and status line subpages render as full pages', () => {
   assert.match(read.lines.map(stripAnsi).join('\n'), /只读 · 项目 SYSTEM\.md/);
   assert.match(read.lines.map(stripAnsi).join('\n'), /1 │ 第 1 行提示词/);
 
-  const statusLine = render({
-    kind: 'config',
-    view: 'statusLine',
-    activeTab: 'general',
-    tabs: TABS,
-    state: {selectedIndex: 0},
-    segments: {approval: true, contextUsage: true, dir: false, effort: true, model: true, rate: true, title: true}
-  });
-  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /状态栏显示项/);
-  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /全部工具已授权\s+开/);
-  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /目录\s+关/);
-  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /保存常规设置/);
 });
 
 test('system prompt read metrics and page share the same geometry', () => {
@@ -661,13 +730,13 @@ test('可编辑行在编辑态显示输入缓冲，而不是停留在落库值',
 
   // Context window：未编辑时是千分位数字，按 Enter 后显示输入缓冲。
   assert.match(text(modelSurface(undefined, '')), /Context window\s+200,000/u);
-  assert.match(text(modelSurface({kind: 'contextWindow'}, '8192')), /Context window\s+8192▏/u);
+  assert.match(text(modelSurface({kind: 'contextWindow'}, '8192')), /Context window\s+8192█/u);
   // Model API ID 同样跟着 buffer 走。
-  assert.match(text(modelSurface({kind: 'modelName'}, 'new-id')), /Model API ID\s+new-id▏/u);
+  assert.match(text(modelSurface({kind: 'modelName'}, 'new-id')), /Model API ID\s+new-id█/u);
 
   // Header 的名称直接显示，值在编辑时只打点。
-  assert.match(text(headerSurface({kind: 'headerName'}, 'X-Renamed')), /名称\s+X-Renamed▏/u);
+  assert.match(text(headerSurface({kind: 'headerName'}, 'X-Renamed')), /名称\s+X-Renamed█/u);
   const valueEdit = text(headerSurface({kind: 'headerValue'}, 'abc'));
-  assert.match(valueEdit, /值\s+•••▏/u);
+  assert.match(valueEdit, /值\s+•••█/u);
   assert.doesNotMatch(valueEdit, /abc/u);
 });

@@ -305,9 +305,9 @@ function createFakeHost(options = {}) {
         calls.savedConfigDrafts.push(draft);
         return options.saveConfig ? options.saveConfig(draft) : {ok: true};
       },
-      saveSettings(draft) {
-        calls.savedSettingsDrafts.push(structuredClone(draft));
-        return options.saveSettings ? options.saveSettings(draft) : {ok: true};
+      saveConfigDomains(changes) {
+        calls.savedSettingsDrafts.push(structuredClone(changes.settings));
+        return options.saveSettings ? options.saveSettings(changes.settings) : {ok: true};
       },
       readToolsDraft() {
         if (options.toolsReadError) throw new Error(options.toolsReadError);
@@ -1914,7 +1914,7 @@ test('configCommandHandler message policy edits draft with Enter/Left/Right and 
     const {calls, host} = createFakeHost({
       appSettings: context.capture().getAppSettingsDraft(),
       saveSettings(draft) {
-        context.saveAppSettingsDraft(draft);
+        context.saveConfigDomains({settings: draft});
         return {ok: true};
       }
     });
@@ -1951,7 +1951,10 @@ test('configCommandHandler message policy edits draft with Enter/Left/Right and 
     assert.equal(calls.sessionCloses, 0);
     assert.equal(session.surface.view, 'general');
     assert.match(session.surface.state.feedback, /常规设置已保存/);
-    assert.equal(session.data.general.state.initialDraftFingerprint, JSON.stringify(session.data.general.state.draft));
+    assert.equal(
+      session.data.general.state.initialDraftFingerprint,
+      JSON.stringify({draft: session.data.general.state.draft, sandbox: session.data.general.state.sandbox})
+    );
     assert.equal(session.surface.tabs.find((tab) => tab.id === 'general').status, undefined);
     assert.equal(context.capture().getAppSettings().activeTurnMessagePolicy, 'steer');
     const saved = JSON.parse(contents);
@@ -2124,7 +2127,10 @@ test('configCommandHandler dynamically shows auto approval model and cycles save
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   session = host.session.getActive();
   assert.equal(session.data.general.state.draft.toolApprovalModelProfileId, 'review-deep');
-  assert.notEqual(session.data.general.state.initialDraftFingerprint, JSON.stringify(session.data.general.state.draft));
+  assert.notEqual(
+    session.data.general.state.initialDraftFingerprint,
+    JSON.stringify({draft: session.data.general.state.draft, sandbox: session.data.general.state.sandbox})
+  );
 
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_UP}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
@@ -2218,7 +2224,10 @@ test('configCommandHandler edits sandbox draft, saves, and reaches discard confi
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   session = host.session.getActive();
   assert.equal(session.surface.state.draft.mode, 'off');
-  assert.notEqual(session.surface.state.initialDraftFingerprint, JSON.stringify(session.surface.state.draft));
+  assert.notEqual(
+    session.surface.state.initialDraftFingerprint,
+    JSON.stringify({draft: session.surface.state.draft, sandbox: session.surface.state.sandbox})
+  );
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   session = host.session.getActive();
   assert.equal(session.surface.state.draft.mode, 'read-only');

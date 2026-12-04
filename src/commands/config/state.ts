@@ -1,11 +1,12 @@
 import type {MainAgentToolsConfig} from '../../config/main-agent-tools-config';
 import {getProviderPreset, providerRequiresApiKey} from '../../config/provider-presets';
 import {normalizeConfigDraft} from '../../config/llm-config-editor';
-import {STATUS_LINE_SEGMENT_KEYS} from '../../config/app-settings-config';
+import {STATUS_LINE_SEGMENT_KEYS, type StatusLineSegment} from '../../config/app-settings-config';
 import {REASONING_EFFORTS} from '../../types/agent';
 
 import type {
   AppearanceConfigState,
+  CommandConfigSaveChanges,
   CommandConfigSaveResult,
   ConfigCommandState,
   ConfigCommandSurface,
@@ -131,6 +132,23 @@ const CONFIG_TABS: ReadonlyArray<{id: ConfigTabId; label: string}> = [
   {id: 'tools', label: '工具'},
   {id: 'appearance', label: '外观'}
 ];
+
+// 状态栏与沙箱档位的展示文案：两套渲染层共用一份，避免措辞静默分叉。
+const STATUS_LINE_SEGMENT_LABELS: Record<StatusLineSegment, string> = {
+  approval: '全部工具已授权',
+  contextUsage: '上下文用量',
+  dir: '目录',
+  effort: '推理强度',
+  model: '模型',
+  rate: '输出速率',
+  title: '会话标题'
+};
+
+const SANDBOX_MODE_LABELS: Record<SandboxConfigDraft['mode'], string> = {
+  off: '关闭',
+  'read-only': '只读',
+  'workspace-write': '工作区可写'
+};
 
 const CONFIG_MODEL_EFFORT_OPTIONS: readonly (ReasoningEffort | undefined)[] = [undefined, ...REASONING_EFFORTS];
 
@@ -270,13 +288,8 @@ function formatSandboxSummary(slot: ConfigCommandData['sandbox']): string {
     return '打开设置';
   }
 
-  const mode = slot.state.draft.mode === 'off'
-    ? '关闭'
-    : slot.state.draft.mode === 'read-only'
-      ? '只读'
-      : '工作区可写';
   const paths = slot.state.draft.extraWritablePaths.length;
-  return `${mode} · 网络${slot.state.draft.network ? '开' : '关'} · ${paths} 个目录`;
+  return `${SANDBOX_MODE_LABELS[slot.state.draft.mode]} · 网络${slot.state.draft.network ? '开' : '关'} · ${paths} 个目录`;
 }
 
 function createInitialConfigState(initialDraft: LlmConfigDraft): ConfigCommandState {
@@ -303,11 +316,20 @@ function createInitialGeneralConfigState(settings: AppSettings, approvalModelPro
   return {
     approvalModelProfiles: approvalModelProfiles.map((profile) => ({...profile})),
     draft,
-    initialDraftFingerprint: createGeneralDraftFingerprint(draft),
+    initialDraftFingerprint: createGeneralDraftFingerprint({draft}),
     savedRenderMode: draft.renderMode,
     selectedIndex: 0,
     systemPromptSummary
   };
+}
+
+/**
+ * 把沙箱草稿挂到常规页并重算脏基线；只在初始化阶段调用，
+ * 避免把已有未保存修改的常规草稿误标成“已保存”。
+ */
+function attachSandboxDraft(state: GeneralConfigState, draft: SandboxConfigDraft): GeneralConfigState {
+  const next = {...state, sandbox: structuredClone(draft)};
+  return {...next, initialDraftFingerprint: createGeneralDraftFingerprint(next)};
 }
 
 function createInitialAppearanceConfigState(themes: AppearanceConfigState['themes']): AppearanceConfigState {
@@ -409,6 +431,13 @@ function createSandboxDraftFingerprint(draft: SandboxConfigDraft): string {
   return JSON.stringify(draft);
 }
 
+/** 沙箱档位循环：两套 UI 共用同一取模语义，新增档位后不会只改到一边。 */
+function cycleSandboxMode(draft: SandboxConfigDraft, direction: number): void {
+  const currentIndex = SANDBOX_MODE_CYCLE.indexOf(draft.mode);
+  const next = (Math.max(0, currentIndex) + direction + SANDBOX_MODE_CYCLE.length) % SANDBOX_MODE_CYCLE.length;
+  draft.mode = SANDBOX_MODE_CYCLE[next];
+}
+
 function isSandboxConfigDirty(state: SandboxConfigState | undefined): boolean {
   return Boolean(state && createSandboxDraftFingerprint(state.draft) !== state.initialDraftFingerprint);
 }
@@ -433,8 +462,8 @@ function createDraftFingerprint(draft: LlmConfigDraft): string {
   });
 }
 
-function createGeneralDraftFingerprint(draft: AppSettings): string {
-  return JSON.stringify(draft);
+function createGeneralDraftFingerprint(state: Pick<GeneralConfigState, 'draft' | 'sandbox'>): string {
+  return JSON.stringify({draft: state.draft, sandbox: state.sandbox});
 }
 
 function isModelConfigDirty(state: ConfigCommandState | undefined): boolean {
@@ -442,7 +471,7 @@ function isModelConfigDirty(state: ConfigCommandState | undefined): boolean {
 }
 
 function isGeneralConfigDirty(state: GeneralConfigState | undefined): boolean {
-  return Boolean(state && createGeneralDraftFingerprint(state.draft) !== state.initialDraftFingerprint);
+  return Boolean(state && createGeneralDraftFingerprint(state) !== state.initialDraftFingerprint);
 }
 
 function markModelConfigSaved(state: ConfigCommandState): ConfigCommandState {
@@ -460,35 +489,39 @@ function markGeneralConfigSaved(state: GeneralConfigState): GeneralConfigState {
     error: undefined,
     feedback: '✓ 常规设置已保存',
     savedRenderMode: state.draft.renderMode,
-    initialDraftFingerprint: createGeneralDraftFingerprint(state.draft)
+    initialDraftFingerprint: createGeneralDraftFingerprint(state)
   };
 }
 
 /** 常规草稿落盘结果：成功携带已标记保存的草稿，失败只携带原因，由调用方决定呈现位置。 */
 type GeneralSaveOutcome =
   | {ok: true; state: GeneralConfigState; feedback: string} // 已落盘并清掉 error 的草稿。
-  | {ok: false; error: string}; // 写入失败原因；草稿保持不变。
+  | {ok: false; error: string}; // 写入失败原因；整次事务未落盘，草稿保持不变。
 
 /**
  * 写入常规草稿并生成反馈文案。
  *
  * 常规页、状态栏显示项子面板与 fullscreen 页面共用同一实现，避免某个入口漏掉
  * 「渲染模式需重启生效」这条提示，也避免落盘点分散后彼此漂移。
+ * 保存器由调用方提供：inline 只提交 settings，fullscreen 用 saveConfigDomains
+ * 把 settings 与 sandbox 作为同一次事务写盘。
  */
 function saveGeneralConfigDraft(
   state: GeneralConfigState,
-  saveSettings: (draft: AppSettings) => CommandConfigSaveResult
+  save: (changes: CommandConfigSaveChanges) => CommandConfigSaveResult
 ): GeneralSaveOutcome {
+  // 沙箱与常规设置作为同一次事务提交：一次读盘、一次原子写回。
+  const result = save({settings: state.draft, ...(state.sandbox ? {sandbox: state.sandbox} : {})});
   const renderModeChanged = state.savedRenderMode !== state.draft.renderMode;
-  const result = saveSettings(state.draft);
 
   if (!result.ok) {
     return {ok: false, error: result.error || '无法保存常规设置'};
   }
 
+  const sandboxSaved = Boolean(state.sandbox);
   const feedback = renderModeChanged
-    ? '✓ 常规设置已保存；渲染模式需重启 echo-tui 生效'
-    : '✓ 常规设置已保存';
+    ? `✓ ${sandboxSaved ? '常规与沙箱设置' : '常规设置'}已保存；渲染模式需重启 echo-tui 生效`
+    : `✓ ${sandboxSaved ? '常规与沙箱设置' : '常规设置'}已保存`;
 
   return {ok: true, state: {...markGeneralConfigSaved(state), feedback}, feedback};
 }
@@ -613,10 +646,14 @@ function describeSystemPromptFallback(state: Pick<SystemPromptConfigState, 'glob
 
 export {
   CONFIG_MODEL_EFFORT_OPTIONS,
+  attachSandboxDraft,
   getGeneralConfigRowIds,
   getStatusLineConfigRowIds,
+  SANDBOX_MODE_LABELS,
+  STATUS_LINE_SEGMENT_LABELS,
   CONFIG_TABS,
   SANDBOX_MODE_CYCLE,
+  cycleSandboxMode,
   cloneConfigState,
   configProviderSupportsReasoningEffort,
   createConfigSurface,

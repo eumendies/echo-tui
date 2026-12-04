@@ -7,13 +7,14 @@
  */
 import * as ansi from '../../terminal/ansi';
 import {type TuiTheme} from '../../config/theme-config';
-import {DEFAULT_APP_SETTINGS, type StatusLineSegments} from '../../config/app-settings-config';
+import {DEFAULT_APP_SETTINGS, type StatusLineSegment, type StatusLineSegments} from '../../config/app-settings-config';
 import {getProviderPreset, listProviderPresets, providerRequiresApiKey} from '../../config/provider-presets';
 import {activeBackground, colorBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme} from '../../render/colors';
 import {renderAssistantBlock, renderUserBlock} from '../../render/blocks/message-renderer';
 import {renderBoxedComposer, resolveComposerTheme} from '../../render/footer/composer-parts';
 import {describeGeneralConfigRow} from '../../render/footer/config-surface';
-import {configProviderSupportsReasoningEffort, getGeneralConfigGroups, getGeneralConfigRowIds, getStatusLineConfigRowIds} from '../../commands/config/state';
+import {configProviderSupportsReasoningEffort, SANDBOX_MODE_LABELS, STATUS_LINE_SEGMENT_LABELS} from '../../commands/config/state';
+import {getFullscreenGeneralGroups, getFullscreenGeneralRowIds} from '../../commands/fullscreen/general-config-rows';
 import {calculatePageColumns, isPageTooSmall} from '../../render/footer/page-columns';
 import {clampPlainText, clampPlainTextKeepEnd, padVisibleText} from '../../render/footer/text';
 import {createSelectedWindowRows} from '../../render/footer/window';
@@ -23,7 +24,7 @@ import {renderToolPairBlock} from '../../render/tool-message-renderer';
 import {splitRenderedBlock} from '../../render/transcript-renderer';
 import {describeSystemPromptSourceKind, projectSystemPromptReadPage} from '../../render/footer/system-prompt-surface';
 import {renderFullscreenStatusLine} from '../footer/status-line';
-import {fitColumn, pageHeading, pageJoinColumns, pageKeyHint, rowHints, rowRuleBottom} from './page';
+import {fitColumn, pageHeading, pageJoinColumns, pageKeyHint, pageSectionTitle, rowHints, rowRuleBottom} from './page';
 
 import type {
   AppearanceConfigState,
@@ -34,8 +35,6 @@ import type {
   ConfigTabId,
   ConfigSurfaceTab,
   GeneralConfigState,
-  SandboxConfigState,
-  StatusLineConfigState,
   SystemPromptConfigState,
   ToolsConfigState
 } from '../../types/command';
@@ -44,12 +43,10 @@ import type {FooterLayout} from '../../types/render';
 import type {PageSurfaceRenderOptions} from './page';
 
 const BODY_TOP = 4; // 标题、Tab strip、规则与空行之后的主体首行。
-const STATUS_LINE_LABELS = {approval: '全部工具已授权', contextUsage: '上下文用量', dir: '目录', effort: '推理强度', model: '模型', rate: '输出速率', title: '会话标题'} as const;
-const SANDBOX_MODE_LABELS = {off: '关闭', 'read-only': '只读', 'workspace-write': '工作区可写'} as const;
 const PROVIDER_LABEL_MIN_WIDTH = 10; // Provider 名称让位给模型数的下限：再窄就丢掉右侧统计。
 const THEME_BADGE = '  ✓ 当前'; // 当前主题标记；窄栏放不下时整块让位给名称。
 const THEME_LABEL_MIN_WIDTH = 10; // 主题名保留的最小列宽，低于它就不再画当前标记。
-
+const EDIT_CURSOR = '█'; // 字段编辑的块光标；与 inline 面板的字段编辑器同形，避免同一功能两套光标。
 type PageBody = {
   cursor?: {column: number; row: number}; // 相对主体的光标位置；仅编辑态使用。
   hint: string; // 末行键位提示。
@@ -117,10 +114,10 @@ function renderBody(surface: ConfigCommandSurface, options: {bodyHeight: number;
       return renderAppearanceBody(surface.state, options);
     case 'systemPrompt':
       return renderSystemPromptBody(surface.state, options);
+    // fullscreen 已把状态栏与沙箱并入常规页，这两个视图只由 inline 后端产生。
     case 'statusLine':
-      return renderStatusLineBody(surface.state, surface.segments, options);
     case 'sandbox':
-      return renderSandboxBody(surface.state, options);
+      return {lines: [tokenText(options.theme, 'muted', '该页面仅在 inline 模式使用')], hint: 'Esc 返回', status: ''};
     case 'discardConfirm':
       return renderDiscardBody(surface.dirtyTabs, surface.selectedIndex, options);
     default:
@@ -154,11 +151,38 @@ function renderStatusLine(body: PageBody, width: number, theme: FooterTheme): st
 
 // ---------------------------------------------------------------- 常规页
 
+/** 展开行的标签与取值；共同行交回 inline 面板的投影，保持两套 UI 的文案一致。 */
+function describeFullscreenGeneralRow(state: GeneralConfigState, rowId: string): {action?: boolean | 'danger'; label: string; value: string} {
+  if (rowId.startsWith('statusline:')) {
+    const segment = rowId.slice('statusline:'.length) as StatusLineSegment;
+    return {label: STATUS_LINE_SEGMENT_LABELS[segment], value: state.draft.statusLineSegments[segment] ? '开' : '关'};
+  }
+
+  if (rowId === 'sandbox:mode') {
+    return {label: '沙箱档位', value: state.sandbox ? SANDBOX_MODE_LABELS[state.sandbox.mode] : '读取失败'};
+  }
+
+  if (rowId === 'sandbox:network') {
+    return {label: '允许网络访问', value: state.sandbox ? (state.sandbox.network ? '开' : '关') : '—'};
+  }
+
+  if (rowId.startsWith('sandbox:path:')) {
+    const index = Number(rowId.slice('sandbox:path:'.length));
+    return {action: 'danger', label: `↳ ${state.sandbox?.extraWritablePaths[index] ?? ''}`, value: 'Enter 移除'};
+  }
+
+  if (rowId === 'sandbox:addPath') {
+    return {action: true, label: '+ 添加可写目录', value: 'Enter 输入绝对路径'};
+  }
+
+  return describeGeneralConfigRow(state, rowId);
+}
+
 function renderGeneralBody(state: GeneralConfigState, options: {bodyHeight: number; columns: number; theme: FooterTheme; view: PageSurfaceRenderOptions['view']}): PageBody {
   const {bodyHeight, columns, theme} = options;
   const focus = options.view?.focusedPane ?? 'list';
-  const groups = getGeneralConfigGroups(state);
-  const rows = getGeneralConfigRowIds(state);
+  const groups = getFullscreenGeneralGroups(state);
+  const rows = getFullscreenGeneralRowIds(state);
   const selectedIndex = Math.min(Math.max(0, state.selectedIndex), Math.max(0, rows.length - 1));
   const selectedRow = rows[selectedIndex];
   const currentGroup = groups.find((group) => group.rowIds.includes(selectedRow)) ?? groups[0];
@@ -200,13 +224,13 @@ function renderGeneralBody(state: GeneralConfigState, options: {bodyHeight: numb
 
   return {
     lines,
-    status: state.error || state.feedback || (state.inlineEdit ? `编辑 ${describeGeneralConfigRow(state, state.inlineEdit.rowId).label} · Enter 确认 · Esc 取消` : hintForGeneralRow(selectedRow)),
+    status: state.error || state.feedback || (state.inlineEdit ? `编辑 ${describeFullscreenGeneralRow(state, state.inlineEdit.rowId).label} · Enter 确认 · Esc 取消` : hintForGeneralRow(selectedRow)),
     tone: state.error ? 'danger' : state.inlineEdit ? 'muted' : 'muted',
     hint: renderGeneralHints(focus, selectedRow, contentWidth, theme)
   };
 }
 
-function renderGroupList(groups: ReturnType<typeof getGeneralConfigGroups>, selectedId: string | undefined, focused: boolean, width: number, height: number, theme: FooterTheme): string[] {
+function renderGroupList(groups: ReturnType<typeof getFullscreenGeneralGroups>, selectedId: string | undefined, focused: boolean, width: number, height: number, theme: FooterTheme): string[] {
   const selectedIndex = Math.max(0, groups.findIndex((group) => group.id === selectedId));
   const window = createSelectedWindowRows(groups, selectedIndex, height);
   return window.map((row) => {
@@ -246,11 +270,11 @@ function renderFieldWindow(
       return ansi.dim(clampPlainText(`${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`, width));
     }
 
-    const item = describeGeneralConfigRow(state, row.item);
+    const item = describeFullscreenGeneralRow(state, row.item);
     const current = row.item === selectedRow;
     const editing = current && state.inlineEdit?.rowId === row.item;
-    const value = editing ? `${state.inlineEdit?.text ?? ''}▏` : item.value;
-    return renderTwoColumnRow(item.label, value, current, focused, width, theme, item.action === true, editing);
+    const value = editing ? `${state.inlineEdit?.text ?? ''}${EDIT_CURSOR}` : item.value;
+    return renderTwoColumnRow(item.label, value, current, focused, width, theme, item.action ?? false, editing);
   });
 }
 
@@ -285,7 +309,7 @@ function hintForGeneralRow(rowId: string | undefined): string {
   if (rowId === 'historyRenderLineLimit') return '控制恢复会话时渲染的消息行数，不影响模型上下文';
   if (rowId === 'renderMode') return '全屏渲染使用 alternate screen；切换后需要重启 echo-tui 生效';
   if (rowId === 'activeTurnMessagePolicy') return '下一轮生效；即时引导不强停工具';
-  return '沙箱、状态栏与系统提示词通过 Enter 打开子页面';
+  return 'Enter 切换/编辑；沙箱目录行 Enter 移除';
 }
 
 function renderGeneralHints(focus: 'list' | 'content', selectedRow: string | undefined, width: number, theme: FooterTheme): string {
@@ -437,9 +461,9 @@ function renderModelDetail(state: ConfigCommandState, rows: ConfigFormRow[], wid
     const editingName = state.editTarget?.kind === 'headerName';
     const editingValue = state.editTarget?.kind === 'headerValue';
     return [
-      renderTwoColumnRow('名称', editingName ? `${state.editBuffer}▏` : (editor.name || '（未填写）'), state.headerDetailIndex === 0, true, width, theme, false, editingName),
+      renderTwoColumnRow('名称', editingName ? `${state.editBuffer}${EDIT_CURSOR}` : (editor.name || '（未填写）'), state.headerDetailIndex === 0, true, width, theme, false, editingName),
       // Header 的值是密钥类内容：编辑时按字符数打点，只让光标指示位置。
-      renderTwoColumnRow('值', editingValue ? `${'•'.repeat(state.editBuffer.length)}▏` : (editor.value ? '••••••••' : '（未填写）'), state.headerDetailIndex === 1, true, width, theme, false, editingValue),
+      renderTwoColumnRow('值', editingValue ? `${'•'.repeat(state.editBuffer.length)}${EDIT_CURSOR}` : (editor.value ? '••••••••' : '（未填写）'), state.headerDetailIndex === 1, true, width, theme, false, editingValue),
       ...(editor.isNew ? [] : [renderTwoColumnRow('删除 Header', '', state.headerDetailIndex === 2, true, width, theme, 'danger')]),
       renderTwoColumnRow('保存 Header', '', state.headerDetailIndex === (editor.isNew ? 2 : 3), true, width, theme, true)
     ];
@@ -454,15 +478,15 @@ function renderModelDetail(state: ConfigCommandState, rows: ConfigFormRow[], wid
     const editingName = state.editTarget?.kind === 'modelName';
     const editingContextWindow = state.editTarget?.kind === 'contextWindow';
     return [
-      renderTwoColumnRow('Model API ID', editingName ? `${state.editBuffer}▏` : (model.model || '（未填写）'), state.modelDetailIndex === 0, true, width, theme, false, editingName),
-      renderTwoColumnRow('Context window', editingContextWindow ? `${state.editBuffer}▏` : (model.contextWindow ? `${model.contextWindow.toLocaleString('en-US')}` : '自动'), state.modelDetailIndex === 1, true, width, theme, false, editingContextWindow),
+      renderTwoColumnRow('Model API ID', editingName ? `${state.editBuffer}${EDIT_CURSOR}` : (model.model || '（未填写）'), state.modelDetailIndex === 0, true, width, theme, false, editingName),
+      renderTwoColumnRow('Context window', editingContextWindow ? `${state.editBuffer}${EDIT_CURSOR}` : (model.contextWindow ? `${model.contextWindow.toLocaleString('en-US')}` : '自动'), state.modelDetailIndex === 1, true, width, theme, false, editingContextWindow),
       ...(supportsEffort ? [renderTwoColumnRow('默认 Effort', formatEffort(model.reasoning?.effort), state.modelDetailIndex === 2, true, width, theme)] : []),
       renderTwoColumnRow('设为默认模型', state.draft.selectedModelId === model.id ? '● 已选择' : '后续请求使用', state.modelDetailIndex === defaultModelIndex, true, width, theme, true),
       renderTwoColumnRow('删除模型', '', state.modelDetailIndex === deleteModelIndex, true, width, theme, 'danger')
     ];
   }
 
-  return windowedRows(rows, state.formIndex, height, width, (row, index) => renderFormRow(state, row, index === state.formIndex, width, theme));
+  return renderFormWindow(state, rows, width, height, theme);
 }
 
 /**
@@ -475,6 +499,87 @@ function windowedRows<T>(items: T[], selectedIndex: number | undefined, height: 
   return createSelectedWindowRows(items, selectedIndex, Math.max(1, height)).map((row) => row.kind === 'more'
     ? ansi.dim(clampPlainText(`${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`, width))
     : renderRow(row.item, row.index));
+}
+
+type ConfigFormSection = 'connection' | 'models' | 'actions';
+
+/** 表单行所属分区：连接信息、模型集合、底部操作。 */
+function configFormSection(row: ConfigFormRow): ConfigFormSection {
+  if (row.kind === 'model' || row.kind === 'addModel' || row.kind === 'listModels') {
+    return 'models';
+  }
+
+  if (row.kind === 'deleteProvider' || row.kind === 'save') {
+    return 'actions';
+  }
+
+  return 'connection';
+}
+
+/**
+ * 表单主体投影：窗口内按分区插入标题，模型与操作之间用一条分隔线隔开。
+ *
+ * 标题不参与 `formIndex`：窗口只按可聚焦条目切片，标题在切片之后按「窗口内首次出现的分区」
+ * 插入，因此焦点滚到模型组时标题会跟着出现，也不会被当成一条可选项。
+ */
+function projectFormRows(
+  state: ConfigCommandState,
+  rows: ConfigFormRow[],
+  width: number,
+  budget: number,
+  showSections: boolean,
+  theme: FooterTheme
+): string[] {
+  const provider = state.draft.providers[state.providerIndex];
+  const window = createSelectedWindowRows(rows, state.formIndex, Math.max(1, budget));
+  const lines: string[] = [];
+  let previous: ConfigFormSection | undefined;
+
+  for (const row of window) {
+    if (row.kind === 'more') {
+      lines.push(ansi.dim(clampPlainText(`${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`, width)));
+      continue;
+    }
+
+    if (showSections) {
+      const section = configFormSection(row.item);
+
+      if (section !== previous) {
+        if (section === 'connection') {
+          lines.push(pageSectionTitle(theme, '连接信息', width));
+        } else if (section === 'models') {
+          lines.push(pageSectionTitle(theme, `模型 (${provider?.models.length || 0})`, width));
+        } else {
+          lines.push(tokenText(theme, 'accentDeep', '─'.repeat(width)));
+        }
+
+        previous = section;
+      }
+    }
+
+    lines.push(renderFormRow(state, row.item, row.index === state.formIndex, width, theme));
+  }
+
+  return lines;
+}
+
+/**
+ * 表单主体按预算收敛：分区标题也占行，条目预算从整段高度逐级收缩，直到
+ * 「标题 + 条目 + 分隔线」装进右栏；连一个条目都装不下时退回无标题的扁平窗口，
+ * 优先保证焦点行可见。
+ */
+function renderFormWindow(state: ConfigCommandState, rows: ConfigFormRow[], width: number, height: number, theme: FooterTheme): string[] {
+  const limit = Math.max(1, height);
+
+  for (let budget = limit; budget >= 1; budget -= 1) {
+    const lines = projectFormRows(state, rows, width, budget, true, theme);
+
+    if (lines.length <= limit) {
+      return lines;
+    }
+  }
+
+  return projectFormRows(state, rows, width, limit, false, theme);
 }
 
 function renderFormRow(state: ConfigCommandState, row: ConfigFormRow, current: boolean, width: number, theme: FooterTheme): string {
@@ -501,7 +606,7 @@ function renderFormRow(state: ConfigCommandState, row: ConfigFormRow, current: b
         ? (provider?.baseURL || (preset?.baseURLMode === 'fixed' ? preset.baseURL || '' : '预设默认'))
         : (provider?.codexAuthFile || '~/.codex/auth.json');
   const editing = state.editTarget?.kind === 'field' && state.editTarget.field === field;
-  return renderTwoColumnRow(fieldLabel(field), editing ? `${state.editBuffer}▏` : value, current, true, width, theme, false, editing);
+  return renderTwoColumnRow(fieldLabel(field), editing ? `${state.editBuffer}${EDIT_CURSOR}` : value, current, true, width, theme, false, editing);
 }
 
 function fieldLabel(field: 'label' | 'apiKey' | 'baseURL' | 'codexAuthFile'): string {
@@ -740,60 +845,6 @@ function systemPromptMenuLabel(id: SystemPromptConfigState['menuRows'][number]['
   return '返回常规设置';
 }
 
-function renderStatusLineBody(state: StatusLineConfigState, segments: Record<string, boolean>, options: {bodyHeight: number; columns: number; theme: FooterTheme}): PageBody {
-  const {bodyHeight, columns, theme} = options;
-  const {margin, contentWidth} = calculatePageColumns(columns);
-  const indent = ' '.repeat(margin);
-  const rows = getStatusLineConfigRowIds().map((rowId) => rowId === 'save'
-    ? {label: '保存常规设置', value: '写入 ~/.echo/config.json'}
-    : {label: STATUS_LINE_LABELS[rowId as keyof typeof STATUS_LINE_LABELS], value: segments[rowId] ? '开' : '关'});
-  const window = createSelectedWindowRows(rows, state.selectedIndex, Math.max(1, bodyHeight - 1));
-  return {
-    lines: [indent + tokenText(theme, 'white', ansi.bold('状态栏显示项')), ...window.map((row) => row.kind === 'more' ? indent + ansi.dim(clampPlainText(`${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`, contentWidth)) : indent + renderTwoColumnRow(row.item.label, row.item.value, row.index === state.selectedIndex, true, contentWidth, theme, row.item.label.startsWith('保存')))],
-    status: state.error || state.feedback || '',
-    tone: state.error ? 'danger' : 'muted',
-    hint: pageKeyHint(theme, '↑↓', '选择') + '  ' + pageKeyHint(theme, 'Enter', '切换/保存') + '  ' + pageKeyHint(theme, 'Esc', '返回')
-  };
-}
-
-function renderSandboxBody(state: SandboxConfigState, options: {bodyHeight: number; columns: number; theme: FooterTheme}): PageBody {
-  const {bodyHeight, columns, theme} = options;
-  const {margin, contentWidth} = calculatePageColumns(columns);
-  const indent = ' '.repeat(margin);
-
-  if (state.pathInput !== undefined) {
-    return {
-      lines: [indent + tokenText(theme, 'white', ansi.bold('新增可写目录')), indent + renderTwoColumnRow('目录路径', `${state.pathInput}▏`, true, true, contentWidth, theme, false, true)],
-      status: state.error || 'Enter 确认添加 · Esc 取消',
-      tone: state.error ? 'danger' : 'muted',
-      hint: pageKeyHint(theme, 'Enter', '确认') + '  ' + pageKeyHint(theme, 'Esc', '取消')
-    };
-  }
-
-  const rows = getSandboxRows(state);
-  const window = createSelectedWindowRows(rows, state.selectedIndex, Math.max(1, bodyHeight - 1));
-  return {
-    lines: [indent + tokenText(theme, 'white', ansi.bold('沙箱设置')), ...window.map((row) => row.kind === 'more' ? indent + ansi.dim(clampPlainText(`${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`, contentWidth)) : indent + renderTwoColumnRow(row.item.label, row.item.value, row.index === state.selectedIndex, true, contentWidth, theme, row.item.action))],
-    status: state.error || state.feedback || '保存后下一条 bash 命令生效',
-    tone: state.error ? 'danger' : 'muted',
-    hint: pageKeyHint(theme, '↑↓', '选择') + '  ' + pageKeyHint(theme, '←→', '调整') + '  ' + pageKeyHint(theme, 'Enter', '执行') + '  ' + pageKeyHint(theme, 'Esc', '返回')
-  };
-}
-
-function getSandboxRows(state: SandboxConfigState): Array<{action: boolean | 'danger'; label: string; value: string}> {
-  const rows: Array<{action: boolean | 'danger'; label: string; value: string}> = [
-    {action: false, label: '沙箱档位', value: SANDBOX_MODE_LABELS[state.draft.mode]},
-    {action: false, label: '允许网络访问', value: state.draft.network ? '开' : '关'}
-  ];
-  if (state.draft.extraWritablePaths.length > 0) {
-    rows.push({action: false, label: '额外可写目录', value: ''});
-    state.draft.extraWritablePaths.forEach((path) => rows.push({action: 'danger', label: `  ↳ ${path}`, value: 'Enter 移除'}));
-  }
-  rows.push({action: true, label: '+ 添加可写目录', value: 'Enter 输入绝对路径'});
-  rows.push({action: true, label: '保存沙箱设置', value: '写入 ~/.echo/config.json'});
-  return rows;
-}
-
 function renderDiscardBody(dirtyTabs: string[], selectedIndex: number, options: {bodyHeight: number; columns: number; theme: FooterTheme}): PageBody {
   const {bodyHeight, columns, theme} = options;
   const width = Math.min(48, columns);
@@ -804,6 +855,6 @@ function renderDiscardBody(dirtyTabs: string[], selectedIndex: number, options: 
     renderTwoColumnRow('继续编辑', '', selectedIndex === 0, true, width, theme),
     renderTwoColumnRow('放弃并关闭', '', selectedIndex === 1, true, width, theme, 'danger')
   ];
-  const padding = Math.max(0, Math.floor((bodyHeight - lines.length) / 2));
-  return {lines: [...Array.from({length: padding}, () => ''), ...lines].slice(0, bodyHeight), status: '', hint: pageKeyHint(theme, '↑↓', '选择') + '  ' + pageKeyHint(theme, 'Enter', '确认') + '  ' + pageKeyHint(theme, 'Esc', '返回')};
+  // 确认页置顶，避免内容随终端高度上下漂移；高度不足时优先保留标题与两个选项。
+  return {lines: lines.slice(0, bodyHeight), status: '', hint: pageKeyHint(theme, '↑↓', '选择') + '  ' + pageKeyHint(theme, 'Enter', '确认') + '  ' + pageKeyHint(theme, 'Esc', '返回')};
 }

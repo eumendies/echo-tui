@@ -34,6 +34,15 @@ export type CommandConfigSaveResult = {
   error?: string;
 };
 
+/**
+ * 一次事务内提交的配置域草稿；省略某域表示本次不修改它。
+ * 域级草稿由命令层提供，落盘形状由 config 层自己解释。
+ */
+export type CommandConfigSaveChanges = {
+  settings: AppSettings; // 常规设置草稿；每次提交都必须带上，沙箱等其它域是可选的。
+  sandbox?: SandboxConfigDraft; // 沙箱草稿（tools.sandbox）。
+};
+
 export type CommandSystemPromptReadResult =
   | {
       ok: true; // 表示快照已构建。
@@ -242,7 +251,7 @@ export type CommandHostApp = {
     readSettings(): AppSettings;
     readDraft(): LlmConfigDraft;
     listModels(provider: ConfigProviderDraft): Promise<CommandConfigListModelsResult>;
-    saveSettings(draft: AppSettings): CommandConfigSaveResult;
+    saveConfigDomains(changes: CommandConfigSaveChanges): CommandConfigSaveResult; // 一次事务提交任意多个域；任一域失败则整棵配置不落盘。
     saveDraft(draft: LlmConfigDraft): CommandConfigSaveResult;
     readToolsDraft(): MainAgentToolsConfig; // 读取主 Agent 工具偏好，不读取 provider 配置。
     saveToolsDraft(draft: MainAgentToolsConfig): CommandConfigSaveResult; // 只提交本页禁用名单。

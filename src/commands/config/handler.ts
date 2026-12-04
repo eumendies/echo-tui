@@ -27,7 +27,7 @@ import {
   markModelConfigSaved,
   markSandboxConfigSaved,
   withSystemPromptSnapshot,
-  SANDBOX_MODE_CYCLE
+  cycleSandboxMode
 } from './state';
 import {handleConfigPanelEvent} from './panel-state';
 
@@ -188,7 +188,8 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
       const delta = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
       nextState.selectedIndex = clamp(nextState.selectedIndex + delta, 0, getGeneralConfigRowIds(nextState).length - 1);
     } else if (event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT) {
-      nextState = adjustGeneralValue(nextState, event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1);
+      const rows = getGeneralConfigRowIds(nextState);
+      nextState = adjustGeneralValue(nextState, rows[nextState.selectedIndex], event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1);
     } else if (event.type === INPUT_EVENTS.SUBMIT) {
       const selectedRow = getGeneralConfigRowIds(nextState)[nextState.selectedIndex];
       if (selectedRow === 'reasoningSummary') {
@@ -203,7 +204,7 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
       } else if (selectedRow === 'checkUpdatesOnStartup') {
         nextState.draft.checkUpdatesOnStartup = !nextState.draft.checkUpdatesOnStartup;
       } else if (selectedRow === 'activeTurnMessagePolicy') {
-        nextState = adjustGeneralValue(nextState, 1);
+        nextState = adjustGeneralValue(nextState, selectedRow, 1);
       } else if (selectedRow === 'statusLine') {
         // 入口行只负责导航：进入子面板时不修改任何 segment，焦点从第一个开关开始。
         this.update({...data, general: {state: nextState}, statusLine: createInitialStatusLineConfigState()}, host);
@@ -225,7 +226,7 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
         this.update({...data, general: {state: nextState}, sandboxOpen: true}, host);
         return;
       } else if (selectedRow === 'save') {
-        const outcome = saveGeneralConfigDraft(nextState, host.config.saveSettings);
+        const outcome = saveGeneralConfigDraft(nextState, host.config.saveConfigDomains);
         nextState = outcome.ok ? outcome.state : {...nextState, error: outcome.error};
       }
     }
@@ -292,7 +293,7 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
         return;
       }
 
-      const outcome = saveGeneralConfigDraft(general, host.config.saveSettings);
+      const outcome = saveGeneralConfigDraft(general, host.config.saveConfigDomains);
 
       if (!outcome.ok) {
         this.update({...data, statusLine: {...nextState, error: outcome.error}}, host);
@@ -978,9 +979,11 @@ function initializeTab(data: ConfigCommandData, tab: ConfigTabId, host: CommandH
   return data;
 }
 
-/** 按选中行调整常规草稿；二选一策略在任一方向上切换，不触发持久化。 */
-function adjustGeneralValue(state: GeneralConfigState, direction: number): GeneralConfigState {
-  const selectedRow = getGeneralConfigRowIds(state)[state.selectedIndex];
+/**
+ * 按行调整常规草稿；二选一策略在任一方向上切换，不触发持久化。
+ * 行由调用方给出：inline 用常规行集合，fullscreen 用展开后的行集合。
+ */
+function adjustGeneralValue(state: GeneralConfigState, selectedRow: string | undefined, direction: number): GeneralConfigState {
   if (selectedRow === 'compactionThreshold') {
     const next = Math.round((state.draft.compactionThresholdRatio + direction * 0.05) * 100) / 100;
     state.draft.compactionThresholdRatio = clamp(next, 0.5, 0.95);
@@ -1044,9 +1047,7 @@ function adjustSandboxValue(state: SandboxConfigState, direction: number): void 
   const selectedRow = getSandboxConfigRowIds(state)[state.selectedIndex];
 
   if (selectedRow === 'mode') {
-    const currentIndex = SANDBOX_MODE_CYCLE.indexOf(state.draft.mode);
-    const next = (Math.max(0, currentIndex) + direction + SANDBOX_MODE_CYCLE.length) % SANDBOX_MODE_CYCLE.length;
-    state.draft.mode = SANDBOX_MODE_CYCLE[next];
+    cycleSandboxMode(state.draft, direction);
   } else if (selectedRow === 'network') {
     state.draft.network = !state.draft.network;
   }
@@ -1061,5 +1062,7 @@ function toErrorMessage(error: unknown): string {
 }
 
 export {
-  ConfigCommandHandler
+  ConfigCommandHandler,
+  adjustGeneralValue,
+  SANDBOX_PATH_INPUT_MAX
 };

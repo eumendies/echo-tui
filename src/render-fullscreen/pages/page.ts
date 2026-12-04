@@ -111,6 +111,19 @@ export function pageHeading(theme: FooterTheme, label: string, focused: boolean,
   return tokenText(theme, focused ? 'accentStrong' : 'accent', focused ? ansi.bold(text) : text);
 }
 
+/**
+ * 页面内分区标题：弱化的强调色标题 + 尾部横线。
+ *
+ * 比栏头低一档，用于在某一栏内部再分组（Provider 的连接信息 / 模型集合）；
+ * 标题超宽时以省略号收尾，横线让位。
+ */
+export function pageSectionTitle(theme: FooterTheme, label: string, width: number): string {
+  const text = tokenText(theme, 'accentDeep', ansi.bold(clampPlainText(label, Math.max(1, width - 1))));
+  const rail = tokenText(theme, 'accentDeep', '─'.repeat(Math.max(0, width - displayWidth(text) - 1)));
+
+  return `${text} ${rail}`;
+}
+
 /** 左右对齐：右侧放不下时丢弃右侧，避免挤压左侧文本。 */
 export function pageAlignRow(left: string, right: string, width: number): string {
   const gap = width - displayWidth(left) - displayWidth(right);

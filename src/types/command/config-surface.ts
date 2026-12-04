@@ -113,6 +113,7 @@ export type GeneralConfigState = {
   inlineEdit?: {replace: boolean; rowId: string; text: string}; // fullscreen 页面的数值行内联编辑；首次输入替换原值。
   savedRenderMode: AppSettings['renderMode']; // 上次加载/保存时的渲染模式；用于保存时提示"需重启生效"。
   sandboxSummary?: string; // 常规页「沙箱设置」入口行的摘要；由 command 层投影，渲染层不读沙箱草稿。
+  sandbox?: SandboxConfigDraft; // fullscreen 常规页展开后的沙箱草稿；inline 不填，仍走独立子面板。
   selectedIndex: number;
   systemPromptSummary: SystemPromptSummary; // 常规行展示的生效来源摘要；读取失败时为 unknown。
 };

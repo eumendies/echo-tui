@@ -42,9 +42,9 @@ function createConfigCommandPorts(options: ConfigCommandPortOptions): CommandHos
     listModels(provider) {
       return listProviderModels(provider);
     },
-    saveSettings(draft) {
+    saveConfigDomains(changes) {
       try {
-        userConfigContext.saveAppSettingsDraft(draft);
+        userConfigContext.saveConfigDomains(changes);
         return {ok: true};
       } catch (error: unknown) {
         return {

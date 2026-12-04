@@ -609,7 +609,7 @@ test('CommandHost config facade refreshes model catalog while preserving current
 test('CommandHost config facade saves and refreshes skill catalog context ratio', () => {
   withTemporaryUserConfig(JSON.stringify({unknown: {kept: true}}), ({readConfig}) => {
     const {calls, host} = createHostHarness();
-    const result = host.config.saveSettings({
+    const result = host.config.saveConfigDomains({settings: {
       activeTurnMessagePolicy: 'pending',
       agentInstructionFileName: 'CLAUDE.md',
       autoCompressImages: false,
@@ -625,7 +625,7 @@ test('CommandHost config facade saves and refreshes skill catalog context ratio'
       statusLineSegments: {approval: true, contextUsage: true, dir: true, effort: true, model: true, rate: true, title: true},
       toolApprovalMode: 'manual',
       titleGenerationEnabled: true
-    });
+    }});
 
     assert.deepEqual(result, {ok: true});
     assert.equal(calls.settingsRefreshes, 1);

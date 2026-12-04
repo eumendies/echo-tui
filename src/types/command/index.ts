@@ -75,6 +75,7 @@ export type {
   ClipboardWriteResult,
   CommandCompactionResult,
   CommandConfigSaveResult,
+  CommandConfigSaveChanges,
   CommandSystemPromptDeleteResult,
   CommandSystemPromptReadResult,
   CommandSystemPromptSaveResult,

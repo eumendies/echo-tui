@@ -207,7 +207,7 @@ function renderPathRow(surface: FilePickerCommandSurface, width: number, theme: 
 function renderQueryRow(surface: FilePickerCommandSurface, width: number, theme: FooterTheme): string {
   const prefix = tokenText(theme, 'accent', '@');
   const budget = Math.max(1, width - displayWidth(prefix) - 2);
-  const cursor = tokenText(theme, 'accentStrong', '▏');
+  const cursor = tokenText(theme, 'accentStrong', '█');
   const body = surface.query
     ? `${tokenText(theme, 'white', clampPlainTextKeepEnd(surface.query, budget))}${cursor}`
     : `${cursor}${tokenText(theme, 'muted', clampPlainText('按文件名过滤当前目录', budget))}`;
