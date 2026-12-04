@@ -18,12 +18,12 @@ import {calculatePageColumns, isPageTooSmall} from '../../render/footer/page-col
 import {clampPlainText, clampPlainTextKeepEnd, padVisibleText} from '../../render/footer/text';
 import {createSelectedWindowRows} from '../../render/footer/window';
 import {createComposer} from '../../input/composer';
-import {renderComposer, displayWidth, safeRenderWidth, stripAnsi} from '../../render/layout';
+import {renderComposer, displayWidth, safeRenderWidth} from '../../render/layout';
 import {renderToolPairBlock} from '../../render/tool-message-renderer';
 import {splitRenderedBlock} from '../../render/transcript-renderer';
 import {describeSystemPromptSourceKind, projectSystemPromptReadPage} from '../../render/footer/system-prompt-surface';
 import {renderFullscreenStatusLine} from '../footer/status-line';
-import {pageKeyHint, rowHints, rowRuleBottom} from './page';
+import {fitColumn, pageHeading, pageJoinColumns, pageKeyHint, rowHints, rowRuleBottom} from './page';
 
 import type {
   AppearanceConfigState,
@@ -46,6 +46,9 @@ import type {PageSurfaceRenderOptions} from './page';
 const BODY_TOP = 4; // 标题、Tab strip、规则与空行之后的主体首行。
 const STATUS_LINE_LABELS = {approval: '全部工具已授权', contextUsage: '上下文用量', dir: '目录', effort: '推理强度', model: '模型', rate: '输出速率', title: '会话标题'} as const;
 const SANDBOX_MODE_LABELS = {off: '关闭', 'read-only': '只读', 'workspace-write': '工作区可写'} as const;
+const PROVIDER_LABEL_MIN_WIDTH = 10; // Provider 名称让位给模型数的下限：再窄就丢掉右侧统计。
+const THEME_BADGE = '  ✓ 当前'; // 当前主题标记；窄栏放不下时整块让位给名称。
+const THEME_LABEL_MIN_WIDTH = 10; // 主题名保留的最小列宽，低于它就不再画当前标记。
 
 type PageBody = {
   cursor?: {column: number; row: number}; // 相对主体的光标位置；仅编辑态使用。
@@ -219,11 +222,11 @@ function renderGroupList(groups: ReturnType<typeof getGeneralConfigGroups>, sele
 
     // 非选中行保留两列前导空白，与「竖条 + 空格」同宽，焦点移动时文字不位移。
     if (!current) {
-      return fitCell(`  ${label}`, width);
+      return fitColumn(`  ${label}`, width);
     }
 
     if (!focused) {
-      return fitCell(`${renderFocusBar(theme)} ${label}`, width);
+      return fitColumn(`${renderFocusBar(theme)} ${label}`, width);
     }
 
     return `${renderFocusBar(theme)}${activeBackground(theme, padVisibleText(` ${label}`, width - 1))}`;
@@ -369,11 +372,18 @@ function renderProviderRow(provider: ConfigCommandState['draft']['providers'][nu
   const ready = preset ? !providerRequiresApiKey(preset) || provider.apiKey !== '' : provider.apiKey !== '';
   const marker = ready ? '●' : '○';
   const label = provider.label || provider.id || '新 Provider';
-  const meta = `${provider.models.length} 个模型`;
-  const body = `${tokenText(theme, ready ? 'success' : 'muted', marker)} ${tokenText(theme, selected ? 'accentStrong' : 'text', selected ? ansi.bold(label) : label)}  ${ansi.dim(meta)}`;
+  const metaText = `${provider.models.length} 个模型`;
+  // 行首两列留给焦点竖条或等宽空格；模型数占「间隔 + 文本」，放不下时整块让给名称，
+  // 否则名称与统计的总宽会超过栏宽，把分栏竖线顶向右。
+  const contentWidth = Math.max(1, width - 2);
+  const metaWidth = displayWidth(metaText) + 2;
+  const showMeta = contentWidth - displayWidth(marker) - 1 - metaWidth >= PROVIDER_LABEL_MIN_WIDTH;
+  const labelWidth = Math.max(1, contentWidth - displayWidth(marker) - 1 - (showMeta ? metaWidth : 0));
+  const labelText = clampPlainText(label, labelWidth);
+  const body = `${tokenText(theme, ready ? 'success' : 'muted', marker)} ${tokenText(theme, selected ? 'accentStrong' : 'text', selected ? ansi.bold(labelText) : labelText)}${showMeta ? `  ${ansi.dim(metaText)}` : ''}`;
   return selected && focused
-    ? `${renderFocusBar(theme)}${activeBackground(theme, padVisibleText(` ${body}`, width - 1))}`
-    : fitCell(`  ${body}`, width);
+    ? `${renderFocusBar(theme)}${activeBackground(theme, padVisibleText(` ${body}`, Math.max(1, width - 1)))}`
+    : fitColumn(`  ${body}`, width);
 }
 
 function renderModelDetail(state: ConfigCommandState, rows: ConfigFormRow[], width: number, height: number, theme: FooterTheme): string[] {
@@ -548,8 +558,13 @@ function renderAppearanceBody(state: AppearanceConfigState, options: {bodyHeight
   const left = ['', ...themeWindow.map((row) => {
     if (row.kind === 'more') return ansi.dim(clampPlainText(`${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`, leftWidth));
     const current = row.index === state.selectedIndex;
-    const body = `${tokenText(theme, row.item.selected ? 'success' : 'muted', row.item.selected ? '●' : '○')} ${tokenText(theme, current ? 'accentStrong' : 'text', current ? ansi.bold(row.item.label) : row.item.label)}${row.item.selected ? ansi.dim('  ✓ 当前') : ''}`;
-    return current ? `${renderFocusBar(theme)}${activeBackground(theme, padVisibleText(` ${body}`, leftWidth - 1))}` : fitCell(`  ${body}`, leftWidth);
+    const marker = row.item.selected ? '●' : '○';
+    // 当前主题标记让位给名称：窄栏里名称被省略号吃掉就认不出主题了。
+    const showBadge = row.item.selected && leftWidth - 2 - displayWidth(marker) - 1 - displayWidth(THEME_BADGE) >= THEME_LABEL_MIN_WIDTH;
+    const labelWidth = Math.max(1, leftWidth - 2 - displayWidth(marker) - 1 - (showBadge ? displayWidth(THEME_BADGE) : 0));
+    const labelText = clampPlainText(row.item.label, labelWidth);
+    const body = `${tokenText(theme, row.item.selected ? 'success' : 'muted', marker)} ${tokenText(theme, current ? 'accentStrong' : 'text', current ? ansi.bold(labelText) : labelText)}${showBadge ? ansi.dim(THEME_BADGE) : ''}`;
+    return current ? `${renderFocusBar(theme)}${activeBackground(theme, padVisibleText(` ${body}`, leftWidth - 1))}` : fitColumn(`  ${body}`, leftWidth);
   })];
   const selected = state.themes[state.selectedIndex];
   const preview = renderThemePreview(selected, rightWidth, bodyHeight - 3, tuiTheme, state.statusLineSegments ?? DEFAULT_APP_SETTINGS.statusLineSegments);
@@ -617,7 +632,7 @@ function renderThemePreview(selected: CommandThemeInfo | undefined, width: numbe
   ).line;
   const footer = [...composer.lines, ...(status === '' ? [] : [status])];
 
-  return composePreviewLines({assistant, footer, tool, user}, Math.max(1, height)).map((line) => fitCell(line, width));
+  return composePreviewLines({assistant, footer, tool, user}, Math.max(1, height)).map((line) => fitColumn(line, width));
 }
 
 /** 主题名与描述共用一行，把预览高度留给示例会话。 */
@@ -791,22 +806,4 @@ function renderDiscardBody(dirtyTabs: string[], selectedIndex: number, options: 
   ];
   const padding = Math.max(0, Math.floor((bodyHeight - lines.length) / 2));
   return {lines: [...Array.from({length: padding}, () => ''), ...lines].slice(0, bodyHeight), status: '', hint: pageKeyHint(theme, '↑↓', '选择') + '  ' + pageKeyHint(theme, 'Enter', '确认') + '  ' + pageKeyHint(theme, 'Esc', '返回')};
-}
-
-// ---------------------------------------------------------------- 通用原语
-
-function pageHeading(theme: FooterTheme, label: string, focused: boolean, width: number): string {
-  const prefix = focused ? `${renderFocusBar(theme)} ` : '  ';
-  const text = clampPlainText(label, Math.max(1, width - displayWidth(prefix)));
-  return `${prefix}${tokenText(theme, focused ? 'accentStrong' : 'accent', focused ? ansi.bold(text) : text)}`;
-}
-
-function pageJoinColumns(left: string, right: string, leftWidth: number, rightWidth: number, theme: FooterTheme): string {
-  return `${padVisibleText(left, leftWidth)} ${tokenText(theme, 'frame', '│')} ${padVisibleText(right, rightWidth)}`;
-}
-
-function fitCell(content: string, width: number): string {
-  const safeWidth = Math.max(0, width);
-  const clipped = displayWidth(content) > safeWidth ? clampPlainText(stripAnsi(content), safeWidth) : content;
-  return padVisibleText(clipped, safeWidth);
 }

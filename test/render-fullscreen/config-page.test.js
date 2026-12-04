@@ -110,6 +110,26 @@ function render(surface, options = {}) {
   return layout;
 }
 
+function firstDividerColumn(line) {
+  let column = 0;
+  for (const char of line) {
+    if (char === '│') return column;
+    column += displayWidth(char);
+  }
+  return -1;
+}
+
+/** 分栏页的竖线必须落在同一列，且任何一行都不能越过终端安全宽度。 */
+function assertSplitColumnsAligned(layout, width) {
+  const lines = layout.lines.map(stripAnsi);
+  const columns = [...new Set(lines.map(firstDividerColumn).filter((column) => column >= 0))];
+
+  assert.equal(columns.length, 1, `divider drifts across rows: ${columns.join(', ')}`);
+  for (const line of lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(width), `line exceeds safe width: ${JSON.stringify(line)}`);
+  }
+}
+
 test('the config page fills the frame with four tabs and general groups', () => {
   const layout = render(generalSurface());
   const text = layout.lines.map(stripAnsi);
@@ -216,6 +236,59 @@ test('the models page shows the provider list and detail side by side', () => {
   assert.match(text, /API Key/);
   assert.match(text, /\+ 新增 Provider/);
   assert.match(text, /保存更改/);
+});
+
+test('a long provider name keeps the models divider column stable', () => {
+  const width = 92;
+  const provider = {
+    id: 'custom',
+    label: 'Provider with a very long label name',
+    preset: 'openai-chat-compatible-api',
+    apiKey: 'key',
+    models: [{id: 'm1', model: 'gpt-chat'}]
+  };
+  const layout = render({
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [],
+    state: {
+      draft: {providers: [provider], selectedModelId: 'm1', rootConfig: {}},
+      editBuffer: '',
+      editReplacePending: false,
+      formIndex: 0,
+      headerDetailIndex: 0,
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'list',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  }, {width});
+
+  assertSplitColumnsAligned(layout, width);
+  // 名称优先于统计：模型数整块让位，名称以省略号收尾，而不是把竖线顶向右。
+  assert.match(stripAnsi(layout.lines[6]), /● Provider w…/);
+});
+
+test('a long theme label keeps the appearance divider column stable', () => {
+  const width = 92;
+  const layout = render({
+    kind: 'config',
+    view: 'appearance',
+    activeTab: 'appearance',
+    tabs: TABS,
+    state: {
+      selectedIndex: 0,
+      themes: [{id: 'default', label: 'Echo Default 默认主题长名称', description: '深色高对比，适合长时间阅读', selected: true, preview: theme}]
+    }
+  }, {width});
+
+  assertSplitColumnsAligned(layout, width);
+  assert.match(stripAnsi(layout.lines[6]), /● Echo Default/);
 });
 
 test('model page action rows use action and danger colors', () => {
