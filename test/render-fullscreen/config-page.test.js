@@ -489,6 +489,112 @@ test('the fullscreen frame hands the whole screen to config', () => {
   });
 
   assert.equal(layout.windowRows, 0);
-  assert.equal(layout.footer.lines.length, 20);
-  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
+  assert.deepEqual(composeFullscreenFrame([], layout), [...layout.tabBarLines, ...layout.footer.lines]);
+});
+
+test('获取到的模型列表超出可视区时窗口跟随焦点，而不是让焦点条走出画面', () => {
+  const models = Array.from({length: 40}, (_value, index) => ({id: `model-${index}`}));
+  const createSurface = (selectedIndex) => ({
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [],
+    state: {
+      draft: {
+        providers: [{id: 'p', label: 'P', preset: 'openai-chat-compatible-api', apiKey: 'key', models: []}],
+        selectedModelId: '',
+        rootConfig: {}
+      },
+      editBuffer: '',
+      editReplacePending: false,
+      formIndex: 0,
+      headerDetailIndex: 0,
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'modelList',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      modelList: {models, requestId: 1, selectedIndex, status: 'ready'},
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  });
+
+  // 24 行终端下详情栏只有 12 行：选中第 40 个模型时窗口必须整体下移。
+  const text = render(createSurface(models.length - 1)).lines.map(stripAnsi).join('\n');
+  assert.match(text, /▌ model-39/);
+  assert.match(text, /更多/);
+  // 顶部已被窗口裁掉的模型不再出现在画面上。
+  assert.doesNotMatch(text, /model-0\b/);
+});
+
+test('可编辑行在编辑态显示输入缓冲，而不是停留在落库值', () => {
+  const modelSurface = (editTarget, editBuffer) => ({
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [],
+    state: {
+      draft: {
+        providers: [{id: 'p', label: 'P', preset: 'openai-chat-compatible-api', apiKey: 'key', models: [{id: 'm', model: 'gpt-chat', contextWindow: 200000}]}],
+        selectedModelId: 'm',
+        rootConfig: {}
+      },
+      editBuffer,
+      editReplacePending: false,
+      editTarget,
+      formIndex: 0,
+      headerDetailIndex: 0,
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'modelDetail',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  });
+  const headerSurface = (editTarget, editBuffer) => ({
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [],
+    state: {
+      draft: {
+        providers: [{id: 'p', label: 'P', preset: 'openai-chat-compatible-api', apiKey: 'key', models: [], headers: {'X-Trace': 'secret'}}],
+        selectedModelId: '',
+        rootConfig: {}
+      },
+      editBuffer,
+      editReplacePending: false,
+      editTarget,
+      formIndex: 0,
+      headerDetailIndex: 1,
+      headerEditor: {name: 'X-Trace', value: 'secret', originalName: 'X-Trace', isNew: false},
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'headerDetail',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  });
+  const text = (surface) => render(surface, {rows: 26, view: {focusedPane: 'content', scroll: {}}}).lines.map(stripAnsi).join('\n');
+
+  // Context window：未编辑时是千分位数字，按 Enter 后显示输入缓冲。
+  assert.match(text(modelSurface(undefined, '')), /Context window\s+200,000/u);
+  assert.match(text(modelSurface({kind: 'contextWindow'}, '8192')), /Context window\s+8192▏/u);
+  // Model API ID 同样跟着 buffer 走。
+  assert.match(text(modelSurface({kind: 'modelName'}, 'new-id')), /Model API ID\s+new-id▏/u);
+
+  // Header 的名称直接显示，值在编辑时只打点。
+  assert.match(text(headerSurface({kind: 'headerName'}, 'X-Renamed')), /名称\s+X-Renamed▏/u);
+  const valueEdit = text(headerSurface({kind: 'headerValue'}, 'abc'));
+  assert.match(valueEdit, /值\s+•••▏/u);
+  assert.doesNotMatch(valueEdit, /abc/u);
 });

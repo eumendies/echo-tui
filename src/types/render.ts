@@ -8,6 +8,10 @@ import type { AppRenderPreferences } from '../config/app-settings-config';
 import type { ConversationReferenceProjectionMode } from './transcript';
 import type { PointerFrame } from './pointer';
 
+/** 当前接管可见投影的 owner；子 Agent 窗口优先于 BTW，都不活跃时为主会话。 */
+export type RenderOwner = 'view' | 'btw' | 'main';
+import type { TabBarRenderState, TabOverlayRenderState } from './tabs';
+
 export type TerminalSize = {
   columns: number;
   rows: number;
@@ -188,10 +192,21 @@ export type RenderState = {
   theme: TuiTheme;
   renderPreferences: RenderPreferences;
   statusLine?: StatusLineState;
-  mouseInteractionEnabled?: boolean; // 是否允许暴露可鼠标交互区域；fullscreen 视口滚轮据此决定是否产出区域。
-  hoveredRegionId?: string; // 当前被 hover 的指针区域身份；自绘控件据此加高亮，其他渲染路径忽略。
   rows?: number; // 终端总行数（不是 footer、窗口或可用内容高度）；inline 由它推 footer 上限 rows-2，fullscreen 推 rows-3 且窗口占其余部分。缺省按 24。
   width: number;
+};
+
+/**
+ * fullscreen 后端的呈现状态：在共享投影之上补只有 alternate screen 才有的帧行与 hover 身份。
+ *
+ * 这些都是整帧绘制与屏幕绝对命中区域的输入，inline 从不读取。放在这里而不是共享
+ * `RenderState` 上，是为了让 fullscreen 加字段时不必给 inline 留一个永不生效的可选属性。
+ */
+export type FullscreenRenderState = RenderState & {
+  mouseInteractionEnabled?: boolean; // 是否允许暴露可鼠标交互区域；视口滚轮与状态栏 hover 据此决定是否产出区域。
+  hoveredRegionId?: string; // 当前被 hover 的指针区域身份；自绘控件据此加高亮。
+  tabBar?: TabBarRenderState; // 标签栏首行快照；由外壳每帧现取，缺省时首行留空。
+  tabOverlay?: TabOverlayRenderState; // 当前打开的标签浮层；优先于会话浮层，缺省表示没有。
 };
 
 export type FooterMouseTarget =
@@ -287,6 +302,20 @@ export type RenderDestructiveOptions = RenderState & {
   skipParallelSubagentFilter?: boolean; // subagent 会话窗口 body 专用：调用方已按 runId 选定记录，跳过主窗口的并行 run 过滤，否则窗口内容会被自己的过滤规则滤空。
 };
 
+export type FullscreenRenderInitialOptions = FullscreenRenderState & {
+  bannerContext: BannerContext;
+};
+
+export type FullscreenRenderRecordsOptions = FullscreenRenderState & {
+  records: TranscriptRecord[];
+};
+
+export type FullscreenRenderDestructiveOptions = FullscreenRenderState & {
+  bannerContext: BannerContext;
+  records: TranscriptRecord[];
+  skipParallelSubagentFilter?: boolean; // subagent 会话窗口 body 专用：调用方已按 runId 选定记录，跳过主窗口的并行 run 过滤。
+};
+
 /** 拖拽指针相对会话窗口的越界意图；null 表示指针仍在窗口内。 */
 export type TranscriptSelectionEdge = 'up' | 'down' | null;
 
@@ -302,15 +331,6 @@ export type TranscriptSelectionPort = {
   endSelection: (row: number, column: number) => string | null; // 结束拖拽并返回纯文本；空选区返回 null。
   clearSelection: () => void; // 清除选区；不改变视口与内容。
   hasSelection: () => boolean; // 是否存在可复制的非空选区。
-};
-
-export type AppRenderer = {
-  syncMainTranscript: (snapshot: MainTranscriptRenderState, pending: PendingState | null) => void; // coordinator 每帧统一同步主会话驻留状态；后台逐出也不写终端。
-  renderRecords: (options: RenderRecordsOptions) => PointerFrame;
-  render: (options: RenderState, finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>) => PointerFrame;
-  clearFooter: () => void;
-  renderDestructive: (options: RenderDestructiveOptions) => PointerFrame;
-  renderInitial: (options: RenderInitialOptions) => PointerFrame;
 };
 
 export type FooterRenderer = {

@@ -1,9 +1,13 @@
 /**
  * 整屏页面的渲染分派：按 surface kind 选择页面渲染器，未迁移的种类继续走共享面板渲染器。
  *
+ * 阅读模式是 `choice` 的一个变体而不是独立 kind——同一个 surface 会在 footer 面板与整页
+ * 之间切换，因此它进不了按 kind 枚举的分派表，但在 kind 分派之前收口，入口仍然只有这一个。
  * 呈现方式是渲染后端的决定，surface 数据与 command handler 都不携带该信息。
  */
 import { surfaceScrollDomain } from '../../render/footer/surface-metrics';
+import { isPermissionReaderSurface, permissionReaderBodyHeight } from '../../render/footer/choice-surface/reader';
+import { renderPermissionReaderPage } from '../footer/choice-surface/permission';
 import { agentsPageBodyHeight, renderAgentsPage } from './agents-page';
 import { configPageBodyHeight } from './config-page';
 import { copyPageBodyHeight, copyPageHasNotice } from '../../render/footer/copy-surface/preview';
@@ -29,7 +33,7 @@ import { renderResumePage } from './resume-page';
 import { renderTasksPage } from './tasks-page';
 import { renderUsagePage } from './usage-page';
 
-import type { CommandSurface, SurfaceContentView, SurfaceViewSnapshot } from '../../types/command';
+import type { CommandSurface, SurfaceContentView, SurfaceScrollDomain, SurfaceViewSnapshot } from '../../types/command';
 import type { FooterLayout } from '../../types/render';
 import type { PageSurfaceRenderOptions } from './page';
 
@@ -47,8 +51,27 @@ export function isPageSurface(kind: CommandSurface['kind']): boolean {
   return PAGE_SURFACE_KINDS.has(kind);
 }
 
+/**
+ * 该 surface 是否按整屏页面呈现：kind 在分派表里，或者它是阅读模式的 `choice` 变体。
+ *
+ * 外壳的呈现策略与预算推导都读这一条，避免「算页面」与「画页面」各判一份。
+ */
+export function isPagePresentation(surface: CommandSurface): boolean {
+  return isPermissionReaderSurface(surface) || isPageSurface(surface.kind);
+}
+
+/** 归一化某一滚动域的视觉行偏移；缺失或非法值按首行处理。 */
+function resolveSurfaceScroll(view: SurfaceViewSnapshot | undefined, domain: SurfaceScrollDomain): number {
+  return Math.max(0, Math.floor(Number(view?.scroll?.[domain]) || 0));
+}
+
 /** 页面呈现下内容区的可用行数；提示行会再让出一行，与渲染器的切片保持同源。 */
 export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): number {
+  // 阅读页的正文窗口 = 容器行数 - 固定外壳行，与渲染器共用同一份推导。
+  if (isPermissionReaderSurface(surface)) {
+    return permissionReaderBodyHeight(rows);
+  }
+
   if (surface.kind === 'resume') {
     return resumePageBodyHeight(rows, Boolean(surface.notice));
   }
@@ -113,10 +136,20 @@ export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): nu
 
 /** 渲染页面；没有页面实现时返回 null，由调用方回落到面板渲染器。 */
 export function renderPageSurface(surface: CommandSurface, options: RenderPageSurfaceOptions): FooterLayout | null {
+  // 阅读模式的偏移落在 preview 域，其余页面按各自的内容域取；两者都在这里归一化。
+  if (isPermissionReaderSurface(surface)) {
+    return renderPermissionReaderPage(surface, {
+      width: options.width,
+      rows: options.rows,
+      theme: options.theme,
+      scroll: resolveSurfaceScroll(options.view, 'preview')
+    });
+  }
+
   const domain = surfaceScrollDomain(surface);
   const view: SurfaceContentView = {
     focusedPane: options.view?.focusedPane || 'list',
-    scroll: Math.max(0, Math.floor(Number(options.view?.scroll?.[domain]) || 0)),
+    scroll: resolveSurfaceScroll(options.view, domain),
     diffView: options.view?.diffView
   };
   const renderOptions: PageSurfaceRenderOptions = {

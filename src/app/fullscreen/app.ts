@@ -1,0 +1,685 @@
+/**
+ * fullscreen 外壳：alternate screen + 多标签会话运行时。
+ *
+ * 外壳独占进程级资源——终端、stdin/stdout、共享 store、后台任务管理器、MCP、hooks、
+ * observation、配置监听、activity timer、唯一整帧绘制器、指针路由与标签注册表。
+ * 每个标签的会话内对象由 `createSessionRuntime` 装配，本文件只负责"哪个标签可见"；
+ * 输入、指针与绘制始终只指向活动标签，因此非活动标签的回调只推进自己的视图。
+ *
+ * 与 inline 外壳的重复仅限于装配顺序：终端初始化、activity tick、配置与 MCP 广播、
+ * 输入接线。会话领域逻辑留在共享的会话运行时里，不在此复制。
+ */
+import { createSessionApprovalsStore } from '../../persistence/session-approvals-store';
+import { createTranscriptStore } from '../../persistence/transcript-store';
+import { readTuiTheme } from '../../config/theme-config';
+import { readPackageVersion } from '../../config/package-version';
+import { UserConfigContext } from '../../config/user-config-context';
+import { McpManager, sanitizeMcpError } from '../../mcp/manager';
+import { createBackgroundTaskManager } from '../../tools/background-bash';
+import { checkForUpdate } from '../../update/update-check';
+import { runUpdateAndRestart } from '../../update/update-runner';
+import { getDefaultUpdateStatePath, readUpdateState, writeUpdateState } from '../../update/update-state';
+import { setupTerminal } from '../../terminal/tty';
+import { createFullscreenFramePainter } from '../../render-fullscreen/frame-painter';
+import { TAB_BAR_OWNER } from '../../render-fullscreen/tab-bar/tab-strip';
+import { InputEventController } from '../input-event-controller';
+import { AutoUpdateController } from '../modal/auto-update-controller';
+import { PointerHandlerRegistry } from '../pointer/handler-registry';
+import { PointerRouter } from '../pointer/pointer-router';
+import { createSessionRuntime } from '../session-runtime';
+import { createTabBarController } from './tabs/tab-bar-controller';
+import { TabRegistry } from './tabs/tab-registry';
+import { createFullscreenUiComponents } from './ui';
+
+import type { RunAgent } from '../../types/agent';
+import type { AppController, UpdateAppDependencies } from '../../types/app';
+import type { LifecycleHookDispatcher } from '../../types/hooks';
+import type { Observation } from '../../observation/observation';
+import type { UsageStore } from '../../types/usage';
+import type { TabBarItem, TabFrameRender } from '../../types/tabs';
+import type { SessionRuntime } from '../session-runtime';
+
+const ACTIVITY_REDRAW_INTERVAL_MS = 100;
+// 自动弹出的提示要求最近没有输入，避免与"刚按下 Enter / 正在打字"的用户竞争。
+const AUTO_UPDATE_INPUT_IDLE_MS = 1000;
+
+/** 一个标签：运行时 + 它在进程级注册表里的注销函数。 */
+type TabEntry = {
+  id: string; // 标签身份，与注册表记录一一对应。
+  releasePointerHandlers: (() => void) | null; // 已挂载的指针 owner；切走或关闭时调用。
+  runtime: SessionRuntime; // 该标签独占的会话运行时。
+};
+
+/**
+ * 创建 fullscreen app 外壳。
+ *
+ * 模式由入口判定并分派，因此这里不再接收模式标识：终端一定进入 alternate screen，
+ * 绘制出口一定是整帧绘制器，标签机制无条件装配。
+ */
+function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: LifecycleHookDispatcher, observation: Observation, usageStore: UsageStore, userConfigContext: UserConfigContext, updateDependencies: UpdateAppDependencies = {}): AppController {
+  if (!userConfigContext) {
+    throw new Error('fullscreen 外壳必须注入共享的 UserConfigContext');
+  }
+  // app 层负责把 terminal、input、render 和 agent 串起来，不直接拼 ANSI 细节。
+  const input = process.stdin;
+  const output = process.stdout;
+  const terminal = setupTerminal(input, output, { fullscreen: true });
+  const transcriptStore = createTranscriptStore();
+  const sessionApprovalsStore = createSessionApprovalsStore(transcriptStore);
+  const theme = readTuiTheme();
+  let lifecycle: 'created' | 'running' | 'stopped' = 'created';
+  let shutdownPromise: Promise<void> | null = null;
+  let initialRenderComplete = false;
+  let activityTimer: NodeJS.Timeout | null = null;
+  let unsubscribeConfig: (() => void) | null = null;
+  let mcpBootstrapTask: Promise<void> | null = null;
+  // bootstrap 是进程级事实，但每个标签各存一份状态：新标签必须补齐，否则它永远停在 `idle`。
+  // 阶段只表达「是否已结束」，成败由 `bootstrapFailure` 单独表达——失败是独立的终态，
+  // 不能退回 `initializing`，否则新标签会卡在初始化中，提交与模式切换全被拦住。
+  let bootstrapPhase: 'idle' | 'initializing' | 'ready' | 'failed' = 'idle';
+  let bootstrapFailure: string | null = null;
+  let bootstrapDiagnostics: string[] = [];
+  // 唯一绘制出口，因为output只有一个所以绑定output的painter也是所有标签页共享一个
+  const painter = createFullscreenFramePainter(output);
+  const tabRegistry = new TabRegistry();
+  const tabEntries = new Map<string, TabEntry>();
+  // 最近一帧的标签快照：标签栏控制器用它夹取滚轮焦点上界。
+  let frameItems: TabBarItem[] = [];
+  // 已在等待确认的标签：只在「没在等 → 在等」时提醒一次，重复 tick 不重复通知。
+  const waitingTabs = new Set<string>();
+
+  // 后台任务是进程级单例：终态投递给持有该 session 的标签；session 已不在任何标签中时不投递。
+  const backgroundTasks = createBackgroundTaskManager({
+    onRuntimeError: (message, sessionId) => {
+      const entry = findTabBySession(sessionId);
+
+      if (!entry) {
+        return;
+      }
+
+      entry.runtime.notifyBackgroundTaskRuntimeError(message, sessionId);
+      notifyInactiveTab(entry.id, 'warning', (title) => `后台任务出错 · 「${title}」`);
+    },
+    onSettled: (view) => {
+      const entry = findTabBySession(view.reference.sessionId);
+
+      if (!entry) {
+        return;
+      }
+
+      // 后台标签的瞬时通知不可见、计时还冻结着，切回时会重复看到同一件事；
+      // 跨标签提示已经覆盖这次终态，因此只给活动标签补标签内的那份。
+      if (entry.id === tabRegistry.activeId()) entry.runtime.notifyBackgroundTaskSettled(view);
+      notifyInactiveTab(entry.id, 'info', (title) => `后台任务已完成 · 「${title}」`);
+    }
+  });
+
+  // 更新提示由启动后的 activity tick 驱动；检查结果与呈现时机属于进程级，
+  // 空闲门控要求所有标签都空闲，避免更新重启杀掉后台工作。
+  const autoUpdate = new AutoUpdateController({
+    applyUpdate: updateDependencies.applyUpdate || ((latestVersion) => runUpdateAndRestart({ latestVersion })),
+    canPresent: canPresentAutoUpdate,
+    checkUpdate: updateDependencies.checkUpdate || (() => checkForUpdate({
+      configEnabled: userConfigContext.capture().getAppSettings().checkUpdatesOnStartup,
+      currentVersion: readPackageVersion()
+    })),
+    exit: (code) => process.exit(code),
+    persistIgnoredVersion,
+    render: () => activeRuntime().render(),
+    shutdown: () => shutdown()
+  });
+
+  // 指针注册表与路由属于进程级：只有一份鼠标协议状态与区域校准，标签只往里挂自己的 owner。
+  const pointerRegistry = new PointerHandlerRegistry();
+  const pointerRouter = new PointerRouter({
+    registry: pointerRegistry,
+    // hover 高亮需要一帧反馈；其余语义由 handler 自行触发重绘。
+    requestRender: () => activeRuntime().render(),
+    terminal
+  });
+
+  const tabBarController = createTabBarController({
+    getActiveIndex: () => tabRegistry.list().findIndex((tab) => tab.id === tabRegistry.activeId()),
+    getActiveTabId: () => tabRegistry.activeId(),
+    getCloseRisk: (id) => closeRisk(id),
+    getItems: () => frameItems,
+    onActivate: (id) => activateTab(id),
+    onClose: (id) => closeTab(id),
+    onCreate: () => activateTab(openTab()),
+    onFrame: () => activeRuntime().render()
+  });
+  // 标签栏是 fullscreen 的核心交互，不随 `ui.mouseInteractionEnabled` 关闭而消失；
+  // 它也不属于任何标签的键盘消费者链，因此活动标签在等待审批时仍可切换。
+  pointerRegistry.register({
+    id: TAB_BAR_OWNER,
+    handlePointer(target, phase) {
+      if (target.kind === 'tab') tabBarController.handlePointer(target, phase);
+    },
+    handleWheel(target, direction) {
+      if (target.pane === 'popover') tabBarController.handleWheel(direction);
+    }
+  });
+
+  const inputController = new InputEventController({
+    exit,
+    // 标签浮层属于外壳：浮层打开时由它先消费 Esc，避免中断活动标签正在跑的请求。
+    overlay: (event) => tabBarController.handleEvent(event),
+    pointer: pointerRouter,
+    ports: () => activeRuntime().input
+  });
+
+  // 装配期只建第一个标签：此时只挂指针 owner 与焦点，首帧留给 start() 的 renderInitial。
+  activateTab(openTab());
+
+  /**
+   * 当前活动标签的运行时。
+   *
+   * 应用始终至少持有一个标签（关闭最后一个会立即新建），因此这是恒可用的入口；
+   * 输入、指针回调与绘制都经它转发，标签切换只改这里的指向。
+   */
+  function activeRuntime(): SessionRuntime {
+    const activeId = tabRegistry.activeId();
+    const entry = activeId ? tabEntries.get(activeId) : null;
+
+    if (!entry) {
+      throw new Error('没有活动标签运行时');
+    }
+
+    return entry.runtime;
+  }
+
+  /** 新标签继承活动标签的工作目录：没有活动标签时（首次启动）以进程启动目录为准。 */
+  function inheritedCwd(): string {
+    const activeId = tabRegistry.activeId();
+    const entry = activeId ? tabEntries.get(activeId) : null;
+    return entry ? entry.runtime.appContext.getCurrentCwd() : process.cwd();
+  }
+
+  /** 创建标签运行时并登记；调用方决定是否激活。 */
+  function openTab(cwd: string = inheritedCwd()): string {
+    const id = tabRegistry.add();
+    const runtime = createSessionRuntime({
+      autoUpdate,
+      backgroundTasks,
+      // 去重入口按运行时现值判定归属：命中的会话只切换焦点，不加载第二份。
+      claimSession,
+      // 删除与恢复对称：任何标签还持有该会话时都不允许删除它的 journal。
+      isSessionHeldByOther: (sessionId) => findTabBySession(sessionId) !== null,
+      // 工作目录从此归本标签所有：`/cd` 只改这个值，不再调用 process.chdir。
+      cwd,
+      exit,
+      hooks,
+      mcpManager,
+      observation,
+      // 收尾事实交给外壳：非活动标签据此标记未读并发一条带标签标题的通知。
+      onTurnSettled: (outcome) => settleTabActivity(id, outcome),
+      pointerRegistry,
+      pointerRouter,
+      runAgent,
+      sessionApprovalsStore,
+      // 本标签的绘制出口与专属交互全部由本外壳提供，运行时内部不含后端判别。
+      ui: (ports) => createFullscreenUiComponents({
+        output,
+        painter,
+        shouldPaint: () => tabRegistry.activeId() === id,
+        // 标签快照属于本外壳：视图与它的协调器每帧现取，会话状态里不留副本。
+        tabFrame: createTabFrame
+      }, ports),
+      terminal,
+      theme,
+      transcriptStore,
+      usageStore,
+      userConfigContext
+    });
+
+    applyBootstrapFacts(runtime);
+    tabEntries.set(id, { id, releasePointerHandlers: null, runtime });
+    return id;
+  }
+
+  /** 把当前 bootstrap 事实补给一个标签；没有它，新标签的 MCP 状态永远是 `idle`。 */
+  function applyBootstrapFacts(runtime: SessionRuntime): void {
+    if (bootstrapPhase === 'initializing') runtime.setMcpBootstrapPending();
+    // 已结束的两种终态都要补 ready：失败时仍要允许提交与模式切换，
+    // 否则新标签会一直停在初始化中，连 `/mcp` 这样的补救命令都提交不出去。
+    else if (bootstrapPhase !== 'idle') runtime.setMcpBootstrapReady();
+
+    if (bootstrapFailure !== null) runtime.showBootstrapFailure(bootstrapFailure);
+    if (bootstrapDiagnostics.length > 0) runtime.showMcpDiagnostics([...bootstrapDiagnostics]);
+  }
+
+  /** 切换活动标签：摘掉旧 owner、换焦点、重挂 owner，再用目标视图重画一帧。 */
+  function activateTab(id: string): void {
+    const entry = tabEntries.get(id);
+
+    if (!entry) {
+      return;
+    }
+
+    if (tabRegistry.activeId() === id) {
+      tabRegistry.activate(id);
+      entry.runtime.render();
+      return;
+    }
+
+    const previousId = tabRegistry.activeId();
+    const previous = previousId ? tabEntries.get(previousId) : null;
+
+    if (previous) {
+      detachPointers(previous);
+    }
+
+    tabRegistry.activate(id);
+    entry.releasePointerHandlers = entry.runtime.attachPointerHandlers();
+
+    // 装配期只接线不绘制：首帧统一由 start() 的 renderInitial 负责。
+    if (lifecycle === 'created') {
+      return;
+    }
+
+    // 后台期间终端宽度可能已经变化：激活后的第一帧必须按新宽度重建。
+    entry.runtime.handleResize();
+    entry.runtime.render();
+  }
+
+  /** 关闭标签：先做会话侧收尾，再移除记录并处理焦点，最后一个标签换成空标签。 */
+  function closeTab(id: string): void {
+    const entry = tabEntries.get(id);
+
+    if (!entry) {
+      return;
+    }
+
+    const wasActive = tabRegistry.activeId() === id;
+    // 关闭最后一个标签时要新建一个空标签：目录应留在用户刚才所在的位置。
+    const cwd = entry.runtime.appContext.getCurrentCwd();
+    detachPointers(entry);
+    // 收尾顺序：中断本轮 turn/shell、清挂起提示，再停掉该会话的后台任务。
+    entry.runtime.beginShutdown();
+    entry.runtime.stopBackgroundTasks();
+    tabEntries.delete(id);
+    waitingTabs.delete(id);
+    const removedIndex = tabRegistry.remove(id) ?? 0;
+
+    if (tabEntries.size === 0) {
+      // 关闭最后一个标签不退出应用：新建空标签承载焦点，已落盘记录保留。
+      activateTab(openTab(cwd));
+      return;
+    }
+
+    if (wasActive) {
+      // 焦点落到「原下标与剩余数减一」中的较小者；移除活动标签时注册表已清空活动身份。
+      const remaining = [...tabEntries.keys()];
+      activateTab(remaining[Math.min(removedIndex, remaining.length - 1)]);
+      return;
+    }
+
+    activeRuntime().render();
+  }
+
+  /** 卸载标签已挂载的指针 owner；重复调用安全，切标签与关闭都走这里。 */
+  function detachPointers(entry: TabEntry): void {
+    entry.releasePointerHandlers?.();
+    entry.releasePointerHandlers = null;
+  }
+
+  /**
+   * 本帧的标签快照。
+   *
+   * 标题、运行状态、等待确认与 session 归属每帧从运行时现取，注册表只提供身份与未读标记，
+   * 因此这里不存在需要与运行时保持同步的第二份状态。
+   */
+  function createTabFrame(): TabFrameRender {
+    const entries = [...tabEntries.values()];
+    const emptyTotal = entries.filter((entry) => entry.runtime.appContext.transcriptContext.getRecordCount() === 0).length;
+
+    frameItems = entries.map((entry, index) => {
+      const context = entry.runtime.appContext;
+      const empty = context.transcriptContext.getRecordCount() === 0;
+
+      return {
+        id: entry.id,
+        title: empty
+          ? (emptyTotal > 1 ? `新会话 ${index + 1}` : '新会话')
+          : context.transcriptContext.getSessionTitle(),
+        active: entry.id === tabRegistry.activeId(),
+        running: context.turnContext.responding,
+        unread: tabRegistry.get(entry.id)?.unread ?? false,
+        waiting: entry.runtime.isWaitingForUser()
+      };
+    });
+
+    const hoveredRegionId = pointerRouter.hoveredRegionKey();
+    const overlayState = tabBarController.createOverlayState(frameItems, hoveredRegionId);
+
+    return {
+      tabBar: {
+        items: frameItems,
+        shimmerStep: tabBarController.shimmerStep(),
+        // 列表打开时入口保持强调态；这里只读快照，不额外持有开关状态。
+        listOpen: overlayState?.kind === 'tab-list',
+        ...(hoveredRegionId ? { hoveredRegionId } : {})
+      },
+      tabOverlay: overlayState
+    };
+  }
+
+  /** 关闭前的事实检查：风险清单由会话运行时给出，外壳只负责拼确认文案。 */
+  function closeRisk(id: string): { reason: string } | null {
+    const entry = tabEntries.get(id);
+
+    if (!entry) {
+      return null;
+    }
+
+    const reasons = entry.runtime.closeRisks();
+
+    return reasons.length > 0 ? { reason: reasons.join('，') } : null;
+  }
+
+  /** 已打开的 session 不再加载第二份：只把焦点切到持有它的标签，归属按运行时现值判定。 */
+  function claimSession(sessionId: string): boolean {
+    const holder = findTabBySession(sessionId);
+
+    if (holder === null) {
+      return false;
+    }
+
+    if (holder.id !== tabRegistry.activeId()) {
+      activateTab(holder.id);
+    }
+
+    return true;
+  }
+
+  /** 按会话身份找持有它的标签；后台任务终态与跨标签提示都靠它定位归属。 */
+  function findTabBySession(sessionId: string): TabEntry | null {
+    for (const entry of tabEntries.values()) {
+      if (entry.runtime.appContext.transcriptContext.getCurrentSessionId() === sessionId) {
+        return entry;
+      }
+    }
+
+    return null;
+  }
+
+  /** 标签标题：优先用最近一帧的标签栏快照，其次回退到会话标题。 */
+  function tabTitle(id: string): string {
+    return frameItems.find((item) => item.id === id)?.title
+      ?? tabEntries.get(id)?.runtime.appContext.transcriptContext.getSessionTitle()
+      ?? '标签';
+  }
+
+  /**
+   * 非活动标签的跨标签反馈：标记未读，并在当前标签发一条带标签标题的瞬时通知。
+   *
+   * 通知走活动标签的浮层：后台标签自己没有可见出口，写进它的通知永远不会被画出来；
+   * 未读标记留到用户进入该标签才清除，因此"看到过"和"被提醒过"是两件事。
+   */
+  function notifyInactiveTab(id: string, level: 'info' | 'warning', describe: (title: string) => string): void {
+    if (lifecycle === 'stopped' || id === tabRegistry.activeId() || !tabEntries.has(id)) {
+      return;
+    }
+
+    tabRegistry.markUnread(id);
+    activeRuntime().notifyNotice({level, text: describe(tabTitle(id))});
+  }
+
+  /**
+   * 一轮标签内工作的收尾：完成、失败与中断各给一条不同的跨标签提示。
+   *
+   * 状态在前、标签标题在后：卡片按行预算截断正文尾部，标题很长时只有前置的状态能保住。
+   */
+  function settleTabActivity(id: string, outcome: 'completed' | 'failed' | 'interrupted'): void {
+    const level = outcome === 'failed' ? 'warning' : 'info';
+    const describe = (title: string): string => outcome === 'failed'
+      ? `执行失败 · 「${title}」`
+      : outcome === 'interrupted' ? `已中断 · 「${title}」` : `已完成 · 「${title}」`;
+    notifyInactiveTab(id, level, describe);
+  }
+
+  /**
+   * 同步等待确认标记：非活动标签第一次进入等待时提醒一次。
+   *
+   * 用状态跃迁而不是轮询语义：`isWaitingForUser` 为真期间重复 tick 不会重复发通知，
+   * 用户处理完再进入等待才会再次提醒。
+   */
+  function syncWaitingTabs(): void {
+    for (const [id, entry] of tabEntries) {
+      if (!entry.runtime.isWaitingForUser()) {
+        waitingTabs.delete(id);
+        continue;
+      }
+
+      if (waitingTabs.has(id)) {
+        continue;
+      }
+
+      waitingTabs.add(id);
+      notifyInactiveTab(id, 'warning', (title) => `等待你的确认 · 「${title}」`);
+    }
+  }
+
+  /**
+   * 停止消费 stdin 与 resize 事件并暂停 stdin；更新流程收尾后终端要交给前台子进程，
+   * 父进程必须让出输入，也避免 resize 触发对 npm 输出或重启进程画面的破坏性重绘。
+   */
+  function detachTerminalListeners(): void {
+    inputController.cancelEscapeWait();
+    if (typeof input.off === 'function') {
+      input.off('data', inputController.handleChunk);
+    }
+
+    if (typeof output.off === 'function') {
+      output.off('resize', handleResize);
+    }
+
+    // terminal.cleanup 的 pause 只覆盖"启动前已暂停"的情况；这里显式停止 libuv 对 fd 0 的轮询。
+    input.pause();
+  }
+
+  /**
+   * 异步幂等收尾：多个退出入口共享同一在途 Promise，后台任务清理有界，失败也恢复终端。
+   */
+  function shutdown(): Promise<void> {
+    shutdownPromise = shutdownPromise || performShutdown();
+    return shutdownPromise;
+  }
+
+  /**
+   * 先同步使所有标签的回调失效，再有界停止后台任务，最后在 finally 恢复终端并释放观察边界。
+   * exit 与前台更新流程共用，不在此终止进程。
+   */
+  async function performShutdown(): Promise<void> {
+    if (lifecycle === 'stopped') return;
+    // 先使所有回调失效，再释放资源；异步 bootstrap 完成时也不得重新投影已交还的终端。
+    lifecycle = 'stopped';
+    const runtime = activeRuntime();
+    observation.appExiting({ cwd: runtime.appContext.getCurrentCwd(), interactionMode: runtime.appContext.getInteractionMode() });
+    // 标签侧收尾先执行：中断每个标签的本轮工作、停止模式专属持续动作。
+    for (const entry of tabEntries.values()) {
+      detachPointers(entry);
+      entry.runtime.beginShutdown();
+    }
+    pointerRouter.dispose();
+    if (activityTimer) clearInterval(activityTimer);
+    activityTimer = null;
+    detachTerminalListeners();
+    unsubscribeConfig?.();
+    unsubscribeConfig = null;
+    userConfigContext.close();
+    void mcpManager.close();
+    // bootstrap 可能在 close 后才接入新 server；完成时再关闭一次，避免遗留连接。
+    if (mcpBootstrapTask) void mcpBootstrapTask.then(() => mcpManager.close());
+
+    try {
+      await backgroundTasks.shutdown();
+    } finally {
+      // 终端清理只有一次：绘制器状态与 alternate screen 都由外壳统一收尾。
+      runtime.clearFooter();
+      terminal.cleanup();
+      // alternate screen 已经交还宿主画面，再补空行会把用户 shell 里的内容推下去。
+      observation.close();
+    }
+  }
+
+  /**
+   * 停止 spinner、渲染最终 transcript，并在退出前恢复终端状态。
+   */
+  function exit(): void {
+    void shutdown().then(
+      () => process.exit(0),
+      () => process.exit(1)
+    );
+  }
+
+  /** 先推进自动更新的空闲提示，再由渲染协调器决定当前 owner 是否需要计时重绘。 */
+  function tickActivity(): void {
+    if (lifecycle === 'stopped') return;
+    const runtime = activeRuntime();
+    // 通知被别的消费者压住时冻结计时：用户回到普通输入态后继续显示剩余时长。
+    runtime.tickNotices(ACTIVITY_REDRAW_INTERVAL_MS);
+    // 每个标签各自提交积压通知：后台标签只更新自己的记录与视图，不写终端。
+    for (const entry of tabEntries.values()) entry.runtime.drainNotices();
+    autoUpdate.tick();
+    runtime.renderTimedActivity();
+    // 非活动标签第一次进入等待确认时提醒一次；重复 tick 不重复通知。
+    syncWaitingTabs();
+    // 运行中标签的亮带由共享 tick 推进，不新建每标签定时器；输入被接管时冻结，
+    // 与 footer 的计时重绘保持同一条约定：模态打开期间不打扰用户。
+    const running = [...tabEntries.values()].some((entry) => entry.runtime.appContext.turnContext.responding);
+    const blocked = runtime.input.resolver.getActiveModalSurface() !== null;
+
+    if (!blocked && tabBarController.tick(running)) runtime.render();
+  }
+
+  /**
+   * 空闲门控：任何标签接管 footer、消费输入或正在工作时都不适合呈现更新提示；
+   * 条件不满足时等待下一个 activity tick 重试，不降级为 toast 或 transcript 记录。
+   */
+  function canPresentAutoUpdate(): boolean {
+    for (const entry of tabEntries.values()) {
+      if (!entry.runtime.canPresentAutoUpdate()) return false;
+    }
+
+    return Date.now() - inputController.getLastInputAt() >= AUTO_UPDATE_INPUT_IDLE_MS;
+  }
+
+  /** 记录忽略版本；写入失败降级为仅本次会话忽略，不打扰用户。 */
+  function persistIgnoredVersion(version: string): void {
+    try {
+      const statePath = getDefaultUpdateStatePath();
+      writeUpdateState({ ...readUpdateState(statePath), ignoredVersion: version }, statePath);
+    } catch {
+      // 状态文件不可写时只保留会话级忽略。
+    }
+  }
+
+  /** 尺寸变化：只有活动标签立即重建；后台标签在激活时按各自尺寸判定是否需要恢复。 */
+  function handleResize(): void {
+    if (lifecycle === 'stopped') return;
+    activeRuntime().handleResize();
+  }
+
+  /** 启动 app 并注册配置、输入和 resize 监听；仅初始状态允许启动。 */
+  function start(): void {
+    if (lifecycle !== 'created') {
+      return;
+    }
+
+    lifecycle = 'running';
+    try {
+      unsubscribeConfig = userConfigContext.subscribe((change) => {
+        if (lifecycle === 'stopped') return;
+        // 配置是进程级事实：广播到所有标签，各自决定是否需要重建。
+        const recoveries: TabEntry[] = [];
+        let wantsFooter = false;
+
+        for (const entry of tabEntries.values()) {
+          const result = entry.runtime.applyConfigChange(change);
+
+          if (result === 'recovery') {
+            recoveries.push(entry);
+          } else if (result === 'footer') {
+            wantsFooter = true;
+          }
+        }
+
+        if (!initialRenderComplete) {
+          return;
+        }
+
+        if (recoveries.length > 0) {
+          // 恢复必须落到**发起请求的那个标签**：后台标签的缓冲同样要在新设置下重建，
+          // 只是它画不出来（`shouldPaint` 为假），状态推进照常发生。
+          for (const entry of recoveries) entry.runtime.renderResizeRecovery();
+        } else if (wantsFooter) {
+          activeRuntime().render();
+        }
+      });
+      userConfigContext.startWatching(
+        (error) => {
+          if (lifecycle !== 'stopped') observation.configurationWatchFailed({ error });
+        }
+      );
+    } catch (error: unknown) {
+      observation.configurationWatchFailed({ error });
+    }
+    observation.appStarted({
+      scope: { cwd: activeRuntime().appContext.getCurrentCwd(), nodeVersion: activeRuntime().appContext.getNodeVersion(), pid: process.pid },
+      terminalSize: terminal.getSize()
+    });
+    activeRuntime().renderInitial();
+    initialRenderComplete = true;
+    activityTimer = setInterval(tickActivity, ACTIVITY_REDRAW_INTERVAL_MS);
+    autoUpdate.start();
+
+    bootstrapPhase = 'initializing';
+    for (const entry of tabEntries.values()) entry.runtime.setMcpBootstrapPending();
+    mcpBootstrapTask = mcpManager.bootstrap().catch((error: unknown) => {
+      if (lifecycle === 'stopped') return;
+      const message = `bootstrap: ${sanitizeMcpError(error)}`;
+      bootstrapFailure = message;
+      for (const entry of tabEntries.values()) entry.runtime.showBootstrapFailure(message);
+    }).then(() => {
+      if (lifecycle === 'stopped') return;
+      const diagnostics = mcpManager.getDiagnostics();
+      bootstrapPhase = bootstrapFailure === null ? 'ready' : 'failed';
+      bootstrapDiagnostics = diagnostics.map((diagnostic) => `${diagnostic.serverName}: ${diagnostic.message}`);
+
+      for (const entry of tabEntries.values()) {
+        entry.runtime.setMcpBootstrapReady();
+
+        if (diagnostics.length > 0) {
+          entry.runtime.showMcpDiagnostics([...bootstrapDiagnostics]);
+        }
+
+        entry.runtime.render();
+      }
+    }).finally(() => {
+      mcpBootstrapTask = null;
+    });
+
+    if (typeof input.on === 'function') {
+      input.on('data', inputController.handleChunk);
+    }
+
+    if (typeof output.on === 'function') {
+      output.on('resize', handleResize);
+    }
+  }
+
+  return {
+    exit,
+    handleChunk: inputController.handleChunk,
+    handleEvent: inputController.handleEvent,
+    render: () => activeRuntime().render(),
+    renderResizeRecovery: () => activeRuntime().renderResizeRecovery(),
+    start
+  };
+}
+
+export {
+  createFullscreenApp
+};
+

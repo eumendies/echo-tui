@@ -33,11 +33,4 @@ class PointerHandlerRegistry {
   }
 }
 
-function createPointerHandlerRegistry(): PointerHandlerRegistry {
-  return new PointerHandlerRegistry();
-}
-
-export {
-  PointerHandlerRegistry,
-  createPointerHandlerRegistry
-};
+export {PointerHandlerRegistry};

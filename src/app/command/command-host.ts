@@ -27,6 +27,8 @@ import type {CommandViewPort} from '../../types/command';
 
 type CommandHostOptions = {
   appContext: AppContext;
+  claimSession?: (sessionId: string) => boolean; // 该 session 已由某个标签持有时返回 true：恢复入口只切焦点，不重复加载。
+  isSessionHeldByOther?: (sessionId: string) => boolean; // 该 session 仍被某个标签持有：删除入口据此拒绝。
   renderRecords: (records: TranscriptRecord[]) => void;
   notifyNotice: (notice: TransientNotice) => void; // 瞬时通知出口；命令 handler 的即时反馈不进 transcript。
   exit: () => void;
@@ -68,7 +70,13 @@ function createCommandHost(options: CommandHostOptions): CommandHostApp {
   return {
     btw,
     notice: {notify: notifyNotice},
-    transcript: createTranscriptCommandPort({appContext, renderRecords, renderResizeRecovery}),
+    transcript: createTranscriptCommandPort({
+      appContext,
+      claimSession: options.claimSession,
+      isSessionHeldByOther: options.isSessionHeldByOther,
+      renderRecords,
+      renderResizeRecovery
+    }),
     workspace: createWorkspaceCommandPort({appContext, repaint: renderResizeRecovery}),
     background: createBackgroundCommandPort(appContext),
     reference: createConversationReferenceCommandPort({appContext, render, usageStore, userConfigContext}),

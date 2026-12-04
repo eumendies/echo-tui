@@ -6,7 +6,7 @@ import {attachStatusLineActivity} from '../../render/footer/status-line-segments
 import {renderFullscreenStatusLine} from './status-line';
 
 import type {PointerRegion} from '../../types/pointer';
-import type {FooterLayout, RenderState} from '../../types/render';
+import type {FooterLayout, FullscreenRenderState} from '../../types/render';
 
 const COMPOSER_MAX_VISIBLE_LINES = 8;
 const MODEL_TUNING_PLACEHOLDER = 'Tab 切换字段 · ←/→ 调整 · Enter 应用 · Esc 取消';
@@ -17,7 +17,7 @@ export type FullscreenComposerSurface = FooterLayout & {
 };
 
 /** 组合全屏编辑区或只读子 Agent 状态栏；maxRows 已扣除帧的首行槽位。 */
-export function renderFullscreenComposerSurface(state: RenderState, maxRows: number, pickerOpen: boolean): FullscreenComposerSurface {
+export function renderFullscreenComposerSurface(state: FullscreenRenderState, maxRows: number, pickerOpen: boolean): FullscreenComposerSurface {
   const width = state.width || 80;
   const theme = resolveFooterTheme(state.theme);
   const preferences = state.renderPreferences ?? DEFAULT_RENDER_PREFERENCES;

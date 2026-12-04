@@ -95,8 +95,9 @@ async function confirmResumeData(data: ResumeData, host: CommandHost): Promise<v
   const leavingSessionId = host.transcript.getCurrentSessionId();
   host.session.close();
 
-  // 加载失败时保持原会话与原任务;成功后才停止离开会话的运行任务。
-  if (host.transcript.loadSession(selectedSession.sessionId)) {
+  // 加载失败时保持原会话与原任务;只有真正加载了目标才停止离开会话的运行任务。
+  // 「已由别的标签持有」只切换焦点，当前会话不变，因此同样不该停它的任务。
+  if (host.transcript.loadSession(selectedSession.sessionId) === 'loaded') {
     await host.transcript.stopSessionTasks(leavingSessionId);
   }
 }
@@ -128,6 +129,10 @@ function createResumeData(sessions: TranscriptSessionSummary[], selectedId?: str
 function createDeleteFailureMessage(result: Exclude<TranscriptSessionDeleteResult, {ok: true}>): string {
   if (result.reason === 'current') {
     return '当前正在使用的会话不能删除。';
+  }
+
+  if (result.reason === 'in-use') {
+    return '该会话正在另一个标签中使用，请先关闭那个标签。';
   }
 
   if (result.reason === 'missing') {

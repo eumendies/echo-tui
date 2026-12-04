@@ -40,7 +40,10 @@ type AssistantTurnRunnerInput = {
  * 驱动一次普通 assistant turn，把 agent callback 翻译为 app 状态变化和 transcript 追加。
  * 调用方负责提交前路由；本模块只处理 user record 之后的模型响应生命周期。
  */
-async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> {
+/** 一轮主会话工作的收尾结论；用于给非活动标签发一次跨标签反馈。 */
+type AssistantTurnOutcome = 'completed' | 'failed' | 'interrupted';
+
+async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<AssistantTurnOutcome> {
   const {
     appContext,
     runAgent,
@@ -121,6 +124,9 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
     })]);
   }
   observation.assistantTurnStarted({scope: observationScope, userText, recordCount: appContext.transcriptContext.getRecordCount()});
+
+  // 默认按「被打断」收尾：只有真的走到完成或失败分支才改写，被新 turn 取代的旧 run 因此不会被报成完成。
+  let outcome: AssistantTurnOutcome = 'interrupted';
 
   try {
     const session = appContext.getAgentSession({modelProfileIdOverride, reasoningEffortOverride}, userConfigSnapshot, toolPolicy);
@@ -346,6 +352,7 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
           return;
         }
 
+        outcome = 'completed';
         appContext.turnContext.stopSpinner();
         const assistant = appContext.turnContext.finishAssistantTurn(finalText);
 
@@ -360,7 +367,7 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
 
   } catch (error: unknown) {
     if (!isCurrentTurn()) {
-      return;
+      return outcome;
     }
 
     appContext.turnContext.stopSpinner();
@@ -375,9 +382,11 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
     }
 
     if (isAbortError(error) || turn.abortSignal.aborted) {
+      outcome = 'interrupted';
       renderRecords([appContext.turnContext.cancelAssistantTurn()]);
       observation.assistantTurnCancelled({scope: observationScope});
     } else {
+      outcome = 'failed';
       renderRecords([appContext.turnContext.failAssistantTurn(error)]);
       observation.assistantTurnFailed({scope: observationScope, error});
     }
@@ -401,6 +410,8 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
       render();
     }
   }
+
+  return outcome;
 }
 
 /**
@@ -462,3 +473,5 @@ function startSessionTitleGeneration(
 export {
   runAssistantTurn
 };
+
+export type {AssistantTurnOutcome};

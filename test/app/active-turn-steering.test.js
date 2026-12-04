@@ -45,11 +45,15 @@ function controller(harness, overrides = {}) {
 }
 function inputController(harness, submit, resolver = new ActiveInputResolver([])) {
   return new InputEventController({
-    appContext: harness.appContext, resolver,
-    submitComposer: () => submit.submitComposer(),
-    interruptActiveTurn: () => harness.appContext.turnContext.interruptActiveAssistantTurn().interrupted,
-    interruptActiveShellCommand: () => false,
-    openFilePicker() {}, openSubagentView() {}, toggleAllowAllForSession() {}, clearTranscriptSelection: () => false, exit() {}, render() {}
+    exit() {},
+    ports: () => ({
+      appContext: harness.appContext,
+      resolver,
+      submitComposer: () => submit.submitComposer(),
+      interruptActiveTurn: () => harness.appContext.turnContext.interruptActiveAssistantTurn().interrupted,
+      interruptActiveShellCommand: () => false,
+      openFilePicker() {}, openSubagentView() {}, toggleAllowAllForSession() {}, clearTranscriptSelection: () => false, render() {}
+    })
   });
 }
 function beginSteer(harness) {

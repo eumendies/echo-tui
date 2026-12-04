@@ -7,6 +7,22 @@ export type ComposerControlId = 'scroll_bottom' | 'model' | 'effort' | 'session'
 /** 会话窗口内控件可表达的动作。 */
 export type TranscriptAction = 'toggle_collapse' | 'copy_record' | 'select';
 
+/**
+ * 标签栏与标签浮层的动作。
+ *
+ * v1 的标签操作只有鼠标：这些动作由标签栏的 pointer owner 翻译成标签生命周期事务，
+ * 不产生任何专用键位。
+ */
+export type TabPointerAction =
+  | 'activate' // 激活某个标签。
+  | 'menu-row' // 溢出列表里的某一行：点击语义与 activate 相同，但 hover 身份必须与标签槽位区分。
+  | 'close' // 请求关闭该标签。
+  | 'new' // 新建标签。
+  | 'list' // 打开或关闭溢出列表。
+  | 'dismiss' // 点击浮层矩形之外：关闭浮层。
+  | 'confirm-close' // 确认关闭。
+  | 'cancel-close'; // 取消关闭。
+
 /** 滚轮作用的栏位：footer 右栏预览、会话窗口或状态栏浮层。 */
 export type PointerWheelPane = 'secondary' | 'transcript' | 'popover';
 
@@ -24,7 +40,8 @@ export type PointerClickTarget =
   | {kind: 'composer'; control: ComposerControlId} // composer 及其附属控件。
   | {kind: 'transcript'; action: TranscriptAction; key?: string} // 会话窗口内控件。
   | {kind: 'popover'; action: 'dismiss'} // fullscreen 浮层：关闭遮罩。
-  | {kind: 'popover'; action: 'select'; index: number}; // fullscreen 浮层：选择某一项，index 必填。
+  | {kind: 'popover'; action: 'select'; index: number} // fullscreen 浮层：选择某一项，index 必填。
+  | {kind: 'tab'; action: TabPointerAction; id?: string}; // 标签栏与标签浮层：id 只在指向具体标签时提供。
 
 /** 可滚区域的语义目标：按栏位区分。 */
 export type PointerWheelTarget = {pane: PointerWheelPane};
@@ -96,4 +113,9 @@ export type PointerHandler = {
   handlePointer?: (target: PointerClickTarget, phase: 'hover' | 'activate') => void | Promise<void>; // 点击与 hover 入口。
   handleWheel?: (target: PointerWheelTarget, direction: MouseWheelDirection) => void | Promise<void>; // 滚轮入口；命中已由身份解析决定，无需回报是否接受。
   handleSelection?: (phase: PointerDragPhase, point: PointerDragPoint) => void; // 拖拽入口；只在命中可拖拽区域后按阶段派发。
+};
+
+/** 指针处理器注册入口：只暴露「注册并返回注销函数」，不泄漏注册表的存储细节。 */
+export type PointerHandlerSink = {
+  register: (handler: PointerHandler) => () => void; // 返回注销函数；重复 id 覆盖前一个。
 };

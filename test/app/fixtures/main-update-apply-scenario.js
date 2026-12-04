@@ -26,6 +26,7 @@ terminalModule.setupTerminal = () => ({
   requestCursorPosition() { return false; }
 });
 
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 const snapshots = [];
 let footerCleared = false;
 const renderers = [];
@@ -34,6 +35,7 @@ function capture(options) {
     surfaceKind: options.commandSurface?.kind || null,
     surfaceTitle: options.commandSurface?.title || null
   });
+  return createEmptyFooterFrame();
 }
 function createRenderer(kind) {
   return () => {

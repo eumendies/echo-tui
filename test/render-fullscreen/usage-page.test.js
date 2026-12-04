@@ -327,9 +327,9 @@ test('the fullscreen frame hands the whole screen to the usage page', () => {
   });
 
   assert.equal(layout.windowRows, 0);
-  assert.equal(layout.footer.lines.length, 24);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
   assert.equal(layout.overlay, undefined);
-  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+  assert.deepEqual(composeFullscreenFrame([], layout), [...layout.tabBarLines, ...layout.footer.lines]);
   // 页面区域按 footer 相对行发布，owner 是当前指针消费者。
   assert.ok(layout.footer.regions.length > 0);
   assert.equal(layout.footer.regions.every((region) => region.owner === 'command-session' && region.space === 'footer'), true);

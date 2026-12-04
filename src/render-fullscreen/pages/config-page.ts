@@ -398,7 +398,7 @@ function renderModelDetail(state: ConfigCommandState, rows: ConfigFormRow[], wid
   }
 
   if (state.mode === 'preset') {
-    return listProviderPresets().map((preset, index) => renderTwoColumnRow(preset.label, preset.description, index === state.presetIndex, true, width, theme));
+    return windowedRows(listProviderPresets(), state.presetIndex, height, width, (preset, index) => renderTwoColumnRow(preset.label, preset.description, index === state.presetIndex, true, width, theme));
   }
 
   if (state.mode === 'modelList') {
@@ -407,22 +407,29 @@ function renderModelDetail(state: ConfigCommandState, rows: ConfigFormRow[], wid
     if (modelList.status === 'loading') return [tokenText(theme, 'muted', '正在加载模型列表…')];
     if (modelList.status === 'empty') return [tokenText(theme, 'muted', '远端没有返回模型')];
     if (modelList.status !== 'ready') return [tokenText(theme, 'warning', modelList.error || '模型列表不可用')];
-    return modelList.models.map((model, index) => renderTwoColumnRow(model.id, provider.models.some((item) => item.model === model.id) ? '已添加' : '+ 添加', index === modelList.selectedIndex, true, width, theme));
+    return windowedRows(modelList.models, modelList.selectedIndex, height, width, (model, index) => renderTwoColumnRow(model.id, provider.models.some((item) => item.model === model.id) ? '已添加' : '+ 添加', index === modelList.selectedIndex, true, width, theme));
   }
 
   if (state.mode === 'headerList') {
     const headers = Object.entries(provider.headers || {});
-    return [
-      ...headers.map(([name], index) => renderTwoColumnRow(name, '••••••••', index === state.headerIndex, true, width, theme)),
-      renderTwoColumnRow('+ 新增 Header', '', state.headerIndex === headers.length, true, width, theme, true)
+    const items = [
+      ...headers.map(([name]) => ({name, add: false})),
+      {name: '+ 新增 Header', add: true}
     ];
+    return windowedRows(items, state.headerIndex, height, width, (item, index) => item.add
+      ? renderTwoColumnRow(item.name, '', index === state.headerIndex, true, width, theme, true)
+      : renderTwoColumnRow(item.name, '••••••••', index === state.headerIndex, true, width, theme));
   }
 
   if (state.mode === 'headerDetail' && state.headerEditor) {
     const editor = state.headerEditor;
+    // 编辑态必须画 buffer：状态机在 Enter 时就进入编辑，只画落库值会让输入看起来毫无反应。
+    const editingName = state.editTarget?.kind === 'headerName';
+    const editingValue = state.editTarget?.kind === 'headerValue';
     return [
-      renderTwoColumnRow('名称', editor.name || '（未填写）', state.headerDetailIndex === 0, true, width, theme),
-      renderTwoColumnRow('值', editor.value ? '••••••••' : '（未填写）', state.headerDetailIndex === 1, true, width, theme),
+      renderTwoColumnRow('名称', editingName ? `${state.editBuffer}▏` : (editor.name || '（未填写）'), state.headerDetailIndex === 0, true, width, theme, false, editingName),
+      // Header 的值是密钥类内容：编辑时按字符数打点，只让光标指示位置。
+      renderTwoColumnRow('值', editingValue ? `${'•'.repeat(state.editBuffer.length)}▏` : (editor.value ? '••••••••' : '（未填写）'), state.headerDetailIndex === 1, true, width, theme, false, editingValue),
       ...(editor.isNew ? [] : [renderTwoColumnRow('删除 Header', '', state.headerDetailIndex === 2, true, width, theme, 'danger')]),
       renderTwoColumnRow('保存 Header', '', state.headerDetailIndex === (editor.isNew ? 2 : 3), true, width, theme, true)
     ];
@@ -434,19 +441,30 @@ function renderModelDetail(state: ConfigCommandState, rows: ConfigFormRow[], wid
     const supportsEffort = configProviderSupportsReasoningEffort(provider);
     const defaultModelIndex = supportsEffort ? 3 : 2;
     const deleteModelIndex = supportsEffort ? 4 : 3;
+    const editingName = state.editTarget?.kind === 'modelName';
+    const editingContextWindow = state.editTarget?.kind === 'contextWindow';
     return [
-      renderTwoColumnRow('Model API ID', state.editTarget?.kind === 'modelName' ? `${state.editBuffer}▏` : (model.model || '（未填写）'), state.modelDetailIndex === 0, true, width, theme),
-      renderTwoColumnRow('Context window', model.contextWindow ? `${model.contextWindow.toLocaleString('en-US')}` : '自动', state.modelDetailIndex === 1, true, width, theme),
+      renderTwoColumnRow('Model API ID', editingName ? `${state.editBuffer}▏` : (model.model || '（未填写）'), state.modelDetailIndex === 0, true, width, theme, false, editingName),
+      renderTwoColumnRow('Context window', editingContextWindow ? `${state.editBuffer}▏` : (model.contextWindow ? `${model.contextWindow.toLocaleString('en-US')}` : '自动'), state.modelDetailIndex === 1, true, width, theme, false, editingContextWindow),
       ...(supportsEffort ? [renderTwoColumnRow('默认 Effort', formatEffort(model.reasoning?.effort), state.modelDetailIndex === 2, true, width, theme)] : []),
       renderTwoColumnRow('设为默认模型', state.draft.selectedModelId === model.id ? '● 已选择' : '后续请求使用', state.modelDetailIndex === defaultModelIndex, true, width, theme, true),
       renderTwoColumnRow('删除模型', '', state.modelDetailIndex === deleteModelIndex, true, width, theme, 'danger')
     ];
   }
 
-  const window = createSelectedWindowRows(rows, state.formIndex, Math.max(1, height));
-  return window.map((row) => row.kind === 'more'
+  return windowedRows(rows, state.formIndex, height, width, (row, index) => renderFormRow(state, row, index === state.formIndex, width, theme));
+}
+
+/**
+ * 列表类子视图的可见窗口：焦点不离开可视区，溢出时用「↑/↓ N 更多」占位。
+ *
+ * 容量必须等于调用方实际绘制的行数（`height`）：多给一行，焦点就会走到被整行切掉的
+ * 那一条上（表现为焦点条消失、列表不翻页）。inline 面板的同一批子视图走同一个窗口实现。
+ */
+function windowedRows<T>(items: T[], selectedIndex: number | undefined, height: number, width: number, renderRow: (item: T, index: number) => string): string[] {
+  return createSelectedWindowRows(items, selectedIndex, Math.max(1, height)).map((row) => row.kind === 'more'
     ? ansi.dim(clampPlainText(`${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`, width))
-    : renderFormRow(state, row.item, row.index === state.formIndex, width, theme));
+    : renderRow(row.item, row.index));
 }
 
 function renderFormRow(state: ConfigCommandState, row: ConfigFormRow, current: boolean, width: number, theme: FooterTheme): string {

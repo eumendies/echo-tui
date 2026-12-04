@@ -76,9 +76,9 @@ TBD - created by archiving change add-cd-command. Update Purpose after archive.
 - **THEN** 源分区 SHALL NOT 遗留该会话的可用 sidecar；目标写入失败时，源 sidecar MAY 保留为不可达文件，供人工恢复，SHALL NOT 先删除源再写目标
 
 ### Requirement: 迁移后运行环境跟随新目录
-系统 SHALL 在 `/cd` 成功后让当前工作目录对全部按 cwd 派生的运行环境生效，包括本地工具的相对路径解析、bash 工作目录与沙箱可写根、AGENTS.md 指令链与 system prompt 的当前目录、项目 skill 目录、子 Agent 执行目录、usage 账本分区、shell mode 执行目录、`@` 文件选择器根目录、banner 目录段与 `/diff` 的仓库解析。
+系统 SHALL 在 `/cd` 成功后让当前标签的工作目录对全部按 cwd 派生的运行环境生效，包括本地工具的相对路径解析、bash 工作目录与沙箱可写根、AGENTS.md 指令链与 system prompt 的当前目录、项目 skill 目录、子 Agent 执行目录、usage 账本分区、shell mode 执行目录、`@` 文件选择器根目录、banner 目录段与 `/diff` 的仓库解析。
 
-单次 assistant run SHALL 使用该 run 启动时的工作目录快照，运行途中 SHALL NOT 改变自己的工具根或 system prompt 目录。
+单次 assistant run SHALL 使用该 run 启动时的工作目录快照，运行途中 SHALL NOT 改变自己的工具根或 system prompt 目录。`/cd` SHALL 只改变当前标签的工作目录；其他标签的工作目录、会话、运行中请求与后台任务 SHALL 保持不变。系统 SHALL NOT 通过进程级 `process.chdir` 表达标签工作目录；启动期诊断上下文与更新流程 MAY 继续使用启动目录。
 
 #### Scenario: 工具与 shell 落在新目录
 - **GIVEN** 用户已从 `/src` 迁移到 `/dst`
@@ -101,6 +101,16 @@ TBD - created by archiving change add-cd-command. Update Purpose after archive.
 - **GIVEN** 一次 assistant run 已经启动
 - **WHEN** 该 run 执行多次工具调用
 - **THEN** 每次工具调用的工作目录 SHALL 等于该 run 启动时的目录快照
+
+#### Scenario: 其他标签保持原目录
+- **WHEN** 标签 A 从 `/src` 执行 `/cd /dst`，标签 B 仍停留在 `/src`
+- **THEN** 标签 B 的后续工具、shell、banner 与 transcript 写入 SHALL 继续使用 `/src`
+- **THEN** 标签 B 的运行中请求与后台任务 SHALL NOT 被中断或迁移
+
+#### Scenario: 不依赖进程级工作目录
+- **WHEN** 标签 A 成功切换工作目录
+- **THEN** 系统 SHALL NOT 依赖 `process.chdir` 使标签 A 的派生消费者读取到新目录
+- **THEN** 进程级诊断上下文 MAY 继续报告启动目录
 
 ### Requirement: 迁移结果反馈与可追溯 notice
 系统 SHALL 在 `/cd` 成功后追加且仅追加一条 `local_notice` transcript record，说明迁移来源目录与目标目录。该 notice SHALL 与被迁移会话一起进入目标分区 journal，使该会话在新目录 `/resume` 后仍能看到迁移事实。该 notice SHALL NOT 作为 user、assistant、tool 或 error record 存在。

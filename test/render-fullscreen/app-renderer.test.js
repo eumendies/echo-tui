@@ -6,11 +6,12 @@ const { createComposer } = require('../../src/input/composer');
 const { DEFAULT_RENDER_PREFERENCES } = require('../../src/config/app-settings-config');
 const { displayWidth, safeRenderWidth, stripAnsi } = require('../../src/render/layout');
 const { createFullscreenAppRenderer } = require('../../src/render-fullscreen/app-renderer');
+const { createFullscreenFramePainter } = require('../../src/render-fullscreen/frame-painter');
 const { ActiveInputResolver } = require('../../src/app/active-input-resolver');
-const { createPointerHandlerRegistry } = require('../../src/app/pointer/handler-registry');
+const { PointerHandlerRegistry } = require('../../src/app/pointer/handler-registry');
 const { PointerRouter } = require('../../src/app/pointer/pointer-router');
-const { StatusLinePopoverController } = require('../../src/app/modal/status-line-popover-controller');
-const { ContextPopoverController } = require('../../src/app/modal/context-popover-controller');
+const { StatusLinePopoverController } = require('../../src/app/fullscreen/modal/status-line-popover-controller');
+const { ContextPopoverController } = require('../../src/app/fullscreen/modal/context-popover-controller');
 const { INPUT_EVENTS } = require('../../src/input/event-types');
 
 const theme = createTuiTheme({});
@@ -67,6 +68,27 @@ function renderInFullscreen(renderer, state) {
     bannerContext: { cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: { columns: state.width, rows: state.rows }, mode: 'current terminal' },
     ...state
   });
+}
+
+/** 屏幕现状文本：整帧差分只重写变化行，因此累积映射等价于屏幕内容。 */
+function screenText(writes) {
+  return [...frameRows(writes).values()].map((text) => stripAnsi(text).trimEnd()).join('\n');
+}
+
+/**
+ * 装配两个渲染器与一个进程级绘制器：这正是多标签外壳的绘制形态，
+ * 因此断言的是「两个渲染器的视图状态互不串台」而不是单个 renderer 的行为。
+ */
+function createTwins() {
+  const output = createOutput();
+  const painter = createFullscreenFramePainter(output);
+  const state = createState({ rows: 16 });
+  const rendererA = createFullscreenAppRenderer(output, { painter });
+  const rendererB = createFullscreenAppRenderer(output, { painter });
+  renderInFullscreen(rendererA, state);
+  renderInFullscreen(rendererB, state);
+
+  return { output, rendererA, rendererB, state };
 }
 
 test('fullscreen renderer paints exactly rows lines on the initial frame', () => {
@@ -189,10 +211,10 @@ test('a floating notice keeps transcript regions, selection highlight and the cu
 
   // 选中一段已提交文本，作为「通知不得抑制选区」的基线。
   const selection = renderer.selection;
-  selection.beginSelection(1, 1);
-  selection.endSelection(3, 5);
+  selection.beginSelection(2, 1);
+  selection.endSelection(4, 5);
   const withSelection = renderer.render(state);
-  const highlightedRow = frameRows(output.writes).get(2);
+  const highlightedRow = frameRows(output.writes).get(3);
   assert.ok(highlightedRow.includes(SELECTION_BACKGROUND));
 
   notice = {kind: 'notice', level: 'success', text: '已复制 2 条消息', detail: '已写入剪贴板。'};
@@ -207,7 +229,7 @@ test('a floating notice keeps transcript regions, selection highlight and the cu
 
   // 选区高亮仍然绘制：卡片之外的行保持选中底色。
   const rows = frameRows(output.writes);
-  assert.ok(rows.get(2).includes(SELECTION_BACKGROUND));
+  assert.ok(rows.get(3).includes(SELECTION_BACKGROUND));
   assert.equal([...rows.values()].filter((line) => /draft/.test(stripAnsi(line))).length, 1);
   // 帧高始终等于终端行数，卡片不增删行。
   assert.equal(Math.max(...[...rows.keys()]), 20);
@@ -217,7 +239,7 @@ test('wheel events navigate the open popover across visible pages without scroll
   const output = createOutput();
   const renderer = createFullscreenAppRenderer(output, {getActivePopover: () => controller.isActive() ? {owner: 'popover', snapshot: controller.getSnapshot()} : null});
   const state = createState({rows: 12});
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   const router = new PointerRouter({registry, terminal: {setMouseTracking() {}}});
   const models = Array.from({length: 12}, (_, index) => ({id: `m-${index}`, model: `model-${index}`}));
   let snapshot;
@@ -265,7 +287,7 @@ test('wheel events navigate the open popover across visible pages without scroll
 
 test('clicking the model status segment immediately reopens the picker after selecting a model', () => {
   const renderer = createFullscreenAppRenderer(createOutput(), {getActivePopover: () => controller.isActive() ? {owner: 'popover', snapshot: controller.getSnapshot()} : null});
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   const models = [{id: 'first', model: 'GPT-4o'}, {id: 'second', model: 'Another model'}];
   let selectedIndex = 0;
   let snapshot;
@@ -323,7 +345,7 @@ test('clicking the ctx segment opens the read-only card and any click on it clos
     source: 'provider',
     segments: [{ category: 'messages', tokens: 48000 }]
   };
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   let snapshot;
   const controller = new ContextPopoverController({ getUsage: () => usage, onChange: render });
   const renderer = createFullscreenAppRenderer(output, {
@@ -401,7 +423,7 @@ test('fullscreen reads one active popover per frame and a modal blocks stale pop
     reads += 1;
     return resolver.getActivePopover();
   }});
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   for (const handler of resolver.createPopoverPointerHandlers()) registry.register(handler);
   registry.register({id: 'composer', handlePointer() {assert.fail('stale popover clicks must not fall through');}});
   const router = new PointerRouter({registry, terminal: {setMouseTracking() {}}});
@@ -574,10 +596,10 @@ test('fullscreen selection cannot start inside the streaming pending tail', () =
   assert.ok(windowRows > 0);
 
   // 窗口已被未提交尾部占满：按下不建立锚点，松开也没有可复制内容。
-  renderer.selection.beginSelection(1, 1);
+  renderer.selection.beginSelection(2, 1);
   assert.equal(renderer.selection.hasSelection(), false);
   assert.equal(renderer.selection.endSelection(windowRows, 20), null);
-  assert.equal(frameRows(output.writes).get(1).includes(SELECTION_BACKGROUND), false);
+  assert.equal(frameRows(output.writes).get(2).includes(SELECTION_BACKGROUND), false);
 });
 
 test('fullscreen selection is hidden while an overlay is open and restored with it', () => {
@@ -590,24 +612,24 @@ test('fullscreen selection is hidden while an overlay is open and restored with 
   const state = createState({ rows: 14 });
   renderInFullscreen(renderer, state);
   renderer.renderRecords({ records: Array.from({ length: 20 }, (_, index) => ({ role: 'user', text: `message-${index}` })), ...state });
-  renderer.selection.beginSelection(1, 1);
-  renderer.selection.endSelection(1, 200);
+  renderer.selection.beginSelection(2, 1);
+  renderer.selection.endSelection(2, 200);
   // 只检查本帧新写出的行：面板自身的选中项也用同一个主题背景色。
   let marked = output.writes.length;
   renderer.render(state);
-  assert.ok((frameRows(output.writes.slice(marked)).get(1) ?? '').includes(SELECTION_BACKGROUND));
+  assert.ok((frameRows(output.writes.slice(marked)).get(2) ?? '').includes(SELECTION_BACKGROUND));
 
   popoverActive = true;
   marked = output.writes.length;
   const coveredFrame = renderer.render(state);
   assert.ok(coveredFrame.regions.some((region) => region.owner === 'status-line-popover'));
   // 浮层打开：窗口行按原样重绘，选区高亮全部撤掉。
-  assert.equal((frameRows(output.writes.slice(marked)).get(1) ?? '').includes(SELECTION_BACKGROUND), false);
+  assert.equal((frameRows(output.writes.slice(marked)).get(2) ?? '').includes(SELECTION_BACKGROUND), false);
 
   popoverActive = false;
   marked = output.writes.length;
   renderer.render(state);
-  assert.ok((frameRows(output.writes.slice(marked)).get(1) ?? '').includes(SELECTION_BACKGROUND));
+  assert.ok((frameRows(output.writes.slice(marked)).get(2) ?? '').includes(SELECTION_BACKGROUND));
 });
 
 test('destructive rebuild clears the selection so stale buffer lines cannot be copied', () => {
@@ -618,13 +640,13 @@ test('destructive rebuild clears the selection so stale buffer lines cannot be c
   renderInFullscreen(renderer, state);
   const records = Array.from({ length: 10 }, (_, index) => ({ role: 'user', text: `message-${index}` }));
   renderer.renderRecords({ records, ...state });
-  renderer.selection.beginSelection(1, 1);
-  renderer.selection.endSelection(1, 200);
+  renderer.selection.beginSelection(2, 1);
+  renderer.selection.endSelection(2, 200);
   assert.equal(renderer.selection.hasSelection(), true);
 
   renderer.renderDestructive({ bannerContext, records, ...state });
   assert.equal(renderer.selection.hasSelection(), false);
-  assert.equal(frameRows(output.writes).get(1).includes(SELECTION_BACKGROUND), false);
+  assert.equal(frameRows(output.writes).get(2).includes(SELECTION_BACKGROUND), false);
 });
 
 test('scrolling while the pointer is outside re-clamps the selection head to the new edge', () => {
@@ -633,19 +655,24 @@ test('scrolling while the pointer is outside re-clamps the selection head to the
   const state = createState({ rows: 16 });
   const initial = renderInFullscreen(renderer, state);
   renderer.renderRecords({ records: Array.from({ length: 40 }, (_, index) => ({ role: 'user', text: `message-${index}` })), ...state });
-  const windowRows = initial.regions.find((region) => region.target.action === 'select').rowEnd;
+  const hitArea = initial.regions.find((region) => region.target.action === 'select');
+  const windowRows = hitArea.rowEnd;
+  // 会话窗口的屏幕现状：整帧差分只重写变化行，因此累积映射等价于屏幕内容。
+  const windowContent = () => [...frameRows(output.writes)]
+    .filter(([row]) => row >= hitArea.rowStart && row <= hitArea.rowEnd)
+    .map(([, text]) => text);
 
   // 从窗口底部拖到顶部之外：选区覆盖整个窗口。
   renderer.selection.beginSelection(windowRows, 1);
   assert.equal(renderer.selection.updateSelection(0, 1), 'up');
   renderer.render(state);
-  const beforeTop = stripAnsi(frameRows(output.writes).get(1)).trimEnd();
-  assert.equal(selectionRows(output.writes)[0], 1);
+  const before = windowContent();
+  assert.equal(selectionRows(output.writes)[0], hitArea.rowStart);
 
   // 自动滚动一行：新的窗口首行此前在窗口之外，未参与选区；重钳制后它必须被选中。
   assert.ok(renderer.scrollViewport('up', 1));
-  assert.notEqual(stripAnsi(frameRows(output.writes).get(1)).trimEnd(), beforeTop);
-  assert.equal(selectionRows(output.writes)[0], 1);
+  assert.notDeepEqual(windowContent(), before);
+  assert.equal(selectionRows(output.writes)[0], hitArea.rowStart);
 });
 
 test('selection stops following the window once the drag is released', () => {
@@ -662,9 +689,48 @@ test('selection stops following the window once the drag is released', () => {
   assert.ok(copied.split('\n').length > 1);
 
   renderer.render(state);
-  assert.equal(selectionRows(output.writes)[0], 1);
+  assert.equal(selectionRows(output.writes)[0], 2);
   assert.ok(renderer.scrollViewport('up', 1));
 
   // 释放后高亮仍按缓冲行跟随文本，整体下移一行，但不再把头部拉到新的窗口首行。
-  assert.equal(selectionRows(output.writes)[0], 2);
+  assert.equal(selectionRows(output.writes)[0], 3);
+});
+
+test('两个渲染器共用一个整帧绘制器且内容互不串台', () => {
+  const { output, rendererA, rendererB, state } = createTwins();
+
+  rendererA.renderRecords({ records: [{ role: 'user', text: 'alpha-question' }], ...state });
+  rendererB.renderRecords({ records: [{ role: 'user', text: 'beta-question' }], ...state });
+
+  let screen = screenText(output.writes);
+  assert.ok(screen.includes('beta-question'));
+  assert.equal(screen.includes('alpha-question'), false);
+
+  // 切回 A 只是用 A 自己的视图再画一帧完整帧，不重放任何 records。
+  const writesBefore = output.writes.length;
+  rendererA.render(state);
+  assert.ok(output.writes.length > writesBefore);
+  screen = screenText(output.writes);
+  assert.ok(screen.includes('alpha-question'));
+  assert.equal(screen.includes('beta-question'), false);
+});
+
+test('每个渲染器独立保留视口偏移', () => {
+  const { output, rendererA, rendererB, state } = createTwins();
+  const records = Array.from({ length: 40 }, (_value, index) => ({ role: 'user', text: `message-${index}` }));
+  rendererA.renderRecords({ records, ...state });
+  rendererB.renderRecords({ records, ...state });
+
+  // A 回看历史，B 仍在跟随尾部：回看槽位只属于 A 的视图。
+  assert.ok(rendererA.scrollViewport('up'));
+  assert.equal(screenText(output.writes).includes('回到底部'), true);
+
+  rendererB.render(state);
+  assert.equal(screenText(output.writes).includes('回到底部'), false);
+
+  rendererA.render(state);
+  assert.equal(screenText(output.writes).includes('回到底部'), true);
+  // 回到跟随态同样是每个渲染器各自的决定。
+  assert.ok(rendererA.scrollViewportToBottom());
+  assert.equal(screenText(output.writes).includes('回到底部'), false);
 });

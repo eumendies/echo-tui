@@ -1,0 +1,223 @@
+# session-tabs Specification
+
+## Purpose
+TBD - created by archiving change add-session-tabs. Update Purpose after archive.
+## Requirements
+### Requirement: 标签栏常驻与布局
+fullscreen 后端 SHALL 在整帧首行渲染常驻标签栏；标签栏 SHALL NOT 因当前是普通输入、命令 surface 还是整屏页面而隐藏。标签栏 SHALL 使用等宽槽位，宽度足够时槽位宽度 SHALL 收敛在 18 至 26 显示列之间并按安全渲染宽度推导，窄终端允许把活动标签槽位压到 18 列以下；活动标签的关闭按钮 SHALL 预留 3 列。活动标签 SHALL 以强调色和加粗表达，运行中的标签 SHALL 以动态亮带表达。等待确认、未读与运行中等运行状态 SHALL 只由标签标题的前景色表达，SHALL NOT 占用槽位列或追加字形：等待确认使用警示色，未读使用成功色，运行中使用正文色。标题放不下时 SHALL 在槽位内裁剪并以省略号标记。活动标签 SHALL 展示关闭按钮；标签栏末尾 SHALL 固定展示新建入口和溢出列表入口。标签栏 SHALL NOT 折行或越过安全渲染宽度。窄终端 SHALL 先缩短标签标题，再收起关闭按钮；新建入口与溢出列表入口只要放得下就 SHALL 保留，因为它们是鼠标下唯一的新建与切换路径，只有连一个可绘制槽位都放不下时 SHALL 才整条收起槽位。存在多个标签时，标签栏 SHALL 优先保留，SHALL NOT 因终端高度不足被省略；系统 SHALL 先压缩会话窗口，再压缩 footer，帧 SHALL 仍恰好等于终端行数。仅当前只有一个标签时，系统 MAY 在终端高度不足时省略标签栏以保持帧合法。inline 后端 SHALL NOT 渲染标签栏。
+
+标签栏的视觉层次 SHALL 分三档，按「活动最亮、运行中居中、空闲最暗」排布：活动标签 SHALL 向主题强调色混合并使用最亮的一档底色，运行中标签 SHALL 使用主题局部底色，空闲标签 SHALL 使用比局部底色更暗一档的底色。相邻两档之间的亮度差 SHALL 不小于一个色阶步长，使相邻 chip 之间存在肉眼可辨的边界；活动标签与运行中标签之间 SHALL 同时具备色相差异。局部底色上方不足一档提亮余量的浅色主题 SHALL 让三档整体下移一档、以局部底色本身作为活动档，SHALL NOT 依赖被着色抵消的提亮。hover SHALL 对三档一致生效，使用比局部底色更偏冷的一档底色，且 SHALL 只改变背景与文字强调，不改变文本内容。运行中亮带 SHALL 使用与底色同色系的中性色并逐帧渐入、由中心向两侧扩散，SHALL 覆盖整个槽位（含状态标记与关闭位），SHALL NOT 使用主题强调色。标签栏 SHALL 只绘制标签与入口自身占用的列，行尾 SHALL 留给终端默认底色，SHALL NOT 把安全渲染宽度整行铺满。新建与溢出入口 SHALL 始终贴在终端默认底色上，hover SHALL 只提亮前景色（与状态栏控件同一效果），SHALL NOT 铺底色。溢出列表打开期间，溢出入口 SHALL 保持强调色。
+
+#### Scenario: 单标签也显示标签栏
+- **WHEN** fullscreen 后端只有一个标签且处于普通输入态
+- **THEN** 整帧首行 SHALL 显示该标签、新建入口与溢出列表入口
+- **THEN** 会话窗口 SHALL 从第二行开始
+
+#### Scenario: 三档底色之间有可辨边界
+- **WHEN** 标签栏同时显示一个活动标签、一个后台运行中标签和一个空闲标签
+- **THEN** 三者的背景色 SHALL 两两不同
+- **THEN** 运行中标签与空闲标签的亮度差 SHALL 不小于一个色阶步长
+- **THEN** 活动标签的背景 SHALL 相对运行中标签带有主题强调色的色相偏移
+- **THEN** 活动标签与运行中标签重合时（当前标签正在运行）SHALL 仍取活动档底色
+
+#### Scenario: 多标签状态标记
+- **WHEN** 一个标签正在运行、另一个标签有未读结果、第三个标签等待审批
+- **THEN** 运行中标签 SHALL 显示动态亮带
+- **THEN** 未读标签的标题 SHALL 使用未读前景色
+- **THEN** 等待审批的标签的标题 SHALL 使用等待确认前景色，且该色 SHALL 区别于未读色
+- **THEN** 三种状态 SHALL NOT 通过字形标记表达
+
+#### Scenario: 整屏页面保留标签栏
+- **WHEN** 用户打开 `/config`、`/usage` 等整屏页面
+- **THEN** 标签栏 SHALL 继续显示在首行
+- **THEN** 页面内容 SHALL 从第二行开始，SHALL NOT 覆盖标签栏
+
+#### Scenario: 极窄终端降级
+- **WHEN** 安全渲染宽度不足以容纳一个最小标签槽位、新建入口与溢出列表入口
+- **THEN** 标签栏 SHALL 只保留裁剪后的活动标签、新建入口与溢出列表入口
+- **THEN** 帧 SHALL 仍恰好等于终端总行数
+
+#### Scenario: 空闲标签与悬停层次
+- **WHEN** 指针移入一个非活动标签的槽位
+- **THEN** 该槽位 SHALL 使用悬停底色，且 SHALL NOT 影响其它槽位
+- **THEN** 空闲标签在无悬停时 SHALL 保持比活动标签更暗一档的底色
+
+#### Scenario: 多标签极小高度仍保留标签栏
+- **WHEN** 终端高度不足以同时容纳标签栏、会话窗口与 footer，且存在多个标签
+- **THEN** 标签栏 SHALL 仍占 1 行并可被鼠标点击
+- **THEN** 系统 SHALL 先压缩会话窗口，再压缩 footer，帧 SHALL 仍恰好等于终端总行数
+
+#### Scenario: 单标签可省略标签栏
+- **WHEN** 只有一个标签且终端高度不足以容纳标签栏、会话窗口与 footer
+- **THEN** 系统 MAY 省略标签栏以保留至少 1 行可用内容
+- **THEN** 帧 SHALL 仍恰好等于终端总行数
+
+#### Scenario: inline 不显示标签栏
+- **WHEN** 当前后端为 inline
+- **THEN** 输出 SHALL 保持既有 inline 形态，SHALL NOT 出现标签栏行
+
+### Requirement: 标签集合与活动标签
+fullscreen 会话 SHALL 维护有序标签集合与唯一活动标签。新建标签 SHALL 追加到集合末尾，创建空白会话，并继承新建时活动标签的工作目录；空白标签 SHALL NOT 立即创建 session journal。激活标签 SHALL 把该标签设为活动标签，并把它标记为已读。关闭活动标签后，新活动标签 SHALL 为原下标与剩余标签数减一中的较小者；关闭最后一个标签时系统 SHALL 创建一个新的空标签，SHALL NOT 退出应用。系统 SHALL NOT 在启动时恢复上次打开的标签集合。
+
+#### Scenario: 新建标签
+- **WHEN** 用户在活动标签中触发新建
+- **THEN** 新标签 SHALL 出现在标签集合末尾并成为活动标签
+- **THEN** 新标签的 composer SHALL 为空，session 指针 SHALL 为空
+- **THEN** 新标签的工作目录 SHALL 等于触发时活动标签的工作目录
+
+#### Scenario: 关闭活动标签后的焦点
+- **WHEN** 标签集合有 4 个标签，活动标签下标为 2，用户关闭该标签
+- **THEN** 新活动标签下标 SHALL 为 2（原下标与剩余标签数减一中的较小者）
+- **THEN** 被关闭标签的会话记录 SHALL 保留在磁盘上
+
+#### Scenario: 关闭最后一个标签
+- **WHEN** 标签集合只有一个标签且用户确认关闭
+- **THEN** 系统 SHALL 创建一个新的空白标签并使其成为活动标签
+- **THEN** 应用 SHALL NOT 退出
+
+#### Scenario: 启动不恢复标签集合
+- **WHEN** 用户重新启动 echo-tui
+- **THEN** 系统 SHALL 只创建一个标签
+- **THEN** 系统 SHALL NOT 自动打开上次存在的其他标签
+
+### Requirement: 标签栏鼠标交互
+fullscreen 后端 SHALL 为可见标签、活动标签关闭按钮、新建入口与溢出列表入口发布屏幕绝对坐标的可点区域，并声明 hover 高亮语义。标签栏是 fullscreen 的核心交互，SHALL NOT 受 `ui.mouseInteractionEnabled` 关闭影响；即使活动标签正在等待工具审批或用户提问，点击其他标签 SHALL 仍然有效。点击标签 SHALL 激活该标签；点击活动标签关闭按钮 SHALL 请求关闭该标签；点击新建入口 SHALL 新建标签；点击溢出列表入口 SHALL 打开列表；点击标签栏空白区域 SHALL NOT 改变活动标签、草稿或任何焦点。hover SHALL 只改变视觉并请求一次重绘，SHALL NOT 改变活动标签、草稿或滚动位置。标签栏的可见标签、关闭按钮、新建入口和溢出入口 SHALL 全部通过鼠标操作；v1 SHALL NOT 提供任何标签专用键盘输入。
+
+#### Scenario: 点击非活动标签
+- **WHEN** 用户点击一个非活动标签的可见区域
+- **THEN** 该标签 SHALL 成为活动标签
+- **THEN** 原活动标签的草稿与滚动位置 SHALL 完整保留
+
+#### Scenario: 点击关闭按钮
+- **WHEN** 用户点击活动标签的关闭按钮
+- **THEN** 系统 SHALL 按关闭确认规则处理，SHALL NOT 立即丢弃草稿或中断请求
+
+#### Scenario: hover 只改视觉
+- **WHEN** 指针移入或移出标签栏槽位
+- **THEN** 系统 SHALL 只更新悬停标签的背景并重绘一次
+- **THEN** 系统 SHALL NOT 改变活动标签
+
+#### Scenario: 审批期间仍可切换
+- **WHEN** 活动标签显示工具审批或用户提问，用户用鼠标点击另一个标签
+- **THEN** 该标签 SHALL 成为活动标签
+- **THEN** 原审批或提问 SHALL 保持挂起
+
+#### Scenario: 关闭鼠标交互仍可切换
+- **WHEN** `ui.mouseInteractionEnabled` 为 false 且用户用鼠标点击标签
+- **THEN** 标签栏区域 SHALL 照常发布并可命中
+- **THEN** 活动标签 SHALL 切换；会话窗口滚轮与拖选 SHALL 继续可用
+
+### Requirement: 标签溢出列表
+当标签数量超过标签栏可见槽位，或用户点击溢出列表入口时，系统 SHALL 以**下拉菜单**形式投影标签列表：菜单 SHALL 右边缘对齐溢出列表入口，SHALL 从入口向左展开，SHALL 只覆盖右侧列区间并把左侧会话片段按显示列保留，SHALL NOT 压暗会话、SHALL NOT 遮挡标签栏。列表 SHALL 按标签顺序展示全部标签、标题与当前标记；点击某个标签行 SHALL 激活该标签并关闭列表；点击列表矩形之外 SHALL 关闭列表并返回会话；再次点击溢出列表入口 SHALL 关闭列表；滚轮 SHALL 移动焦点且 SHALL NOT 提交；hover SHALL 只改变视觉。列表 SHALL NOT 提供分屏动作。列表可见行数 SHALL 由当前帧会话窗口行数决定，且 SHALL 不超过 8 行；窗口足够高时 SHALL 在列表上下各留一行空白。列表宽度 SHALL 为卡片的常规宽度（安全渲染宽度内最多 48 列），SHALL NOT 越出安全渲染宽度；「只遮住自己这一块」由列区间覆盖保证——卡片 SHALL 只替换自己覆盖的列，左侧与右侧的会话片段 SHALL 都保留，SHALL NOT 通过缩小卡片或整行清空实现。列表打开期间关闭确认不得同时存在。列表的全部操作 SHALL 通过鼠标完成；列表打开期间系统 MAY 继续按既有模态取消语义吞掉 `Esc` 并关闭列表，以避免该按键落到 composer 触发中断，但 SHALL NOT 把 `Esc` 宣传为标签操作或标签快捷键。
+
+#### Scenario: 打开溢出列表
+- **WHEN** 用户点击溢出列表入口
+- **THEN** 系统 SHALL 显示全部标签的列表，并标出当前活动标签
+- **THEN** 列表打开 SHALL NOT 改变活动标签
+
+#### Scenario: 从列表切换标签
+- **WHEN** 用户点击列表中的某个标签行
+- **THEN** 被点击的标签 SHALL 成为活动标签，列表 SHALL 关闭
+
+#### Scenario: 点击列表外
+- **WHEN** 列表打开且用户点击列表矩形之外
+- **THEN** 列表 SHALL 关闭并返回会话
+- **THEN** 系统 SHALL NOT 激活列表中的任何标签
+
+#### Scenario: 悬停高亮列表行本身
+- **WHEN** 列表打开且指针移入某个标签行
+- **THEN** 该行 SHALL 成为视觉焦点行，页码 SHALL 同步为该行位置
+- **THEN** 标签栏 SHALL NOT 因这次悬停而点亮对应槽位
+- **THEN** 指针移出后 SHALL 回落到滚轮焦点行
+
+#### Scenario: 再次点击溢出入口
+- **WHEN** 列表打开且用户再次点击标签栏的溢出列表入口
+- **THEN** 列表 SHALL 关闭并返回会话
+- **THEN** 系统 SHALL NOT 改变活动标签
+
+#### Scenario: 滚轮只移动焦点
+- **WHEN** 列表打开且指针在列表矩形内滚动滚轮
+- **THEN** 系统 SHALL 按滚轮方向移动焦点并在边界处停止
+- **THEN** 系统 SHALL NOT 提交切换、关闭列表或滚动底层会话
+
+#### Scenario: 列表不提供分屏
+- **WHEN** 用户查看标签列表
+- **THEN** 列表 SHALL NOT 显示分屏动作、分屏提示或分屏快捷键
+
+### Requirement: 标签关闭确认
+系统 SHALL 在关闭标签前判断该标签是否存在未发送草稿、运行中的 assistant turn、运行中的 shell、等待中的审批或提问、或该会话仍在运行的后台任务。存在任一情况时，系统 SHALL 显示关闭确认，说明将中断请求或停止任务。关闭确认 SHALL 以**通栏确认条**形式贴在会话窗口底部、footer 之上，逐行占满安全渲染宽度并 SHALL NOT 压暗会话；三行内容 SHALL 依次为标题、原因与按钮行，两个按钮 SHALL 相邻排列并各自可点。关闭确认 SHALL 提供可点击的取消与关闭按钮；点击取消按钮或确认矩形之外 SHALL 取消并保持标签、草稿、请求与任务不变；点击关闭按钮 SHALL 执行关闭事务。不存在上述情况时 SHALL 直接关闭。关闭确认的全部操作 SHALL 通过鼠标完成；v1 SHALL NOT 提供标签关闭确认的键盘确认键。关闭确认打开期间系统 MAY 继续按既有模态取消语义吞掉 `Esc` 并等同取消，以避免该按键落到 composer 触发中断，但 SHALL NOT 把 `Esc` 宣传为标签操作或标签快捷键。
+
+#### Scenario: 有草稿时确认
+- **WHEN** 标签存在非空草稿且用户请求关闭
+- **THEN** 系统 SHALL 显示关闭确认并说明有未发送草稿
+- **WHEN** 用户选择取消
+- **THEN** 标签、草稿与光标位置 SHALL 保持不变
+
+#### Scenario: 运行中确认后中断
+- **WHEN** 标签正在运行 assistant turn，用户确认关闭
+- **THEN** 系统 SHALL 中断该 turn，停止该会话的后台任务，并移除标签
+- **THEN** 已落盘的 transcript 记录 SHALL 保留
+
+#### Scenario: 空闲标签直接关闭
+- **WHEN** 标签没有草稿、运行中请求、等待中的提示或后台任务
+- **THEN** 系统 SHALL 直接关闭标签，SHALL NOT 弹出确认
+
+#### Scenario: 点击外部取消
+- **WHEN** 关闭确认打开且用户点击确认矩形之外
+- **THEN** 系统 SHALL 取消关闭并保持标签原样
+
+#### Scenario: Esc 只取消确认
+- **WHEN** 关闭确认打开且用户按下 `Esc`
+- **THEN** 系统 SHALL 取消关闭
+- **THEN** 系统 SHALL NOT 把该 `Esc` 交给 assistant turn 或 shell 的中断路径
+
+### Requirement: 标签标题与运行状态
+标签标题 SHALL 优先使用当前会话标题；会话标题尚未生成或为空时 SHALL 显示派生标题或未命名占位。会话标题在后台生成完成后 SHALL 更新标签栏，SHALL NOT 改变活动标签或滚动位置。标签运行状态 SHALL 从该标签自己的 turn/shell 状态派生，未读状态 SHALL 在用户激活该标签时清除，等待审批或提问 SHALL 作为独立于运行和未读的状态。等待确认、未读与运行中 SHALL 只由标签标题的前景色表达，SHALL NOT 占用槽位列或追加字形。
+
+#### Scenario: 标题生成后更新
+- **WHEN** 非活动标签的会话标题在后台生成完成
+- **THEN** 该标签的可见标题 SHALL 更新
+- **THEN** 系统 SHALL NOT 自动切换到该标签
+
+#### Scenario: 激活清除未读
+- **WHEN** 用户激活一个有未读结果的标签
+- **THEN** 该标签的未读标记 SHALL 被清除
+- **THEN** 其他标签的未读标记 SHALL 不受影响
+
+#### Scenario: 状态只用前景色区分
+- **WHEN** 一个标签既有未读结果又正在运行新的请求
+- **THEN** 标签栏 SHALL 按固定优先级（活动 > 等待确认 > 运行中 > 未读 > 悬停 > 空闲）只展示最高的一档
+- **THEN** 标签栏 SHALL NOT 为此追加字形或占用槽位列
+- **THEN** 状态的判定事实 SHALL NOT 因展示优先级而被清除
+
+### Requirement: 已打开会话的标签去重
+系统 SHALL 保证同一已落盘 session 至多由一个标签持有。任何会把标签切换到某个 session 的入口，包括新建标签后恢复、`/resume` 和状态栏会话切换浮层，SHALL 先判定该 session 是否已由某个标签持有；若是，系统 SHALL 关闭入口浮层并激活该标签，SHALL NOT 重复加载 session，也 SHALL NOT 停止当前标签的任务，且 SHALL NOT 向用户报告失败。若目标 session 已由当前标签持有，入口 SHALL 关闭且不改变任何会话状态。空白标签没有 session 身份，SHALL 允许同时存在多个。
+
+#### Scenario: 新标签恢复已打开会话
+- **WHEN** 用户在标签 B 中通过恢复入口选择已由标签 A 打开的 session
+- **THEN** 系统 SHALL 激活标签 A
+- **THEN** 标签 B SHALL 保持原样，SHALL NOT 加载第二份 session
+
+#### Scenario: 当前标签重复恢复
+- **WHEN** 当前标签选择它已经打开的 session
+- **THEN** 入口 SHALL 关闭
+- **THEN** 当前会话、草稿与任务 SHALL 保持不变
+
+#### Scenario: 空白标签可以并存
+- **WHEN** 用户连续新建多个尚未发送消息的标签
+- **THEN** 系统 SHALL 允许多个空白标签同时存在
+- **THEN** 系统 SHALL NOT 因缺少 session id 而拒绝新建
+
+### Requirement: inline 与 headless 边界
+本能力 SHALL 只作用于 fullscreen 后端。inline 后端 SHALL 保持单标签语义，SHALL NOT 创建标签栏、标签指针区域或额外会话运行时。`--once` headless 路径 SHALL NOT 创建标签集合、标签栏或任何标签生命周期。inline 的会话切换 SHALL 继续只通过 `/resume` 完成。
+
+#### Scenario: inline 不提供标签入口
+- **WHEN** 当前后端为 inline
+- **THEN** 系统 SHALL NOT 渲染标签栏或发布标签指针区域
+- **THEN** 当前 composer、会话与既有键盘语义 SHALL 保持不变
+
+#### Scenario: headless 不受影响
+- **WHEN** 用户运行 `echo-tui --once`
+- **THEN** 系统 SHALL NOT 创建标签运行时、标签栏或标签注册表
+- **THEN** 输出格式、退出码与既有 headless 行为 SHALL 保持不变
+

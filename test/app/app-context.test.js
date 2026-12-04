@@ -2649,6 +2649,8 @@ test('AppContext isolates session settings across clear and resume', () => {
     const {userConfigSnapshot, ...session} = context.getAgentSession();
     assert.equal(userConfigSnapshot.revision, 1);
     assert.deepEqual(session, {
+      // 运行快照带上该实例的工作目录：多标签下每个标签的 agent 运行按自己的目录解析。
+      cwd: '/tmp/echo_tui',
       records: [],
       baseRecordIndex: 0,
       recordsOwnership: 'transfer',
@@ -3553,7 +3555,7 @@ test('AppContext status line falls back to parallel subagent activity without a 
   assert.equal(typeof renderState.statusLine.activity.elapsedMs, 'number');
 });
 
-/** 目录切换测试都真实调用 process.chdir，必须用 realpath 化的临时目录并在 finally 恢复。 */
+/** 目录切换测试仍需真实进入源目录（按 cwd 分区），因此用 realpath 化的临时目录并在 finally 恢复。 */
 function createCwdSwitchHarness() {
   const originalCwd = process.cwd();
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-cwd-switch-root-'));
@@ -3593,7 +3595,8 @@ test('switchCwd migrates the current session journal and keeps appending in the 
     assert.deepEqual(result, {ok: true, cwd: harness.toCwd, changed: true, migrated: true});
     // /resume 走命令端口时会补一次 clearContextUsage；switchCwd 绕过了端口，必须自己清。
     assert.equal(context.getContextUsage(), null);
-    assert.equal(process.cwd(), harness.toCwd);
+    // 工作目录只属于这个实例：切换不调用 process.chdir，其他标签与进程本身都不受影响。
+    assert.equal(process.cwd(), harness.fromCwd);
     assert.equal(context.getCurrentCwd(), harness.toCwd);
     assert.equal(context.transcriptContext.getCurrentSessionId(), sessionId);
     assert.deepEqual(context.transcriptContext.getResidentRecords().map((record) => record.text), ['hello']);
@@ -3666,7 +3669,8 @@ test('switchCwd on an empty session only changes the working directory', () => {
 
     assert.deepEqual(result, {ok: true, cwd: harness.toCwd, changed: true, migrated: false});
     assert.equal(context.getContextUsage(), null);
-    assert.equal(process.cwd(), harness.toCwd);
+    // 目录只属于本实例：进程本身仍停在源目录。
+    assert.equal(process.cwd(), harness.fromCwd);
     assert.equal(context.transcriptContext.getCurrentSessionId(), null);
     assert.deepEqual(fs.readdirSync(harness.toCwd), []);
 

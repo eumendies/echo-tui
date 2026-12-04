@@ -12,7 +12,7 @@ import { clampPlainText, padVisibleText } from '../../render/footer/text';
 import { createPointerRegionKey } from '../../render/pointer-frame';
 
 import type { PointerRegion } from '../../types/pointer';
-import type { RenderState } from '../../types/render';
+import type { FullscreenRenderState } from '../../types/render';
 import type { ListPopoverSnapshot } from '../../types/fullscreen-popover';
 import type { FullscreenOverlay } from '../frame-layout';
 
@@ -30,7 +30,7 @@ const MAX_POPOVER_ROWS = 12;
  * 空间不足时优先保留键盘焦点，内边距、标题留白与 provider 列可降级。
  */
 export function renderStatusLinePopover(options: {
-  state: Pick<RenderState, 'theme' | 'width' | 'hoveredRegionId' | 'mouseInteractionEnabled'>; // 只读终端宽度、主题和鼠标渲染态。
+  state: Pick<FullscreenRenderState, 'theme' | 'width' | 'hoveredRegionId' | 'mouseInteractionEnabled'>; // 只读终端宽度、主题和鼠标渲染态。
   snapshot: ListPopoverSnapshot; // 仲裁选定的一份列表快照。
   owner: string; // 命中区域所属的输入消费者。
   rows: number; // 屏幕总行数，用于遮罩命中。
@@ -161,7 +161,11 @@ export function renderStatusLinePopover(options: {
     });
   }
 
-  return {overlay: {kind: 'blocking', topRow, lines}, regions};
+  // 通栏接管：卡片补齐到安全渲染宽度，从第 1 列起整行覆盖，并压暗会话。
+  return {
+    overlay: {topRow, columnStart: 1, lines, takesFocus: true, dimsTranscript: true},
+    regions
+  };
 }
 
 /** 当前被 hover 的菜单项绝对下标；未命中菜单项时返回 -1。 */

@@ -6,7 +6,7 @@ const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {createTuiTheme} = require('../../src/config/theme-config');
 const {DEFAULT_RENDER_PREFERENCES} = require('../../src/config/app-settings-config');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
-const {createPointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
+const {PointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
 const {PointerRouter} = require('../../src/app/pointer/pointer-router');
 const {createFullscreenAppRenderer} = require('../../src/render-fullscreen/app-renderer');
 const {MIN_TRANSCRIPT_ROWS, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
@@ -93,7 +93,7 @@ test('fullscreen status surface is borderless, full-width and preserves transcri
   const text = stripAnsi(layout.footer.lines.join('\n'));
 
   assert.ok(layout.windowRows >= MIN_TRANSCRIPT_ROWS);
-  assert.equal(layout.windowRows + layout.footer.lines.length, 24);
+  assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, 24);
   assert.ok(layout.footer.lines.length <= STATUS_SURFACE_MAX_ROWS);
   assert.equal(layout.overlay, undefined);
   assert.doesNotMatch(text, /╭|╮/u);
@@ -216,7 +216,7 @@ test('tabs and body wheel publish command regions; transcript wheel stays on the
     bannerContext: {cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: {columns: 80, rows: 24}, mode: 'current terminal'},
     ...state
   });
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   const calls = [];
 
   registry.register({

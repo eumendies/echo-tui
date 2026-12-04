@@ -11,7 +11,7 @@ import {sanitizeTerminalText} from '../../terminal/control-chars';
 import {clampPlainText, padVisibleText} from '../../render/footer/text';
 
 import type {NoticeLevel} from '../../types/notice';
-import type {RenderState} from '../../types/render';
+import type {FullscreenRenderState} from '../../types/render';
 import type {NoticePopoverSnapshot} from '../../types/fullscreen-popover';
 import type {FullscreenOverlay} from '../frame-layout';
 
@@ -37,7 +37,7 @@ const LEVEL_STYLE: Record<NoticeLevel, {icon: string; token: keyof FooterTheme['
  * `columnStart` 由安全渲染宽度反推，保证卡片右边界与其它整行渲染对齐。
  */
 export function renderNoticePopover(options: {
-  state: Pick<RenderState, 'theme' | 'width'>; // 只读主题与终端宽度。
+  state: Pick<FullscreenRenderState, 'theme' | 'width'>; // 只读主题与终端宽度。
   snapshot: NoticePopoverSnapshot; // 仲裁选定的通知内容。
   windowRows: number; // 会话窗口行数，卡片的垂直预算。
 }): NoticePopoverRender | null {
@@ -96,10 +96,12 @@ export function renderNoticePopover(options: {
 
   return {
     overlay: {
-      kind: 'floating',
       topRow: windowRows - lines.length,
       columnStart: safeWidth - cardWidth + 1,
-      lines
+      lines,
+      // 通知只覆盖显示：不接管焦点（选区与视口滚轮照常可用），也不压暗会话。
+      takesFocus: false,
+      dimsTranscript: false
     }
   };
 }

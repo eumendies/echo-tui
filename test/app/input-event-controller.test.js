@@ -109,23 +109,26 @@ function createHarness(overrides = {}) {
     }
   ]);
   const controller = new InputEventController({
-    appContext,
-    resolver,
-    openFilePicker: (index) => filePicker.open(index),
-    openSubagentView: () => subagentView.toggle(),
-    submitComposer: overrides.submitComposer || (async () => { calls.push('submit'); }),
-    interruptActiveShellCommand: overrides.interruptActiveShellCommand || (() => {
-      calls.push('interrupt-shell');
-      return false;
-    }),
-    interruptActiveTurn: overrides.interruptActiveTurn || (() => {
-      calls.push('interrupt-turn');
-      return false;
-    }),
     exit: () => calls.push('exit'),
-    render: () => calls.push('render'),
-    toggleAllowAllForSession: () => toolApproval.toggleAllowAllForSession(),
-    clearTranscriptSelection: overrides.clearTranscriptSelection || (() => false)
+    // 端口按标签提供：控制器只保存取值函数，标签切换不需要重建 key parser。
+    ports: () => ({
+      appContext,
+      resolver,
+      openFilePicker: (index) => filePicker.open(index),
+      openSubagentView: () => subagentView.toggle(),
+      submitComposer: overrides.submitComposer || (async () => { calls.push('submit'); }),
+      interruptActiveShellCommand: overrides.interruptActiveShellCommand || (() => {
+        calls.push('interrupt-shell');
+        return false;
+      }),
+      interruptActiveTurn: overrides.interruptActiveTurn || (() => {
+        calls.push('interrupt-turn');
+        return false;
+      }),
+      render: () => calls.push('render'),
+      toggleAllowAllForSession: () => toolApproval.toggleAllowAllForSession(),
+      clearTranscriptSelection: overrides.clearTranscriptSelection || (() => false)
+    })
   });
 
   return {appContext, calls, controller};
@@ -160,25 +163,27 @@ test('InputEventController consumes terminal pointer reports before modal or com
   const appContext = createAppContext();
   appContext.setMcpBootstrapStatus('ready');
   const controller = new InputEventController({
-    appContext,
-    resolver: new ActiveInputResolver([{
-      id: 'question',
-      isActive: () => true,
-      handleEvent: () => {
-        pointerEvents.push('question');
-        return true;
-      }
-    }]),
-    openFilePicker() {},
-    openSubagentView() {},
-    submitComposer: async () => {},
-    interruptActiveShellCommand: () => false,
-    interruptActiveTurn: () => false,
     exit() {},
-    render() {},
-    toggleAllowAllForSession() {},
-    clearTranscriptSelection: () => false,
-    pointer: {handleEvent(event) { pointerEvents.push(event.type); return true; }}
+    pointer: {handleEvent(event) { pointerEvents.push(event.type); return true; }},
+    ports: () => ({
+      appContext,
+      resolver: new ActiveInputResolver([{
+        id: 'question',
+        isActive: () => true,
+        handleEvent: () => {
+          pointerEvents.push('question');
+          return true;
+        }
+      }]),
+      openFilePicker() {},
+      openSubagentView() {},
+      submitComposer: async () => {},
+      interruptActiveShellCommand: () => false,
+      interruptActiveTurn: () => false,
+      render() {},
+      toggleAllowAllForSession() {},
+      clearTranscriptSelection: () => false
+    })
   });
 
   controller.handleEvent({type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'left', row: 1, column: 1, shift: false, alt: false, ctrl: false});

@@ -24,23 +24,38 @@ flowchart LR
     dist_cli --> cli_main["src/cli/main.ts"]
     cli_main --> bootstrap["src/config/user-setup-bootstrap.ts"]
     cli_main --> app_main["src/app/main.ts"]
-    app_main --> app_create["src/app/create-app.ts"]
-    app_create --> app_ui["src/app/ui/{mode,inline,fullscreen}.ts"]
+    app_main --> app_inline["src/app/inline/app.ts"]
+    app_main --> app_fullscreen["src/app/fullscreen/app.ts"]
+    app_inline --> app_session_runtime["src/app/session-runtime.ts"]
+    app_fullscreen --> app_session_runtime
+    app_inline --> ui_inline["src/app/inline/ui.ts"]
+    app_fullscreen --> ui_fullscreen["src/app/fullscreen/ui.ts"]
+    ui_inline --> coordinator_inline["src/app/inline/render-coordinator.ts"]
+    ui_fullscreen --> coordinator_fullscreen["src/app/fullscreen/render-coordinator.ts"]
+    coordinator_inline --> render_projection["src/app/render-projection.ts"]
+    coordinator_fullscreen --> render_projection
+    coordinator_inline --> app_renderer["src/render/app-renderer.ts"]
+    coordinator_fullscreen --> fs_app_renderer["src/render-fullscreen/app-renderer.ts"]
     cli_main --> one_shot["src/cli/one-shot.ts"]
-    app_create --> app_context["src/app/state/app-context.ts"]
-    app_create --> user_config_context["src/config/user-config-context.ts"]
-    app_create --> terminal_tty["src/terminal/tty.ts"]
-    app_create --> submission_controller["src/app/composer-submission-controller.ts"]
-    app_create --> input_controller["src/app/input-event-controller.ts"]
+    app_session_runtime --> app_context["src/app/state/app-context.ts"]
+    app_inline --> user_config_context["src/config/user-config-context.ts"]
+    app_fullscreen --> user_config_context
+    app_inline --> terminal_tty["src/terminal/tty.ts"]
+    app_fullscreen --> terminal_tty
+    app_session_runtime --> submission_controller["src/app/composer-submission-controller.ts"]
+    app_inline --> input_controller["src/app/input-event-controller.ts"]
+    app_fullscreen --> input_controller
     input_controller --> input_parser["src/input/key-parser.ts"]
-    app_create --> app_renderer["src/render/app-renderer.ts"]
-    app_create --> mcp_manager["src/mcp/manager.ts"]
-    app_create --> hooks["src/hooks/*"]
-    app_create --> turn_runner["src/app/assistant-turn-runner.ts"]
+    app_inline --> mcp_manager["src/mcp/manager.ts"]
+    app_fullscreen --> mcp_manager
+    app_inline --> hooks["src/hooks/*"]
+    app_fullscreen --> hooks
+    app_session_runtime --> turn_runner["src/app/assistant-turn-runner.ts"]
     submission_controller --> turn_runner
     input_controller --> submission_controller
-    app_create --> bash_runner["src/tools/bash-command-runner.ts"]
-    app_create --> agent_loop["src/agent/loop-runtime/agent-loop-runtime.ts"]
+    app_session_runtime --> bash_runner["src/tools/bash-command-runner.ts"]
+    app_inline --> agent_loop["src/agent/loop-runtime/agent-loop-runtime.ts"]
+    app_fullscreen --> agent_loop
     agent_loop --> agent_setup["src/agent/agent-setup.ts"]
     agent_setup --> openai_agent["src/agent/openai-responses/agent.ts"]
     agent_setup --> openai_chat_agent["src/agent/openai-chat/agent.ts"]
@@ -60,24 +75,27 @@ flowchart LR
     agent_loop -.lifecycle events.-> hooks
     agent_loop --> mcp_adapter["src/mcp/tool-adapter.ts"]
     mcp_adapter --> mcp_manager
-    app_create --> file_picker["src/app/modal/file-picker-controller.ts"]
+    app_session_runtime --> file_picker["src/app/modal/file-picker-controller.ts"]
     app_context --> slash_suggestion["src/app/state/slash-suggestion-context.ts"]
     app_context --> change_history["src/app/state/change-history-context.ts"]
     app_context --> subagent_context["src/app/state/subagent-run-context.ts"]
-    app_create --> tool_approval["src/app/modal/tool-approval-prompt.ts"]
-    app_create --> user_question["src/app/modal/user-question-prompt.ts"]
-    app_create --> auto_update["src/app/modal/auto-update-controller.ts"]
-    app_create --> update_modules["src/update/*"]
+    app_session_runtime --> tool_approval["src/app/modal/tool-approval-prompt.ts"]
+    app_session_runtime --> user_question["src/app/modal/user-question-prompt.ts"]
+    app_inline --> auto_update["src/app/modal/auto-update-controller.ts"]
+    app_fullscreen --> auto_update
+    app_inline --> update_modules["src/update/*"]
+    app_fullscreen --> update_modules
     app_context --> composer["src/input/composer.ts"]
     app_context --> transcript_store["src/persistence/transcript-store.ts"]
-    app_create --> usage_store["src/persistence/usage-store.ts"]
+    app_inline --> usage_store["src/persistence/usage-store.ts"]
+    app_fullscreen --> usage_store
     one_shot --> mcp_manager
     one_shot --> hooks
     one_shot --> usage_store
     one_shot --> agent_loop
     one_shot --> user_config_context
-    app_create --> command_runtime["src/app/command/command-runtime.ts"]
-    app_create --> command_host["src/app/command/command-host.ts"]
+    app_session_runtime --> command_runtime["src/app/command/command-runtime.ts"]
+    app_session_runtime --> command_host["src/app/command/command-host.ts"]
     command_runtime --> slash_resolver["src/commands/resolve-slash-command.ts"]
     command_host --> command_ports["src/app/command/*-command-port*.ts"]
     command_ports --> app_context
@@ -126,9 +144,9 @@ flowchart LR
 
 `npm start` 通过 `tsc` 生成 `dist/`，再运行 `dist/bin/echo-tui.js`；编译产物使用 CommonJS。`package.json#bin` 指向 `bin/echo-tui.ts`，对应编译产物解析并加载 `dist/src/cli/main.js`；未生成 `dist/` 时给出明确 build 提示并退出。`src/cli/main.ts` 是普通命令行入口：解析 `--help` / `--version` / `--once`，有效启动前执行用户目录初始化（`bootstrapEchoUserSetup`）；无参数时调用 `src/app/main.ts` 的 `run()` 进入 TUI raw mode，`--once` 则交给不创建 terminal、renderer 或 stdin listener 的 `src/cli/one-shot.ts`。`src/types/` 中的纯 TypeScript 文件描述 input、composer、transcript、command、render、app、agent、tool、diff、change-history、mcp 和 skill 的跨层协议。
 
-`src/app/main.ts` 是 TUI 入口：创建进程级依赖（用户配置、MCP、debug、usage、hooks、observation）并启动 app；共享装配在 `src/app/create-app.ts`，它面向一个 `AppContext` 组合根；`AppContext` 创建并以只读引用公开 `ComposerContext`、`TranscriptContext`、`ModelContext`、`TurnContext`、`RenderContext`、`ChangeHistoryContext`、`ConversationReferenceContext`、`PendingMessageContext` 和 `SubagentRunContext`，内部持有 `SlashSuggestionContext` 以及 interaction mode、context usage、MCP bootstrap 状态等进程级标量状态。调用方直接使用状态所属的子 context；`AppContext` 负责派生 render/agent 组合状态，并协调 session 加载与清空、change checkpoint、undo、user/assistant turn 等跨 context 事务。`SubagentRunContext` 以 runId 为键保存每个并发子 Agent 的 run identity、阶段、草稿、内部工具摘要、并行标记和耗时锚点，稳定过程仍由主 transcript 持有，且不会覆盖父 `TurnContext` 的 pending tool。`ToolApprovalPrompt`、`UserQuestionPrompt`、`FilePickerController` 与启动更新一起位于 `src/app/modal/`，由共享装配直接持有；status line 浮层、context 用量卡与瞬时通知浮层只在 fullscreen 装配（`src/app/ui/fullscreen.ts`）里创建。context 用量卡是第三类浮层快照（`kind: 'context-usage'`）：遮挡型、只读、没有选项与滚轮，整卡与遮罩共用同一个关闭语义，内容每帧从当前 provider usage 读取，usage 失效即停止投影。瞬时通知不走 modal：`src/app/notice-popover-controller.ts` 只持有单槽与剩余时长，`src/app/notice-emitter.ts` 把本地反馈分成可追溯记录与瞬时通知两条通道。阻塞式提示通过 `ModalPromptPort`（活跃判定、surface 投影、键盘处理）和 `withModal` 接入输入链；status line 浮层作为独立消费者投影 fullscreen 快照。`AppContext` 与 `render-coordinator` 只看到审批的结构化窄端口。启动更新流程由 app 层 `AutoUpdateController` 承载。composer、transcript records、session 指针、response lock、assistant pending、单槽待发送消息、working spinner、输入历史、slash suggestion、change history、status line 和 previous terminal size 由对应 context 或 render state 持有；boxed composer 的 placeholder 只在 render 层生成。`create-app.ts` 显式装配 terminal、共享 stores、command runtime、agent runtime 和三个粗粒度 controller；renderer、surface 预算、命令覆盖、专属交互与收尾显示由 `src/app/ui/` 的模式装配提供，并保留 render/append、shell execution、assistant interruption、MCP/config lifecycle、resize、start、exit，以及 `AutoUpdateController` 的检查/更新/持久化端口装配。`ComposerSubmissionController` 负责 composer 消费、pending dispatch 以及 command/skill/shell/file mention/reference 提交路由；它只把最终 `AssistantTurnSubmission` 交回 main 装配的真实运行边界。`InputEventController` 持有 stateful key parser，按固定优先级协调 modal、subagent 会话窗口、local surface、快捷键、composer 和 Esc/Submit/Exit 动作。普通 assistant turn 与子 Agent callback 到状态的翻译由 `src/app/assistant-turn-runner.ts` 承载。普通状态变化统一调用 `app-renderer.render`，该入口先按需提交流式稳定前缀再重绘 footer；transcript append 与 destructive replay 继续使用各自的显式入口。slash command session 和会话内事件分发由 `src/app/command/command-runtime.ts` 承载；`src/app/command/command-host.ts` 在组合根装配领域 command ports。
+`src/app/main.ts` 是 TUI 入口：创建进程级依赖（用户配置、MCP、debug、usage、hooks、observation）并启动 app。创建进程级依赖后**按有效渲染模式分派到两个互不引用的 app 外壳**：`src/app/inline/app.ts`（单标签、就地追加）与 `src/app/fullscreen/app.ts`（多标签、整帧接管）。分派早于终端初始化，因为有效模式同时决定是否进入 alternate screen；分派之后两条路径不再共享装配代码，改一侧不需要看另一侧的约束。两个外壳各自独占 terminal、stdin/stdout、共享 store、后台任务管理器、MCP、hooks、observation、配置监听、activity timer、指针路由与退出收尾；fullscreen 外壳额外持有唯一整帧绘制器、标签注册表与标签栏交互。`src/app/session-runtime.ts` 是**唯一一份**会话运行时：按会话装配 `AppContext` 与全部会话级控制器，外壳为每个标签创建一个（inline 只有一个）。运行时不含任何后端判别，也不再持有 renderer：它只推动时机（首帧、重绘、resize、收尾），`ui` 返回的绘制入口（协调器）就是这些时机本身；实际怎么画、surface 预算、命令覆盖与后端专属交互都由外壳注入，标签快照与视图可见性只进入 fullscreen 自己的协调器。会话级状态不进入外壳，外壳只在这些运行时的公开入口上推动首帧、重绘与收尾。两个外壳之间允许重复的只有装配顺序（终端初始化与收尾、activity tick、配置与 MCP 广播、输入接线）：会话领域逻辑只有一份，判断标准是「这段代码是不是会话领域逻辑」，而不是行数。三条路由都指向活动标签：输入控制器按 `ports()` 现读活动端口，指针注册表只挂载活动标签的 owner，绘制器只接受活动视图的帧；非活动标签的流式与后台回调因此只推进自己的视图状态。`AppContext` 创建并以只读引用公开 `ComposerContext`、`TranscriptContext`、`ModelContext`、`TurnContext`、`RenderContext`、`ChangeHistoryContext`、`ConversationReferenceContext`、`PendingMessageContext` 和 `SubagentRunContext`，内部持有 `SlashSuggestionContext` 以及 interaction mode、context usage、MCP bootstrap 状态等进程级标量状态。调用方直接使用状态所属的子 context；`AppContext` 负责派生 render/agent 组合状态，并协调 session 加载与清空、change checkpoint、undo、user/assistant turn 等跨 context 事务。`SubagentRunContext` 以 runId 为键保存每个并发子 Agent 的 run identity、阶段、草稿、内部工具摘要、并行标记和耗时锚点，稳定过程仍由主 transcript 持有，且不会覆盖父 `TurnContext` 的 pending tool。`ToolApprovalPrompt`、`UserQuestionPrompt`、`FilePickerController` 与启动更新一起位于 `src/app/modal/`，由共享装配直接持有——这四个两种模式都会装配。status line 浮层、context 用量卡与会话切换浮层只被 fullscreen 注入输入优先级链，因此按消费者归属落在 `src/app/fullscreen/modal/`；瞬时通知浮层不参与输入仲裁，留在 `src/app/fullscreen/` 根部。三者都在 fullscreen 装配（`src/app/fullscreen/ui.ts`）里创建。context 用量卡是第三类浮层快照（`kind: 'context-usage'`）：通栏接管焦点、只读、没有选项与滚轮，整卡与遮罩共用同一个关闭语义，内容每帧从当前 provider usage 读取，usage 失效即停止投影。瞬时通知不走 modal：`src/app/fullscreen/notice-popover-controller.ts` 只持有单槽与剩余时长，`src/app/notice-emitter.ts` 把本地反馈分成可追溯记录与瞬时通知两条通道。阻塞式提示通过 `ModalPromptPort`（活跃判定、surface 投影、键盘处理）和 `withModal` 接入输入链；status line 浮层作为独立消费者投影 fullscreen 快照。`AppContext` 与 `render-coordinator` 只看到审批的结构化窄端口。启动更新流程由 app 层 `AutoUpdateController` 承载。composer、transcript records、session 指针、response lock、assistant pending、单槽待发送消息、working spinner、输入历史、slash suggestion、change history、status line 和 previous terminal size 由对应 context 或 render state 持有；boxed composer 的 placeholder 只在 render 层生成。两个外壳各自显式装配 terminal、共享 stores、更新控制器与指针路由；`session-runtime.ts` 显式装配 command runtime、agent runtime 和三个粗粒度 controller；renderer、surface 预算、命令覆盖、专属交互与收尾显示由 `src/app/inline/ui.ts` 或 `src/app/fullscreen/ui.ts` 的模式装配提供，并保留 render/append、shell execution、assistant interruption、MCP/config lifecycle、resize、start、exit，以及 `AutoUpdateController` 的检查/更新/持久化端口装配。`ComposerSubmissionController` 负责 composer 消费、pending dispatch 以及 command/skill/shell/file mention/reference 提交路由；它只把最终 `AssistantTurnSubmission` 交回 main 装配的真实运行边界。`InputEventController` 持有 stateful key parser，按固定优先级协调 modal、subagent 会话窗口、local surface、快捷键、composer 和 Esc/Submit/Exit 动作。普通 assistant turn 与子 Agent callback 到状态的翻译由 `src/app/assistant-turn-runner.ts` 承载。普通状态变化统一调用 `app-renderer.render`，该入口先按需提交流式稳定前缀再重绘 footer；transcript append 与 destructive replay 继续使用各自的显式入口。slash command session 和会话内事件分发由 `src/app/command/command-runtime.ts` 承载；`src/app/command/command-host.ts` 在组合根装配领域 command ports。
 
-每个 TUI 实例只有一个 `UserConfigContext`，由 `main.ts` 的 `run()` 创建并注入 `createApp`。Context 对 `~/.echo/config.json` 的一次读取和 JSON 解析形成不可变 revision snapshot；App settings、LLM/provider、tool runtime、MCP、hooks 和配置草稿 selector 都从该 snapshot 工作，不再各自访问文件。`ModelContext` 只接收模型目录与 runtime resolver port，不拥有磁盘边界；agent runtime 和 `McpManager` 同样要求显式注入配置 port。TUI watcher 检测到语义变化后发布一个带领域 change set 的新 revision；`create-app.ts` 订阅者统一应用 App/Model snapshot、清理失效 usage 并选择 footer 或 destructive redraw。MCP 和 hooks 保持显式 reload 边界，不因外部 watcher 变化自动执行进程 reload。除 TUI 与 headless composition root 外，生产模块不得自行创建 `UserConfigContext`。
+每个 TUI 实例只有一个 `UserConfigContext`，由 `main.ts` 的 `run()` 创建并注入 `createApp`。Context 对 `~/.echo/config.json` 的一次读取和 JSON 解析形成不可变 revision snapshot；App settings、LLM/provider、tool runtime、MCP、hooks 和配置草稿 selector 都从该 snapshot 工作，不再各自访问文件。`ModelContext` 只接收模型目录与 runtime resolver port，不拥有磁盘边界；agent runtime 和 `McpManager` 同样要求显式注入配置 port。TUI watcher 检测到语义变化后发布一个带领域 change set 的新 revision；外壳的订阅者把变更交给会话运行时，由后者应用 App/Model snapshot、清理失效 usage 并回报该走 footer 还是 destructive redraw。MCP 和 hooks 保持显式 reload 边界，不因外部 watcher 变化自动执行进程 reload。除 TUI 与 headless composition root 外，生产模块不得自行创建 `UserConfigContext`。
 
 slash runtime 通过三类稳定边界协调本地命令：
 
@@ -146,7 +164,7 @@ slash runtime 通过三类稳定边界协调本地命令：
 | interaction mode | 当前进程内的交互模式，含 `normal`、`plan`、`shell`、`shell-local`。Tab 在四者间循环，`/mode` 也可切换；normal/plan 的模型可见切换只包装到切换后首条 user record，plan 同时影响工具风险边界并在下一次 default 工具策略运行派生运行级 `read-only` 沙箱收紧，shell/shell-local 把输入作为本地 bash 命令执行 | `src/app/state/app-context.ts`、`src/types/agent.ts` |
 | composer submission controller | 消费 live composer，保护 pending 单槽 claim/dispatch 锁，并依次执行 command、shell、file mention、conversation reference 和 assistant submission 路由；不拥有 agent、renderer 或 shell 进程生命周期 | `src/app/composer-submission-controller.ts` |
 | input event controller | 持有跨 stdin chunk 的 key parser，按固定优先级分发 modal、subagent 会话窗口、command/local surface、快捷键、composer、Esc、Submit 和 Exit；业务收尾通过 main 装配的必填 action 调用 | `src/app/input-event-controller.ts` |
-| startup update check | TUI 首帧渲染后异步查询 npm registry 的 `@eumendies/echo-tui` latest 版本并与当前版本比较；源码运行、npx 缓存与关闭开关直接跳过，失败静默降级，成功检查按 24h TTL 缓存到 `~/.echo/update-state.json`。`AutoUpdateController` 承载检查结果、呈现等待与提示状态机，由既有 activity timer 的 tick 驱动、以最低优先级 modal 承载「更新可用」choice 卡片（立即更新 / 稍后提醒 / 忽略此版本）；`main.ts` 只注入检查/更新/持久化端口与空闲门控闭包。「立即更新」先完成终端收尾，再由 `src/update/update-runner.ts` 前台执行 `npm install -g @eumendies/echo-tui@latest` 并重启新版本，npm 失败时以当前版本重启；重启前写入状态文件短窗口标记，避免重启进程立即重复提示 | `src/update/*`、`src/app/modal/auto-update-controller.ts`、`src/app/create-app.ts` |
+| startup update check | TUI 首帧渲染后异步查询 npm registry 的 `@eumendies/echo-tui` latest 版本并与当前版本比较；源码运行、npx 缓存与关闭开关直接跳过，失败静默降级，成功检查按 24h TTL 缓存到 `~/.echo/update-state.json`。`AutoUpdateController` 承载检查结果、呈现等待与提示状态机，由既有 activity timer 的 tick 驱动、以最低优先级 modal 承载「更新可用」choice 卡片（立即更新 / 稍后提醒 / 忽略此版本）；`main.ts` 只注入检查/更新/持久化端口与空闲门控闭包。「立即更新」先完成终端收尾，再由 `src/update/update-runner.ts` 前台执行 `npm install -g @eumendies/echo-tui@latest` 并重启新版本，npm 失败时以当前版本重启；重启前写入状态文件短窗口标记，避免重启进程立即重复提示 | `src/update/*`、`src/app/modal/auto-update-controller.ts`、`src/app/inline/app.ts`、`src/app/fullscreen/app.ts` |
 | slash resolver | 统一的 slash 路由入口。对一段已提交文本按顺序询问 handlers 的 `match()`，命中后直接返回该 handler；未命中则返回 `null` 并回退为普通消息或 shell 命令 | `src/commands/resolve-slash-command.ts` |
 | slash handler | 每个本地命令的实例协议对象。至少实现 `match(text)` 和 `start(text, host)`，并暴露用户可见 `name` / `description` 供 slash 提示；交互式命令额外实现 `handleEvent(session, event, host)`。handler 只通过 `CommandHost` 调用受控 app 能力 | `src/commands/*-command-handler.ts` |
 | agent workflow | `/init` 和 `/review` 内置工作流。handler 把固定 prompt 通过 `submit_user_message` 交回普通用户消息流程，plan 模式下提交时自动切回 normal；definition 可声明运行级 `toolPolicy` 与 `sandboxModeOverride`，`/review` 据此启用只读边界（写工具、未声明只读的 MCP 工具、非只读子代理 fail-closed，沙箱收紧为 read-only）并追加说明边界已启用的本地 notice；后续走正常 agent lifecycle | `src/commands/agent-workflows/*` |
@@ -323,7 +341,7 @@ flowchart TB
     user_turn --> redraw
 ```
 
-流程的关键约束是 transcript content records append-only。`TranscriptRecord` 是按 `role` 区分的封闭 union：user 的 mode、workflow 与 skill 信息收敛在 `metadata`；tool result 的通用身份和状态字段位于顶层，工具专属结果放入按 `kind` 区分的 `details`；子 Agent稳定过程使用带 run identity 和判别式 event 的 `subagent` role；provider-private reasoning/thinking 统一使用 `extension` role 和 extension kind，未知 extension 不进入 provider 上下文。应用只追加 user/assistant/error/local_notice/compaction_notice/reasoning_summary/shell/tool_call/tool_result/subagent/extension record，不修改已提交 record 内容；普通 user record commit 后立即保存 session，assistant 完成、本地 notice/error、reasoning summary、shell、tool result、subagent事件或 provider-private extension commit 后再次保存同一个 session。普通 agent 请求不在 `create-app.ts` 维护另一份 history，而是读取当前 `TranscriptRecord[]` 快照传入 agent。具体渲染路径由 `app-renderer` 统一选择：普通更新通过 `render` 按需提交流式稳定前缀与 shell 运行期已确定行并重绘 footer，transcript 新增时执行“clear footer → append block → redraw footer”，列宽变化或行数压缩则切到 destructive recovery。
+流程的关键约束是 transcript content records append-only。`TranscriptRecord` 是按 `role` 区分的封闭 union：user 的 mode、workflow 与 skill 信息收敛在 `metadata`；tool result 的通用身份和状态字段位于顶层，工具专属结果放入按 `kind` 区分的 `details`；子 Agent稳定过程使用带 run identity 和判别式 event 的 `subagent` role；provider-private reasoning/thinking 统一使用 `extension` role 和 extension kind，未知 extension 不进入 provider 上下文。应用只追加 user/assistant/error/local_notice/compaction_notice/reasoning_summary/shell/tool_call/tool_result/subagent/extension record，不修改已提交 record 内容；普通 user record commit 后立即保存 session，assistant 完成、本地 notice/error、reasoning summary、shell、tool result、subagent事件或 provider-private extension commit 后再次保存同一个 session。普通 agent 请求不在装配层维护另一份 history，而是读取当前 `TranscriptRecord[]` 快照传入 agent。具体渲染路径由 `app-renderer` 统一选择：普通更新通过 `render` 按需提交流式稳定前缀与 shell 运行期已确定行并重绘 footer，transcript 新增时执行“clear footer → append block → redraw footer”，列宽变化或行数压缩则切到 destructive recovery。
 
 输入分发的优先级是：user question → tool approval → file picker → update prompt → subagent 会话窗口 → active command session → conversation reference preparation → reference/MCP 本地 info surface → model tuning → 全局快捷键 → `@` 触发 file picker → slash suggestion → Tab 模式循环 → composer 编辑 → 历史浏览 / 换行 / Esc 中断 / 提交 / 退出。Ctrl+O 在无 command session 时打开 subagent 会话窗口；窗口活跃时 Esc/↑/↓/Ctrl+O 由窗口消费，Esc 只关闭窗口且不触达中断路径，Exit 仍走退出。`InputEventController` 使用 `createKeyParser()` 创建的 stateful parser 解析 stdin chunk：普通按键仍复用 `parseKeyChunk()` 的无状态解析，bracketed paste 则跨 chunk 缓存起止标记和 payload，把 CR/CRLF 归一为 LF 后作为单个 `TEXT` 事件交给 composer，避免粘贴中的换行被误判为提交。提交由 `ComposerSubmissionController` 统一消费；若未命中命令且处于 shell/shell-local 模式，则通过 main 的 shell action 执行，而不是发给模型。Esc 在普通输入层依次清理 pending message、conversation reference，再尝试中断 shell 和 assistant turn。更新提示由既有 activity timer 的每个 tick 尝试呈现，且只在 MCP bootstrap 完成、无本地错误 surface、composer 为空且最近约 1 秒没有输入时弹出；选择「立即更新」后 app 先完成终端收尾，再由 `src/update/update-runner.ts` 前台运行 `npm install -g @eumendies/echo-tui@latest` 并以同一入口脚本重启，npm 失败时改用当前版本重启。
 
@@ -406,7 +424,7 @@ response 期间不会并发启动第二个主运行。每个普通 turn 开始�
 
 自动审批只存在于交互式 app callback。风险分类仍先处理 safe、approval-required 和 plan/readonly rejected；单回合 resolver 先查询 `ToolApprovalPrompt` 的 allow-all、按工具和按 bash command 会话授权，再选择 manual 或 auto 路径。Auto `yes` 只映射为当前调用的 `allow_once`，不写会话缓存。Reviewer 使用严格 profile 解析、固定且带明确允许/拒绝标准的 system prompt、最近十条 user/assistant/contextual shell/tool call/tool result 文本和当前调用；它不装配工具，不加载 MCP、skills、memory 或项目指令，并通过 `reasoningEffort: none` 让各 provider 省略 reasoning/thinking 配置及 Codex encrypted reasoning。响应和 provider-private records 不写主 transcript。Headless `--once` 继续由 runtime 的 deny/full-access policy 直接决策，不创建 reviewer。
 
-`runAssistantTurn`（`src/app/assistant-turn-runner.ts`）把 agent 回调翻译为 app 状态：提交边界先由 `AppContext` 比较当前 mode 与上一条模型可见 mode；发生 normal/plan 切换时，`AppContext` 把切换说明和用户请求写入 provider-facing `text`，同时用 `displayText` / `historyText` 保持 transcript 与 composer 只展示用户原文。该 transition 只写入切换后首条 user record，随 session、resume 和 compaction 持久化；同 mode 后续消息不重复注入。显式 slash skill 的固定模型成功解析后，runner 在 user record 后追加一条仅本地可见且可持久化的模型切换 `local_notice`；动态策略或陈旧 profile 回退不追加。随后 `onThinking` / `onToken` / `onReasoningUpdate` 驱动 spinner 与当前 pending 阶段。OpenAI Responses 在 `response.completed` 时发送唯一 reasoning complete；Chat/Anthropic 继续在各自协议完成边界发送 `complete`。正常 reasoning record 只由该 `complete` 回调创建，`onAssistantSegment`、`onToolCall` 和 `onComplete` 不再兜底完成 reasoning；失败、Esc 中断或即时引导抢占会把尚未完成的可读 reasoning 草稿保存为本地 summary，不作为 provider 私有推理发送。app 组合根持有唯一约 100ms 的 activity timer，每个 tick 只刷新当前可见且仍在计时的 Main 或 BTW owner：assistant 正文使用 Markdown block 边界，reasoning 纯文本按当前 terminal width 提交最后一个仍可能增长的视觉行之前的内容，不等待 provider done。首个正文 token 到达时 runner 先推出当时已有的 reasoning 尾行并关闭其实时显示阶段，再开始正文 footer；之后迟到的 reasoning draft/complete 仍更新并提交完整 transcript 事实，但不再追加到正文之后。destructive replay 按当前活跃区的最终 records 重建，因此可展示仍在活跃区的完整 reasoning；已压缩原文留在 journal。`onAssistantSegment` 把每次 provider run 当作独立 segment 落盘并重置正文显示进度，工具 continuation 的下一段从新进度开始。`onProviderRetry` 只发出瞬时通知，不追加本地记录（运行侧同样不再写入运行记录区，避免两边的压缩下标记账错位）；`onCompacted` 提交压缩状态与提示并裁剪应用驻留区，`onContextUsage` 更新 status line，`onToolCall` 暂存 pending preview，`onToolApprovalRequest` / `onUserQuestionRequest` 转交对应 prompt，`onToolResult` 成对追加 tool records，`onComplete` 提交最终 assistant record。中断收尾改由 `TurnContext.interruptActiveAssistantTurn` 消费 pending 调用成对补齐 interrupted result，`create-app.ts` 按 reasoning → partial → 补齐 pairs → notice 的顺序渲染。交互式 tool approval lifecycle hooks 由 runner 在 `ToolApprovalPrompt.requestManual` 的真实 modal 边界派发，因此 session cache 和 auto yes 不产生审批 hook，auto no 只在回退人工 surface 后产生；headless deny/full-access 仍由 runtime 直接派发审批 hook。CLI 默认通过显式注入共享配置 Context 的 `createAgentLoopRuntime(...)` 编排真实 agent lifecycle：runtime 每轮消费调用方固定或 Context 当前 snapshot、初始化对应 provider agent、维护 continuation 记录，并把每次流式 turn 委托给 provider agent；interaction mode 继续驱动 plan 工具风险分类，runtime suffix 只同步当前 open todo。provider adapter 在 stream 完成时尽量回传输入、缓存命中输入、缓存创建输入和输出 token；runtime 用最近一次 context usage 回调继续服务 `/context` 和 status line，同时把可用 provider usage 作为非敏感事件追加到 usage store，写入失败只进 debug 事件，不污染 transcript 或中断 assistant turn。lifecycle hooks 由 `main.ts` 装配一次并注入 runner/runtime；它们只观察 assistant turn、tool call 和 compaction 事件，hook 输出和失败不进入 renderer、transcript、session 或 provider request。`/hooks` 保存通过 `CommandHost.hooks` 更新用户配置后调用 dispatcher reload，reload 只影响后续 emit，已入队或正在运行的 hook job 继续使用入队时捕获的 entry 与 payload；synthetic test 走独立执行入口，不触发真实 lifecycle event，捕获的 stdout/stderr 只投影到当前 footer surface。provider adapter 只在 provider 边界转换 transcript，因此本地 `error`、`local_notice`、`compaction_notice` 与可见 `reasoning_summary` record 可持久化、可恢复，但不会发送给模型。
+`runAssistantTurn`（`src/app/assistant-turn-runner.ts`）把 agent 回调翻译为 app 状态：提交边界先由 `AppContext` 比较当前 mode 与上一条模型可见 mode；发生 normal/plan 切换时，`AppContext` 把切换说明和用户请求写入 provider-facing `text`，同时用 `displayText` / `historyText` 保持 transcript 与 composer 只展示用户原文。该 transition 只写入切换后首条 user record，随 session、resume 和 compaction 持久化；同 mode 后续消息不重复注入。显式 slash skill 的固定模型成功解析后，runner 在 user record 后追加一条仅本地可见且可持久化的模型切换 `local_notice`；动态策略或陈旧 profile 回退不追加。随后 `onThinking` / `onToken` / `onReasoningUpdate` 驱动 spinner 与当前 pending 阶段。OpenAI Responses 在 `response.completed` 时发送唯一 reasoning complete；Chat/Anthropic 继续在各自协议完成边界发送 `complete`。正常 reasoning record 只由该 `complete` 回调创建，`onAssistantSegment`、`onToolCall` 和 `onComplete` 不再兜底完成 reasoning；失败、Esc 中断或即时引导抢占会把尚未完成的可读 reasoning 草稿保存为本地 summary，不作为 provider 私有推理发送。app 组合根持有唯一约 100ms 的 activity timer，每个 tick 只刷新当前可见且仍在计时的 Main 或 BTW owner：assistant 正文使用 Markdown block 边界，reasoning 纯文本按当前 terminal width 提交最后一个仍可能增长的视觉行之前的内容，不等待 provider done。首个正文 token 到达时 runner 先推出当时已有的 reasoning 尾行并关闭其实时显示阶段，再开始正文 footer；之后迟到的 reasoning draft/complete 仍更新并提交完整 transcript 事实，但不再追加到正文之后。destructive replay 按当前活跃区的最终 records 重建，因此可展示仍在活跃区的完整 reasoning；已压缩原文留在 journal。`onAssistantSegment` 把每次 provider run 当作独立 segment 落盘并重置正文显示进度，工具 continuation 的下一段从新进度开始。`onProviderRetry` 只发出瞬时通知，不追加本地记录（运行侧同样不再写入运行记录区，避免两边的压缩下标记账错位）；`onCompacted` 提交压缩状态与提示并裁剪应用驻留区，`onContextUsage` 更新 status line，`onToolCall` 暂存 pending preview，`onToolApprovalRequest` / `onUserQuestionRequest` 转交对应 prompt，`onToolResult` 成对追加 tool records，`onComplete` 提交最终 assistant record。中断收尾改由 `TurnContext.interruptActiveAssistantTurn` 消费 pending 调用成对补齐 interrupted result，会话运行时按 reasoning → partial → 补齐 pairs → notice 的顺序渲染。交互式 tool approval lifecycle hooks 由 runner 在 `ToolApprovalPrompt.requestManual` 的真实 modal 边界派发，因此 session cache 和 auto yes 不产生审批 hook，auto no 只在回退人工 surface 后产生；headless deny/full-access 仍由 runtime 直接派发审批 hook。CLI 默认通过显式注入共享配置 Context 的 `createAgentLoopRuntime(...)` 编排真实 agent lifecycle：runtime 每轮消费调用方固定或 Context 当前 snapshot、初始化对应 provider agent、维护 continuation 记录，并把每次流式 turn 委托给 provider agent；interaction mode 继续驱动 plan 工具风险分类，runtime suffix 只同步当前 open todo。provider adapter 在 stream 完成时尽量回传输入、缓存命中输入、缓存创建输入和输出 token；runtime 用最近一次 context usage 回调继续服务 `/context` 和 status line，同时把可用 provider usage 作为非敏感事件追加到 usage store，写入失败只进 debug 事件，不污染 transcript 或中断 assistant turn。lifecycle hooks 由 `main.ts` 装配一次并注入 runner/runtime；它们只观察 assistant turn、tool call 和 compaction 事件，hook 输出和失败不进入 renderer、transcript、session 或 provider request。`/hooks` 保存通过 `CommandHost.hooks` 更新用户配置后调用 dispatcher reload，reload 只影响后续 emit，已入队或正在运行的 hook job 继续使用入队时捕获的 entry 与 payload；synthetic test 走独立执行入口，不触发真实 lifecycle event，捕获的 stdout/stderr 只投影到当前 footer surface。provider adapter 只在 provider 边界转换 transcript，因此本地 `error`、`local_notice`、`compaction_notice` 与可见 `reasoning_summary` record 可持久化、可恢复，但不会发送给模型。
 
 ## shell 子流程
 
@@ -472,10 +490,33 @@ TUI 有两个输出后端，由启动时读取的 `ui.renderMode` 选择一次�
 |---|---|---|
 | `src/render/` | inline 后端 + inline UI（`app-renderer.ts`、`footer.ts`、`footer/` 中的 inline surface、`live/*`） | 冻结：新 UI 不再加到这里，只做缺陷修复 |
 | `src/render-fullscreen/` | fullscreen 后端 + 未来 fullscreen UI | 第二个渲染层；后续逐个 surface 重做都落在这里 |
-| `src/app/ui/` | 模式装配（`mode.ts`、`inline.ts`、`fullscreen.ts`） | 唯一按 `ui.renderMode` 分支的位置：决定 renderer、surface 预算、命令表与专属交互 |
+| `src/app/{inline,fullscreen}/` | 按模式分组的装配层：每个目录下有 `app.ts`（进程外壳）、`ui.ts`（视图装配）、`render-coordinator.ts`（发帧策略），fullscreen 另有它的标签、浮层与拖选控制器 | 唯一按 `ui.renderMode` 分支的位置。目录边界即「只被这一个模式引用」，共享领域代码留在 `src/app/` 根 |
 | `src/render/` 中的共享部件 | 纯计算底座（文本布局、颜色、Markdown、transcript 投影，以及 `footer/composer-parts.ts`、`footer/status-line-segments.ts`、`footer-layout-utils.ts`） | 两个后端共用；不得引入输出目标假设 |
 
-**为什么物理分叉**：fullscreen 的 UI 后续会与 inline 明显不同。如果共享一个 `ui/` 层，inline 的视觉决策会变成 fullscreen 的隐性约束，最终演变成「改一处要保证两种布局都不破」。Fullscreen 的顶层保留渲染入口、整帧布局和绘制器；`footer/` 放 footer 逐行内容的产出（composer、状态栏、回到底部槽位），`overlay/` 放浮层矩形族（状态栏菜单与瞬态通知，都不占 footer 行），`transcript/` 放会话行缓冲、视口、投影与退焦配色。`render-fullscreen/frame-layout.ts` 仍是选择和组合 surface 的入口。同一条边界也适用于命令层：某个命令在整屏下的**操作逻辑**真的变了（例如 `/usage` 的双栏同屏需要两栏窗口与活动栏），实现落在 `src/commands/fullscreen/`，由组合根按 `ui.renderMode` 选择装配哪一套 handler；handler 自身不读后端，其余命令继续使用共用实现。
+**三张契约各自按后端分裂后，改动只影响自己那一侧**：
+
+| 契约 | 共享部分 | 分叉部分 |
+|---|---|---|
+| 渲染状态 | `RenderState`（composer、pending、status line、command surface、`rows`/`width` 等两种后端都读的投影） | `FullscreenRenderState` 追加 hover 身份、鼠标开关、标签栏与标签浮层；inline 从不读取这些字段 |
+| 绘制入口 | `ProjectionRenderer`（只含 `syncMainTranscript`，投影每帧都要用） | `InlineAppRenderer` 每次调用都写出一个 footer 帧；`FullscreenAppRenderer` 用 `FullscreenRenderState`，非活动标签返回 `null` |
+| 绘制时机 | `RenderCoordinator` 的绘制入口由运行时推动（首帧、重绘、resize、收尾） | 协调器：inline 只有「就地追加 + 发布 footer 命中区域」；fullscreen 另有整帧发布、标签快照、视口滚动与 resize 恢复 |
+
+**装配可重复，领域不可重复**：允许在两个外壳（以及两个协调器）里各写一遍的只有装配顺序——终端初始化与收尾、activity tick、配置与 MCP 广播、输入接线。判断标准是「这段代码是不是会话领域逻辑」，而不是行数：owner 判定、footer surface 派生、主会话驻留同步、turn 生命周期、审批与通知都只有一份（`render-projection.ts` 与 `session-runtime.ts`）。若某段逻辑在两侧都需要且属于领域，正确做法是下沉，而不是复制；反过来，若它只在一种后端有意义（标签栏、视口、选区），就只应出现在那一侧，共享类型不为它开可选字段。
+
+**为什么物理分叉**：fullscreen 的 UI 后续会与 inline 明显不同。如果共享一个 `ui/` 层，inline 的视觉决策会变成 fullscreen 的隐性约束，最终演变成「改一处要保证两种布局都不破」。Fullscreen 的顶层保留渲染入口、整帧布局和绘制器：`app-renderer.ts` 既持有本会话的行缓冲、视口、运行期进度与选区（决定「这一帧该显示什么」），也负责把这份状态推进到 `frame-painter.ts`——后者是唯一持有上一帧屏幕内容与唯一写 stdout 的绘制器。多个会话的渲染器因此可以共用一个绘制器，切换会话只是换一个渲染器重画一帧；`footer/` 放 footer 逐行内容的产出（composer、状态栏、回到底部槽位），`overlay/` 放浮层矩形族（状态栏菜单与瞬态通知，都不占 footer 行），`transcript/` 放会话行缓冲、视口、投影与退焦配色。`render-fullscreen/frame-layout.ts` 仍是选择和组合 surface 的入口。同一条边界也适用于命令层：某个命令在整屏下的**操作逻辑**真的变了（例如 `/usage` 的双栏同屏需要两栏窗口与活动栏），实现落在 `src/commands/fullscreen/`，由组合根按 `ui.renderMode` 选择装配哪一套 handler；handler 自身不读后端，其余命令继续使用共用实现。
+
+**一次重绘经过哪几层**：四层，每层只决定一件事，跨层只传 `RenderState` 与 `PointerFrame`。
+
+| 层 | 文件 | 只决定 | 产出 |
+|---|---|---|---|
+| 会话运行时 | `src/app/session-runtime.ts` | 什么时候允许画（按会话事实推动时机） | 调用绘制入口 |
+| 绘制协调器 | `src/app/{inline,fullscreen}/render-coordinator.ts` | 这一帧该不该画、画完记什么账（`isStopped` 守卫、owner 判定、命中区域交给指针路由、记录终端尺寸） | `PointerFrame` 结算 |
+| 渲染后端 | `src/render(-fullscreen)/app-renderer.ts` | 本帧怎么落成字节（inline 就地追加 footer；fullscreen 组装整帧交绘制器） | 写入或转交 |
+| 内容与屏幕 | `frame-layout.ts` / `frame-painter.ts` | 内容（显示什么）· 屏幕（上一帧画了什么） | 帧行 → ANSI 序列 |
+
+真正的层边界只有两处：**协调器 → 渲染后端**（渲染层不碰指针路由与终端尺寸记账）、**渲染后端 → 绘制器**（一块屏幕多个会话时，diff 基线必须全进程唯一）。
+
+render 层的命名只说「帧」：`frame-layout`（布局）· `frame-diff`（差分）· `frame-painter`（屏幕）。「会话」「标签」「活动」是 app 层的概念——一个会话对应一个渲染器这件事只有 app 层知道，render 层收到的只有「这一帧要画什么」和「这一帧要不要画出去」。帧内容状态是渲染器自己的私有字段，不单独成模块：`frame-diff` 单独成文件是因为 `diffFrame` 是能脱离终端验证的纯算法；`applyRender` 那类推进只是按顺序把协作对象喂进去，没有自己的验证面，拆出来只会多出几个一行转发。
 
 `fullscreen` 后端的工作方式：
 
@@ -483,7 +524,17 @@ TUI 有两个输出后端，由启动时读取的 `ui.renderMode` 选择一次�
 2. `frame-layout.ts` 分配垂直预算：先为会话窗口预留 `MIN_TRANSCRIPT_ROWS` 行，其余交给 footer；极小终端仍为 footer 保留至少一行。不沿用 inline 的 `rows - 2` 规则。
 3. `transcript/viewport.ts` 保存距底部偏移；偏移 0 表示跟随尾部，回看期间新内容不移动窗口，投影重建后归零。
 4. 未提交尾部（streaming、reasoning、tool 预览、shell 运行期输出）属于会话流：跟随态接在已提交投影之后显示在窗口底部，回看态不进入窗口；footer 只包含输入区与状态行，高度不随流式内容变化。
-5. `screen-painter.ts` 每次绘制恰好 `rows` 行的整帧，未变行不动；变化行用**绝对光标定位**写入并清理行尾，内容与光标位置都未变时不产生写入。全屏模式在进入 alternate screen 时关闭终端自动换行（DECAWM），退出前恢复，因此宽字符宽度口径与终端不一致时只会裁掉超出部分，不会折行把后续行整体下推。
+5. `frame-diff.ts` 每次绘制恰好 `rows` 行的整帧，未变行不动；变化行用**绝对光标定位**写入并清理行尾，内容与光标位置都未变时不产生写入。全屏模式在进入 alternate screen 时关闭终端自动换行（DECAWM），退出前恢复，因此宽字符宽度口径与终端不一致时只会裁掉超出部分，不会折行把后续行整体下推。
+
+整帧首行固定留给标签栏（`TAB_BAR_ROWS = 1`）：标签栏、会话窗口与 footer 的高度、光标行号与会话窗口的鼠标区域全部由同一份布局推导，`frame-layout.ts` 先把标签栏行数从可用行数中扣掉，再把剩余行数交给页面渲染器与视图端口——command handler 与 surface 数据因此不感知标签栏。浮层矩形与其指针区域都相对「标签栏以下」的坐标系，由帧层统一加上标签栏偏移。
+
+标签栏内容由外壳每帧现取一份快照（`TabBarRenderState`）：标题、运行中与等待确认来自各标签自己的运行时，注册表只持有身份、唯一活动身份与未读标记——外壳的绘制与指针归属都读 `activeId()`，不再另存一份镜像，因此同一份状态不会在两层各缓存一份。整帧行数不够时先压会话窗口、再压 footer，多标签下的标签栏始终保留 1 行并可被点击；单标签时允许省略标签栏这一条是 spec 的 MAY，当前实现仍保留。
+
+**多标签只走鼠标**：标签栏是独立的指针 owner（`tab-bar`），不属于任何标签的键盘消费者链，v1 不提供 `F6`、`Ctrl+Tab`、`Alt+数字` 之类的标签键位。它同时不受 `ui.mouseInteractionEnabled` 影响，也不被活动标签的审批/提问拦住——等待确认时点其他标签仍然有效。标签溢出列表与关闭确认是外壳级浮层（下拉菜单与通栏确认条，都不压暗会话）：两者只提供可点按钮与「点外部取消」，打开时会吞掉 `Esc` 以免该键落到 composer 触发中断，但不会把 `Esc` 宣传成标签快捷键。
+
+标签浮层不按形态分类（`FullscreenOverlay`）：一个浮层就是一个矩形（`topRow`、`columnStart`、`lines`）加两个独立语义位——`takesFocus`（接管焦点：隐藏光标与选区、屏蔽底层会话的滚轮与拖选）与 `dimsTranscript`（压暗会话前景）。状态栏菜单、用量卡、标签下拉与关闭确认都接管焦点，其中只有前两者压暗会话；瞬时通知两者都不，因此 `takesFocus` 是帧绘制器与渲染器判断「是否独占会话窗口」的唯一判据，`dimsTranscript` 只对整行覆盖的选择面板与用量卡成立。列表右边缘对齐 `⋯` 入口的列位置，由帧层把 `renderTabStrip` 产出的 `listColumn` 交给浮层渲染器，回退时用安全渲染宽度对齐右侧。合成只有一条路径 `spliceColumnRange()`：左邻按显示列截断、右邻从卡片之后原样接回，只有卡片覆盖的列被替换——只保留左侧会让卡片右边的会话文字整段消失，看起来就像整行被黑色背景盖住。因此「整行覆盖」等价于「`columnStart` 为 1 且卡片补齐到安全渲染宽度」：会话行按安全渲染宽度折行，满宽卡片右侧恒为空。
+
+**标签之间只共享进程资源，不共享会话事实**：每个标签有自己的 `AppContext` 与工作目录（`AppContext` 持有目录、`/cd` 只改本实例、不再 `process.chdir`），agent 运行的目录来自 `AgentSessionInput.cwd` 快照，因此工具根、system prompt 目录、skills、AGENTS.md 与 usage 分区都按所属标签解析。非活动标签的流式与后台回调只推进自己的视图；跨标签反馈走「未读标记 + 活动标签的一条瞬时通知」（`「标题」已完成 / 执行失败 / 已中断 / 在等待你的确认`），通知不抢焦点，未读留到用户进入该标签才清除。后台任务按 `sessionId` 找到持有它的标签投递，session 已不在任何标签中时不投递。
 6. 鼠标：见下节「指针区域与派发」。
 
 ## 指针区域与派发
@@ -514,17 +565,17 @@ footer 与 inline 的逐行等价是 v1 的一致性目标，已经退休：full
 
 fullscreen 的模型、推理强度与会话切换浮层都由 `render-fullscreen/overlay/status-line-popover.ts` 产出通栏矩形，由帧层合成，不占 footer 行数；三者共用同一份列表快照（标题、条目、右栏信息与 `当前` 徽标），列表溢出时底部给出 `6–12 / 12` 可见区间。`ctx` 段的 context 用量卡走独立快照（`kind: 'context-usage'`）与独立渲染器，只发布一条全屏遮罩区域，点击任意位置关闭。会话切换浮层只由状态行会话标题段点击打开，`ui.mouseInteractionEnabled` 关闭时不产出该区域；助手回合进行中点击只发一条本地提示、不打开浮层。浮层首行固定为「＋ 新建会话」动作行（不带更新时间与 `当前` 徽标），其后才是历史会话；打开时初始焦点仍落在当前会话行，动作行只能由显式导航到达（`Home`、上移键或滚轮上滚），因此 Enter 不会误触清空。提交动作行复用 `/clear` 的清理步骤，时序对齐 `switchSession`（清空先行、停止后台任务不阻塞重绘）——先取离开会话身份，再清空 records、压缩状态、排队消息与引用，随后停止该会话的后台任务——旧会话 journal 保留，仍可在同一浮层切回；候选为空时浮层照常打开，只显示动作行。面板紧贴 composer 上沿，可覆盖 spacer 以及其上的引用或排队提示，不改变 composer 配色，仅隐藏输入光标。`transcript/dim.ts` 降低会话前景对比度，不改原有底色；合成时矩形内的行被整行替换（前后各复位一次），**面板完全不透明**，矩形上下方的会话行仍可见。主题竖条和色带随焦点移动，方向键和滚轮都不提交。面板不改变窗口高度与视口偏移，其区域用屏幕绝对行表达，按「不可见的点击拦截区、菜单项」追加；倒序命中时优先选择菜单项，框外点击不会穿透。浮层打开时不暴露视口滚轮区域，仅在列表溢出时发布浮层内的滚轮区域；每次滚动复用方向键的单步焦点移动。
 
-浮层矩形由帧布局按快照 `kind` 分派：**遮挡型**（`kind: 'blocking'`）是上面这种菜单，从第 1 列起整行覆盖、降焦会话、隐藏光标、独占指针区域；**瞬态型**（`kind: 'floating'`）是自动消失的通知卡片，只占右侧列区间，左侧会话行由 `render-fullscreen/overlay/line-slice.ts` 的 `truncateStyledLine()` 按显示列截断后保留（宽字符跨界整字丢弃并补空格），卡片前后复位样式。瞬态型不降焦、不隐藏光标、不发布任何指针区域，因此会话选区与视口滚轮照常可用，选区高亮也只被遮挡型抑制。卡片贴住会话窗口右下角，宽度上限 44 列，高度不超过窗口行数；空间不足时依次丢弃上下内边距、说明行，最后按行截断正文。只读的 context 用量卡复用遮挡型矩形（通栏、贴 composer 上沿），但只发布一条全屏遮罩区域：卡片本体与卡片之外落到同一关闭语义，因此没有选项区域与滚轮区域；内容按「内边距 → 用量构成表头 → Memory/Skills 子项 → 顶层分类明细 → 剩余容量」的顺序降级，摘要行与 gauge 最后保留。
+浮层由 `render-fullscreen/overlay/index.ts` 的 `renderFrameOverlay()` 统一选出并渲染：标签栏浮层优先于会话浮层，一帧至多一个；帧布局只消费「矩形 + 命中区域」，不再判断来源或种类。列表菜单、用量卡与通知各自产出自己的矩形，矩形本身不带形态，区别只在两个语义位（`takesFocus` / `dimsTranscript`）。列表菜单就是上面这种菜单，补齐到安全渲染宽度、从第 1 列起整行覆盖、压暗会话、隐藏光标、独占指针区域；自动消失的通知卡片只占右侧列区间，左侧会话行由 `render-fullscreen/overlay/line-slice.ts` 的 `truncateStyledLine()` 按显示列截断后保留（宽字符跨界整字丢弃并补空格），卡片前后复位样式。通知卡不接管焦点、不隐藏光标、不发布任何指针区域，因此会话选区与视口滚轮照常可用，选区高亮也只被接管焦点的浮层抑制。卡片贴住会话窗口右下角，宽度上限 44 列，高度不超过窗口行数；空间不足时依次丢弃上下内边距、说明行，最后按行截断正文。只读的 context 用量卡复用通栏矩形（贴 composer 上沿），但只发布一条全屏遮罩区域：卡片本体与卡片之外落到同一关闭语义，因此没有选项区域与滚轮区域；内容按「内边距 → 用量构成表头 → Memory/Skills 子项 → 顶层分类明细 → 剩余容量」的顺序降级，摘要行与 gauge 最后保留。
 
 通知投递有两条通道，由 `src/app/notice-emitter.ts` 统一持有（`record` 在入队时捕获会话身份并在排空时比对，`notify` 同步投影、没有待发状态）：`record()` 是可追溯事实，响应占用期间排队、结束后批量落盘；`notify()` 是瞬时反馈，立即投影且不写 transcript、journal、usage 或 provider 请求。分类由调用点显式决定——复制结果、选区复制失败、后台任务完成、模型与推理强度切换失败、provider 自动重试走 `notify`；后台任务运行期错误、授权 sidecar 失败、中断与压缩提示、skill 覆盖模型、工作流边界继续走 `record`。后台任务完成通知的主行保留有界命令摘要，说明保留退出码或停止原因与 `/tasks` 指引；fullscreen 不落盘，inline 回退为记录，任务终态仍由 `/tasks` 与 `status.json` 提供。判据是「三秒后消失会不会丢事实」。输出后端没有浮层出口时（inline），`notify()` 回退为 `record()`：主行与说明拼接成一条记录，成功/信息记 `local_notice`、警告/错误记 `error`，保留原有可见反馈与原因，不引入新的可见结构。
 
-`src/app/notice-popover-controller.ts` 持有瞬时通知的单槽与剩余时长，不持有定时器：`create-app.ts` 的 activity tick 每 100ms 调模式装配的 `tickNotices(elapsedMs)`，由它按「当前没有任何接管输入的消费者」判定可见性再调 `tick(elapsedMs, visible)`，只有可见时才递减，到期返回 true 触发一次重绘（`screen-painter` 的差分保证其余行不产生写入）。任何接管输入的消费者（菜单、审批与提问、文件选择器、命令会话、子 Agent 视图、模型调节面板、本地提示 surface、斜杠补全）活跃时冻结而不是继续倒数，用户回到普通输入态后按剩余时长继续显示；这一条是单一布尔门控，宁可多让也不在竞争界面上叠加卡片。
+`src/app/fullscreen/notice-popover-controller.ts` 持有瞬时通知的单槽与剩余时长，不持有定时器：外壳的 activity tick 每 100ms 调运行时的 `tickNotices(elapsedMs)`，由它按「当前没有任何接管输入的消费者」判定可见性再调 `tick(elapsedMs, visible)`，只有可见时才递减，到期返回 true 触发一次重绘（`frame-diff` 的差分保证其余行不产生写入）。任何接管输入的消费者（菜单、审批与提问、文件选择器、命令会话、子 Agent 视图、模型调节面板、本地提示 surface、斜杠补全）活跃时冻结而不是继续倒数，用户回到普通输入态后按剩余时长继续显示；这一条是单一布尔门控，宁可多让也不在竞争界面上叠加卡片。
 
-控制器持有候选项、焦点和提交逻辑，`ActiveInputResolver` 从当前优先级最高的输入消费者取得至多一份浮层快照。`src/app/ui/fullscreen.ts` 只在 fullscreen 装配里注入一个 `getActivePopover()`，其实现是「输入仲裁快照 ?? 通知快照」：菜单或 context 用量卡优先于通知，三者互斥，一帧仍只有一个浮层。renderer 每帧读取一次，布局和鼠标区域共用快照，`RenderState`、两个 context 和 inline 不透传该数据。浮层区域的 owner 是该消费者的身份；点击和滚轮派发前会再验证它仍接管输入，因此审批或提问接管后，即使屏幕还未刷新也不会误触旧浮层。其它 fullscreen 浮层可以新增快照种类、输入消费者和布局，不需要改 renderer 入口或实现浮层栈。
+控制器持有候选项、焦点和提交逻辑，`ActiveInputResolver` 从当前优先级最高的输入消费者取得至多一份浮层快照。`src/app/fullscreen/ui.ts` 只在 fullscreen 装配里注入一个 `getActivePopover()`，其实现是「输入仲裁快照 ?? 通知快照」：菜单或 context 用量卡优先于通知，三者互斥，一帧仍只有一个浮层。renderer 每帧读取一次，布局和鼠标区域共用快照，`RenderState`、两个 context 和 inline 不透传该数据。浮层区域的 owner 是该消费者的身份；点击和滚轮派发前会再验证它仍接管输入，因此审批或提问接管后，即使屏幕还未刷新也不会误触旧浮层。其它 fullscreen 浮层可以新增快照种类、输入消费者和布局，不需要改 renderer 入口或实现浮层栈。
 
-会话窗口的拖选复用同一套区域机制：窗口发布覆盖整个窗口的 `transcript/select` 点击区域（遮挡型浮层打开时不发布，瞬态通知仍发布），路由层在按下时建立拖拽会话，此后绕过命中、按钮与修饰键判定持续派发 `start/move/end`，释放即结束，单击不复制；拖拽阶段是 `PointerHandler` 的可选入口，与 hover/点击分开，既有 handler 无需处理新阶段。选区身份是「行缓冲绝对行 + 显示列」而非屏幕行，窗口切片因此同时返回首行下标与已提交行数。职责分三层：`transcript/selection.ts` 只做纯计算（按显示列切片、宽字符整字保留、提取纯文本、给单行叠加选中背景——区间内每遇 SGR 重压一次、离开时恢复该位置本应有的背景，解析要整段跳过 `38`/`48`/`58` 的扩展色参数，`38;2;0;…` 里的 0 不是 reset）；`transcript/selection-controller.ts` 持有选区与拖拽状态、做屏幕坐标↔缓冲行换算，并实现 `FullscreenAppRenderer.selection` 端口；renderer 只负责在绘帧前同步几何、把高亮合进帧，以及在滚动后触发重钳制。高亮在会话行合成前叠加，遮挡型浮层打开时不绘制，流式尾部不参与。选中文本由 fullscreen 装配的拖选处理调 `writeClipboardText` 写剪贴板，inline 后端没有该端口；Esc 先清选区再走中断链，启动、resize 恢复与投影重建一并清空。
+会话窗口的拖选复用同一套区域机制：窗口发布覆盖整个窗口的 `transcript/select` 点击区域（接管焦点的浮层打开时不发布，瞬时通知仍发布），路由层在按下时建立拖拽会话，此后绕过命中、按钮与修饰键判定持续派发 `start/move/end`，释放即结束，单击不复制；拖拽阶段是 `PointerHandler` 的可选入口，与 hover/点击分开，既有 handler 无需处理新阶段。选区身份是「行缓冲绝对行 + 显示列」而非屏幕行，窗口切片因此同时返回首行下标与已提交行数。职责分三层：`transcript/selection.ts` 只做纯计算（按显示列切片、宽字符整字保留、提取纯文本、给单行叠加选中背景——区间内每遇 SGR 重压一次、离开时恢复该位置本应有的背景，解析要整段跳过 `38`/`48`/`58` 的扩展色参数，`38;2;0;…` 里的 0 不是 reset）；`transcript/selection-controller.ts` 持有选区与拖拽状态、做屏幕坐标↔缓冲行换算，并实现 `FullscreenAppRenderer.selection` 端口；renderer 只负责在绘帧前同步几何、把高亮合进帧，以及在滚动后触发重钳制。高亮在会话行合成前叠加，接管焦点的浮层打开时不绘制，流式尾部不参与。选中文本由 fullscreen 装配的拖选处理调 `writeClipboardText` 写剪贴板，inline 后端没有该端口；Esc 先清选区再走中断链，启动、resize 恢复与投影重建一并清空。
 
-fullscreen 还支持**整屏页面**：`src/render-fullscreen/pages/` 以 surface kind 分派页面渲染器，页面返回恰好 `rows` 行并把布局的 `windowRows` 置为 0，因此同屏没有会话窗口、footer 首行槽位与浮层，关闭后由下一次绘制恢复。呈现方式是后端的决定，surface 数据与 command handler 都不携带该信息；未迁移的 kind 继续复用共享面板渲染器。页面内容区的可用行数由 `pageSurfaceBodyHeight()` 推导，视图端口用同一份预算与同一份投影计算滚动上界——`src/render/footer/resume-surface/preview.ts` 提供面板的「单行摘要」与页面的「角色行 + 折行正文」两种投影，两者与滚动上界共用同一实现。`/resume` 是第一个迁移的 surface：标题、宽终端双栏（窄终端单栏按焦点切换）、按「今天 / 昨天 / 更早」分组的会话列表、折行预览与可见行区间、翻页与首尾键位；删除确认仍使用独立 `confirm` surface，只改由通用确认页呈现，因此 `src/commands/` 的删除状态机不变。页面外壳不渲染页眉：十三个整屏页面（`/resume`、确认页、文件选择器、`/usage`、`/copy`、`/diff`、`/config`、`/agents`、`/mcp`、`/memory`、`/skills`、`/hooks`、`/tasks`）都在首行显示标题，产品名与命令面包屑不再占行，省下的行全部交给主体，`RESUME_PAGE_CHROME_ROWS` 因此是 10。
+fullscreen 还支持**整屏页面**：`src/render-fullscreen/pages/` 以 surface kind 分派页面渲染器，页面返回恰好「终端行数减去标签栏」行并把布局的 `windowRows` 置为 0，因此同屏没有会话窗口、footer 首行槽位与浮层，关闭后由下一次绘制恢复。审批全文阅读页是唯一的例外形状：它是 `choice` 的一个变体（`variant` + `messageExpanded`），同一个 surface 会在 footer 面板与整页之间切换，因此进不了按 kind 枚举的分派表；它在 kind 分派之前收口，入口仍只有 `renderPageSurface()`，呈现判定与预算推导统一读 `isPagePresentation()`。呈现方式是后端的决定，surface 数据与 command handler 都不携带该信息；未迁移的 kind 继续复用共享面板渲染器。页面内容区的可用行数由 `pageSurfaceBodyHeight()` 推导，视图端口用同一份预算与同一份投影计算滚动上界——`src/render/footer/resume-surface/preview.ts` 提供面板的「单行摘要」与页面的「角色行 + 折行正文」两种投影，两者与滚动上界共用同一实现。`/resume` 是第一个迁移的 surface：标题、宽终端双栏（窄终端单栏按焦点切换）、按「今天 / 昨天 / 更早」分组的会话列表、折行预览与可见行区间、翻页与首尾键位；删除确认仍使用独立 `confirm` surface，只改由通用确认页呈现，因此 `src/commands/` 的删除状态机不变。页面外壳不渲染页眉：十三个整屏页面（`/resume`、确认页、文件选择器、`/usage`、`/copy`、`/diff`、`/config`、`/agents`、`/mcp`、`/memory`、`/skills`、`/hooks`、`/tasks`）都在首行显示标题，产品名与命令面包屑不再占行，省下的行全部交给主体，`RESUME_PAGE_CHROME_ROWS` 因此是 10。
 
 `/usage` 也落在同一条页面分派上，但它是**第一个「交互方式也跟着变」的命令**：整屏宽终端同屏两栏（`按日总览` / `<MM/DD> · 模型明细`），移动选中日期时右栏立即跟随，因此不需要「进入明细 / 返回列表」的往返。这类差异不是纯布局，双栏同屏要求两栏各有窗口、活动栏决定方向键归属、当日模型必须随日期预取，所以它没有塞进共用 handler：`src/commands/fullscreen/` 单独提供 `FullscreenUsageCommandHandler`，由组合根按 `ui.renderMode`（`fullscreenBackend`）决定装配哪一套 handler 集合（`createFullscreenCommandHandlers` 按命令名替换，未列出的命令原样保留）。选择只发生在组合根，handler 自身不读后端；inline 的 `/usage` 仍是原来的「日期视图 / 当日模型视图」两张卡片，一行代码都没改。两栏高度不同（右栏要先让出当日摘要与表头），窗口与滚动上界由 `src/render/footer/usage-surface/page-windows.ts` 单点推导，`surfacePageMetrics` 按 `surface.view` 选栏，页面渲染器按 `surface.view` 决定焦点与窄屏可见栏——surface 不新增视图字段，`modelOffset` 是唯一的增量（单栏面板继续用 `offset`）。日期行按 footer 相对行发布 `command_usage_day`，模型栏发布 `secondary` 滚轮区域。
 
@@ -545,7 +596,7 @@ fullscreen 还支持**整屏页面**：`src/render-fullscreen/pages/` 以 surfac
 `/tasks` 是第六个只有呈现方式变化的管理类页面（`pages/tasks-page.ts`）：`src/commands/tasks-command-handler.ts`、`TasksCommandSurface` 与 inline 卡片一行未改，迁移只落在 `isPageSurface()` / `pageSurfaceBodyHeight()` / `renderPageSurface()` 三处注册。外壳是「标题（右端任务总数）+ 规则 + 副标题（`快照 · r 手动刷新` + 右端运行中数量）+ 空行 + 栏头 + 主体 + 规则 + 状态行 + 键位行」，主体高度列表层 `rows - 9`、详情与停止确认层 `rows - 7`。列表层在正文宽度 ≥ 87 列时左右分栏，几何直接复用 `resolvePageMasterColumns()`：任务行没有 `/hooks` 那种 24 列长名称的宽度下限，28–42 列足够放下「状态徽标 + 命令摘要 + 贴右耗时」；右栏是焦点任务的完整命令（按栏宽折行、上限 3 行）、状态与耗时、`日志尾部` 与最后 3 行日志。窄终端让列表铺满宽度，**不**把摘要压到列表下方——任务行本身已带状态、命令与耗时，堆叠预览只会把列表挤到 3 行。列表窗口溢出时栏头给出 `1–11 / 12` 可见区间。详情层单栏：`状态 · 耗时` 一行（终态追加退出码或停止原因）、`命令` 标签与按词折行的正文（上限 `min(6, floor(主体/3))`，超出标剩余行数）、`日志` 标签与保留尾部的路径，剩余全部高度给日志窗口；窗口不足时**保留尾部**并在标题行右端标 `末 8 / 12 行`，预算为 0 时标 `共 N 行（当前高度放不下）`，`logTruncated` 时报 `仅尾部 N 行`——本轮没有滚动键，被裁掉的头部比尾部更不重要，而 inline 的「日志尾部」语义也不该在页面上变成「日志开头」；放不下「标题 + 一行正文」时先放弃日志路径这两行，把行数让给日志本身。停止确认层复用详情主体，末尾追加空行与 `停止任务？` 加折叠命令，不画按钮条、不引入 `←/→`——`Enter` 确认、`Esc` 取消已是 handler 的全部语义。状态行只承载 `error`（停止未生效、任务已不在快照中），`logUnavailable` 留在日志窗口区首行，同一份原因不会出现两次。标题不读 `surface.title`（它已含 `(8)`），计数由 `tasks.length` 现算；状态徽标本地化成 `运行中` / `未托管` / `已完成` / `已停止`，**不**复用卡片的 `formatTaskState()`——卡片刻意保留 `[running]` / `[exited 0]` 以便与 `status.json` 对齐，两套措辞服务两种读者，卡片与页面只共用 `taskIdOf`（选中项按领域身份解析）与 `formatElapsed`（耗时口径）。页面不发布点击与滚轮区域，`TasksCommandHandler` 也没有 `handlePointer` / `handleWheel`；本轮不引入 `PgUp/PgDn`、`Home/End` 与停止确认的动作条。
 `/config` 是第一个**交互方式随整屏页面改变**的配置类命令（`pages/config-page.ts`）：fullscreen 页面为 4 Tab（常规 / 模型与 Provider / 工具 / 外观），常规页按「设置分组 + 字段」双栏呈现，`view.focusedPane` 复用为分组/字段焦点；数值行 Enter 进入内联编辑（首次输入替换原值），沙箱作为常规 Tab 的子面板，`Esc` 按「编辑/确认 → 子页面 → 字段 → 分组 → 关闭」逐层返回。模型页复用既有 `ConfigPanelMode` 状态机，页面把当前 mode 投影为「Provider 列表 + 详情」；外观页携带完整 `TuiTheme`，直接复用主界面的 user/assistant Markdown、tool pair、boxed composer 与状态栏渲染生成示例会话，Enter 仍立即应用主题。fullscreen handler（`src/commands/fullscreen/config-command-handler.ts`）不复制领域状态机，而是组合共享 `ConfigCommandHandler` 的公开 `handleEvent`，只拦截常规页的分组导航、内联编辑与 Esc 层级；inline 面板保留原有键盘语义，只把 Tab strip 改为 4 项并在常规页增加「沙箱设置」入口行。
 
-fullscreen 的用户问题不再使用带边框的通用 choice card。`ChoiceCommandSurface.variant === 'question-surface'`（仅由 `UserQuestionPrompt` 声明）会在 `render-fullscreen/footer/surface.ts` 的 footer 组合入口中被分派到 `choice-surface/question.ts`：全宽底部 footer surface 保留 transcript、tab、问题正文、选项 label、焦点说明预览和 Other 光标，内容高度受 footer 预算约束，至少为会话窗口保留 `MIN_TRANSCRIPT_ROWS`。焦点说明在列表下方按内区宽度折行，使用选项完成排版后的剩余预算；预算不足时在最后可见行以省略号截断，不提供独立详情页。该 surface 不是遮挡型 overlay；question surface 活跃时 screen 层的 transcript wheel region 仍照常发布，滚轮落在 transcript 按视口语义回看，落在 surface 选项/tab/提示行不改变草稿。第一版不注册 PgUp/PgDn，inline 和其他 choice 使用方继续走共享 card renderer。
+fullscreen 的用户问题不再使用带边框的通用 choice card。`ChoiceCommandSurface.variant === 'question-surface'`（仅由 `UserQuestionPrompt` 声明）会在 `render-fullscreen/footer/surface.ts` 的 footer 组合入口中被分派到 `choice-surface/question.ts`：全宽底部 footer surface 保留 transcript、tab、问题正文、选项 label、焦点说明预览和 Other 光标，内容高度受 footer 预算约束，至少为会话窗口保留 `MIN_TRANSCRIPT_ROWS`。焦点说明在列表下方按内区宽度折行，使用选项完成排版后的剩余预算；预算不足时在最后可见行以省略号截断，不提供独立详情页。该 surface 不接管焦点，也不是 overlay；question surface 活跃时 screen 层的 transcript wheel region 仍照常发布，滚轮落在 transcript 按视口语义回看，落在 surface 选项/tab/提示行不改变草稿。第一版不注册 PgUp/PgDn，inline 和其他 choice 使用方继续走共享 card renderer。
 
 fullscreen 的工具审批同样离开圆角卡片：`ToolApprovalPrompt` 声明 `variant: 'permission-surface'`，并在有受信任预览时附加 `messageMeta`（当前工作目录）与 shell 命令的 `messageSyntax`。`choice-surface/permission.ts` 渲染无边框全宽面板：`PERMISSION · <来源>` 标题、`命令` 分区头与右对齐工作目录、shell 正文的 `$ ` 首行与续行悬挂缩进、整行 `selectionBackground` 焦点项、`▌` / `●○` marker、选项窗口化时的 `n/total` 计数，以及反馈输入在宽屏同行、窄屏换行两种排布。正文使用结清固定行后的全部剩余预算，只有真正放不下时才在末行标注剩余行数；面板本身不持有滚动状态，也不显示滚动条。正文可能被截断时按 `i` 进入只读阅读模式：fullscreen 用整屏阅读页（标题、上下分隔线、窗口化正文、键位/位置行），inline 用受 footer 预算约束的圆角卡片；`i`/Esc 返回面板且不决议，↑↓/PgUp/PgDn/滚轮滚动，位置行给出可见区间与总行数，滚动偏移存在 `SurfaceViewStore` 的 `preview` 域，surface 只带 `messageExpanded` 标记。审批的选项集合、默认焦点、键位、单击决议与反馈输入语义完全不变，inline 与 `question-surface` 的可见输出也不受影响；`messageMeta` / `messageSyntax` 只被 permission surface 读取。
 
@@ -555,7 +606,7 @@ fullscreen 的 `/context` 由 `renderFullscreenFooterSurface` 分派到 `footer/
 
 fullscreen 的 `/effort` 由 `renderFullscreenFooterSurface` 分派到 `footer/effort-surface.ts`：`EffortCommandSurface` 是全宽贴底、无边框的 footer surface，保留 transcript，不渲染 composer 或 status line。标题行显示 `/effort · <model>` 与已应用的 `当前 <档位>`，轨道显示 `◂` / `▸`、档位点、当前预览 knob 与渐变；标签行在宽度足够时显示全部大写档位，否则只显示当前预览档位；说明行跟随预览档位，末行给出 `Enter 应用` / `Esc 取消`。`appliedIndex` 与 `selectedIndex` 分离：方向键、轨道 hover/点击只移动预览，Enter 才调用 `selectEffort`，Esc 直接关闭；fullscreen 专属 handler 只替换无参数路径，`/effort <级别>`、配置错误与保存失败继续复用共享 handler。inline 继续使用原 scale 卡片与纯键盘语义。
 
-指针到达窗口边界时由 `pointer/selection-autoscroll.ts` 按 50ms 一行继续滚动，`scrollTranscript` 的单行步长与「是否真的滚动」返回值是它的节奏与停止信号——滚到缓冲头/尾、指针回到窗口内、释放、Esc 与退出都会停表。上下边界不对称：窗口下方有 footer，`row > windowRows` 就是越界；窗口首行就是屏幕首行，终端最小只报到第 1 行，向上越界只能用「停在首行且本次拖拽到过更下方」推断。滚动会换掉整个窗口，因此那一帧在重建窗口之后、合成之前按记录的原始指针重算选区头；越界期间鼠标列不生效，边界行整行选中。释放后原始指针被丢弃，高亮只按缓冲行跟随文本。
+指针到达窗口边界时由 `fullscreen/selection-autoscroll.ts` 按 50ms 一行继续滚动，`scrollTranscript` 的单行步长与「是否真的滚动」返回值是它的节奏与停止信号——滚到缓冲头/尾、指针回到窗口内、释放、Esc 与退出都会停表。上下边界不对称：窗口下方有 footer，`row > windowRows` 就是越界；窗口首行就是屏幕首行，终端最小只报到第 1 行，向上越界只能用「停在首行且本次拖拽到过更下方」推断。滚动会换掉整个窗口，因此那一帧在重建窗口之后、合成之前按记录的原始指针重算选区头；越界期间鼠标列不生效，边界行整行选中。释放后原始指针被丢弃，高亮只按缓冲行跟随文本。
 
 alternate screen 的生命周期收敛在 `setupTerminal` / `cleanup`：进入发生在首帧之前，退出按「停鼠标 → 停 bracketed paste → 离开 alternate screen → 显示光标 → 复位样式」顺序执行，正常退出、`Ctrl+C`/`Ctrl+D`、信号与前台更新前的收尾共用该路径。headless `--once` 不创建 terminal，因此不受影响。
 
@@ -708,9 +759,22 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/commands/agent-workflows/agent-workflow-command-handler.ts` | `AgentWorkflowCommandHandler`、`createBuiltInAgentWorkflowHandlers` | `/init`、`/review`：把工作流 prompt 作为普通用户消息提交 |
 | `src/commands/mcp-prompt-command-handler.ts` | `McpPromptCommandHandler` | `/<server>:<prompt> [args...]`：命中缓存的 prompt 目录后解析位置参数与 `key=value`，缺必填参数用 `choice` surface 逐项收集；取回 messages 后按序拼成单条用户消息（role 标签 + 非文本占位符 + 20,000 bytes 截断 marker），经 `host.assistant.submitUserMessage` 提交并写入 `metadata.mcpPrompt`。迟到取回结果只在本 handler 会话仍活跃时收尾 |
 | `src/commands/skill-invocation-command-handler.ts` | `SkillInvocationCommandHandler` | `/<skill-name> [arguments...]`，注入 enabled skill 指令为普通用户消息，并传递可选单 turn model profile ID |
-| `src/app/main.ts` | `run`、`createApp`（再导出） | TUI 进程入口：创建用户配置、MCP、debug、usage、hooks、observation 等进程级依赖并启动 app |
-| `src/app/create-app.ts` | `createApp` | 共享 app 装配与编排：一次模式选择、依赖装配、输入分发、agent/shell 生命周期、MCP 初始化、resize recovery、退出与终端交还 |
-| `src/app/ui/{mode,inline,fullscreen}.ts` | `selectUiMode`、`createInlineUi`、`createFullscreenUi` | 模式装配：有效模式选择、renderer、surface 呈现与高度预算、命令覆盖、收尾显示，以及 fullscreen 专属的浮层、视口与选区交互 |
+| `src/app/main.ts` | `run`、`createApp` | TUI 进程入口、有效模式判定与分派：创建用户配置、MCP、debug、usage、hooks、observation 等进程级依赖；配置值为 fullscreen 且 stdin/stdout 都是 TTY 才进入 alternate screen，否则退回 inline。判定与分派都早于终端初始化，运行期不重建外壳 |
+| `src/app/session-runtime.ts` | `createSessionRuntime`、`UiComponents`、`UiPorts`、`UiSurfaces`、`UiNotices`、`UiInteraction` | 唯一一份会话运行时：一个会话的 `AppContext`、命令面板、审批/提问、通知、后台任务收尾与 turn/shell 生命周期。不持有 renderer、不判断后端：绘制时机由运行时推动，绘制实现由外壳经 `ui` 端口按「绘制入口 + 三组后端能力」分组提供（`UiComponents`：`renderer` / `surfaces` / `notices` / `interaction`，装配期返回一次，运行期只取用 `renderer`）；该后端没有的能力直接不提供，而不是补空实现 |
+| `src/app/inline/app.ts` | `createInlineApp` | inline 外壳：单标签就地追加。终端、就地追加的 renderer、footer 面板预算、指针路由与退出收尾；不创建标签、整帧绘制器或任何 fullscreen 专属交互 |
+| `src/app/fullscreen/app.ts` | `createFullscreenApp` | fullscreen 外壳：多标签整帧接管。在上面的装配之外增加唯一整帧绘制器、标签注册表、标签栏交互、标签快照与跨标签通知；输入、指针与绘制只指向活动标签 |
+| `src/render-fullscreen/frame-painter.ts` | `createFullscreenFramePainter` | 整帧绘制与唯一 stdout 写入口：合成整帧、调差分产出写入序列并发出去，同时记住光标位置、帧版本与窗口行数供鼠标区域和视口滚动使用；可被多个会话的渲染器共用 |
+| `src/render-fullscreen/frame-diff.ts` | `createFrameDiffState`、`diffFrame`、`resetFrameDiffState` | 帧差分与写入序列生成：比对上一帧，只对变化行产出绝对定位写入并配对光标可见性；纯函数、不持有 stdout，因此差分行为可以脱离终端直接单测 |
+| `src/render-fullscreen/frame-layout.ts` | `renderFullscreenFrameLayout`、`composeFullscreenFrame`、`TAB_BAR_ROWS`、`MIN_TRANSCRIPT_ROWS` | 整帧布局：标签栏首行、会话窗口、footer 与浮层的高度分配和合成；页面与视图端口的可用行数都从这里扣减标签栏 |
+| `src/render-fullscreen/app-renderer.ts` | `createFullscreenAppRenderer`、`FullscreenAppRenderer` | fullscreen 门面：持有本会话的视图状态（行缓冲、视口、投影缓存、运行期通道、选区）并推进到唯一绘制器，同时提供视口滚动与选区端口；契约独立于 inline，用 `FullscreenRenderState` 并允许「非活动标签不产出帧」的 null |
+| `src/render-fullscreen/overlay/` | `renderFrameOverlay`、`sessionPopoverTakesFocus`、`renderStatusLinePopover`、`renderContextPopover`、`renderNoticePopover` | 整帧浮层的组合入口：标签栏浮层与会话浮层收敛成「一个矩形 + 一组命中区域」，选择规则（标签栏优先、空列表与命令面板的门控）只在这里；各渲染器只负责自己那份几何与语义位，帧层不按来源或种类分支 |
+| `src/render-fullscreen/tab-bar/` | `renderTabStrip`、`renderTabOverlay`、`TAB_BAR_OWNER` | 标签栏首行渲染（等宽槽位、只用前景色表达的活动/等待确认/运行中/未读状态、按 demo 校准的三档底色（活动着色 / 运行中常规 / 空闲凹陷）与中性亮带、窄终端降级）与标签浮层（`⋯` 下拉列表、通栏关闭确认）；只产出文本与屏幕绝对区域，不持有状态 |
+| `src/app/fullscreen/tabs/` | `TabRegistry`、`createTabBarController` | 标签注册表（有序集合、唯一活动标签、未读）与标签栏交互（点击/滚轮/关闭确认/`Esc` 只关闭自身浮层）；标签生命周期事务留在外壳，session 归属由外壳按运行时现值扫描，注册表不存镜像 |
+| `src/app/fullscreen/modal/` | `StatusLinePopoverController`、`ContextPopoverController`、`SessionPickerController` | 仅 fullscreen 注入输入优先级链的浮层状态：status line 菜单（选项来自既有模型通道，提交语义与 `/model`、`Ctrl+T` 一致）、只读 context 用量卡、会话切换列表；三者互斥，只被 `fullscreen/ui.ts` 创建并作为消费者接入 |
+| `src/app/{inline,fullscreen}/ui.ts` | `createInlineUiComponents`、`createFullscreenUiComponents` | 本后端的 UI 装配（`UiComponents`）：各自建立渲染器与绘制协调器，并声明自己的 surface 预算、命令覆盖与专属交互；两者互不引用 |
+| `src/app/render-projection.ts` | `createSessionRenderState`、`resolveRenderOwner`、`hasTimedActivity` | 会话投影：owner 判定、footer surface 派生、主会话驻留快照同步。两种后端读同一份，后端专属字段不在这里出现 |
+| `src/app/inline/render-coordinator.ts` | `createInlineRenderCoordinator` | inline 绘制协调：取投影、调就地追加入口、把 footer 命中区域交给指针路由。没有视口、标签栏与整帧概念 |
+| `src/app/fullscreen/render-coordinator.ts` | `createFullscreenRenderCoordinator`、`ViewportScrollPort` | fullscreen 绘制协调：整帧发布、屏幕绝对命中区域、标签快照与 hover 身份、会话视口滚动与 resize 恢复。标签快照与视口是必选输入，不是可选能力 |，各自提供 renderer、surface 呈现与高度预算、命令覆盖、收尾显示，fullscreen 侧另有浮层、视口与选区交互。两者不再实现同一个接口 |
 | `src/app/assistant-turn-runner.ts` | `runAssistantTurn` | 把普通 turn 的 agent 回调翻译为 app 状态变化和 transcript 追加 |
 | `src/app/subagent-view-controller.ts` | `SubagentViewController` | Ctrl+O subagent 会话窗口：按 runId 过滤主 transcript 的只读全屏投影、↑/↓ 循环切换、Esc 关闭不中断父 turn、状态行与 draft 尾部投影 |
 | `src/app/command/command-host.ts` | `createCommandHost` | 在 app 组合根装配完整 `CommandHostApp`，并导出共享的 status/copy projection helper |
@@ -766,7 +830,7 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/tools/bash-command-runner.ts` | `runBashCommand` | 非交互 bash 执行核心，默认无固定 timeout，支持显式 timeout、abort 和输出截断；供 bash 工具与 shell 模式共用 |
 | `src/tools/shell-transcript-record.ts` | `createShellRecord`、`formatShellCommandLine` | shell record 构造与命令行文本：`$ <command>[ [local]]` 是 record 首行与运行期 echo 的唯一来源 |
 | `src/skills/skill-manager.ts` | `createSkillManager`、`listSkills`、`listCatalog`、`loadSkill`、`saveSkillStates` | 合并 skill discovery、启用状态与 model override，暴露一致 enabled catalog |
-| `src/render/app-renderer.ts` | `DefaultAppRenderer`、`createAppRenderer`、`sanitizePendingDisplayText` | inline 渲染门面：实现共享 `AppRenderer` 契约，并按固定顺序组合 transcript 投影、运行期投影与快照帧，统一 footer 局部重绘、记录追加和清屏重绘 |
+| `src/render/app-renderer.ts` | `DefaultAppRenderer`、`InlineAppRenderer`、`createAppRenderer`、`sanitizePendingDisplayText` | inline 渲染门面：实现 inline 自己的绘制契约（每次调用都写出一个 footer 帧，没有「本帧不可见」语义），并按固定顺序组合 transcript 投影、运行期投影与快照帧 |
 | `src/render/transcript-renderer.ts` | `renderTranscriptLines`、`renderTranscriptBlocks`、`createSubagentAppendRenderState`、`filterParallelSubagentRecords`、`filterPendingSubagentToolCallRecords`、`trackParallelSubagentRecords`、`rebuildSubagentAppendState` | 稳定 records → block：tool pair 聚合、subagent run 分组、role dispatch、record 展示净化与子 Agent 增量 append 状态 |
 | `src/render/live/streaming-renderer.ts` | `StreamingLiveRenderer` | assistant 正文/reasoning 运行期投影：稳定前缀增量确定、`finalizeRecord` 补写、footer 尾部注入与 destructive 快照重算 |
 | `src/render/live/shell-renderer.ts` | `ShellLiveRenderer`、`ShellLiveOutputState`、`scanShellLiveOutput`、`takeShellStableContent`、`renderShellCompletionContent` | shell 运行期投影：命令行 echo、稳定整行增量确定、completion 补写、offload 分歧处理与扫描状态 |
@@ -781,6 +845,7 @@ renderer 只理解这些 surface kind，不理解具体命令、tool approval、
 | `src/render-fullscreen/pages/mcp-page.ts` | `renderMcpPage`、`mcpPageBodyHeight` | `/mcp` 整屏页面：标题/规则/副标题/栏头外壳、总览与清单的分栏和只读右栏、server 表单定宽标签列与真实光标行内编辑、窗口化列表、问题列表折行与极小终端降级 |
 | `src/render-fullscreen/pages/memory-page.ts` | `renderMemoryPage`、`memoryPageBodyHeight` | `/memory` 整屏页面：列表层主从双栏与全文预览、详情层 `正文` 标签/可见行区间/`PgUp/PgDn` 滚动、catalog 表单的段落字段与真实光标、空态与极小终端降级 |
 | `src/render-fullscreen/pages/skills-page.ts` | `renderSkillsPage`、`skillsPageBodyHeight` | `/skills` 整屏页面：标题计数与策略说明外壳、五列表格与焦点 skill 预览的分栏、窄屏三列与堆叠预览、可见区间、键位提示降级、空态与极小终端降级 |
+| `src/render-fullscreen/pages/`（入口） | `renderPageSurface`、`isPageSurface`、`isPagePresentation`、`pageSurfaceBodyHeight` | 页面分派与判定：按 kind 选渲染器，审批阅读页作为 `choice` 变体在 kind 分派之前收口；呈现方式与主体预算都从同一个判定派生 |
 | `src/render-fullscreen/pages/page.ts` | `createPageLayout`、`renderPageTitle`、`pageHeading`、`pageAlignRow`、`pageJoinColumns`、`resolveStackedListLayout`、`clipPreviewRows`、`PAGE_PREVIEW_INDENT` | 整屏页面共享外壳与列排版：固定行号、标题/栏头/双栏拼接，以及「列表窗口 + 堆叠预览行数」与「预览裁剪 + 剩余行数」两份推导——`/skills`、`/hooks`、`/memory` 读同一份，缩进按页传参 |
 | `src/render-fullscreen/pages/hooks-page.ts` | `renderHooksPage`、`hooksPageBodyHeight` | `/hooks` 整屏页面：标题计数与保存说明外壳、事件/条目列表与焦点摘要的分栏、窄屏堆叠摘要与可见区间、命令正文窗口与真实光标行内编辑、状态行优先级与极小终端降级 |
 | `src/render-fullscreen/pages/tasks-page.ts` | `renderTasksPage`、`tasksPageBodyHeight` | `/tasks` 整屏页面：标题计数与快照副标题外壳、宽屏任务列表与焦点摘要分栏、窄屏单栏与可见区间、详情层的摘要/命令/日志窗口与尾部保留、停止确认警示行与极小终端降级 |

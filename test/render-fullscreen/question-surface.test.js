@@ -8,7 +8,7 @@ const {DEFAULT_RENDER_PREFERENCES} = require('../../src/config/app-settings-conf
 const {colorBackground} = require('../../src/render/colors');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
 const {renderChoiceSurface} = require('../../src/render/footer/choice-surface/renderer');
-const {createPointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
+const {PointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
 const {PointerRouter} = require('../../src/app/pointer/pointer-router');
 const {createFullscreenAppRenderer} = require('../../src/render-fullscreen/app-renderer');
 const {MIN_TRANSCRIPT_ROWS, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
@@ -62,7 +62,7 @@ test('question surface is full-width, borderless, and keeps transcript rows', ()
   const wide = renderFullscreenFrameLayout(createState(createSurface(), {footerInteractionId: 'user-question', width: 120}));
 
   assert.ok(layout.windowRows >= MIN_TRANSCRIPT_ROWS);
-  assert.equal(layout.windowRows + layout.footer.lines.length, 24);
+  assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, 24);
   assert.equal(layout.overlay, undefined);
   assert.ok(layout.footer.lines.length <= layout.rows - MIN_TRANSCRIPT_ROWS);
   assert.doesNotMatch(text, /╭/);
@@ -88,7 +88,7 @@ test('question surface is full-width, borderless, and keeps transcript rows', ()
   assert.ok(stripAnsi(selectedLine).startsWith('  ▌'));
   assert.ok(selectedLine.includes(selectionPrefix));
   assert.equal(normalLine.includes(selectionPrefix), false);
-  assert.equal(wide.windowRows + wide.footer.lines.length, 24);
+  assert.equal(wide.tabBarLines.length + wide.windowRows + wide.footer.lines.length, 24);
   assert.ok(wide.windowRows >= MIN_TRANSCRIPT_ROWS);
 });
 
@@ -175,11 +175,11 @@ test('narrow and tiny question surfaces degrade without overflowing', () => {
   const narrow = renderFullscreenFrameLayout(createState(createSurface(), {width: 24, rows: 24}));
   assert.equal(narrow.footer.lines.length, 1);
   assert.match(stripAnsi(narrow.footer.lines[0]), /窗口太小/u);
-  assert.ok(narrow.windowRows >= 23);
+  assert.ok(narrow.windowRows >= 22);
 
   const small = renderFullscreenFrameLayout(createState(createSurface(), {rows: 8}));
   assert.ok(small.windowRows >= MIN_TRANSCRIPT_ROWS);
-  assert.equal(small.windowRows + small.footer.lines.length, 8);
+  assert.equal(small.tabBarLines.length + small.windowRows + small.footer.lines.length, 8);
 });
 
 test('mouse wheel scrolls transcript while the question surface is active', () => {
@@ -190,7 +190,7 @@ test('mouse wheel scrolls transcript while the question surface is active', () =
     bannerContext: {cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: {columns: 80, rows: 24}, mode: 'current terminal'},
     ...state
   });
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   const calls = {viewport: 0, question: 0};
 
   registry.register({

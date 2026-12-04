@@ -16,7 +16,7 @@ import {renderQuestionSurface} from './choice-surface/question';
 import {renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY} from './scroll-bottom-slot';
 import {clampStatusSurfaceLines, renderFullscreenStatusSurface} from './status-surface';
 
-import type {FooterLayout, RenderState} from '../../types/render';
+import type {FooterLayout, FullscreenRenderState} from '../../types/render';
 
 type FullscreenFooterSurfaceOptions = {
   footerBudget: number; // frame 已按 transcript 保底扣除后的 footer 最大行数。
@@ -36,7 +36,7 @@ export type FullscreenFooterSurface = {
  * `renderCommandSurface`，普通输入态则回退到 fullscreen composer。
  */
 export function renderFullscreenFooterSurface(
-  state: RenderState,
+  state: FullscreenRenderState,
   options: FullscreenFooterSurfaceOptions
 ): FullscreenFooterSurface {
   if (state.commandSurface?.kind === 'choice' && state.commandSurface.variant === 'question-surface') {

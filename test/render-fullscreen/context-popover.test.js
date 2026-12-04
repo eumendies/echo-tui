@@ -47,7 +47,10 @@ test('the wide card puts the overview on the left and the composition table on t
   const lines = plainLines(result);
 
   assert.ok(result);
-  assert.equal(result.overlay.kind, 'blocking');
+  // 通栏接管：从第 1 列起整行覆盖，并压暗会话。
+  assert.equal(result.overlay.columnStart, 1);
+  assert.equal(result.overlay.takesFocus, true);
+  assert.equal(result.overlay.dimsTranscript, true);
   assert.equal(result.overlay.topRow + lines.length, 20);
   assert.ok(result.overlay.lines.every((line) => displayWidth(line) === safeRenderWidth(120)));
   assert.match(lines[1], /^  上下文占用 +Esc  $/);
@@ -155,7 +158,7 @@ test('the frame layout attaches the card to the composer and dims the transcript
   const layout = renderFullscreenFrameLayout(createState(), { popover: { owner: 'context-popover', snapshot: SNAPSHOT } });
   const closed = renderFullscreenFrameLayout(createState());
 
-  assert.equal(layout.overlay.kind, 'blocking');
+  assert.equal(layout.overlay.dimsTranscript, true);
   assert.equal(layout.overlay.topRow + layout.overlay.lines.length, layout.windowRows + 1);
   assert.equal(layout.windowRows, closed.windowRows);
   assert.deepEqual(layout.footer.lines.map(stripAnsi), closed.footer.lines.map(stripAnsi));
@@ -165,14 +168,17 @@ test('the frame layout attaches the card to the composer and dims the transcript
 });
 
 test('the composed frame replaces the covered rows with the card only', () => {
-  const layout = renderFullscreenFrameLayout(createState({ rows: 16 }), { popover: { owner: 'context-popover', snapshot: SNAPSHOT } });
+  // 内容区需要 16 行：标签栏另占整帧首行。
+  const layout = renderFullscreenFrameLayout(createState({ rows: 17 }), { popover: { owner: 'context-popover', snapshot: SNAPSHOT } });
   const windowLines = Array.from({ length: layout.windowRows }, () => '\x1b[31mold-row\x1b[0m');
   const frame = composeFullscreenFrame(windowLines, layout);
 
-  assert.equal(frame.length, 16);
-  assert.equal(frame[layout.overlay.topRow], `\x1b[0m${layout.overlay.lines[0]}\x1b[0m`);
-  assert.match(frame[layout.overlay.topRow - 1], /old-row/);
-  assert.match(frame[layout.overlay.topRow + 1], /上下文占用/);
+  assert.equal(frame.length, 17);
+  // 浮层行号相对标签栏以下的内容区，合成整帧时帧层负责加上标签栏占用行。
+  const offset = layout.tabBarLines.length;
+  assert.equal(frame[offset + layout.overlay.topRow], `\x1b[0m${layout.overlay.lines[0]}\x1b[0m`);
+  assert.match(frame[offset + layout.overlay.topRow - 1], /old-row/);
+  assert.match(frame[offset + layout.overlay.topRow + 1], /上下文占用/);
 });
 
 test('a command surface suppresses the card because it has no status line entry', () => {

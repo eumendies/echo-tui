@@ -467,7 +467,8 @@ export type TranscriptSessionDeleteResult =
     }
   | {
       ok: false; // 表示没有完成删除，任何成功路径之外均不得视为目标已移除。
-      reason: 'current' | 'failed' | 'missing'; // 区分当前会话保护、I/O 失败和目标已不存在或不属于当前 cwd。
+      // 区分当前会话保护、被其他标签持有、I/O 失败和目标已不存在或不属于当前 cwd。
+      reason: 'current' | 'failed' | 'in-use' | 'missing';
       error?: string; // 仅 I/O 失败时携带的脱敏用户可见原因。
     };
 

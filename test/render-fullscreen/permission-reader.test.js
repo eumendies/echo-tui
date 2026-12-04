@@ -8,11 +8,18 @@ const {renderFooterLayout} = require('../../src/render/footer');
 const {surfaceScrollDomain, surfaceScrollMetrics} = require('../../src/render/footer/surface-metrics');
 const {
   PERMISSION_READER_CHROME_ROWS,
+  permissionReaderBodyHeight,
   permissionReaderBodyWidth,
   projectPermissionReaderRows,
   renderPermissionReaderCard
 } = require('../../src/render/footer/choice-surface/reader');
 const {renderPermissionReaderPage} = require('../../src/render-fullscreen/footer/choice-surface/permission');
+const {
+  isPagePresentation,
+  isPageSurface,
+  pageSurfaceBodyHeight,
+  renderPageSurface
+} = require('../../src/render-fullscreen/pages');
 const {MIN_TRANSCRIPT_ROWS, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
 const {renderCommandSurface} = require('../../src/render/footer/command-surfaces');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
@@ -101,7 +108,7 @@ test('reader frame has no transcript window and stamps reader regions', () => {
 
   assert.equal(layout.windowRows, 0);
   assert.ok(layout.windowRows < MIN_TRANSCRIPT_ROWS);
-  assert.equal(layout.footer.lines.length, 24);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
   assert.equal(layout.overlay, undefined);
   assert.deepEqual(
     layout.footer.regions.map((region) => `${region.kind}:${region.owner}:${region.target.pane}`),
@@ -173,4 +180,24 @@ test('inline footer layout dispatches the reader card and reads preview scroll',
   for (const line of layout.lines) {
     assert.ok(displayWidth(stripAnsi(line)) <= safeRenderWidth(80));
   }
+});
+
+test('the page dispatcher renders the reader variant and keeps its preview scroll domain', () => {
+  const surface = createSurface();
+  const page = renderPageSurface(surface, {
+    width: 100,
+    rows: 20,
+    theme,
+    view: {focusedPane: 'list', scroll: {preview: 10, content: 0}}
+  });
+  const direct = renderPermissionReaderPage(surface, {width: 100, rows: 20, theme, scroll: 10});
+
+  // 同一个入口、同一份滚动域：页面分派不改变任何一行。
+  assert.deepEqual(page, direct);
+  // 阅读页不是独立 kind：kind 分派表里没有 choice，呈现判定由变体补齐。
+  assert.equal(isPageSurface('choice'), false);
+  assert.equal(isPagePresentation(surface), true);
+  assert.equal(pageSurfaceBodyHeight(surface, 20), permissionReaderBodyHeight(20));
+  // 收起正文就退回 footer 面板，同一个 surface 不再按页面呈现。
+  assert.equal(isPagePresentation({...surface, messageExpanded: false}), false);
 });

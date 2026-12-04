@@ -68,14 +68,16 @@ test('the full-width model panel stays undimmed and uncovered transcript retains
   assert.match(lines[0], /\x1b\[48;5;236m/);
   const dimmed = dimTranscriptLine(windowLines[0], layout.transcriptDim);
   assert.notEqual(dimmed, windowLines[0]);
-  assert.equal(frame[0], dimmed);
-  assert.match(frame[topRow - 1], /\x1b\[31m\x1b\[38;2;104;14;14mleft/);
+  // 整帧首行是标签栏，内容区从其后开始；浮层行号相对内容区。
+  const offset = layout.tabBarLines.length;
+  assert.equal(frame[offset], dimmed);
+  assert.match(frame[offset + topRow - 1], /\x1b\[31m\x1b\[38;2;104;14;14mleft/);
   // 会话片段的背景取自 256 色（diff 增删行走 48;5），dim 只压前景、不改写背景。
-  assert.match(frame[topRow - 1], /\x1b\[48;5;44m\x1b\[38;2;144;214;220mright/);
-  assert.equal(frame[topRow], `\x1b[0m${lines[0]}\x1b[0m`);
+  assert.match(frame[offset + topRow - 1], /\x1b\[48;5;44m\x1b\[38;2;144;214;220mright/);
+  assert.equal(frame[offset + topRow], `\x1b[0m${lines[0]}\x1b[0m`);
 
   const closed = renderFullscreenFrameLayout(createState());
-  assert.deepEqual(composeFullscreenFrame(windowLines, closed).slice(0, closed.windowRows), windowLines);
+  assert.deepEqual(composeFullscreenFrame(windowLines, closed).slice(closed.tabBarLines.length, closed.tabBarLines.length + closed.windowRows), windowLines);
 });
 
 test('the effort card fills the safe width, including over empty lines', () => {
@@ -84,12 +86,12 @@ test('the effort card fills the safe width, including over empty lines', () => {
   const { topRow, lines } = layout.overlay;
   assert.equal(topRow + lines.length, layout.windowRows + 1);
   assert.equal(displayWidth(lines[0]), safeRenderWidth(state.width));
-  assert.equal(frame[topRow], `\x1b[0m${lines[0]}\x1b[0m`);
+  assert.equal(frame[layout.tabBarLines.length + topRow], `\x1b[0m${lines[0]}\x1b[0m`);
   assert.match(stripAnsi(lines[2]), /▌ medium/);
 
   const empty = composeFullscreenFrame([], layout);
-  assert.equal(empty[topRow - 1], '');
-  assert.equal(stripAnsi(empty[topRow]), stripAnsi(lines[0]));
+  assert.equal(empty[layout.tabBarLines.length + topRow - 1], '');
+  assert.equal(stripAnsi(empty[layout.tabBarLines.length + topRow]), stripAnsi(lines[0]));
 });
 
 test('selected and hovered rows use different bands', () => {
@@ -108,7 +110,7 @@ test('selected and hovered rows use different bands', () => {
 test('moving model focus moves the default bar and keeps providers aligned', () => {
   const { layout } = renderFrame(createState({rows: 22}), {...POPOVER, selectedIndex: 2});
   const [, ...regions] = layout.overlayRegions;
-  const rows = regions.map((region) => layout.overlay.lines[region.rowStart - layout.overlay.topRow - 1]);
+  const rows = regions.map((region) => layout.overlay.lines[region.rowStart - layout.tabBarLines.length - layout.overlay.topRow - 1]);
   assert.equal(stripAnsi(layout.overlay.lines[0]).trim(), '');
   assert.match(stripAnsi(layout.overlay.lines[1]), /选择模型 +Esc/);
   assert.equal(stripAnsi(layout.overlay.lines[2]).trim(), '');
@@ -212,10 +214,10 @@ test('menu hits are limited to the card option rows and columns', () => {
   const { topRow, lines } = layout.overlay;
 
   assert.deepEqual(backdrop.target, { kind: 'popover', action: 'dismiss' });
-  assert.equal(backdrop.rowStart, 1);
+  assert.equal(backdrop.rowStart, 1 + layout.tabBarLines.length);
   assert.equal(backdrop.rowEnd, 12);
   assert.deepEqual(items.map((region) => region.target.index), [0, 1, 2]);
-  assert.deepEqual(items.map((region) => region.rowStart), [topRow + 2, topRow + 3, topRow + 4]);
+  assert.deepEqual(items.map((region) => region.rowStart), [topRow + 2, topRow + 3, topRow + 4].map((row) => row + layout.tabBarLines.length));
   assert.equal(items.every((region) => region.space === 'screen'), true);
   assert.equal(items.every((region) => region.hover === 'highlight'), true);
   assert.equal(items.every((region) => region.columnStart === 1), true);
@@ -253,11 +255,12 @@ test('only an overflowing menu with mouse enabled exposes a wheel region for the
   for (const popover of [POPOVER, EFFORT_POPOVER]) {
     for (const [overflows, mouseInteractionEnabled] of [[true, true], [true, false], [false, true]]) {
       const snapshot = overflows ? {...popover, items} : popover;
-      const {overlay, overlayRegions} = renderFullscreenFrameLayout(createState({mouseInteractionEnabled}), {popover: activePopover(snapshot)});
+      const layout = renderFullscreenFrameLayout(createState({mouseInteractionEnabled}), {popover: activePopover(snapshot)});
+      const {overlay, overlayRegions} = layout;
       assert.deepEqual(overlayRegions.filter((region) => region.kind === 'wheel'), overflows && mouseInteractionEnabled ? [{
         kind: 'wheel', space: 'screen', owner: 'status-line-popover', target: {pane: 'popover'},
-        rowStart: overlay.topRow + 1,
-        rowEnd: overlay.topRow + overlay.lines.length,
+        rowStart: overlay.topRow + 1 + layout.tabBarLines.length,
+        rowEnd: overlay.topRow + overlay.lines.length + layout.tabBarLines.length,
         columnStart: 1,
         columnEnd: safeRenderWidth(80)
       }] : []);
@@ -265,13 +268,13 @@ test('only an overflowing menu with mouse enabled exposes a wheel region for the
   }
 });
 
-test('a one-column, one-row window drops decoration but still offers the selected option', () => {
-  const { frame, layout } = renderFrame(createState({rows: 2, width: 2}), POPOVER);
-  assert.equal(frame.length, 2);
+test('a one-column window row drops decoration but still offers the selected option', () => {
+  const { frame, layout } = renderFrame(createState({rows: 3, width: 2}), POPOVER);
+  assert.equal(frame.length, 3);
   assert.equal(layout.overlay.lines.length, 1);
   assert.equal(displayWidth(layout.overlay.lines[0]), 1);
   assert.deepEqual(layout.overlayRegions.filter((region) => region.target.action === 'select').map((region) => region.target.index), [1]);
-  assert.equal(layout.overlayRegions.find((region) => region.kind === 'wheel')?.rowStart, 1);
+  assert.equal(layout.overlayRegions.find((region) => region.kind === 'wheel')?.rowStart, layout.tabBarLines.length + 1);
   assert.equal(layout.overlay.topRow + layout.overlay.lines.length, layout.windowRows);
 });
 
@@ -423,7 +426,7 @@ test('both pickers touch the composer without moving it and restore any covered 
       const {topRow, lines} = layout.overlay;
 
       assert.equal(layout.windowRows, closed.windowRows);
-      assert.equal(topRow + lines.length, composerTop);
+      assert.equal(topRow + lines.length + layout.tabBarLines.length, composerTop);
       assert.equal(frame[composerTop - 1], `\x1b[0m${lines.at(-1)}\x1b[0m`);
       assert.deepEqual(frame.slice(composerTop, -1), closedFrame.slice(composerTop, -1));
       assert.deepEqual(composeFullscreenFrame(windowLines, closed), closedFrame);

@@ -41,11 +41,13 @@ test('the card sits in the bottom-right corner of the transcript window', () => 
   const {layout, frame} = renderFrame(state);
   const {overlay} = layout;
 
-  assert.equal(overlay.kind, 'floating');
+  // 通知只覆盖显示：不接管焦点（选区与视口滚轮照常可用），也不压暗会话。
+  assert.equal(overlay.takesFocus, false);
+  assert.equal(overlay.dimsTranscript, false);
   assert.equal(overlay.topRow + overlay.lines.length, layout.windowRows);
   assert.equal(overlay.columnStart + displayWidth(overlay.lines[0]) - 1, safeRenderWidth(state.width));
   // 卡片不改变 footer 行数、窗口高度与光标可见性。
-  assert.equal(layout.windowRows + layout.footer.lines.length, layout.rows);
+  assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, layout.rows);
   assert.equal(layout.overlayRegions.length, 0);
   assert.equal(layout.transcriptDim, undefined);
   assert.equal(layout.footer.showCursor, true);
@@ -55,7 +57,7 @@ test('the card sits in the bottom-right corner of the transcript window', () => 
   assert.match(stripAnsi(overlay.lines[2]), /▌   已写入剪贴板。/);
   assert.match(stripAnsi(overlay.lines[3]), /^ +$/);
   // 帧里卡片左侧仍是会话内容。
-  assert.match(stripAnsi(frame[overlay.topRow + 1]), /^left-content-padding/);
+  assert.match(stripAnsi(frame[layout.tabBarLines.length + overlay.topRow + 1]), /^left-content-padding/);
 });
 
 test('the notice card never dims, moves or rewrites the surrounding transcript', () => {
@@ -66,10 +68,12 @@ test('the notice card never dims, moves or rewrites the surrounding transcript',
 
   assert.equal(withCard.layout.windowRows, without.layout.windowRows);
   assert.deepEqual(withCard.layout.footer.lines, without.layout.footer.lines);
+  // 浮层矩形相对标签栏以下的内容区，整帧把标签栏算在最前面。
+  const top = withCard.layout.tabBarLines.length;
   for (let row = 0; row < without.layout.windowRows; row += 1) {
     const covered = row >= overlay.topRow && row < overlay.topRow + overlay.lines.length;
-    assert.equal(withCard.frame[row], covered ? withCard.frame[row] : without.frame[row], `row ${row}`);
-    assert.ok(stripAnsi(withCard.frame[row]).startsWith('left-content-padding'), `row ${row}`);
+    assert.equal(withCard.frame[top + row], covered ? withCard.frame[top + row] : without.frame[top + row], `row ${row}`);
+    assert.ok(stripAnsi(withCard.frame[top + row]).startsWith('left-content-padding'), `row ${row}`);
   }
 });
 

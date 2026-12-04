@@ -42,10 +42,10 @@ test('a page surface takes the whole frame and leaves no transcript window', () 
   const layout = renderFullscreenFrameLayout(createState({commandSurface: RESUME}));
 
   assert.equal(layout.windowRows, 0);
-  assert.equal(layout.footer.lines.length, 20);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
   assert.equal(layout.overlayRegions.length, 0);
   assert.equal(layout.footer.showCursor, false);
-  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+  assert.deepEqual(composeFullscreenFrame([], layout), [...layout.tabBarLines, ...layout.footer.lines]);
 });
 
 test('the page stamps footer-relative pointer regions from its own layout', () => {

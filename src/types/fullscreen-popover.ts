@@ -21,14 +21,14 @@ export type ListPopoverSnapshot = {
 
 /** 瞬态通知浮层：只覆盖显示，不参与输入仲裁、指针命中与 transcript 记录。 */
 export type NoticePopoverSnapshot = {
-  kind: 'notice'; // 与菜单浮层区分：合成方式、降焦与遮挡语义都不同。
+  kind: 'notice'; // 与菜单浮层区分：不接管焦点、不压暗会话，也不发布任何指针区域。
   level: NoticeLevel; // 决定卡片竖条、图标与驻留时长语义。
   text: string; // 卡片主行原始文本；渲染层负责净化、折行与截断。
   detail?: string; // 可选补充说明；只有在卡片还有行数时才绘制。
 };
 
 /**
- * 只读信息卡片：遮挡型但没有选项、提交与滚轮，整卡与遮罩共用同一个关闭语义。
+ * 只读信息卡片：通栏接管焦点但没有选项、提交与滚轮，整卡与遮罩共用同一个关闭语义。
  */
 export type ContextUsagePopoverSnapshot = {
   kind: 'context-usage'; // 供 fullscreen 帧布局选择浮层实现。

@@ -64,7 +64,7 @@ test('permission surface is full-width, borderless, and keeps transcript rows', 
   const text = plain(layout.footer).join('\n');
 
   assert.ok(layout.windowRows >= MIN_TRANSCRIPT_ROWS);
-  assert.equal(layout.windowRows + layout.footer.lines.length, 24);
+  assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, 24);
   assert.equal(layout.overlay, undefined);
   assert.doesNotMatch(text, /╭|╰|│|── command|── action/);
   assert.equal(layout.footer.lines.length <= 24 - MIN_TRANSCRIPT_ROWS, true);

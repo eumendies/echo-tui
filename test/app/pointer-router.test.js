@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const {createPointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
+const {PointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
 const {PointerRouter} = require('../../src/app/pointer/pointer-router');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 
@@ -103,7 +103,7 @@ function createHarness(options = {}) {
     setMouseTracking(mode) { this.mouse.push(mode); },
     requestCursorPosition() { calls.push('cpr'); return options.cursorPositionAvailable !== false; }
   };
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   const router = new PointerRouter({
     registry,
     requestRender: () => calls.push('render'),

@@ -304,10 +304,10 @@ test('the fullscreen frame hands the whole screen to the picker page', () => {
   });
 
   assert.equal(layout.windowRows, 0);
-  assert.equal(layout.footer.lines.length, 24);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
   assert.equal(layout.overlay, undefined);
   assert.equal(layout.overlayRegions.length, 0);
-  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+  assert.deepEqual(composeFullscreenFrame([], layout), [...layout.tabBarLines, ...layout.footer.lines]);
   // 页面自己的区域全部按 footer 相对行发布，owner 是当前指针消费者。
   assert.ok(layout.footer.regions.length > 0);
   assert.equal(layout.footer.regions.every((region) => region.owner === 'file-picker' && region.space === 'footer'), true);

@@ -6,7 +6,7 @@ const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {DEFAULT_RENDER_PREFERENCES} = require('../../src/config/app-settings-config');
 const {createTuiTheme} = require('../../src/config/theme-config');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
-const {createPointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
+const {PointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
 const {PointerRouter} = require('../../src/app/pointer/pointer-router');
 const {createFullscreenAppRenderer} = require('../../src/render-fullscreen/app-renderer');
 const {MIN_TRANSCRIPT_ROWS, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
@@ -68,7 +68,7 @@ test('fullscreen context surface is borderless, full-width, and preserves transc
   const {layout, text, lines} = renderPlain(createSurface(), {width: 100, rows: 22});
 
   assert.ok(layout.windowRows >= MIN_TRANSCRIPT_ROWS);
-  assert.equal(layout.windowRows + layout.footer.lines.length, 22);
+  assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, 22);
   assert.ok(layout.footer.lines.length <= CONTEXT_SURFACE_MAX_ROWS);
   assert.equal(layout.overlay, undefined);
   assert.doesNotMatch(text, /╭|╮|╰|╯/u);
@@ -106,7 +106,7 @@ test('wide context surface joins overview and detail; narrow context stacks them
 });
 
 test('short context surface trims Memory and Skills before detail rows', () => {
-  const {text, lines} = renderPlain(createSurface(), {width: 40, rows: 12});
+  const {text, lines} = renderPlain(createSurface(), {width: 40, rows: 13});
 
   assert.match(text, /82K \/ 200K tokens/u);
   assert.match(text, /剩余 118K tokens/u);
@@ -149,7 +149,7 @@ test('context surface publishes no command wheel; transcript wheel stays on the 
     bannerContext: {cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: {columns: 80, rows: 24}, mode: 'current terminal'},
     ...state
   });
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   const calls = [];
 
   registry.register({

@@ -25,6 +25,7 @@ type SelectionGeometry = {
   window: IndexedWindow; // 最近一帧的窗口切片与它在缓冲中的位置。
   columns: number; // 安全渲染宽度，列坐标的上界。
   rows: number; // 窗口行数，用于判定指针是否越出窗口边界。
+  topRow: number; // 窗口首行的屏幕 1-based 行号；标签栏占首行时为 2。
 };
 
 /**
@@ -41,7 +42,8 @@ class TranscriptSelectionController implements TranscriptSelectionPort {
     bufferLines: [],
     window: {lines: [], firstIndex: 0, committedCount: 0},
     columns: 0,
-    rows: 0
+    rows: 0,
+    topRow: 1
   };
 
   /** 同步本帧窗口几何；必须在合成整帧之前调用，否则拖拽会换算到旧窗口上。 */
@@ -75,10 +77,10 @@ class TranscriptSelectionController implements TranscriptSelectionPort {
       return null;
     }
 
-    // 窗口首行就是屏幕首行，指针无法真的越过去；只有「本次拖拽到过更下方又停在首行」
+    // 窗口首行之上只有标签栏，指针无法真的越过去；只有「本次拖拽到过更下方又停在首行」
     // 才能确定用户是在向上拖，否则在第一行横向选字也会被误判成向上越界。
     this.dragMaxRow = Math.max(this.dragMaxRow, row);
-    const edge = resolveSelectionEdge(row, this.geometry.rows, this.dragMaxRow);
+    const edge = resolveSelectionEdge(row, this.geometry.rows, this.geometry.topRow, this.dragMaxRow);
     this.dragPointer = {row, column};
     this.selection = {
       anchor: this.selection.anchor,
@@ -156,7 +158,8 @@ class TranscriptSelectionController implements TranscriptSelectionPort {
   /** 屏幕行 → 缓冲行；越界返回 null，用于判定「按下是否落在可选区间内」。 */
   private bufferLineAt(row: number): number | null {
     const {committedCount, firstIndex} = this.geometry.window;
-    const index = Math.floor(row) - 1;
+    // 屏幕 1-based 行号减去窗口首行行号，得到窗口内的 0-based 行。
+    const index = Math.floor(row) - this.geometry.topRow;
 
     if (index < 0 || index >= committedCount) {
       return null;
@@ -168,12 +171,13 @@ class TranscriptSelectionController implements TranscriptSelectionPort {
   /** 屏幕行 → 缓冲行并钳制到可选区间；窗口内没有已提交行时返回 null。 */
   private clampBufferLine(row: number): number | null {
     const {committedCount} = this.geometry.window;
+    const topRow = this.geometry.topRow;
 
     if (committedCount === 0) {
       return null;
     }
 
-    return this.bufferLineAt(Math.min(Math.max(1, Math.floor(row)), committedCount));
+    return this.bufferLineAt(Math.min(Math.max(topRow, Math.floor(row)), topRow + committedCount - 1));
   }
 
   /**
@@ -190,15 +194,15 @@ class TranscriptSelectionController implements TranscriptSelectionPort {
 /**
  * 指针相对会话窗口的越界意图；窗口高度未知时一律视为仍在窗口内。
  *
- * 上边界没有窗口外的行可以落笔：窗口首行即屏幕首行，终端最小只报到第 1 行，
- * 因此「向上越界」只能由「停在首行 + 到过更下方」推断。下边界是 footer，可以直接越界。
+ * 上边界只有标签栏，指针无法在那落笔；因此「向上越界」只能由「停在窗口首行 + 到过更下方」推断。
+ * 下边界是 footer，可以直接越界。
  */
-function resolveSelectionEdge(row: number, windowRows: number, dragMaxRow: number): TranscriptSelectionEdge {
-  if (row <= 1 && dragMaxRow > 1) {
+function resolveSelectionEdge(row: number, windowRows: number, topRow: number, dragMaxRow: number): TranscriptSelectionEdge {
+  if (row <= topRow && dragMaxRow > topRow) {
     return 'up';
   }
 
-  return windowRows > 0 && row > windowRows ? 'down' : null;
+  return windowRows > 0 && row > topRow + windowRows - 1 ? 'down' : null;
 }
 
 export {TranscriptSelectionController};

@@ -289,9 +289,9 @@ test('the fullscreen frame hands the whole screen to the diff page', () => {
   const layout = renderFullscreenFrameLayout(createState({commandSurface: createSurface()}));
 
   assert.equal(layout.windowRows, 0);
-  assert.equal(layout.footer.lines.length, 20);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
   assert.equal(layout.overlay, undefined);
-  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+  assert.deepEqual(composeFullscreenFrame([], layout), [...layout.tabBarLines, ...layout.footer.lines]);
 
   const clicks = layout.footer.regions.filter((region) => region.kind === 'click');
   assert.ok(clicks.length > 0);

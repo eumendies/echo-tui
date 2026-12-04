@@ -93,6 +93,8 @@ export type {
   CommandWorkspaceSwitchResult
 } from './host';
 
+export type {TranscriptSessionLoadOutcome} from './host';
+
 export type {
   CommandDeepseekBalanceInfo,
   CommandCodexUsageResult,

@@ -23,12 +23,14 @@ type AppScope = {
 };
 
 type AssistantTurnScope = {
+  cwd: string; // 本轮提交时的会话工作目录；hook 与诊断都以它为基准。
   interactionMode: InteractionMode; // 当前已应用用户消息的交互模式，等待中的引导不改变此事实。
   runtimeKind: 'tui' | 'headless'; // 回合是否属于交互式 TUI。
 };
 
 type AgentRunScope = {
   conversationKind: AgentConversationKind; // 当前运行是主对话、BTW 对话还是子 Agent。
+  cwd: string; // 本次运行的固定工作目录；随运行快照冻结，`/cd` 只影响之后的新运行。
   interactionMode: InteractionMode; // 父提交时固定的交互模式。
   subagent?: SubagentRunMetadata; // 子运行的稳定身份；主运行不设置。
 };

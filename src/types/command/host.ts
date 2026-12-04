@@ -172,6 +172,17 @@ export type CommandWorkspacePathResult =
     };
 
 /**
+ * 恢复历史会话的三种结局。
+ *
+ * 「目标已由别的标签持有」不是失败：多标签下只切换了焦点，调用方不能据此提示错误，
+ * 也不应停止当前标签的后台任务。布尔返回值无法区分这两种情况，因此单独建模。
+ */
+export type TranscriptSessionLoadOutcome =
+  | 'loaded' // journal 已重放并安装为当前会话。
+  | 'claimed' // 目标已由某个标签持有，只把焦点切了过去。
+  | 'failed'; // 读取失败或目标不存在，当前会话保持不变。
+
+/**
  * command handler 可用的受控 app 协议。
  * 每个域端口由 app/command 下的对应 factory 装配；handler 只应读取自身需要的端口。
  */
@@ -185,7 +196,7 @@ export type CommandHostApp = {
     clear(): void;
     forkSession(): TranscriptForkResult;
     getCurrentSessionId(): string | null; // 当前 app 持有写入 reference 的 session；未首次持久化时为空。
-    loadSession(sessionId: string): boolean;
+    loadSession(sessionId: string): TranscriptSessionLoadOutcome; // 恢复目标会话；已由别的标签持有时只切焦点。
     stopSessionTasks(sessionId: string | null): Promise<void>; // 停止离开会话的后台任务;无管理器或身份时立即返回。
     deleteSession(sessionId: string): TranscriptSessionDeleteResult; // 请求删除当前 cwd 中的非当前历史 session。
     append(record: TranscriptRecord): void;

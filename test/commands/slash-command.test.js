@@ -179,7 +179,7 @@ function createFakeHost(options = {}) {
       },
       loadSession(sessionId) {
         calls.loadedSessionIds.push(sessionId);
-        return true;
+        return 'loaded';
       },
       deleteSession(sessionId) {
         calls.deletedSessionIds.push(sessionId);

@@ -137,9 +137,9 @@ test('memory surface is dispatched as a whole-screen page', () => {
 
   const layout = renderFullscreenFrameLayout(createState({commandSurface: createUserListSurface()}));
   assert.equal(layout.windowRows, 0);
-  assert.equal(layout.footer.lines.length, 22);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
   assert.equal(layout.footer.showCursor, false);
-  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+  assert.deepEqual(composeFullscreenFrame([], layout), [...layout.tabBarLines, ...layout.footer.lines]);
 });
 
 test('memory page uses the shared shell rows and a localized subtitle', () => {

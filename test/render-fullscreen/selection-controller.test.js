@@ -14,6 +14,7 @@ function createController(overrides = {}) {
     window: {lines: BUFFER.slice(2), firstIndex: 2, committedCount: 3},
     columns: 40,
     rows: 3,
+    topRow: 1,
     ...overrides
   });
   return controller;
@@ -95,7 +96,8 @@ test('scrolling while the pointer is outside re-clamps the head to the new bound
     bufferLines: BUFFER,
     window: {lines: BUFFER.slice(1, 4), firstIndex: 1, committedCount: 3},
     columns: 40,
-    rows: 3
+    rows: 3,
+    topRow: 1
   });
   controller.resyncDragged();
 
@@ -115,7 +117,8 @@ test('buffer trimming shifts the selection by the dropped line count', () => {
     bufferLines: BUFFER.slice(2),
     window: {lines: ['ee'], firstIndex: 2, committedCount: 1},
     columns: 40,
-    rows: 1
+    rows: 1,
+    topRow: 1
   });
 
   assert.equal(controller.hasSelection(), true);

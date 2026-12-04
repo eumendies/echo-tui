@@ -111,7 +111,7 @@ class FilePickerController {
     const cwd = this.options.cwd();
     const loaded = loadDirectoryEntries(cwd, '');
     this.textPreviewCache.clear();
-    // 选择器是全新的会话视图：焦点回到列表、预览偏移归零，避免继承上一次的浏览位置。
+    // 选择器重新打开：焦点回到列表、预览偏移归零，避免继承上一次的浏览位置。
     this.options.viewPort.resetView();
     this.state = {
       currentDir: '',
