@@ -53,8 +53,8 @@ test('the card sits in the bottom-right corner of the transcript window', () => 
   assert.equal(layout.footer.showCursor, true);
   // 卡片上下各留一行底色，正文不贴边。
   assert.match(stripAnsi(overlay.lines[0]), /^ +$/);
-  assert.match(stripAnsi(overlay.lines[1]), /▌ ✓ 已复制 2 条消息/);
-  assert.match(stripAnsi(overlay.lines[2]), /▌   已写入剪贴板。/);
+  assert.match(stripAnsi(overlay.lines[1]), /^▌ 已复制 2 条消息/);
+  assert.match(stripAnsi(overlay.lines[2]), /^▌ 已写入剪贴板。/);
   assert.match(stripAnsi(overlay.lines[3]), /^ +$/);
   // 帧里卡片左侧仍是会话内容。
   assert.match(stripAnsi(frame[layout.tabBarLines.length + overlay.topRow + 1]), /^left-content-padding/);
@@ -123,6 +123,35 @@ test('narrow terminals shrink the card to the safe render width and wrap the tex
   assert.match(text, /复制选区失败/);
 });
 
+test('wrapped titles and details use the space after the rail without an icon column', () => {
+  const {overlay} = renderNoticePopover({
+    state: createState({width: 11}),
+    snapshot: {kind: 'notice', level: 'info', text: 'ABCDEFGH12345678', detail: 'abcdefgh12345678'},
+    windowRows: 4
+  });
+
+  assert.deepEqual(overlay.lines.map(stripAnsi), [
+    '▌ ABCDEFGH',
+    '▌ 12345678',
+    '▌ abcdefgh',
+    '▌ 12345678'
+  ]);
+  assert.equal(overlay.columnStart, 1);
+  for (const line of overlay.lines) assert.equal(displayWidth(line), safeRenderWidth(11));
+});
+
+test('a wide custom rail reserves its display width before the title and detail', () => {
+  const customTheme = createTuiTheme({footer: {focusBar: '界'}});
+  const {overlay} = renderNoticePopover({
+    state: createState({width: 11, theme: customTheme}),
+    snapshot: {kind: 'notice', level: 'warning', text: 'ABCDEFG', detail: '1234567'},
+    windowRows: 2
+  });
+
+  assert.deepEqual(overlay.lines.map(stripAnsi), ['界 ABCDEFG', '界 1234567']);
+  for (const line of overlay.lines) assert.equal(displayWidth(line), safeRenderWidth(11));
+});
+
 test('long text is truncated with an ellipsis instead of pushing the card wider', () => {
   const state = createState();
   const {overlay} = renderNoticePopover({
@@ -140,15 +169,32 @@ test('long text is truncated with an ellipsis instead of pushing the card wider'
 });
 
 test('levels pick their own accent without changing the card background', () => {
-  const backgrounds = new Set();
+  const coloredTheme = createTuiTheme({footer: {colors: {
+    success: [11, 22, 33],
+    accent: [44, 55, 66],
+    warning: [77, 88, 99],
+    danger: [110, 121, 132],
+    codeBackground: [10, 20, 30]
+  }}});
 
-  for (const [level, icon] of [['success', '✓'], ['info', '●'], ['warning', '!'], ['error', '✕']]) {
-    const {overlay} = renderNoticePopover({state: createState(), snapshot: {kind: 'notice', level, text: '提示'}, windowRows: 6});
-    const body = overlay.lines[1];
-    assert.match(stripAnsi(body), new RegExp(`▌ ${icon} 提示`));
-    backgrounds.add(body.slice(body.lastIndexOf('\x1b[48;5;'), body.lastIndexOf('\x1b[48;5;') + 12));
+  for (const [level, rgb] of [
+    ['success', '11;22;33'],
+    ['info', '44;55;66'],
+    ['warning', '77;88;99'],
+    ['error', '110;121;132']
+  ]) {
+    const {overlay} = renderNoticePopover({
+      state: createState({theme: coloredTheme}),
+      snapshot: {kind: 'notice', level, text: '提示', detail: '说明'},
+      windowRows: 6
+    });
+    for (const [index, text] of [[1, '提示'], [2, '说明']]) {
+      const row = overlay.lines[index];
+      assert.equal(stripAnsi(row).trimEnd(), `▌ ${text}`);
+      assert.ok(row.includes(`\x1b[38;2;${rgb}m▌\x1b[39m `), level);
+      assert.ok(row.startsWith('\x1b[48;2;10;20;30m'), level);
+    }
   }
-  assert.equal(backgrounds.size, 1);
 });
 
 test('control characters are stripped before rendering', () => {

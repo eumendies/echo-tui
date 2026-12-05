@@ -22,7 +22,7 @@ export type ListPopoverSnapshot = {
 /** 瞬态通知浮层：只覆盖显示，不参与输入仲裁、指针命中与 transcript 记录。 */
 export type NoticePopoverSnapshot = {
   kind: 'notice'; // 与菜单浮层区分：不接管焦点、不压暗会话，也不发布任何指针区域。
-  level: NoticeLevel; // 决定卡片竖条、图标与驻留时长语义。
+  level: NoticeLevel; // 决定卡片竖条颜色与驻留时长语义。
   text: string; // 卡片主行原始文本；渲染层负责净化、折行与截断。
   detail?: string; // 可选补充说明；只有在卡片还有行数时才绘制。
 };
