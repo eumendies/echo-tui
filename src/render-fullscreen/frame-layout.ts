@@ -56,8 +56,9 @@ export type FullscreenFrameLayout = {
   tabListColumn: number; // 溢出入口起始列（1-based）；标签下拉用它右对齐，0 表示没有入口。
   windowRows: number; // 会话窗口可用行数 = rows - 标签栏行数 - footer 行数。
   overlay?: FullscreenOverlay; // 浮层矩形；无浮层时不提供。
+  paintedPopover: ActiveFullscreenPopover | null; // 本帧实际合成的会话浮层；标签浮层、页面或未绘制时为 null。
   transcriptDim?: TranscriptDimPalette; // 仅选择面板打开时投影会话前景色，不修改行缓冲。
-  overlayRegions: PointerRegion[]; // 浮层区域（遮罩、菜单项、可选滚轮区域）；无浮层时为空。
+  overlayRegions: PointerRegion[]; // 浮层区域（遮罩、通知、菜单项、可选滚轮区域）；无浮层时为空。
 };
 
 export type FullscreenFrameLayoutOptions = {
@@ -116,6 +117,7 @@ export function renderFullscreenFrameLayout(state: FullscreenRenderState, option
       tabListColumn: tabBar.listColumn,
       windowRows: 0,
       ...(pageOverlay ? {overlay: pageOverlay.overlay} : {}),
+      paintedPopover: null,
       overlayRegions: offsetScreenRegions(pageOverlay?.regions ?? [], tabBarLines.length)
     };
   }
@@ -172,6 +174,7 @@ export function renderFullscreenFrameLayout(state: FullscreenRenderState, option
     tabListColumn: tabBar.listColumn,
     windowRows,
     ...(overlay ? {overlay} : {}),
+    paintedPopover: frameOverlay?.popover ?? null,
     ...(overlay?.dimsTranscript ? {transcriptDim: createTranscriptDimPalette(state.theme)} : {}),
     overlayRegions: offsetScreenRegions(frameOverlay?.regions ?? [], tabBarLines.length)
   };

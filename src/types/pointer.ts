@@ -41,6 +41,7 @@ export type PointerClickTarget =
   | {kind: 'transcript'; action: TranscriptAction; key?: string} // 会话窗口内控件。
   | {kind: 'popover'; action: 'dismiss'} // fullscreen 浮层：关闭遮罩。
   | {kind: 'popover'; action: 'select'; index: number} // fullscreen 浮层：选择某一项，index 必填。
+  | {kind: 'notice'; instance: number} // fullscreen 通知卡片：按代次识别被点击的通知。
   | {kind: 'tab'; action: TabPointerAction; id?: string}; // 标签栏与标签浮层：id 只在指向具体标签时提供。
 
 /** 可滚区域的语义目标：按栏位区分。 */
@@ -102,6 +103,9 @@ export type PointerFrame = {
   regions: PointerRegion[]; // 本帧全部区域；数组顺序即层级，后写者在上。
 };
 
+/** 指针处理的结果只用于处理异步失败；布尔值不像按键结果那样影响后续路由。 */
+export type PointerHandlerResult = boolean | void | Promise<boolean | void>;
+
 /**
  * 指针处理器：按语义目标执行动作。
  * `matches` 用于解析无法枚举的稳定身份（例如当前 command session），
@@ -110,8 +114,8 @@ export type PointerFrame = {
 export type PointerHandler = {
   id: string; // 处理器稳定身份。
   matches?: (owner: string) => boolean; // 按规则匹配动态 owner；精确 id 匹配优先于它。
-  handlePointer?: (target: PointerClickTarget, phase: 'hover' | 'activate') => void | Promise<void>; // 点击与 hover 入口。
-  handleWheel?: (target: PointerWheelTarget, direction: MouseWheelDirection) => void | Promise<void>; // 滚轮入口；命中已由身份解析决定，无需回报是否接受。
+  handlePointer?: (target: PointerClickTarget, phase: 'hover' | 'activate') => PointerHandlerResult; // 点击与 hover 入口。
+  handleWheel?: (target: PointerWheelTarget, direction: MouseWheelDirection) => PointerHandlerResult; // 滚轮入口；命中已由身份解析决定，返回值不改变路由。
   handleSelection?: (phase: PointerDragPhase, point: PointerDragPoint) => void; // 拖拽入口；只在命中可拖拽区域后按阶段派发。
 };
 

@@ -1,4 +1,5 @@
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
+import {sanitizeTerminalText} from '../../terminal/control-chars';
 import {blockText} from '../colors';
 import {charWidth, displayWidth, safeRenderWidth, splitGraphemes, stripAnsi, tabWidthAt} from '../layout';
 
@@ -372,8 +373,10 @@ function createSubagentRailLayout(width: number) {
 
 /** 外层 rail/prefix 与子 Agent标题使用专属色，其余工作内容统一弱化。 */
 function renderRailText(text: string, width: number, firstPrefix: string, continuationPrefix: string, theme: TuiTheme, maxLines: number | null = SUBAGENT_TEXT_MAX_DISPLAY_LINES, tone: 'title' | 'work' = 'work'): string[] {
+  // rail 同时接收历史记录、工作区路径和实时草稿；必须在换行与上色前净化外部原文。
+  const safeText = sanitizeTerminalText(text);
   const lines = renderPrefixedLines({
-    text: maxLines === null ? text : truncateDisplayText(text, maxLines),
+    text: maxLines === null ? safeText : truncateDisplayText(safeText, maxLines),
     width,
     firstPrefix,
     continuationPrefix

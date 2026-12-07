@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {AppContext} = require('../../src/app/state/app-context');
-const {ToolApprovalPrompt} = require('../../src/app/modal/tool-approval-prompt');
+const {ToolApprovalPrompt} = require('../../src/app/ui-controller/tool-approval-prompt');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {createSessionApprovalsStore} = require('../../src/persistence/session-approvals-store');

@@ -13,21 +13,21 @@ function createHarness(overrides = {}) {
   const calls = [];
   let localSurfaceActive = Boolean(overrides.localSurfaceActive);
   const userQuestion = overrides.userQuestion || {
-    hasActiveRequest: () => false,
+    isActive: () => false,
     handleEvent: () => calls.push('question')
   };
   const toolApproval = overrides.toolApproval || {
-    hasActiveRequest: () => false,
+    isActive: () => false,
     handleEvent: () => calls.push('approval'),
     toggleAllowAllForSession: () => calls.push('toggle-approval')
   };
   const filePicker = overrides.filePicker || {
-    hasActiveRequest: () => false,
+    isActive: () => false,
     handleEvent: () => calls.push('picker-event'),
     open: (index) => calls.push(`picker-open:${index}`)
   };
   const autoUpdate = overrides.autoUpdate || {
-    hasActiveRequest: () => false,
+    isActive: () => false,
     handleEvent: () => calls.push('auto-update-event')
   };
   const subagentView = overrides.subagentView || {
@@ -47,10 +47,10 @@ function createHarness(overrides = {}) {
     }
   };
   const resolver = new ActiveInputResolver([
-    {id: 'question', isActive: userQuestion.hasActiveRequest, handleEvent(event) { userQuestion.handleEvent(event); return true; }},
-    {id: 'approval', isActive: toolApproval.hasActiveRequest, handleEvent(event) { toolApproval.handleEvent(event); return true; }},
-    {id: 'picker', isActive: filePicker.hasActiveRequest, handleEvent(event) { filePicker.handleEvent(event); return true; }},
-    {id: 'auto-update', isActive: autoUpdate.hasActiveRequest, handleEvent(event) { autoUpdate.handleEvent(event); return true; }},
+    {id: 'question', isActive: userQuestion.isActive, handleEvent(event) { userQuestion.handleEvent(event); return true; }},
+    {id: 'approval', isActive: toolApproval.isActive, handleEvent(event) { toolApproval.handleEvent(event); return true; }},
+    {id: 'picker', isActive: filePicker.isActive, handleEvent(event) { filePicker.handleEvent(event); return true; }},
+    {id: 'auto-update', isActive: autoUpdate.isActive, handleEvent(event) { autoUpdate.handleEvent(event); return true; }},
     {id: 'subagent-view', isActive: subagentView.isActive, handleEvent: subagentView.handleEvent},
     {
       id: 'command',
@@ -137,7 +137,7 @@ function createHarness(overrides = {}) {
 test('InputEventController gives active modals and command sessions priority', async () => {
   const question = createHarness({
     userQuestion: {
-      hasActiveRequest: () => true,
+      isActive: () => true,
       handleEvent: () => question.calls.push('question')
     }
   });
@@ -212,7 +212,7 @@ test('InputEventController keeps the auto update prompt below other modals and c
   let pickerActive = true;
   const harness = createHarness({
     filePicker: {
-      hasActiveRequest: () => pickerActive,
+      isActive: () => pickerActive,
       handleEvent() {
         harness.calls.push('picker-event');
         pickerActive = false;
@@ -220,7 +220,7 @@ test('InputEventController keeps the auto update prompt below other modals and c
       open: () => harness.calls.push('picker-open')
     },
     autoUpdate: {
-      hasActiveRequest: () => true,
+      isActive: () => true,
       handleEvent: (event) => harness.calls.push(`auto-update:${event.type}`)
     }
   });
@@ -250,7 +250,7 @@ test('InputEventController lets a modal consume Esc before an active BTW command
   let questionActive = true;
   const harness = createHarness({
     userQuestion: {
-      hasActiveRequest: () => questionActive,
+      isActive: () => questionActive,
       handleEvent() {
         harness.calls.push('question');
         questionActive = false;
@@ -508,7 +508,7 @@ test('InputEventController routes @ to active surfaces before considering a pick
   for (const surface of ['userQuestion', 'toolApproval', 'filePicker', 'autoUpdate', 'command', 'localSurfaceActive']) {
     const harness = createHarness(surface === 'localSurfaceActive' ? {[surface]: true} : {
       [surface]: {
-        hasActiveRequest: () => true,
+        isActive: () => true,
         hasActiveSession: () => true,
         handleEvent: () => { harness.calls.push('surface'); },
         open: () => harness.calls.push('picker-open')
@@ -603,7 +603,7 @@ test('InputEventController keeps tool approval above the subagent view', () => {
   let viewEvents = 0;
   const harness = createHarness({
     toolApproval: {
-      hasActiveRequest: () => true,
+      isActive: () => true,
       handleEvent: () => harness.calls.push('approval'),
       toggleAllowAllForSession: () => harness.calls.push('toggle-approval')
     },

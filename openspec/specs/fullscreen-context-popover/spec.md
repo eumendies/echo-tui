@@ -98,7 +98,7 @@ context 用量浮层打开时，`Esc` SHALL 关闭浮层并消费该事件。其
 - **THEN** 浮层 SHALL NOT 改变任何内部焦点或提交动作
 
 ### Requirement: 与其它浮层和模态的优先级
-一帧内系统 SHALL 至多投影一个浮层。context 用量浮层 SHALL 在输入仲裁把它选为当前消费者时才投影；任何接管输入的消费者（工具审批、用户问题、文件选择、自动更新、命令会话、只读子 Agent 视图、模型调节面板、本地提示 surface）活跃时 SHALL NOT 投影该浮层。帧刷新前命中旧浮层区域的点击 SHALL NOT 交给已失效的浮层，也 SHALL NOT 穿透到下层控件。
+一帧内系统 SHALL 至多投影一个浮层。context 用量浮层 SHALL 在输入仲裁把它选为当前消费者时才投影；工具审批、用户问题、文件选择或自动更新等更高优先级的消费者接管输入时 SHALL NOT 投影该浮层。较低优先级的消费者仍活跃时 SHALL NOT 阻止已经获胜的浮层投影。帧刷新前命中旧浮层区域的点击 SHALL NOT 交给已失效的浮层，也 SHALL NOT 穿透到下层控件。
 
 浮层打开期间助手回合 SHALL 照常运行与重绘；打开或关闭该浮层 SHALL NOT 中断回合、清空 context usage 或追加 transcript 记录。
 

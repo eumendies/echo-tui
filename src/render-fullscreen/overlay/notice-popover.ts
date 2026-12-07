@@ -1,5 +1,5 @@
 /**
- * 瞬时通知卡片：贴住会话窗口右下角，只覆盖显示，不参与输入与指针。
+ * 瞬时通知卡片：贴住会话窗口右下角，不参与输入仲裁；点击区域由浮层组合入口发布。
  *
  * 与 status line 菜单不同，卡片只占右侧列区间：左侧会话行由帧层按显示列截断后保留。
  * 空间不足时先丢上下内边距、再丢说明行、最后按行截断正文，主行文本永远优先。
@@ -95,7 +95,7 @@ export function renderNoticePopover(options: {
       topRow: windowRows - lines.length,
       columnStart: safeWidth - cardWidth + 1,
       lines,
-      // 通知只覆盖显示：不接管焦点（选区与视口滚轮照常可用），也不压暗会话。
+      // 通知不接管焦点（卡片以外可拖选、视口滚轮照常可用），也不压暗会话。
       takesFocus: false,
       dimsTranscript: false
     }

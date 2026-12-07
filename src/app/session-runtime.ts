@@ -17,11 +17,11 @@ import {createCommandRuntime} from './command/command-runtime';
 import {SurfaceViewStore} from './command/surface-view-store';
 import {createViewCommandPort} from './command/view-command-port';
 import {AppContext} from './state/app-context';
-import {FilePickerController} from './modal/file-picker-controller';
-import {ToolApprovalPrompt} from './modal/tool-approval-prompt';
-import {UserQuestionPrompt} from './modal/user-question-prompt';
+import {FilePickerController} from './ui-controller/file-picker-controller';
+import {ToolApprovalPrompt} from './ui-controller/tool-approval-prompt';
+import {UserQuestionPrompt} from './ui-controller/user-question-prompt';
 import {BtwConversationController} from './btw-conversation-controller';
-import {SubagentViewController} from './subagent-view-controller';
+import {SubagentViewController} from './ui-controller/subagent-view-controller';
 import {createToolApprovalReviewer} from './tool-approval/resolver';
 import {createSessionTitleGenerator} from './session-title-generator';
 import {createActiveInputRouting} from './active-input-resolver';
@@ -40,7 +40,7 @@ import type {UserConfigChange, UserConfigContext} from '../config/user-config-co
 import type {McpManager} from '../mcp/manager';
 import type {TranscriptStore} from '../types/transcript';
 import type {InputPorts} from './input-event-controller';
-import type {ModalPromptPort} from './modal/port';
+import type {UiInputController} from './ui-controller/ui-controller';
 import type {ActiveInputResolver, InputConsumer} from './active-input-resolver';
 import type {AssistantTurnSubmission} from './composer-submission-controller';
 import type {PointerHandlerRegistry} from './pointer/handler-registry';
@@ -120,7 +120,7 @@ type UiPorts = {
 
 /** 外壳注入的进程级依赖；运行时只装配会话内对象，不创建终端、store 或配置来源。 */
 type SessionRuntimeOptions = {
-  autoUpdate: ModalPromptPort; // 最低优先级更新 modal；检查与呈现时机由外壳的 activity tick 驱动。
+  autoUpdate: UiInputController<CommandSurface>; // 最低优先级更新 modal；检查与呈现时机由外壳的 activity tick 驱动。
   backgroundTasks: BackgroundTaskManager; // 进程级后台 bash 管理器；终态由外壳转发回本运行时。
   cwd: string; // 该标签的初始工作目录；运行期切换由 `AppContext.switchCwd` 在本实例内完成。
   exit: () => void; // 进程退出入口；命令面板与本地 surface 复用同一条收尾路径。
@@ -408,14 +408,17 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
       // command 区域的 owner 是当前 session 身份；只有它与 live consumer 一致时才可执行。
       matches: (owner) => activeInputResolver.getPointerConsumer()?.id === owner,
       handlePointer(target, phase) {
+        // 旧帧仍可拦截，但实时开关关闭后不能继续派发到审批等可选控件。
+        if (!appContext.isMouseInteractionEnabled()) return;
         const consumer = activeInputResolver.getPointerConsumer();
-        if (!consumer?.handlePointer || target.kind !== 'command') return;
-        settlePointerResult(consumer.handlePointer(target.target, phase === 'activate'));
+        if (!consumer?.handlePointer || consumer.canHandlePointer?.() === false || target.kind !== 'command') return;
+        settlePointerResult(consumer.handlePointer(target, phase));
       },
       handleWheel(target, direction) {
+        if (!appContext.isMouseInteractionEnabled()) return;
         const consumer = activeInputResolver.getPointerConsumer();
-        if (!consumer?.handleWheel || target.pane !== 'secondary') return;
-        settlePointerResult(consumer.handleWheel(target.pane, direction));
+        if (!consumer?.handleWheel || consumer.canHandleWheel?.() === false || target.pane !== 'secondary') return;
+        settlePointerResult(consumer.handleWheel(target, direction));
       }
     });
     interaction.registerPointerHandlers?.(sink);
@@ -589,7 +592,7 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
    * 输入空闲时长属于外壳的 key parser，由外壳叠加判定。
    */
   function canPresentAutoUpdate(): boolean {
-    if (renderer.currentOwner() !== 'main' || activeInputResolver.hasActiveExcept('auto-update')) {
+    if (renderer.currentOwner() !== 'main' || activeInputResolver.hasActiveExcept(options.autoUpdate.id)) {
       return false;
     }
 
@@ -633,7 +636,7 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
       risks.push('会停止该会话的后台任务');
     }
 
-    if (toolApproval.hasActiveRequest() || userQuestion.hasActiveRequest()) risks.push('有等待中的确认');
+    if (toolApproval.isActive() || userQuestion.isActive()) risks.push('有等待中的确认');
 
     const btwComposer = btwConversation.getComposer();
 
@@ -702,7 +705,7 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
     clearFooter: () => renderer.clearFooter(),
     drainNotices: () => notices.drain(),
     handleResize: renderer.handleResize,
-    isWaitingForUser: () => toolApproval.hasActiveRequest() || userQuestion.hasActiveRequest(),
+    isWaitingForUser: () => toolApproval.isActive() || userQuestion.isActive(),
     notifyNotice: (notice) => notices.notify(notice),
     // 终态通知只在当前会话身份下投递,清理期间与迟到回调都不得污染新会话。
     notifyBackgroundTaskSettled(view) {

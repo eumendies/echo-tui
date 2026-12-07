@@ -10,9 +10,10 @@ const { createFullscreenFramePainter } = require('../../src/render-fullscreen/fr
 const { ActiveInputResolver } = require('../../src/app/active-input-resolver');
 const { PointerHandlerRegistry } = require('../../src/app/pointer/handler-registry');
 const { PointerRouter } = require('../../src/app/pointer/pointer-router');
-const { StatusLinePopoverController } = require('../../src/app/fullscreen/modal/status-line-popover-controller');
-const { ContextPopoverController } = require('../../src/app/fullscreen/modal/context-popover-controller');
+const { StatusLinePopoverController } = require('../../src/app/fullscreen/ui-controller/status-line-popover-controller');
+const { ContextPopoverController } = require('../../src/app/fullscreen/ui-controller/context-popover-controller');
 const { INPUT_EVENTS } = require('../../src/input/event-types');
+const { createSurfaceFixtures } = require('../fixtures/command-surfaces');
 
 const theme = createTuiTheme({});
 const STATUS_LINE = { projectName: 'echo_tui', model: { kind: 'default', label: 'GPT-4o' }, mode: 'idle' };
@@ -203,7 +204,7 @@ test('a floating notice keeps transcript regions, selection highlight and the cu
   const output = createOutput();
   let notice = null;
   const renderer = createFullscreenAppRenderer(output, {getActivePopover() {
-    return notice ? {owner: 'notice-popover', snapshot: notice} : null;
+    return notice ? {owner: 'notice-popover', instance: 3, snapshot: notice} : null;
   }});
   const state = createState({rows: 20});
   renderer.renderInitial({bannerContext: {cwd: '/tmp', nodeVersion: 'v20', appVersion: '1', terminalSize: {columns: 80, rows: 20}, mode: 'x'}, ...state});
@@ -220,12 +221,15 @@ test('a floating notice keeps transcript regions, selection highlight and the cu
   notice = {kind: 'notice', level: 'success', text: '已复制 2 条消息', detail: '已写入剪贴板。'};
   const withNotice = renderer.render(state);
 
-  // 瞬态通知不发布区域，底层拖选与视口滚轮继续可用，输入光标保持可见。
+  // 通知只占卡片自身的点击区域，底层拖选区域与视口滚轮仍存在，输入光标保持可见。
   assert.deepEqual(
     withNotice.regions.filter((region) => region.owner === 'transcript-selection' || region.target.pane === 'transcript').length,
     withSelection.regions.filter((region) => region.owner === 'transcript-selection' || region.target.pane === 'transcript').length
   );
   assert.equal(withNotice.regions.some((region) => region.target.kind === 'popover'), false);
+  assert.deepEqual(withNotice.regions.filter((region) => region.owner === 'notice-popover').map((region) => region.target), [
+    {kind: 'notice', instance: 3}
+  ]);
 
   // 选区高亮仍然绘制：卡片之外的行保持选中底色。
   const rows = frameRows(output.writes);
@@ -235,9 +239,258 @@ test('a floating notice keeps transcript regions, selection highlight and the cu
   assert.equal(Math.max(...[...rows.keys()]), 20);
 });
 
+test('notice card captures clicks above transcript selection but leaves outside selection and wheel intact', () => {
+  const popover = {owner: 'custom-notice', instance: 12, snapshot: {kind: 'notice', level: 'info', text: '卡片', detail: '说明'}};
+  const renderer = createFullscreenAppRenderer(createOutput(), {getActivePopover: () => popover});
+  const state = createState({rows: 20});
+  const registry = new PointerHandlerRegistry();
+  const calls = [];
+  const router = new PointerRouter({registry, requestRender: () => calls.push('redraw'), terminal: {setMouseTracking() {}}});
+  registry.register({id: 'custom-notice', handlePointer: (target, phase) => calls.push({target, phase})});
+  registry.register({id: 'transcript-selection', handleSelection: (phase, point) => calls.push({phase, point})});
+  registry.register({id: 'viewport', handleWheel: (target, direction) => calls.push({target, direction})});
+  let frame = renderer.render(state);
+  router.update(frame);
+  const card = frame.regions.find((region) => region.owner === 'custom-notice');
+  const selection = frame.regions.find((region) => region.owner === 'transcript-selection');
+  assert.ok(frame.regions.indexOf(card) > frame.regions.indexOf(selection));
+  const mouse = (phase, row, column, button = 'left') => router.handleEvent({type: INPUT_EVENTS.MOUSE, phase, button, row, column});
+
+  // 包括留白在内的四角都命中通知；移动只改变内部身份，不派发 hover 或请求重绘。
+  mouse('move', card.rowStart, card.columnStart, 'other');
+  assert.deepEqual(calls, []);
+  for (const [row, column] of [
+    [card.rowStart, card.columnStart], [card.rowStart, card.columnEnd],
+    [card.rowEnd, card.columnStart], [card.rowEnd, card.columnEnd]
+  ]) {
+    mouse('down', row, column);
+    mouse('up', row, column);
+  }
+  assert.deepEqual(calls, Array.from({length: 4}, () => ({target: {kind: 'notice', instance: 12}, phase: 'activate'})));
+  calls.length = 0;
+
+  router.handleEvent({type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'down', row: card.rowStart, column: card.columnStart});
+  assert.deepEqual(calls, [{target: {pane: 'transcript'}, direction: 'down'}]);
+  calls.length = 0;
+
+  // 卡片上方、左侧和安全渲染末列之外仍属于会话拖选区。
+  for (const [row, column] of [
+    [card.rowStart - 1, card.columnStart],
+    [card.rowStart, card.columnStart - 1],
+    [card.rowStart, card.columnEnd + 1]
+  ]) {
+    mouse('down', row, column);
+    mouse('up', row, column);
+    assert.deepEqual(calls.splice(0), [
+      {phase: 'start', point: {row, column}},
+      {phase: 'end', point: {row, column}}
+    ]);
+  }
+
+  // 拖拽从卡片外开始后由选区 owner 持有，经过和释放在卡片上也不能派发通知点击。
+  mouse('down', card.rowStart, card.columnStart - 1);
+  mouse('move', card.rowStart, card.columnStart, 'left');
+  mouse('up', card.rowEnd, card.columnEnd);
+  assert.deepEqual(calls.splice(0), [
+    {phase: 'start', point: {row: card.rowStart, column: card.columnStart - 1}},
+    {phase: 'move', point: {row: card.rowStart, column: card.columnStart}},
+    {phase: 'end', point: {row: card.rowEnd, column: card.columnEnd}}
+  ]);
+
+  // 关掉可选鼠标交互后卡片内部也回到拖选，滚轮不受影响。
+  frame = renderer.render({...state, mouseInteractionEnabled: false});
+  router.update(frame);
+  assert.equal(frame.regions.some((region) => region.owner === 'custom-notice'), false);
+  mouse('down', card.rowStart, card.columnStart);
+  mouse('up', card.rowStart, card.columnStart);
+  router.handleEvent({type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'up', row: card.rowStart, column: card.columnStart});
+  assert.deepEqual(calls, [
+    {phase: 'start', point: {row: card.rowStart, column: card.columnStart}},
+    {phase: 'end', point: {row: card.rowStart, column: card.columnStart}},
+    {target: {pane: 'transcript'}, direction: 'up'}
+  ]);
+  router.dispose();
+});
+
+test('notice pointer identity changes with the instance even when its geometry is unchanged', () => {
+  let instance = 1;
+  const renderer = createFullscreenAppRenderer(createOutput(), {getActivePopover: () => ({
+    owner: 'custom-notice', instance, snapshot: {kind: 'notice', level: 'info', text: '相同内容'}
+  })});
+  const registry = new PointerHandlerRegistry();
+  const calls = [];
+  registry.register({id: 'custom-notice', handlePointer: (target, phase) => calls.push({target, phase})});
+  const router = new PointerRouter({registry, terminal: {setMouseTracking() {}}});
+  const state = createState({rows: 20});
+  const frame = renderer.render(state);
+  router.update(frame);
+  const card = frame.regions.find((region) => region.owner === 'custom-notice');
+  const mouse = {type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'other', row: card.rowStart, column: card.columnStart};
+  router.handleEvent(mouse);
+  assert.equal(router.hoveredRegionKey(), 'custom-notice:notice:1');
+
+  instance = 2;
+  router.update(renderer.render(state));
+  assert.equal(router.hoveredRegionKey(), null);
+  router.handleEvent(mouse);
+  assert.equal(router.hoveredRegionKey(), 'custom-notice:notice:2');
+  router.handleEvent({...mouse, phase: 'down', button: 'left'});
+  assert.deepEqual(calls, [{target: {kind: 'notice', instance: 2}, phase: 'activate'}]);
+  router.dispose();
+});
+
+test('exclusive tab overlay still masks the transcript and footer above a pending notice', () => {
+  const popover = {owner: 'custom-notice', instance: 13, snapshot: {kind: 'notice', level: 'info', text: '隐藏通知'}};
+  const renderer = createFullscreenAppRenderer(createOutput(), {getActivePopover: () => popover});
+  const state = createState({rows: 20, tabOverlay: {kind: 'close-confirm', title: '测试', reason: '未保存'}});
+  const frame = renderer.render(state);
+  const registry = new PointerHandlerRegistry();
+  const calls = [];
+  registry.register({id: 'tab-bar', handlePointer: (target) => calls.push(target)});
+  registry.register({id: 'transcript-selection', handleSelection: () => assert.fail('独占浮层不得穿透拖选')});
+  registry.register({id: 'viewport', handleWheel: () => assert.fail('独占浮层不得穿透滚轮')});
+  registry.register({id: 'custom-notice', handlePointer: () => assert.fail('标签浮层应遮住通知')});
+  registry.register({id: 'composer', handlePointer: () => assert.fail('浮层遮罩应优先于 footer')});
+  const router = new PointerRouter({registry, terminal: {setMouseTracking() {}}});
+  router.update(frame);
+
+  assert.equal(frame.regions.some((region) => ['custom-notice', 'transcript-selection', 'viewport'].includes(region.owner)), false);
+  for (const row of [2, frame.footerTopRow]) {
+    router.handleEvent({type: INPUT_EVENTS.MOUSE, phase: 'down', button: 'left', row, column: 1});
+    router.handleEvent({type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'down', row, column: 1});
+  }
+  assert.deepEqual(calls, [{kind: 'tab', action: 'dismiss'}, {kind: 'tab', action: 'dismiss'}]);
+  router.dispose();
+});
+
+test('paint feedback is emitted after successful paint including unchanged frames, but never for background frames', () => {
+  const events = [];
+  const output = {write() {events.push('write');}};
+  const notice = {owner: 'notice-popover', instance: 44, snapshot: {kind: 'notice', level: 'success', text: '可见通知'}};
+  let active = false;
+  let reads = 0;
+  const renderer = createFullscreenAppRenderer(output, {
+    getActivePopover() {reads += 1; return notice;},
+    shouldPaint: () => active,
+    onPopoverPainted: (popover) => events.push(popover)
+  });
+  const state = createState({rows: 20});
+
+  assert.equal(renderInFullscreen(renderer, state), null);
+  assert.equal(renderer.render(state), null);
+  assert.equal(reads, 0);
+  assert.deepEqual(events, []);
+
+  active = true;
+  const first = renderer.render(state);
+  assert.ok(first);
+  assert.equal(reads, 1);
+  assert.deepEqual(events, ['write', notice]);
+  assert.strictEqual(events[1], notice);
+
+  // 完全相同的帧没有字节输出，但 painter 成功返回后仍应回报。
+  renderer.render(state);
+  assert.equal(reads, 2);
+  assert.deepEqual(events, ['write', notice, notice]);
+
+  active = false;
+  assert.equal(renderer.render(state), null);
+  assert.equal(reads, 2);
+  assert.deepEqual(events, ['write', notice, notice]);
+});
+
+test('paint feedback reports only the actual session popover after layout gates and tab precedence', () => {
+  const notice = {owner: 'notice-popover', instance: 4, snapshot: {kind: 'notice', level: 'info', text: '测试通知'}};
+  const menu = {owner: 'status-line-popover', snapshot: {kind: 'list-picker', title: '模型', items: [{label: '模型一'}], selectedIndex: 0}};
+  const emptyMenu = {...menu, snapshot: {...menu.snapshot, items: []}};
+  const tabList = {kind: 'tab-list', items: [{id: '1', title: '当前', active: true, running: false, unread: false, waiting: false}], selectedIndex: 0};
+  const fixtures = createSurfaceFixtures();
+  const seen = [];
+  let candidate = notice;
+  const renderer = createFullscreenAppRenderer(createOutput(), {
+    getActivePopover: () => candidate,
+    onPopoverPainted: (popover) => seen.push(popover)
+  });
+  const state = createState({rows: 20});
+  const cases = [
+    ['notice', notice, state, notice],
+    ['mouse disabled still paints', notice, {...state, mouseInteractionEnabled: false}, notice],
+    ['notice too narrow', notice, {...state, width: 6}, null],
+    ['notice too short', notice, {...state, rows: 1}, null],
+    ['exclusive footer', notice, {...state, commandSurface: fixtures.effort[0]}, null],
+    ['page', notice, {...state, commandSurface: fixtures.confirm[0]}, null],
+    ['tab over session', notice, {...state, tabOverlay: tabList}, null],
+    ['tab over session on page', notice, {...state, tabOverlay: tabList, commandSurface: fixtures.confirm[0]}, null],
+    // 标签菜单本身太窄而未画时，也不能把可画的通知当作已绘制。
+    ['undrawable tab still blocks notice', notice, {...state, width: 12, tabOverlay: tabList}, null],
+    ['menu', menu, state, menu],
+    ['empty menu', emptyMenu, state, null],
+    ['menu hidden by command surface', menu, {...state, commandSurface: fixtures.info[0]}, null],
+    ['no popover', null, state, null]
+  ];
+
+  for (const [label, current, frameState, expected] of cases) {
+    candidate = current;
+    const before = seen.length;
+    assert.ok(renderer.render(frameState), label);
+    assert.equal(seen.length, before + 1, label);
+    assert.strictEqual(seen.at(-1), expected, label);
+  }
+});
+
+test('paint feedback retains the rendered popover if the candidate changes during output', () => {
+  const first = {owner: 'notice-popover', instance: 1, snapshot: {kind: 'notice', level: 'info', text: '第一条'}};
+  const second = {owner: 'notice-popover', instance: 2, snapshot: {kind: 'notice', level: 'info', text: '第二条'}};
+  let candidate = first;
+  let reads = 0;
+  const seen = [];
+  const output = {write() {candidate = second;}};
+  const renderer = createFullscreenAppRenderer(output, {
+    getActivePopover() {reads += 1; return candidate;},
+    onPopoverPainted: (popover) => seen.push(popover)
+  });
+
+  renderer.render(createState());
+  assert.equal(reads, 1);
+  assert.strictEqual(seen[0], first);
+  renderer.render(createState());
+  assert.equal(reads, 2);
+  assert.strictEqual(seen[1], second);
+});
+
+test('every renderer paint path reports its actual popover, including viewport scrolling', () => {
+  const notice = {owner: 'notice-popover', instance: 9, snapshot: {kind: 'notice', level: 'info', text: '绘制'}};
+  const seen = [];
+  const renderer = createFullscreenAppRenderer(createOutput(), {getActivePopover: () => notice, onPopoverPainted: (value) => seen.push(value)});
+  const state = createState({rows: 10});
+  const bannerContext = {cwd: '/tmp', nodeVersion: 'v20', appVersion: '1', terminalSize: {columns: 80, rows: 10}, mode: 'x'};
+  const records = Array.from({length: 25}, (_value, index) => ({role: 'user', text: `record ${index}`}));
+
+  renderer.renderInitial({bannerContext, ...state});
+  renderer.renderRecords({records, ...state});
+  renderer.render(state);
+  renderer.renderDestructive({bannerContext, records, ...state});
+  assert.ok(renderer.scrollViewport('up'));
+  assert.ok(renderer.scrollViewportToBottom());
+  assert.equal(renderer.scrollViewportToBottom(), null);
+  assert.equal(seen.length, 6);
+  assert.ok(seen.every((value) => value === notice));
+});
+
+test('paint feedback is not emitted when terminal output throws', () => {
+  const error = new Error('write failed');
+  const output = {write() {throw error;}};
+  const seen = [];
+  const notice = {owner: 'notice-popover', instance: 1, snapshot: {kind: 'notice', level: 'info', text: '绘制'}};
+  const renderer = createFullscreenAppRenderer(output, {getActivePopover: () => notice, onPopoverPainted: (value) => seen.push(value)});
+
+  assert.throws(() => renderer.render(createState()), (caught) => caught === error);
+  assert.deepEqual(seen, []);
+});
+
 test('wheel events navigate the open popover across visible pages without scrolling the transcript', () => {
   const output = createOutput();
-  const renderer = createFullscreenAppRenderer(output, {getActivePopover: () => controller.isActive() ? {owner: 'popover', snapshot: controller.getSnapshot()} : null});
+  const renderer = createFullscreenAppRenderer(output, {getActivePopover: () => controller.isActive() ? {owner: 'popover', snapshot: controller.getView()} : null});
   const state = createState({rows: 12});
   const registry = new PointerHandlerRegistry();
   const router = new PointerRouter({registry, terminal: {setMouseTracking() {}}});
@@ -256,7 +509,7 @@ test('wheel events navigate the open popover across visible pages without scroll
     onError: assert.fail
   });
   registry.register({id: 'popover', handleWheel(target, direction) {
-    if (target.pane === 'popover') controller.handleWheel(direction);
+    if (target.pane === 'popover') controller.handleWheel(target, direction);
   }});
   registry.register({id: 'viewport', handleWheel() {assert.fail('popover must not scroll transcript');}});
   const wheelRegions = () => snapshot.regions.filter((region) => region.kind === 'wheel');
@@ -271,10 +524,10 @@ test('wheel events navigate the open popover across visible pages without scroll
   scroll('down', wheel.rowStart - 1);
   scroll('down', wheel.rowEnd + 1);
   scroll('down', wheel.rowStart, wheel.columnEnd + 1);
-  assert.equal(controller.getSnapshot().selectedIndex, 0);
+  assert.equal(controller.getView().selectedIndex, 0);
 
   for (let step = 0; step < visibleCount; step += 1) scroll('down', wheel.rowStart);
-  assert.equal(controller.getSnapshot().selectedIndex, visibleCount);
+  assert.equal(controller.getView().selectedIndex, visibleCount);
   assert.equal(visibleIndices()[0], 1);
   assert.equal(snapshot.footerTopRow, footerTopRow);
   assert.deepEqual(submitted, []);
@@ -286,7 +539,7 @@ test('wheel events navigate the open popover across visible pages without scroll
 });
 
 test('clicking the model status segment immediately reopens the picker after selecting a model', () => {
-  const renderer = createFullscreenAppRenderer(createOutput(), {getActivePopover: () => controller.isActive() ? {owner: 'popover', snapshot: controller.getSnapshot()} : null});
+  const renderer = createFullscreenAppRenderer(createOutput(), {getActivePopover: () => controller.isActive() ? {owner: 'popover', snapshot: controller.getView()} : null});
   const registry = new PointerHandlerRegistry();
   const models = [{id: 'first', model: 'GPT-4o'}, {id: 'second', model: 'Another model'}];
   let selectedIndex = 0;
@@ -333,8 +586,8 @@ test('clicking the model status segment immediately reopens the picker after sel
 
   // 不发送移动事件，也不补一次重绘：选项消失触发的嵌套重绘必须保留最新命中坐标。
   click(modelSegment());
-  assert.equal(controller.getSnapshot()?.title, '选择模型');
-  assert.equal(controller.getSnapshot()?.selectedIndex, 1);
+  assert.equal(controller.getView()?.title, '选择模型');
+  assert.equal(controller.getView()?.selectedIndex, 1);
 });
 
 test('clicking the ctx segment opens the read-only card and any click on it closes it', () => {
@@ -350,7 +603,7 @@ test('clicking the ctx segment opens the read-only card and any click on it clos
   const controller = new ContextPopoverController({ getUsage: () => usage, onChange: render });
   const renderer = createFullscreenAppRenderer(output, {
     getActivePopover() {
-      const card = controller.getSnapshot();
+      const card = controller.getView();
       return card ? { owner: 'context-popover', snapshot: card } : null;
     }
   });
@@ -407,16 +660,15 @@ test('fullscreen reads one active popover per frame and a modal blocks stale pop
     {id: 'approval', isActive: () => modalActive, handleEvent: () => true, isModal: true},
     {
       id: 'status-line-popover',
+      viewKind: 'popover',
       isActive: () => true,
       handleEvent: () => true,
-      popover: {
-        getSnapshot: () => ({
-          kind: 'list-picker', title: '选择模型', selectedIndex: 0,
-          items: Array.from({length: 12}, (_, index) => ({label: `picker-option-${index}`}))
-        }),
-        handleClick: (target) => calls.push(target.action),
-        handleWheel: (direction) => calls.push(direction)
-      }
+      getView: () => ({
+        kind: 'list-picker', title: '选择模型', selectedIndex: 0,
+        items: Array.from({length: 12}, (_, index) => ({label: `picker-option-${index}`}))
+      }),
+      handlePointer: (target) => calls.push(target.action),
+      handleWheel: (_target, direction) => calls.push(direction)
     }
   ]);
   const renderer = createFullscreenAppRenderer(output, {getActivePopover() {
@@ -424,7 +676,7 @@ test('fullscreen reads one active popover per frame and a modal blocks stale pop
     return resolver.getActivePopover();
   }});
   const registry = new PointerHandlerRegistry();
-  for (const handler of resolver.createPopoverPointerHandlers()) registry.register(handler);
+  for (const handler of resolver.createPopoverPointerHandlers(() => true)) registry.register(handler);
   registry.register({id: 'composer', handlePointer() {assert.fail('stale popover clicks must not fall through');}});
   const router = new PointerRouter({registry, terminal: {setMouseTracking() {}}});
   const visible = renderer.render(state);
@@ -452,6 +704,47 @@ test('fullscreen reads one active popover per frame and a modal blocks stale pop
   modalActive = false;
   assert.ok(renderer.render(state).regions.some(({owner}) => owner === 'status-line-popover'));
   assert.equal(reads, 3);
+});
+
+test('fullscreen popover pointer and wheel rejections reach the real pointer router', async () => {
+  const handled = [];
+  const pending = [];
+  const rejectLater = (kind) => {
+    const promise = new Promise((_resolve, reject) => setImmediate(() => reject(new Error(kind))));
+    const catchError = promise.catch.bind(promise);
+    promise.catch = (handler) => {
+      handled.push(kind);
+      return catchError(handler);
+    };
+    pending.push(promise);
+    return promise;
+  };
+  const controller = {
+    id: 'async-popover', viewKind: 'popover', isActive: () => true, handleEvent: () => true,
+    getView: () => ({
+      kind: 'list-picker', title: '异步菜单', selectedIndex: 0,
+      items: Array.from({length: 12}, (_, index) => ({label: `option-${index}`}))
+    }),
+    handlePointer: () => rejectLater('click'),
+    handleWheel: () => rejectLater('wheel')
+  };
+  const resolver = new ActiveInputResolver([controller]);
+  const registry = new PointerHandlerRegistry();
+  for (const handler of resolver.createPopoverPointerHandlers(() => true)) registry.register(handler);
+  const router = new PointerRouter({registry, terminal: {setMouseTracking() {}}});
+  const renderer = createFullscreenAppRenderer(createOutput(), {getActivePopover: () => resolver.getActivePopover()});
+  const frame = renderer.render(createState({rows: 12}));
+  router.update(frame);
+  const option = frame.regions.find(({owner, target}) => owner === controller.id && target.action === 'select');
+  const wheel = frame.regions.find(({owner, kind}) => owner === controller.id && kind === 'wheel');
+  assert.ok(option);
+  assert.ok(wheel);
+  router.handleEvent({type: INPUT_EVENTS.MOUSE, phase: 'down', button: 'left', row: option.rowStart, column: option.columnStart});
+  router.handleEvent({type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'down', row: wheel.rowStart, column: wheel.columnStart});
+  const results = await Promise.allSettled(pending);
+  assert.deepEqual(results.map(({status}) => status), ['rejected', 'rejected']);
+  assert.deepEqual(handled, ['click', 'wheel']);
+  router.dispose();
 });
 
 test('fullscreen renderer swaps the footer spacer for the scroll-bottom control while scrolled back', () => {

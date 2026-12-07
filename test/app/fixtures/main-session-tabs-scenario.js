@@ -37,6 +37,24 @@ const { UserConfigContext } = requireDist('src/config/user-config-context');
 const { INPUT_EVENTS } = requireDist('src/input/event-types');
 const { stripAnsi } = requireDist('src/render/layout');
 
+// 捕获真实运行时供关闭后的迟到通知验证，运行时本身及其装配不替换。
+const sessionModule = requireDist('src/app/session-runtime');
+const createSessionRuntime = sessionModule.createSessionRuntime;
+const runtimes = [];
+sessionModule.createSessionRuntime = (...args) => {
+  const runtime = createSessionRuntime(...args);
+  runtimes.push(runtime);
+  return runtime;
+};
+const uiModule = requireDist('src/app/fullscreen/ui');
+const createFullscreenUiComponents = uiModule.createFullscreenUiComponents;
+const noticeControllers = [];
+uiModule.createFullscreenUiComponents = (...args) => {
+  const ui = createFullscreenUiComponents(...args);
+  noticeControllers.push(ui.notices.sink);
+  return ui;
+};
+
 const writes = [];
 const originalWrite = process.stdout.write.bind(process.stdout);
 const originalExit = process.exit;
@@ -48,8 +66,8 @@ process.stdout.write = (chunk) => {
 
 // 可手动收尾的 agent：场景需要让第二个标签在后台跑完一轮，再观察跨标签反馈。
 const turns = [];
-const runAgent = (_session, callbacks) => new Promise((resolve) => {
-  turns.push({callbacks, resolve});
+const runAgent = (session, callbacks) => new Promise((resolve) => {
+  turns.push({session, callbacks, resolve});
 });
 
 const app = createApp(
@@ -91,6 +109,15 @@ function countJournals(dir) {
   }
 
   return total;
+}
+
+/** 读取真实 journal，验证跨标签瞬时反馈没有污染任何会话记录。 */
+function readJournals(dir) {
+  return fs.readdirSync(dir, {withFileTypes: true}).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return readJournals(full);
+    return entry.name.endsWith('.jsonl') ? [fs.readFileSync(full, 'utf8')] : [];
+  }).join('\n');
 }
 
 (async () => {
@@ -154,6 +181,10 @@ function countJournals(dir) {
   type('gamma');
   app.handleEvent({ type: INPUT_EVENTS.SUBMIT });
   await delay(30);
+  // 切走前产生的通知属于来源标签，不随标签切换转移。
+  turns[0].callbacks.onProviderRetry({message: '前台原通知'});
+  await delay(30);
+  const foregroundNotice = screenText().includes('前台原通知');
   // 回到第一个标签：这一轮从此在后台运行。
   click(1, 10);
   await delay(50);
@@ -163,6 +194,77 @@ function countJournals(dir) {
   app.handleEvent({ type: INPUT_EVENTS.SUBMIT });
   await delay(30);
   const concurrentTurns = turns.length;
+  const sourceRuntime = runtimes.at(-1);
+  type('保留草稿');
+  turns[0].callbacks.onProviderRetry({message: '后台重试通知'});
+  await delay(30);
+  const backgroundRetryScreen = screenText();
+  const retryVisibleOnActive = backgroundRetryScreen.includes('「gamma」· 后台重试通知');
+  const draftPreservedOnRetry = backgroundRetryScreen.includes('保留草稿');
+  // 来源原有通知仍冻结；后台新通知不留在来源槽位，也不重复出现。
+  click(1, 35);
+  await delay(30);
+  const sourceScreen = screenText();
+  const oldNoticePreserved = sourceScreen.includes('前台原通知');
+  const retryAbsentOnSource = !sourceScreen.includes('后台重试通知');
+  click(1, 10);
+  await delay(30);
+  const retryPreservedOnTarget = screenText().includes('「gamma」· 后台重试通知');
+
+  // 通用通知也经过同一边界，保留等级和说明，而不是仅特判 provider 重试。
+  sourceRuntime.notifyNotice({level: 'error', text: '后台动作失败', detail: '原因详情'});
+  await delay(30);
+  const generalNoticeScreen = screenText();
+  const generalNoticeVisible = generalNoticeScreen.includes('「gamma」· 后台动作失败') && generalNoticeScreen.includes('原因详情');
+  const generalNoticeSnapshot = noticeControllers.map((controller) => controller.getView()?.snapshot).find((snapshot) => snapshot?.text.includes('后台动作失败'));
+
+  // 使用真实后台任务管理器：非活动来源只给活动标签提示一次，不能在来源留下第二份。
+  const manager = turns[0].session.backgroundTaskManager;
+  const sessionId = sourceRuntime.appContext.transcriptContext.getCurrentSessionId();
+  const task = await manager.start({command: 'true', cwd: process.cwd(), sessionId, shell: '/bin/bash', timeoutMs: null});
+  if (!task.ok) throw new Error(`后台任务未启动：${task.message}`);
+  // 可追溯错误走记录通道，即使来源在后台也只能写入来源会话。
+  sourceRuntime.notifyBackgroundTaskRuntimeError('来源后台故障记录', sessionId);
+  for (let attempt = 0; attempt < 100 && !screenText().includes('后台任务已完成'); attempt += 1) await delay(10);
+  const backgroundTaskNotice = screenText().includes('后台任务已完成 · 「gamma」');
+  click(1, 35);
+  await delay(30);
+  const backgroundTaskNotDuplicated = screenText().includes('前台原通知') && !screenText().includes('后台任务已完成');
+  click(1, 10);
+  await delay(30);
+
+  // BTW 使用独立的 side turn，但瞬时通知仍应从所属标签走相同跨标签边界。
+  click(1, 35);
+  type('/btw 旁路问题');
+  app.handleEvent({type: INPUT_EVENTS.SUBMIT});
+  await delay(50);
+  const btwStarted = turns.length === 3;
+  click(1, 10);
+  await delay(30);
+  turns[2].callbacks.onProviderRetry({message: '旁路后台重试'});
+  await delay(30);
+  const btwRetryScreen = screenText();
+  const btwRetryVisible = btwRetryScreen.includes('「gamma」· 旁路后台重试');
+  const newerNoticeReplacedPrevious = !btwRetryScreen.includes('后台任务已完成');
+  turns[2].callbacks.onComplete('btw-done');
+  turns[2].resolve('btw-done');
+  await delay(30);
+
+  const approval = turns[0].callbacks.onToolApprovalRequest(
+    {callId: 'call-approval-1', toolName: 'apply_patch', argumentsText: 'patch'}
+  );
+  let approvalSettled = false;
+  Promise.resolve(approval).then(() => { approvalSettled = true; });
+  await delay(160);
+  const waitingNotice = [...screenRows().values()].find((text) => text.includes('等待你的确认')) || '';
+
+  // 标签栏属于应用级：审批期间仍能切去后台标签查看面板，再切回而不决议审批。
+  click(1, 35);
+  await delay(50);
+  const approvalVisibleOnReturn = screenText().includes('PERMISSION');
+  click(1, 10);
+  await delay(50);
+  const approvalPreservedAfterSwitch = !approvalSettled;
 
   const question = turns[0].callbacks.onUserQuestionRequest(
     { callId: 'call-question-1', toolName: 'ask_user_questions', argumentsText: '{}' },
@@ -170,7 +272,6 @@ function countJournals(dir) {
   );
   question.catch(() => {});
   await delay(160);
-  const waitingNotice = [...screenRows().values()].find((text) => text.includes('等待你的确认')) || '';
 
   // 活动标签自己的收尾不产生跨标签通知：用户正看着这一轮。
   turns[1].callbacks.onComplete('a-done');
@@ -182,7 +283,27 @@ function countJournals(dir) {
   turns[0].resolve('done');
   await delay(160);
   const completedNotice = [...screenRows().values()].find((text) => text.includes('已完成')) || '';
+  turns[0].callbacks.onProviderRetry({message: '失效的迟到通知'});
+  await delay(30);
+  const lateRetryIgnored = !screenText().includes('失效的迟到通知') && screenText().includes('已完成');
   const stillOnFirstTab = tabBar().includes('gamma') && !screenText().includes('› gamma');
+  const transcriptContainsCrossTabNotice = /等待你的确认|已完成 · 「gamma」|后台任务已完成|前台原通知|后台重试通知|后台动作失败|旁路后台重试|失效的迟到通知/u.test(readJournals(os.homedir()));
+  const sourceJournal = fs.readFileSync(sourceRuntime.appContext.transcriptContext.getCurrentSessionJournalPath(), 'utf8');
+  const targetRuntime = runtimes.find((runtime) => runtime !== sourceRuntime && runtime.appContext.transcriptContext.getCurrentSessionJournalPath());
+  const targetJournal = fs.readFileSync(targetRuntime.appContext.transcriptContext.getCurrentSessionJournalPath(), 'utf8');
+  const errorStayedInSource = sourceJournal.includes('来源后台故障记录') && !targetJournal.includes('来源后台故障记录');
+
+  // 真正关闭来源标签后，即使旧调用方继续发通知也不能污染当前标签。
+  click(1, 35);
+  await delay(30);
+  app.handleEvent({type: INPUT_EVENTS.ESCAPE}); // 退出 BTW；不会中断已经结束的主回合。
+  await delay(20);
+  click(1, 50);
+  await delay(30);
+  const closedSource = !tabBar().includes('gamma');
+  sourceRuntime.notifyNotice({level: 'error', text: '关闭后的迟到通知'});
+  await delay(30);
+  const closedSourceNoticeIgnored = !screenText().includes('关闭后的迟到通知');
 
   app.exit();
   await delay(20);
@@ -192,15 +313,34 @@ function countJournals(dir) {
   originalWrite(JSON.stringify({
     afterCreate,
     activeTabNotice,
+    backgroundTaskNotice,
+    backgroundTaskNotDuplicated,
+    approvalPreservedAfterSwitch,
+    approvalVisibleOnReturn,
     alphaHiddenOnSecond,
     alphaVisible,
     betaHiddenOnFirst,
     betaRestored,
     betaVisible,
+    btwRetryVisible,
+    btwStarted,
+    closedSource,
+    closedSourceNoticeIgnored,
     confirmDismissed,
     confirmVisible,
     concurrentTurns,
     cleanup,
+    draftPreservedOnRetry,
+    foregroundNotice,
+    generalNoticeSnapshot,
+    generalNoticeVisible,
+    errorStayedInSource,
+    lateRetryIgnored,
+    newerNoticeReplacedPrevious,
+    oldNoticePreserved,
+    retryAbsentOnSource,
+    retryPreservedOnTarget,
+    retryVisibleOnActive,
     afterFirstClose,
     afterLastClose,
     journalsAfterCreate,
@@ -209,6 +349,7 @@ function countJournals(dir) {
     singleTab,
     stillOnFirstTab,
     stillOnSecond,
+    transcriptContainsCrossTabNotice,
     waitingNotice
   }), () => originalExit(0));
 })().catch((error) => {

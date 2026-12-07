@@ -6,11 +6,12 @@
  * 其余按键照常交给活动标签，因此这里不声明任何标签快捷键。
  */
 import { INPUT_EVENTS } from '../../../input/event-types';
-import { parseTabHoverTarget } from '../../../render-fullscreen/tab-bar/tab-strip';
+import { TAB_BAR_OWNER, parseTabHoverTarget } from '../../../input/tab-hover';
 
 import type { InputEvent, MouseWheelDirection } from '../../../types/input';
-import type { PointerClickTarget, TabPointerAction } from '../../../types/pointer';
+import type { PointerClickTarget, PointerWheelTarget, TabPointerAction } from '../../../types/pointer';
 import type { TabBarItem, TabOverlayRenderState } from '../../../types/tabs';
+import type { UiController } from '../../ui-controller/ui-controller';
 
 /** 关闭标签前需要确认的原因；null 表示可以直接关闭。 */
 type TabCloseRisk = { reason: string };
@@ -20,17 +21,17 @@ type TabBarControllerOptions = {
   getActiveTabId: () => string | null; // 活动标签身份；关闭按钮缺省作用于它。
   getCloseRisk: (id: string) => TabCloseRisk | null; // 关闭前判断草稿、运行、任务与等待提示。
   getItems: () => TabBarItem[]; // 最近一帧的标签快照；滚轮用它夹取焦点上界。
+  getHoveredRegionId: () => string | null; // 当前指针命中身份；浮层快照不另存 hover 状态。
   onActivate: (id: string) => void; // 激活标签；由外壳切换运行时与视图。
   onClose: (id: string) => void; // 执行关闭事务；确认已在前一步完成。
   onCreate: () => void; // 新建标签。
   onFrame: () => void; // 状态变化后请求一帧重绘。
 };
 
-type TabBarController = {
-  createOverlayState: (items: TabBarItem[], hoveredRegionId?: string | null) => TabOverlayRenderState | null; // 本帧浮层快照；未打开时为 null，`hoveredRegionId` 用来点亮悬停的菜单行或按钮。
+type TabBarController = Omit<UiController<TabOverlayRenderState>, 'handleEvent' | 'handlePointer' | 'handleWheel'> & {
   handleEvent: (event: InputEvent) => boolean; // 只消费浮层打开时的 `Esc`。
-  handlePointer: (target: Extract<PointerClickTarget, {kind: 'tab'}>, phase: 'hover' | 'activate') => void; // 点击与 hover。
-  handleWheel: (direction: MouseWheelDirection) => void; // 列表内滚轮只移动焦点。
+  handlePointer: (target: PointerClickTarget, phase: 'hover' | 'activate') => void; // 点击与 hover。
+  handleWheel: (target: PointerWheelTarget, direction: MouseWheelDirection) => void; // 列表内滚轮只移动焦点。
   shimmerStep: () => number; // 当前亮带步进，交给标签栏渲染。
   tick: (running: boolean) => boolean; // 有运行中标签时推进亮带；返回是否产生了变化。
 };
@@ -91,8 +92,12 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
   }
 
   return {
-    createOverlayState(items: TabBarItem[], hoveredRegionId?: string | null): TabOverlayRenderState | null {
-      const hover = parseTabHoverTarget(hoveredRegionId ?? undefined);
+    id: TAB_BAR_OWNER,
+
+    /** 投影当前标签浮层；条带仍由外壳按独立帧路径组装。 */
+    getView(): TabOverlayRenderState | null {
+      const items = options.getItems();
+      const hover = parseTabHoverTarget(options.getHoveredRegionId() ?? undefined);
 
       if (confirm !== null) {
         const target = items.find((item) => item.id === confirm?.id);
@@ -132,6 +137,7 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
     },
 
     handlePointer(target, phase): void {
+      if (target.kind !== 'tab') return;
       if (confirm !== null) {
         // 悬停只改视觉：按钮强调由浮层快照里的 hoveredAction 决定，控制器不持有它。
         if (phase !== 'activate') {
@@ -194,8 +200,8 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
       actions[target.action]();
     },
 
-    handleWheel(direction: MouseWheelDirection): void {
-      if (!listOpen) {
+    handleWheel(target: PointerWheelTarget, direction: MouseWheelDirection): void {
+      if (target.pane !== 'popover' || !listOpen) {
         return;
       }
 

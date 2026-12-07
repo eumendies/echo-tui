@@ -206,7 +206,7 @@ test('runAssistantTurn keeps manual approval unchanged and does not call auto re
     toolApprovalReviewer: async () => { reviews += 1; return true; },
     async runAgent(_session, callbacks) {
       const pending = callbacks.onToolApprovalRequest({callId: 'patch-1', toolName: 'apply_patch', argumentsText: '*** patch'});
-      assert.equal(harness.input.toolApproval.hasActiveRequest(), true);
+      assert.equal(harness.input.toolApproval.isActive(), true);
       harness.input.toolApproval.handleEvent({type: 'submit'});
       assert.deepEqual(await pending, {kind: 'allow_once'});
       callbacks.onComplete('done');
@@ -259,7 +259,7 @@ test('runAssistantTurn auto approval allows once for file, bash, and MCP calls w
       toolApprovalReviewer: async (input) => { reviews += 1; assert.equal(input.call.toolName, call.toolName); return true; },
       async runAgent(_session, callbacks) {
         assert.deepEqual(await callbacks.onToolApprovalRequest(call), {kind: 'allow_once'});
-        assert.equal(harness.input.toolApproval.hasActiveRequest(), false);
+        assert.equal(harness.input.toolApproval.isActive(), false);
         callbacks.onComplete('done');
       }
     });
@@ -341,7 +341,7 @@ test('runAssistantTurn auto no falls back to the existing manual surface and ses
     async runAgent(_session, callbacks) {
       const firstPending = callbacks.onToolApprovalRequest({callId: 'mcp-1', toolName: 'mcp__docs__write', argumentsText: '{}'}, {preview: 'server docs'});
       await new Promise((resolve) => setImmediate(resolve));
-      const surface = harness.input.toolApproval.getSurface();
+      const surface = harness.input.toolApproval.getView();
       assert.equal(surface.title, 'PERMISSION');
       assert.equal(surface.message, 'server docs');
       harness.input.toolApproval.handleEvent({type: 'move_down'});
@@ -382,7 +382,7 @@ test('runAssistantTurn propagates reviewer abort without opening a late manual s
     }
   });
 
-  assert.equal(harness.input.toolApproval.hasActiveRequest(), false);
+  assert.equal(harness.input.toolApproval.isActive(), false);
   assert.equal(harness.appended.some((record) => record.role === 'local_notice' && /中断/.test(record.text)), true);
   assert.deepEqual(harness.hookEvents.map((event) => event.event), [
     'assistant_turn_start',
@@ -411,7 +411,7 @@ test('runAssistantTurn ignores a late auto no after the turn is interrupted', as
   assert.equal(harness.appContext.interruptActiveAssistantTurn().interrupted, true);
   resolveReview(false);
   await running;
-  assert.equal(harness.input.toolApproval.hasActiveRequest(), false);
+  assert.equal(harness.input.toolApproval.isActive(), false);
   assert.deepEqual(harness.hookEvents.map((event) => event.event), ['assistant_turn_start']);
 });
 
@@ -584,7 +584,7 @@ test('runAssistantTurn persists subagent events, restores pending after permissi
         preview: 'node inspect.js',
         origin: {kind: 'subagent', agentName: 'explorer', runId: 'run-1'}
       });
-      assert.equal(harness.input.toolApproval.hasActiveRequest(), true);
+      assert.equal(harness.input.toolApproval.isActive(), true);
       harness.input.toolApproval.handleEvent({type: 'escape'});
       assert.deepEqual(await approval, {kind: 'deny'});
       assert.equal(harness.appContext.createRenderState().pending.kind, 'subagent');
@@ -637,7 +637,7 @@ test('runAssistantTurn bridges Worker questions with run identity and rejects la
       const pending = callbacks.onSubagentUserQuestionRequest(metadata, {
         callId: 'worker-question', toolName: 'ask_user_questions', argumentsText: '{}'
       }, {questions: [{question: 'Proceed?', options: [{label: 'Yes'}, {label: 'No'}]}]});
-      assert.equal(harness.input.userQuestion.getSurface().title, 'QUESTION · WORKER');
+      assert.equal(harness.input.userQuestion.getView().title, 'QUESTION · WORKER');
       assert.equal(harness.appContext.subagentRunContext.getPending().phase, 'waiting_question');
       harness.input.userQuestion.handleEvent({type: 'submit'});
       const result = await pending;
@@ -654,7 +654,7 @@ test('runAssistantTurn bridges Worker questions with run identity and rejects la
     callId: 'late-question', toolName: 'ask_user_questions', argumentsText: '{}'
   }, {questions: [{question: 'Late?', options: [{label: 'Yes'}]}]});
   assert.equal(late.ok, false);
-  assert.equal(harness.input.userQuestion.getSurface(), null);
+  assert.equal(harness.input.userQuestion.getView(), null);
 });
 
 test('runAssistantTurn cancels an active Worker question when the parent turn is interrupted', async () => {
@@ -678,13 +678,43 @@ test('runAssistantTurn cancels an active Worker question when the parent turn is
   });
 
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(harness.input.userQuestion.hasActiveRequest(), true);
+  assert.equal(harness.input.userQuestion.isActive(), true);
   assert.equal(harness.appContext.interruptActiveAssistantTurn().interrupted, true);
   await running;
   assert.equal(questionResult.ok, false);
   assert.match(questionResult.text, /interrupted/u);
-  assert.equal(harness.input.userQuestion.hasActiveRequest(), false);
+  assert.equal(harness.input.userQuestion.isActive(), false);
   assert.equal(harness.appContext.turnContext.responding, false);
+});
+
+test('父回合中断时同时结算当前与排队的审批和用户问题', {timeout: 5000}, async () => {
+  const harness = createHarness();
+  let results;
+  const request = {questions: [{question: '继续?', options: [{label: '是'}]}]};
+  const running = runAssistantTurn({
+    ...harness.input,
+    async runAgent(session, callbacks) {
+      const approvals = ['approval-a', 'approval-b'].map((callId) => callbacks.onToolApprovalRequest({
+        callId, toolName: 'apply_patch', argumentsText: 'patch'
+      }));
+      const questions = ['question-a', 'question-b'].map((callId) => callbacks.onUserQuestionRequest({
+        callId, toolName: 'ask_user_questions', argumentsText: '{}'
+      }, request));
+      results = await Promise.all([...approvals, ...questions]);
+      if (session.abortSignal.aborted) throw new AgentAbortError();
+    }
+  });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(harness.input.toolApproval.isActive(), true);
+  assert.equal(harness.input.userQuestion.isActive(), true);
+  assert.equal(harness.appContext.interruptActiveAssistantTurn().interrupted, true);
+  await running;
+  assert.deepEqual(results.slice(0, 2).map((result) => result.kind), ['deny', 'deny']);
+  assert.deepEqual(results.slice(2).map((result) => result.callId), ['question-a', 'question-b']);
+  assert.ok(results.slice(2).every((result) => result.ok === false));
+  assert.equal(harness.input.toolApproval.isActive(), false);
+  assert.equal(harness.input.userQuestion.isActive(), false);
 });
 
 test('runAssistantTurn closes an interrupted tool call as a paired result and drops the late result', async () => {

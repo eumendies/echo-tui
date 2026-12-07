@@ -11,18 +11,19 @@ import {surfaceScrollMetrics as sharedSurfaceScrollMetrics} from '../../render/f
 import {MIN_TRANSCRIPT_ROWS, resolveContentRows} from '../../render-fullscreen/frame-layout';
 import {isPagePresentation, pageSurfaceBodyHeight} from '../../render-fullscreen/pages';
 import {createFullscreenAppRenderer} from '../../render-fullscreen/app-renderer';
+import {createFullscreenFramePainter} from '../../render-fullscreen/frame-painter';
 import {calculateStatusSurfaceScrollMetrics, statusSurfaceBodyHeight} from '../../render-fullscreen/footer/status-surface';
-import {createInfoPopoverConsumer, createListPopoverConsumer} from '../active-input-resolver';
 import {writeClipboardText} from '../clipboard';
-import {NoticePopoverController} from './notice-popover-controller';
-import {ContextPopoverController} from './modal/context-popover-controller';
-import {SessionPickerController} from './modal/session-picker-controller';
-import {StatusLinePopoverController} from './modal/status-line-popover-controller';
+import {NoticePopoverController} from './ui-controller/notice-popover-controller';
+import {ContextPopoverController} from './ui-controller/context-popover-controller';
+import {SessionPickerController} from './ui-controller/session-picker-controller';
+import {StatusLinePopoverController} from './ui-controller/status-line-popover-controller';
 import {createSelectionAutoscroll} from './selection-autoscroll';
 import {createFullscreenRenderCoordinator} from './render-coordinator';
 
 import type {CommandSurface} from '../../types/command';
 import type {FullscreenFramePainter} from '../../render-fullscreen/frame-painter';
+import type {ActiveFullscreenPopover} from '../../types/fullscreen-popover';
 import type {PointerHandlerSink} from '../../types/pointer';
 import type {UiComponents, UiPorts} from '../session-runtime';
 import type {TabFrameRender} from '../../types/tabs';
@@ -40,16 +41,17 @@ type FullscreenUiDeps = {
  *
  * 组装期只建立对象与引用，不绘制、不消费输入：所有回调都要等到共享装配完成接线后才会被调用。
  */
-function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): UiComponents {
+function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): UiComponents & {notices: NonNullable<UiComponents['notices']>} {
   const {output} = deps;
   const {appContext} = ports;
   // 协调器要在 renderer 之后才能建（视口就是 renderer 的滚动端口），
   // 而各控制器只需要"请求一次重绘"这个闭包，因此延后到调用时再读取。
   const render = (): void => coordinator.render();
-  // 瞬时通知只在普通输入态可见：任何接管输入的消费者活跃时都要隐藏并冻结驻留计时。
-  const isNoticeVisible = (): boolean => ports.getActiveInput().resolve() === null;
   // 只覆盖显示，不参与输入仲裁、不落盘；计时由共享 activity tick 推进。
-  const noticePopover = new NoticePopoverController({onChange: render});
+  const noticePopover = new NoticePopoverController({
+    getSessionGeneration: () => appContext.transcriptContext.getSessionGeneration(),
+    onChange: render
+  });
   const statusLinePopover = new StatusLinePopoverController({
     modelContext: appContext.modelContext,
     onChange: render,
@@ -69,11 +71,41 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
     onNewSession: ports.startNewSession,
     onChange: render
   });
+  const painter = deps.painter ?? createFullscreenFramePainter(output);
+  let paintedPopover: {
+    owner: string; // 最后成功合成的会话浮层身份。
+    instance: number | undefined; // 通知携带代次；其他浮层不使用代次。
+    frameVersion: number; // 共享 painter 中该帧的版本，其他标签绘制后失效。
+    columns: number; // 成功绘制时的终端列数。
+    rows: number; // 成功绘制时的终端行数。
+  } | null = null;
+
+  /** 上一张成功绘制的帧必须属于当前浮层和当前终端尺寸；后台标签不能复用它。 */
+  function wasPopoverPainted(owner: string, instance?: number): boolean {
+    const size = ports.terminal.getSize();
+    return deps.shouldPaint?.() !== false && paintedPopover?.owner === owner && paintedPopover.instance === instance &&
+      paintedPopover.frameVersion === painter.frameVersion() &&
+      paintedPopover.columns === size.columns && paintedPopover.rows === size.rows;
+  }
+
+  /** 当前输入消费者有权显示其浮层时优先，否则仅在输入空闲时读取通知。 */
+  function getActivePopover(): ActiveFullscreenPopover | null {
+    const resolver = ports.getActiveInput();
+    const active = resolver.getActivePopover();
+    if (active || resolver.resolve() !== null) return active;
+    const notice = noticePopover.getView();
+    return notice ? {owner: noticePopover.id, ...notice} : null;
+  }
+
   const renderer = createFullscreenAppRenderer(output, {
-    // 一帧至多一个浮层：接管输入的菜单优先，其次是只覆盖显示的瞬态通知。
-    getActivePopover: () => ports.getActiveInput().getActivePopover()
-      ?? (isNoticeVisible() ? noticePopover.getSnapshot() : null),
-    painter: deps.painter,
+    getActivePopover,
+    onPopoverPainted(popover, frame) {
+      const size = ports.terminal.getSize();
+      paintedPopover = popover
+        ? {owner: popover.owner, instance: popover.instance, frameVersion: frame.version, columns: size.columns, rows: size.rows}
+        : null;
+    },
+    painter,
     shouldPaint: deps.shouldPaint
   });
   const coordinator = createFullscreenRenderCoordinator({
@@ -137,7 +169,9 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
         if (!text) return;
 
         // 复制结果是"刚才那一下"的反馈，不进入 transcript；成功与否都走瞬时通知。
+        const sessionGeneration = appContext.transcriptContext.getSessionGeneration();
         void writeClipboardText(text).then((result) => {
+          if (ports.isStopped() || appContext.transcriptContext.getSessionGeneration() !== sessionGeneration) return;
           ports.notify(result.ok
             ? {level: 'success', text: '已复制选区', detail: `${text.split('\n').length} 行已写入剪贴板。`}
             : {level: 'warning', text: '剪贴板不可用', detail: `复制选区失败：${result.error}`});
@@ -148,7 +182,8 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
       id: 'composer',
       handlePointer(target, phase) {
         // 只在激活时生效；hover 由 highlight 语义交给一次重绘。
-        if (phase !== 'activate' || target.kind !== 'composer') return;
+        if (phase !== 'activate' || target.kind !== 'composer' || !appContext.isMouseInteractionEnabled() ||
+            deps.shouldPaint?.() === false || deps.tabFrame().tabOverlay) return;
 
         if (target.control === 'scroll_bottom') {
           coordinator.scrollTranscriptToBottom();
@@ -179,8 +214,24 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
         if (!blocked) statusLinePopover.open(target.control);
       }
     });
-    // 浮层命中的身份校验留在 resolver：旧区域可以拦住点击，但只有当前消费者能执行。
-    for (const handler of ports.getActiveInput().createPopoverPointerHandlers()) registry.register(handler);
+
+    // 浮层命中同时校验当前赢家、实时开关与成功绘制的帧；旧区域仍可拦截但不能执行。
+    for (const handler of ports.getActiveInput().createPopoverPointerHandlers((owner) =>
+      appContext.isMouseInteractionEnabled() && !deps.tabFrame().tabOverlay && wasPopoverPainted(owner)
+    )) {
+      registry.register(handler);
+    }
+    registry.register({
+      id: noticePopover.id,
+      handlePointer(target, phase) {
+        if (phase !== 'activate' || target.kind !== 'notice') return;
+        // 旧帧仍可拦截点击，但配置、标签或输入优先级改变后不能关闭新通知。
+        if (!appContext.isMouseInteractionEnabled() || deps.shouldPaint?.() === false ||
+            ports.getActiveInput().resolve() !== null || deps.tabFrame().tabOverlay ||
+            !wasPopoverPainted(noticePopover.id, target.instance)) return;
+        noticePopover.handlePointer(target, phase);
+      }
+    });
   }
 
   return {
@@ -207,17 +258,16 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
     notices: {
       sink: noticePopover,
       tick(elapsedMs: number): void {
-        // 输入被接管时冻结计时：用户回到普通输入态后继续显示剩余时长。
-        if (noticePopover.tick(elapsedMs, isNoticeVisible())) render();
+        const notice = noticePopover.getView();
+        // 只信任完成绘制的当前实例；输入刚被接管时旧帧也不能继续推进计时。
+        const visible = notice !== null && ports.getActiveInput().resolve() === null &&
+          !deps.tabFrame().tabOverlay && wasPopoverPainted(noticePopover.id, notice.instance);
+        if (noticePopover.tick(elapsedMs, visible)) render();
       }
     },
     interaction: {
       // 固定顺序：状态栏列表浮层、context 用量卡、会话切换浮层；三者互斥，顺序只用于稳定优先级链。
-      inputConsumers: [
-        createListPopoverConsumer('status-line-popover', statusLinePopover),
-        createInfoPopoverConsumer('context-popover', contextPopover),
-        createListPopoverConsumer('session-picker', sessionPicker)
-      ],
+      inputConsumers: [statusLinePopover, contextPopover, sessionPicker],
       registerPointerHandlers,
       clearSelection(): boolean {
         const selection = renderer.selection;

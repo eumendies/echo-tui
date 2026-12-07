@@ -61,6 +61,10 @@ function createPointerRegionKey(region: PointerRegionIdentity): string {
     return `${region.owner}:popover:${target.action}:${target.action === 'select' ? target.index : ''}`;
   }
 
+  if (target.kind === 'notice') {
+    return `${region.owner}:notice:${target.instance}`;
+  }
+
   if (target.kind === 'tab') {
     // 标签身份参与键：同一动作在不同槽位上必须能区分 hover。
     return `${region.owner}:tab:${target.action}:${target.id || ''}`;

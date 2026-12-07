@@ -185,5 +185,5 @@ TBD - created by archiving change add-session-tabs. Update Purpose after archive
 #### Scenario: 所有标签空闲时呈现
 - **WHEN** 所有标签均无进行中的请求、shell、提示、命令面板或草稿
 - **THEN** 系统 SHALL 允许呈现更新提示
-- **THEN** 更新提示 SHALL 继续按最低输入优先级参与路由
+- **THEN** 更新提示 SHALL 继续按既定输入优先级参与路由
 

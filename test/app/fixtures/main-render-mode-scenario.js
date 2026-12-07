@@ -88,6 +88,7 @@ requireDist('src/render-fullscreen/app-renderer').createFullscreenAppRenderer = 
 
 // fullscreen 专属控制器：只记录是否被创建，行为仍由真实实现提供。
 const controllers = [];
+const controllerIds = [];
 function recordController(modulePath, name) {
   const module = requireDist(modulePath);
   const Original = module[name];
@@ -95,13 +96,14 @@ function recordController(modulePath, name) {
     constructor(options) {
       super(options);
       controllers.push(name);
+      controllerIds.push(this.id);
     }
   };
 }
-recordController('src/app/fullscreen/notice-popover-controller', 'NoticePopoverController');
-recordController('src/app/fullscreen/modal/status-line-popover-controller', 'StatusLinePopoverController');
-recordController('src/app/fullscreen/modal/context-popover-controller', 'ContextPopoverController');
-recordController('src/app/fullscreen/modal/session-picker-controller', 'SessionPickerController');
+recordController('src/app/fullscreen/ui-controller/notice-popover-controller', 'NoticePopoverController');
+recordController('src/app/fullscreen/ui-controller/status-line-popover-controller', 'StatusLinePopoverController');
+recordController('src/app/fullscreen/ui-controller/context-popover-controller', 'ContextPopoverController');
+recordController('src/app/fullscreen/ui-controller/session-picker-controller', 'SessionPickerController');
 
 const pointerOwners = [];
 const registryModule = requireDist('src/app/pointer/handler-registry');
@@ -204,6 +206,7 @@ const app = createApp(
     backend: renderers[0] || null,
     backendAfterModeSwitch,
     controllers,
+    controllerIds,
     newlineWrites: writes.filter((chunk) => chunk === '\n').length,
     pointerOwners,
     policy,

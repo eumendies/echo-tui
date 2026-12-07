@@ -19,7 +19,7 @@ import { runUpdateAndRestart } from '../../update/update-runner';
 import { getDefaultUpdateStatePath, readUpdateState, writeUpdateState } from '../../update/update-state';
 import { setupTerminal } from '../../terminal/tty';
 import { InputEventController } from '../input-event-controller';
-import { AutoUpdateController } from '../modal/auto-update-controller';
+import { AutoUpdateController } from '../ui-controller/auto-update-controller';
 import { PointerHandlerRegistry } from '../pointer/handler-registry';
 import { PointerRouter } from '../pointer/pointer-router';
 import { createSessionRuntime } from '../session-runtime';

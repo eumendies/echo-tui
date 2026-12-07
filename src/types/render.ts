@@ -5,6 +5,7 @@ import type { TuiTheme } from '../config/theme-config';
 import type { ContextUsage, ReasoningEffort } from './agent';
 import type { PointerRegion } from './pointer';
 import type { AppRenderPreferences } from '../config/app-settings-config';
+import type { SubagentViewSnapshot } from './subagent-view';
 import type { ConversationReferenceProjectionMode } from './transcript';
 import type { PointerFrame } from './pointer';
 
@@ -186,7 +187,7 @@ export type RenderState = {
   commandSurface: CommandSurface | null;
   commandView?: SurfaceViewSnapshot; // 当前 command session 的视图态；普通输入态省略。
   slashSuggestions?: SlashSuggestionState | null;
-  viewIndexLines?: string[]; // subagent 会话窗口输入区下方的 run 索引块；命令 surface 浮层激活时保持为空。
+  subagentView?: SubagentViewSnapshot; // 子 Agent 窗口语义事实；索引与状态栏由渲染侧按当前主题和尺寸生成。
   pending: PendingState | null;
   working: WorkingState | null;
   theme: TuiTheme;

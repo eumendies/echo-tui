@@ -449,7 +449,7 @@ test('real controller + runner + loop keeps continuous steering in one session/c
     const running = submit.submitComposer();
     // 人工审批仍经真实 resolver；会话授权在后续请求保持不变。
     const deadline = Date.now() + 2000;
-    while (!harness.input.toolApproval.hasActiveRequest()) {
+    while (!harness.input.toolApproval.isActive()) {
       assert.ok(Date.now() < deadline, 'manual approval should be requested');
       await new Promise((r) => setImmediate(r));
     }

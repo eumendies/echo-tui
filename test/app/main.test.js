@@ -147,11 +147,32 @@ test('createApp keeps per-tab drafts and routes the tab bar by pointer', () => {
     // 非活动标签第一次进入等待确认时提醒一次，并在结束后给出完成通知。
     assert.match(result.waitingNotice, /等待你的确认 · 「gamma」/u);
     assert.match(result.completedNotice, /已完成 · 「gamma」/u);
+    assert.equal(result.approvalVisibleOnReturn, true);
+    assert.equal(result.approvalPreservedAfterSwitch, true);
+    assert.equal(result.transcriptContainsCrossTabNotice, false);
     // 反馈不抢焦点：用户仍停在原来的标签上。
     assert.equal(result.stillOnFirstTab, true);
     // 两个标签可以同时各跑一轮；活动标签自己的收尾不产生跨标签通知。
     assert.equal(result.concurrentTurns, 2);
     assert.equal(result.activeTabNotice, '');
+    // 切走前的旧通知留在来源；新的后台通知只显示在活动标签，不抢焦点、不写 journal。
+    assert.equal(result.foregroundNotice, true);
+    assert.equal(result.retryVisibleOnActive, true);
+    assert.equal(result.draftPreservedOnRetry, true);
+    assert.equal(result.oldNoticePreserved, true);
+    assert.equal(result.retryAbsentOnSource, true);
+    assert.equal(result.retryPreservedOnTarget, true);
+    assert.equal(result.generalNoticeVisible, true);
+    assert.deepEqual(result.generalNoticeSnapshot, {kind: 'notice', level: 'error', text: '「gamma」· 后台动作失败', detail: '原因详情'});
+    assert.equal(result.backgroundTaskNotice, true);
+    assert.equal(result.backgroundTaskNotDuplicated, true);
+    assert.equal(result.errorStayedInSource, true);
+    assert.equal(result.lateRetryIgnored, true);
+    assert.equal(result.btwStarted, true);
+    assert.equal(result.btwRetryVisible, true);
+    assert.equal(result.newerNoticeReplacedPrevious, true);
+    assert.equal(result.closedSource, true);
+    assert.equal(result.closedSourceNoticeIgnored, true);
     // 退出收尾只关一次终端、只关一次鼠标上报，即使同时开着两个标签。
     assert.deepEqual(result.cleanup, {cleanups: 1, mouseMode: 'off'});
     // 标签栏区域足以开启鼠标移动追踪。
@@ -186,6 +207,7 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
       backendAfterModeSwitch: 'inline',
       // inline 不创建 fullscreen 专属控制器，也只注册共享的 command 处理。
       controllers: [],
+      controllerIds: [],
       newlineWrites: 1,
       pointerOwners: ['command'],
       policy: {
@@ -211,7 +233,6 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
       // fullscreen 已离开 alternate screen，回到宿主屏幕后不再补空行。
       newlineWrites: 0,
       // 标签栏 owner 排在最前：它属于外壳，先于会话内 owner 注册。
-      pointerOwners: ['tab-bar', 'command', 'viewport', 'transcript-selection', 'composer', 'status-line-popover', 'context-popover', 'session-picker'],
       policy: {
         bodyHeight: {
           page24: pageSurfaceBodyHeight(pageSurface, 24 - TAB_BAR_ROWS),
@@ -230,7 +251,12 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
     };
 
     assert.deepEqual(runScenario('inline'), inlineResult);
-    assert.deepEqual(runScenario('fullscreen'), fullscreenResult);
+    const {controllerIds, pointerOwners, ...fullscreenFacts} = runScenario('fullscreen');
+    assert.deepEqual(fullscreenFacts, fullscreenResult);
+    // 指针注册使用控制器自身身份，而不是另维护一组要求固定拼写的 owner。
+    assert.equal(new Set(controllerIds).size, controllerIds.length);
+    assert.deepEqual(pointerOwners, ['tab-bar', 'command', 'viewport', 'transcript-selection', 'composer',
+      controllerIds[1], controllerIds[2], controllerIds[3], controllerIds[0]]);
     // stdin/stdout 任一不是 TTY 时整套退回 inline：只换 renderer 会留下 fullscreen 的命令、
     // 页面预算与专属指针处理，同时又没有 alternate screen，属于半装配状态。
     for (const tty of ['stdin-nontty', 'stdout-nontty', 'nontty']) {
@@ -260,6 +286,32 @@ test('createApp gates UI mouse interaction by the saved setting and applies chan
     assert.equal(result.enabledInteractionId, 'user-question');
     assert.equal(result.enabledRequests > 0, true);
     assert.equal(result.disabledAfterEnable, true);
+  } finally {
+    fs.rmSync(home, {recursive: true, force: true});
+  }
+});
+
+test('fullscreen 配置广播保留活动标签刷新并阻止旧审批点击', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-config-tabs-'));
+  try {
+    const fixturePath = path.join(__dirname, 'fixtures/main-fullscreen-config-tabs-scenario.js');
+    const output = childProcess.execFileSync(process.execPath, [fixturePath], {
+      cwd: path.resolve(__dirname, '../../..'),
+      encoding: 'utf8',
+      env: {...process.env, HOME: home},
+      timeout: 10_000
+    });
+    const result = JSON.parse(output);
+    assert.equal(result.sessionCount, 2);
+    assert.deepEqual(result.changes.slice(0, 2), [{index: 0, result: 'footer'}, {index: 1, result: 'recovery'}]);
+    assert.ok(result.afterVersion > result.oldVersion);
+    assert.equal(result.footerRegionsRemoved, true);
+    assert.equal(result.tabAndViewportRemain, true);
+    assert.equal(result.decisionAfterStaleClick, 'pending');
+    assert.equal(result.switchedAway, true);
+    assert.equal(result.switchedBack, true);
+    assert.equal(result.finalDecision, 'deny');
+    assert.equal(result.activeRecoveryFrames, 1);
   } finally {
     fs.rmSync(home, {recursive: true, force: true});
   }
@@ -464,6 +516,24 @@ test('createApp defers the update request until the composer is empty and input 
       visibleWhenIdle: true,
       visibleWhileComposerFilled: false,
       visibleWhileTyping: false
+    });
+  } finally {
+    fs.rmSync(home, {recursive: true, force: true});
+  }
+});
+
+test('fullscreen 多标签共享更新提示，后台草稿也参与空闲门控', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-update-tabs-'));
+  try {
+    const fixturePath = path.join(__dirname, 'fixtures/main-fullscreen-update-tabs-scenario.js');
+    const output = childProcess.execFileSync(process.execPath, [fixturePath], {
+      cwd: path.resolve(__dirname, '../../..'), encoding: 'utf8', env: {...process.env, HOME: home}, timeout: 20_000
+    });
+    assert.deepEqual(JSON.parse(output), {
+      blockedByBackground: true,
+      shownWhenIdle: true,
+      retainedAfterSwitch: true,
+      instanceCount: 1
     });
   } finally {
     fs.rmSync(home, {recursive: true, force: true});

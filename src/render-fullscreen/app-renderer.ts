@@ -72,6 +72,7 @@ import type { ActiveFullscreenPopover } from '../types/fullscreen-popover';
 
 type FullscreenAppRendererOptions = {
   getActivePopover?: () => ActiveFullscreenPopover | null; // 在整帧合成前读取唯一生效的浮层；不经过共享 FullscreenRenderState。
+  onPopoverPainted?: (popover: ActiveFullscreenPopover | null, frame: PointerFrame) => void; // 成功绘制后回报本帧实际合成的会话浮层和帧版本。
   painter?: FullscreenFramePainter; // 复用进程级绘制器；缺省为本实例新建（多会话外壳注入同一个）。
   shouldPaint?: () => boolean; // 本帧是否真的要写出去；为 false 时状态照常推进，但不写终端也不发布指针帧。
 };
@@ -111,6 +112,7 @@ type FullscreenAppRenderer = {
 class FullscreenRenderer implements FullscreenAppRenderer {
   private readonly painter: FullscreenFramePainter;
   private readonly getActivePopover?: () => ActiveFullscreenPopover | null;
+  private readonly onPopoverPainted?: (popover: ActiveFullscreenPopover | null, frame: PointerFrame) => void;
   private readonly shouldPaint: () => boolean;
   private readonly buffer: LineBuffer;
   private readonly viewport: TranscriptViewport;
@@ -121,9 +123,10 @@ class FullscreenRenderer implements FullscreenAppRenderer {
   private lastPreparedState: FullscreenRenderState | null = null;
   private lastWindowRows = 0;
 
-  constructor(options: {painter: FullscreenFramePainter; getActivePopover?: () => ActiveFullscreenPopover | null; shouldPaint?: () => boolean}) {
+  constructor(options: FullscreenAppRendererOptions & {painter: FullscreenFramePainter}) {
     this.painter = options.painter;
     this.getActivePopover = options.getActivePopover;
+    this.onPopoverPainted = options.onPopoverPainted;
     this.shouldPaint = options.shouldPaint ?? (() => true);
     this.buffer = createLineBuffer(resolveLineBufferLimit(0));
     this.viewport = createTranscriptViewport();
@@ -290,7 +293,7 @@ class FullscreenRenderer implements FullscreenAppRenderer {
     return state ? this.paint(state, false) : null;
   }
 
-  /** 用唯一绘制器画一帧；窗口内容按本帧窗口高度合成。 */
+  /** 用唯一绘制器画一帧；成功后回报实际合成的会话浮层，后台帧与绘制失败不回报。 */
   private paint(state: FullscreenRenderState, full: boolean, resyncSelection = false): PointerFrame | null {
     // 调用方判定不该画的帧在这里止步：状态已推进，但没有任何写终端路径。
     if (!this.shouldPaint()) {
@@ -312,7 +315,9 @@ class FullscreenRenderer implements FullscreenAppRenderer {
       selectionBackground
     });
 
-    return this.painter.paint({layout, state, windowLines, full});
+    const frame = this.painter.paint({layout, state, windowLines, full});
+    this.onPopoverPainted?.(layout.paintedPopover, frame);
+    return frame;
   }
 
   /**
@@ -404,6 +409,7 @@ export function createFullscreenAppRenderer(output: NodeJS.WriteStream = process
   return new FullscreenRenderer({
     painter: options.painter ?? createFullscreenFramePainter(output),
     getActivePopover: options.getActivePopover,
+    onPopoverPainted: options.onPopoverPainted,
     shouldPaint: options.shouldPaint
   });
 }

@@ -9,7 +9,7 @@ import type {AgentUserConfigSnapshot, InteractionMode, LlmConfig, ProviderAgent,
 import type {ToolApprovalRequest, ToolCall} from '../../types/tool';
 import type {TranscriptRecord} from '../../types/transcript';
 import type {UsageStore} from '../../types/usage';
-import type {ToolApprovalPrompt} from '../modal/tool-approval-prompt';
+import type {ToolApprovalPrompt} from '../ui-controller/tool-approval-prompt';
 import type {ToolApprovalActionProjection} from './projection';
 
 const TOOL_APPROVAL_REVIEW_TIMEOUT_MS = 10_000;

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 
-const {UserQuestionPrompt} = require('../../src/app/modal/user-question-prompt');
+const {UserQuestionPrompt} = require('../../src/app/ui-controller/user-question-prompt');
 
 function createCall(callId) {
   return {callId, toolName: 'ask_user_questions', argumentsText: '{}'};
@@ -25,7 +25,7 @@ test('user questions queue in arrival order instead of replacing the active requ
   const second = context.request(createCall('call-b'), createRequest('Worker B question'), {agentName: 'worker'});
 
   // A 的 surface 与草稿保持不变，B 排队等待。
-  const surface = context.getSurface();
+  const surface = context.getView();
   assert.equal(surface.message, 'Worker A question');
   assert.match(surface.title, /WORKER/u);
   assert.equal(surface.variant, 'question-surface');
@@ -33,14 +33,14 @@ test('user questions queue in arrival order instead of replacing the active requ
   // 提交 A 后自动展示 B，且两个结果各自返回自己的调用。
   context.handleEvent({type: 'submit'});
   const firstResult = await first;
-  assert.equal(context.getSurface().message, 'Worker B question');
+  assert.equal(context.getView().message, 'Worker B question');
   assert.equal(firstResult.callId, 'call-a');
   assert.equal(firstResult.ok, true);
   assert.match(firstResult.text, /"selected":"A"/u);
 
   context.handleEvent({type: 'submit'});
   const secondResult = await second;
-  assert.equal(context.getSurface(), null);
+  assert.equal(context.getView(), null);
   assert.equal(secondResult.callId, 'call-b');
   assert.equal(secondResult.ok, true);
 });
@@ -56,11 +56,11 @@ test('Esc cancels only the active request and activates the next one', {timeout:
   assert.equal(firstResult.ok, false);
   assert.match(firstResult.text, /cancelled/u);
   // 只取消当前项：后续请求仍按顺序展示。
-  assert.equal(context.getSurface().message, 'Second');
+  assert.equal(context.getView().message, 'Second');
 
   context.handleEvent({type: 'submit'});
   assert.equal((await second).ok, true);
-  assert.equal(context.getSurface().message, 'Third');
+  assert.equal(context.getView().message, 'Third');
 
   context.handleEvent({type: 'submit'});
   assert.equal((await third).ok, true);
@@ -80,8 +80,8 @@ test('cancelling the parent turn settles every active and queued request', {time
   assert.equal(secondResult.callId, 'call-b');
   assert.match(secondResult.text, /Parent turn ended/u);
   // surface 与队列都已清空，过期来源不会在后续 turn 重新打开。
-  assert.equal(context.getSurface(), null);
-  assert.equal(context.hasActiveRequest(), false);
+  assert.equal(context.getView(), null);
+  assert.equal(context.isActive(), false);
 });
 
 test('each request keeps its own drafts and multi-question answers', {timeout: 10000}, async () => {
@@ -95,10 +95,10 @@ test('each request keeps its own drafts and multi-question answers', {timeout: 1
   const single = context.request(createCall('call-single'), createRequest('Queued question'));
 
   // 当前请求占住 surface，排队请求不会共享草稿。
-  assert.equal(context.getSurface().message, 'First question');
+  assert.equal(context.getView().message, 'First question');
   context.handleEvent({type: 'submit'});
   context.handleEvent({type: 'submit'});
-  assert.equal(context.getSurface().variant, 'question-surface');
+  assert.equal(context.getView().variant, 'question-surface');
   // 多题模式先逐题确认，最后在提交 tab 上再确认一次才产出结果。
   context.handleEvent({type: 'submit'});
   const multiResult = await multi;
@@ -106,7 +106,7 @@ test('each request keeps its own drafts and multi-question answers', {timeout: 1
   assert.match(multiResult.text, /A1/u);
   assert.match(multiResult.text, /A2/u);
 
-  assert.equal(context.getSurface().message, 'Queued question');
+  assert.equal(context.getView().message, 'Queued question');
   context.handleEvent({type: 'submit'});
   assert.equal((await single).ok, true);
 });
@@ -114,11 +114,11 @@ test('each request keeps its own drafts and multi-question answers', {timeout: 1
 test('PgUp and PgDn do not alter the active question draft', {timeout: 10000}, async () => {
   const {context} = createContext();
   const pending = context.request(createCall('call-page'), createRequest('Page keys?'));
-  const before = JSON.stringify(context.getSurface());
+  const before = JSON.stringify(context.getView());
 
   context.handleEvent({type: 'page_up'});
   context.handleEvent({type: 'page_down'});
-  assert.equal(JSON.stringify(context.getSurface()), before);
+  assert.equal(JSON.stringify(context.getView()), before);
 
   context.handleEvent({type: 'submit'});
   const result = await pending;
@@ -137,12 +137,12 @@ test('focused description previews without a separate detail view', {timeout: 10
     }]
   });
 
-  const initial = context.getSurface();
+  const initial = context.getView();
   assert.match(initial.options[0].description, /完整阅读/u);
 
   const before = JSON.stringify(initial);
   context.handleEvent({type: 'text', value: 'i'});
-  assert.equal(JSON.stringify(context.getSurface()), before);
+  assert.equal(JSON.stringify(context.getView()), before);
 
   context.handleEvent({type: 'escape'});
   const result = await pending;

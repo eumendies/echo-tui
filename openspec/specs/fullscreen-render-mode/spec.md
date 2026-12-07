@@ -254,7 +254,7 @@ TUI SHALL 在启动时按同一个有效渲染模式选择 renderer、surface �
 - **THEN** page 主体或 footer panel 的交互预算 SHALL 与该 surface 的实际呈现形态和可用高度一致，包括标签栏行与 resize 后的滚动上界
 
 ### Requirement: 模式专属交互沿用共享输入仲裁和帧发布
-TUI SHALL 保持单一输入优先级及指针帧发布路径。fullscreen 的键盘与指针交互 SHALL 接入现有消费者仲裁；瞬时通知 SHALL 只参与绘制，不拥有输入。由视口滚动、拖选自动滚动或回到底部产生的新帧 SHALL 通过与普通重绘相同的发布路径更新指针命中区域。
+TUI SHALL 保持现有键盘输入优先级及指针帧发布路径。fullscreen 中接收会话键盘的浮层 SHALL 接入现有消费者仲裁；应用级标签浮层 SHALL 保留在会话输入之前处理 Esc 的边界。瞬时通知 SHALL NOT 参与键盘输入仲裁，MAY 在鼠标交互开启时发布卡片点击区域。fullscreen 的指针交互 SHALL 复用现有指针注册、当前帧命中和按 owner 派发，SHALL NOT 要求所有指针浮层先成为键盘消费者。由视口滚动、拖选自动滚动或回到底部产生的新帧 SHALL 通过与普通重绘相同的发布路径更新指针命中区域。
 
 #### Scenario: 高优先级提示接管后旧浮层不可操作
 - **WHEN** fullscreen 状态栏或会话切换浮层打开时，审批或提问接管输入
@@ -269,6 +269,11 @@ TUI SHALL 保持单一输入优先级及指针帧发布路径。fullscreen 的�
 #### Scenario: 无更高优先级消费者时 Esc 保持选区清除语义
 - **WHEN** fullscreen 下存在选区，用户按下 `Esc`，且没有活跃消费者、待处理消息或会话引用优先消费该按键
 - **THEN** 系统 SHALL 清除选区并停止拖选自动滚动，SHALL NOT 用同一次 `Esc` 中断 assistant turn 或 shell
+
+#### Scenario: 通知支持点击但不接管键盘
+- **WHEN** 鼠标交互开启且 fullscreen 正在显示瞬时通知
+- **THEN** 点击通知卡片 SHALL 能关闭通知
+- **THEN** 普通键盘输入 SHALL 继续按原有输入链处理，SHALL NOT 被通知消费
 
 ### Requirement: 模式资源随共享终端交还路径释放
 两种模式 SHALL 使用相同的应用关闭和终端清理路径。应用主动退出或交给前台更新时，模式专属资源 SHALL 在终端交还前停止；收尾显示 SHALL 遵循启动时选定的有效模式。

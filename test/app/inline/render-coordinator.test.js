@@ -115,3 +115,20 @@ test('inline 协调器不读取 hover 身份：inline 没有按区域高亮的�
 
   assert.equal(harness.frames.at(-1).options.hoveredRegionId, undefined);
 });
+
+test('inline 正文恢复只读取一次窗口快照，并从同一快照取得记录与草稿', () => {
+  const harness = createCoordinatorHarness();
+  const run = {runId: 'one', start: null, terminal: null, activity: {agentName: 'worker', task: 'one', phase: 'streaming', elapsedMs: 10, draft: 'draft-one'}};
+  const view = {selectedRun: run, runs: [run], records: [{role: 'subagent', runId: 'one'}]};
+  let reads = 0;
+  harness.projection.subagentView = {
+    isActive: () => true, getView() { reads += 1; return view; }, hasTimedActivity: () => true
+  };
+  createCoordinator(harness).renderResizeRecovery();
+  const options = harness.frames.at(-1).options;
+  assert.equal(reads, 1);
+  assert.strictEqual(options.subagentView, view);
+  assert.strictEqual(options.records, view.records);
+  assert.equal(options.pending.runId, 'one');
+  assert.equal(options.pending.draft, 'draft-one');
+});

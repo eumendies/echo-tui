@@ -148,7 +148,7 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
       bannerContext: owner === 'btw'
         ? {...appContext.renderContext.createBannerContext(), variant: 'btw', parentActivity: options.btwConversation.getParentActivity()}
         : appContext.renderContext.createBannerContext(),
-      records: owner === 'view' ? subagentView.getViewRecords() : owner === 'btw' ? options.btwConversation.getRecords() : appContext.transcriptContext.getResidentRecords(),
+      records: owner === 'view' ? state.subagentView!.records : owner === 'btw' ? options.btwConversation.getRecords() : appContext.transcriptContext.getResidentRecords(),
       skipParallelSubagentFilter: owner === 'view',
       ...state,
       ...fullscreenExtras()

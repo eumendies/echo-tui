@@ -7,9 +7,9 @@
  */
 import type {ActiveInputResolver} from './active-input-resolver';
 import type {AppContext} from './state/app-context';
-import type {MainTranscriptRenderState, PendingState, RenderOwner, RenderState} from '../types/render';
+import type {MainTranscriptRenderState, PendingState, RenderOwner, RenderState, SubagentPendingState} from '../types/render';
 import type {BtwConversationController} from './btw-conversation-controller';
-import type {SubagentViewController} from './subagent-view-controller';
+import type {SubagentViewController} from './ui-controller/subagent-view-controller';
 import type {SurfaceViewStore} from './command/surface-view-store';
 import type {TerminalController} from '../types/app';
 
@@ -75,8 +75,20 @@ function createSessionRenderState(sources: SessionProjection): {owner: RenderOwn
     compaction: appContext.transcriptContext.compaction
   };
   renderer.syncMainTranscript(mainTranscript, base.pending);
-  const state = owner === 'view'
-    ? subagentView.createRenderState({...base, streamingOwner: 'view'})
+  const view = owner === 'view' ? subagentView.getView()! : null;
+  const activity = view?.selectedRun.activity;
+  const pending: SubagentPendingState | null = activity && view ? {
+    kind: 'subagent',
+    runId: view.selectedRun.runId,
+    agentName: activity.agentName,
+    elapsedMs: activity.elapsedMs,
+    phase: activity.phase,
+    task: activity.task,
+    ...(activity.draft === undefined ? {} : {draft: activity.draft}),
+    ...(activity.toolName === undefined ? {} : {toolName: activity.toolName})
+  } : null;
+  const state = view
+    ? {...base, streamingOwner: 'view', slashSuggestions: null, pendingMessage: null, pending, statusLine: base.commandSurface ? undefined : base.statusLine, subagentView: view}
     : owner === 'btw'
       ? btwConversation.createRenderState({...base, streamingOwner: 'btw'})
       : {

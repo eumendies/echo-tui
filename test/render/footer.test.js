@@ -12,6 +12,7 @@ const { humanizeTokens } = require('../../src/render/footer/usage-surface/render
 const { renderStatusSurface: renderRuntimeStatusSurface } = require('../../src/render/footer/status-surface');
 const { displayWidth, safeRenderWidth, stripAnsi } = require('../../src/render/layout');
 const ansi = require('../../src/terminal/ansi');
+const {createSubagentView} = require('../fixtures/subagent-view');
 
 // 状态行 shimmer 使用 footer 语义 token；测试从同一 token 取 SGR，避免把默认调色板复制进断言。
 const fgCode = (color) => `\x1b[38;2;${colorToRgb(color).join(';')}m`;
@@ -4284,15 +4285,15 @@ test('renderFooterLayout renders the subagent view surface without a composer bo
     pending: null,
     working: null,
     statusLine,
-    viewIndexLines: ['◆ subagent 会话 · 运行中 2 · 共 3 个 · ↑/↓ 切换 · Ctrl+O/Esc 返回', ''],
+    subagentView: createSubagentView(),
     rows: 24,
-    width: 80
+    width: 120
   });
 
   // 只读窗口不渲染 composer 输入框与光标；run 索引块直接贴状态行
   const plain = layout.lines.map(stripAnsi);
   assert.equal(layout.showCursor, false);
-  assert.equal(plain.length, 4); // spacer + 索引 2 行 + 状态行
+  assert.equal(plain.length, 7); // spacer + 索引标题、3 个 run、尾部空行 + 状态行
   assert.equal(plain[0], '');
   assert.match(plain[1], /运行中 2 · 共 3 个/u);
   assert.ok(plain[plain.length - 1].includes('subagent 2/3'));
@@ -4605,7 +4606,6 @@ test('renderFooterLayout applies hidden segments to the subagent view status lin
     commandSurface: null,
     pending: null,
     statusLine,
-    viewIndexLines: ['▸ 1/1 run 1'],
     renderPreferences: DEFAULT_RENDER_PREFERENCES,
     rows: 20,
     width: 120
@@ -4615,7 +4615,6 @@ test('renderFooterLayout applies hidden segments to the subagent view status lin
     commandSurface: null,
     pending: null,
     statusLine,
-    viewIndexLines: ['▸ 1/1 run 1'],
     renderPreferences: {
       ...DEFAULT_RENDER_PREFERENCES,
       statusLineSegments: {...DEFAULT_RENDER_PREFERENCES.statusLineSegments, contextUsage: false}

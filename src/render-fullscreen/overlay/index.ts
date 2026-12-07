@@ -11,6 +11,7 @@ import { renderContextPopover } from './context-popover';
 import { renderNoticePopover } from './notice-popover';
 import { renderStatusLinePopover } from './status-line-popover';
 import { renderTabOverlay } from '../tab-bar/tab-overlay';
+import { displayWidth } from '../../render/layout';
 
 import type { ActiveFullscreenPopover } from '../../types/fullscreen-popover';
 import type { PointerRegion } from '../../types/pointer';
@@ -39,10 +40,11 @@ export type FrameOverlayGeometry = {
   popover?: FramePopoverSlot; // 会话浮层槽位；缺省表示本帧不叠加会话浮层。
 };
 
-/** 浮层渲染结果：矩形供帧合成，区域供指针命中（通知恒为空）。 */
+/** 浮层渲染结果：矩形供帧合成，区域供指针命中。 */
 export type FrameOverlayRender = {
   overlay: FullscreenOverlay; // 本帧要合成的浮层矩形。
-  regions: PointerRegion[]; // 遮罩、选项与滚轮区域；行号为内容区坐标，由帧层平移。
+  regions: PointerRegion[]; // 遮罩、卡片、选项与滚轮区域；行号为内容区坐标，由帧层平移。
+  popover?: ActiveFullscreenPopover; // 仅会话浮层渲染成功时保留原快照；标签浮层不提供。
 };
 
 /**
@@ -81,7 +83,10 @@ export function renderFrameOverlay(sources: FrameOverlaySources, geometry: Frame
     return null;
   }
 
-  return renderPopover(popover, geometry, slot);
+  const result = renderPopover(popover, geometry, slot);
+  if (result === null) return null;
+  // 会话浮层仍占焦点，但开关关闭后不发布可选点击或滚轮区域；标签浮层是独立的基础交互。
+  return {...result, regions: geometry.state.mouseInteractionEnabled ? result.regions : [], popover};
 }
 
 /**
@@ -142,8 +147,23 @@ function renderPopover(
 
     case 'notice': {
       const card = renderNoticePopover({ state, snapshot, windowRows });
-      // 通知不发布任何命中区域：它只覆盖显示，底层选区与滚轮照常可用。
-      return card === null ? null : { overlay: card.overlay, regions: [] };
+      if (card === null) {
+        return null;
+      }
+
+      const {overlay} = card;
+      // 点击范围严格跟随实际卡片矩形；不发布遮罩、悬停或滚轮区域。
+      const regions: PointerRegion[] = typeof popover.instance === 'number' ? [{
+        kind: 'click',
+        space: 'screen',
+        owner: popover.owner,
+        target: {kind: 'notice', instance: popover.instance},
+        rowStart: overlay.topRow + 1,
+        rowEnd: overlay.topRow + overlay.lines.length,
+        columnStart: overlay.columnStart,
+        columnEnd: overlay.columnStart + displayWidth(overlay.lines[0]) - 1
+      }] : [];
+      return {overlay, regions};
     }
   }
 }

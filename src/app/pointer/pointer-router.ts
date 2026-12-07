@@ -3,7 +3,7 @@ import {createPointerRegionKey} from '../../render/pointer-frame';
 
 import type {TerminalController} from '../../types/app';
 import type {InputEvent, MouseWheelDirection} from '../../types/input';
-import type {PointerDragPhase, PointerFrame, PointerRegion, PointerRegionHover, PointerSpace} from '../../types/pointer';
+import type {PointerDragPhase, PointerFrame, PointerHandlerResult, PointerRegion, PointerRegionHover, PointerSpace} from '../../types/pointer';
 import type {PointerHandlerRegistry} from './handler-registry';
 
 type PointerRouterOptions = {
@@ -398,7 +398,8 @@ function frameHasRegionKey(frame: PointerFrame, key: string): boolean {
   return frame.regions.some((region) => createPointerRegionKey(region) === key);
 }
 
-function settleAsync(result: void | Promise<void>): void {
+/** 指针结果不改变命中；异步拒绝在此收尾，避免影响后续终端事件。 */
+function settleAsync(result: PointerHandlerResult): void {
   if (result && typeof result === 'object' && typeof result.then === 'function') {
     void result.catch(() => {});
   }

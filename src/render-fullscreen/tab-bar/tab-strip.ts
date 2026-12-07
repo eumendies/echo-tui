@@ -13,6 +13,8 @@
  * 宽度因此不随状态变化，也不需要为一个状态列做降级。
  */
 import * as ansi from '../../terminal/ansi';
+import {TAB_BAR_OWNER, parseTabHoverTarget} from '../../input/tab-hover';
+import type {TabHoverTarget} from '../../input/tab-hover';
 import { sanitizeTerminalText } from '../../terminal/control-chars';
 import { clampPlainText, padVisibleText } from '../../render/footer/text';
 import { charWidth, collapseToSingleLine, safeRenderWidth, splitGraphemes } from '../../render/layout';
@@ -22,8 +24,7 @@ import type { FooterTheme, RgbColor, ThemeColor, TuiTheme } from '../../render/c
 import type { PointerRegion, TabPointerAction } from '../../types/pointer';
 import type { TabBarItem, TabBarRenderState } from '../../types/tabs';
 
-/** 标签栏区域的指针 owner；浮层与条带共用，注销时一次摘干净。 */
-export const TAB_BAR_OWNER = 'tab-bar';
+export {TAB_BAR_OWNER, parseTabHoverTarget} from '../../input/tab-hover';
 
 /** 单个槽位的最小与最大显示列；两者共同决定一行最多能放几个标签。 */
 const MIN_SLOT_COLUMNS = 18;
@@ -63,12 +64,6 @@ export type TabStripRender = {
   visibleStart: number; // 当前窗口在标签集合中的起始下标。
   visibleCount: number; // 当前窗口内的标签数。
   listColumn: number; // 溢出入口的起始列（1-based）；浮层用它右对齐，0 表示没有入口。
-};
-
-/** 解析后的 hover 目标：动作与标签身份分开，供渲染层逐槽位比对。 */
-export type TabHoverTarget = {
-  action: TabPointerAction; // 被悬停的标签栏动作（激活、关闭、入口或下拉行）。
-  id: string; // 目标标签身份；入口类动作没有 id，解析结果为空串。
 };
 
 /** 槽位窗口：等宽槽位数量、宽度与窗口起点。 */
@@ -228,25 +223,6 @@ export function renderTabStrip(state: TabBarRenderState, columns: number, themeI
   function paintEntry(text: string, tone: keyof FooterTheme['colors'], hovered: boolean): string {
     return tokenText(theme, hovered ? 'white' : tone, text);
   }
-}
-
-/**
- * 把指针 hover 身份拆回「动作 + 标签 id」。
- *
- * 身份格式由 `createPointerRegionKey` 统一派生；标签栏与标签浮层共用同一个 owner，
- * 因此下拉行必须用独立动作（`menu-row`）才能和槽位区分开，否则划过菜单行会把上面
- * 的标签 chip 点亮。非标签栏身份返回 null。
- */
-export function parseTabHoverTarget(hoveredRegionId: string | undefined): TabHoverTarget | null {
-  if (!hoveredRegionId) {
-    return null;
-  }
-
-  const parts = hoveredRegionId.split(':');
-
-  return parts.length === 4 && parts[0] === TAB_BAR_OWNER && parts[1] === 'tab'
-    ? { action: parts[2] as TabPointerAction, id: parts[3] }
-    : null;
 }
 
 /** 当前 hover 是否命中某个标签栏语义目标；解析结果由调用方整帧复用。 */

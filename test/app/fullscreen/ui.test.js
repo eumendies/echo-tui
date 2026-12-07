@@ -1,11 +1,22 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 
 const {calculateFooterMaxLines, calculateCommandSurfaceMaxLines} = require('../../../src/render/footer');
+const {createTuiTheme} = require('../../../src/config/theme-config');
+const {DEFAULT_RENDER_PREFERENCES} = require('../../../src/config/app-settings-config');
+const {createComposer} = require('../../../src/input/composer');
+const {createFullscreenFramePainter} = require('../../../src/render-fullscreen/frame-painter');
+const clipboard = require('../../../src/app/clipboard');
 const {pageSurfaceBodyHeight} = require('../../../src/render-fullscreen/pages');
 const {MIN_TRANSCRIPT_ROWS, TAB_BAR_ROWS} = require('../../../src/render-fullscreen/frame-layout');
 const {STATUS_SURFACE_MAX_ROWS} = require('../../../src/render-fullscreen/footer/status-surface');
 const {createActiveInputRouting} = require('../../../src/app/active-input-resolver');
+const {createTranscriptCommandPort} = require('../../../src/app/command/transcript-command-ports');
+const {TranscriptContext} = require('../../../src/app/state/transcript-context');
+const {createTranscriptStore} = require('../../../src/persistence/transcript-store');
 const coordinatorModule = require('../../../src/app/fullscreen/render-coordinator');
 const {createFullscreenUiComponents} = require('../../../src/app/fullscreen/ui');
 const {FullscreenEffortCommandHandler} = require('../../../src/commands/fullscreen/effort-command-handler');
@@ -28,8 +39,16 @@ function createFullscreenHarness(options = {}) {
     autoUpdateActive: false,
     candidates: options.candidates || [],
     modalActive: false,
+    mouseEnabled: true,
     popoverHandlers: [],
+    sessionGeneration: 0,
+    shouldPaint: true,
+    stopped: false,
     subagentActive: false,
+    tabOverlay: null,
+    columns: 80,
+    composerText: 'draft',
+    rows: 24,
     usage: options.usage || null
   };
   // 协调器计数与会话事务计数同住一份，断言读到的就是这一次装配发生过的事。
@@ -42,33 +61,35 @@ function createFullscreenHarness(options = {}) {
       return true;
     }
   };
-  const tabFrame = () => TAB_FRAME;
+  const tabFrame = () => ({...TAB_FRAME, tabOverlay: state.tabOverlay});
   // 外壳注入进程级依赖，会话内部件由运行时提供：两半分开传入。
   const ports = {
     appContext: {
       getContextUsage: () => state.usage,
+      isMouseInteractionEnabled: () => state.mouseEnabled,
       modelContext: {},
-      transcriptContext: {
+      transcriptContext: options.transcriptContext || {
         getCurrentSessionId: () => 'session-a',
+        getSessionGeneration: () => state.sessionGeneration,
         listSessionSummaries: () => state.candidates
       },
       turnContext: {responding: false}
     },
     btwConversation: {},
-    getActiveInput: () => ({
+    getActiveInput: () => state.popoverRouting ?? ({
       createPopoverPointerHandlers: () => state.popoverHandlers,
       getActivePopover: () => null,
       resolve: () => state.activeConsumer
     }),
     getToolApproval: () => null,
-    isStopped: () => false,
+    isStopped: () => state.stopped,
     notify: (notice) => calls.notices.push(notice),
     observation: {},
     pointerRouter: {},
     startNewSession: () => { calls.newSessions += 1; },
     subagentView: {isActive: () => state.subagentActive},
     switchSession: (sessionId) => calls.switched.push(sessionId),
-    terminal: {getSize: () => ({columns: 80, rows: 24})},
+    terminal: {getSize: () => ({columns: state.columns, rows: state.rows})},
     viewStore: {}
   };
 
@@ -94,11 +115,34 @@ function createFullscreenHarness(options = {}) {
   };
 
   try {
-    const ui = createFullscreenUiComponents({output, tabFrame}, ports);
+    const ui = createFullscreenUiComponents({output, tabFrame, painter: options.painter, shouldPaint: () => state.shouldPaint}, ports);
     return {calls, coordinatorOptions: received[0], state, ui, writes};
   } finally {
     coordinatorModule.createFullscreenRenderCoordinator = real;
   }
+}
+
+/** 用真实 renderer 完成一帧，使通知计时读取实际绘制结果，而不是测试专用入口。 */
+function paint(harness, initial = true) {
+  const {state, coordinatorOptions} = harness;
+  const bannerContext = {cwd: '/tmp', nodeVersion: 'v20', appVersion: '1', terminalSize: {columns: state.columns, rows: state.rows}, mode: 'x'};
+  const renderState = {
+    composer: createComposer(state.composerText),
+    commandSurface: null,
+    pending: null,
+    working: null,
+    statusLine: {projectName: 'echo_tui', model: {kind: 'default', label: 'GPT-4o'}, mode: 'idle'},
+    theme: createTuiTheme({}),
+    renderPreferences: DEFAULT_RENDER_PREFERENCES,
+    mouseInteractionEnabled: state.mouseEnabled,
+    rows: state.rows,
+    width: state.columns,
+    tabBar: TAB_FRAME.tabBar,
+    ...(state.tabOverlay ? {tabOverlay: state.tabOverlay} : {})
+  };
+  return initial
+    ? coordinatorOptions.renderer.renderInitial({bannerContext, ...renderState})
+    : coordinatorOptions.renderer.render(renderState);
 }
 
 /** 用真实 resolver 装配共享优先级，验证模式消费者被插在固定位置。 */
@@ -117,23 +161,22 @@ function createRouting(popoverConsumers, state) {
         handlePointer: () => false
       }
     },
-    autoUpdate: {getSurface: () => null, handleEvent: () => true, hasActiveRequest: () => state.autoUpdateActive},
+    autoUpdate: {id: 'auto-update', isModal: true, getView: () => null, handleEvent: () => true, isActive: () => state.autoUpdateActive},
     cancelReferencePreparation() {},
     command: {getSurface: () => null, handleEvent: () => undefined, hasActiveSession: () => false},
     dispatchPendingMessage: async () => {},
     exit() {},
-    filePicker: {getSurface: () => null, handleEvent: () => true, handlePointerEntry: () => false, hasActiveRequest: () => false},
+    filePicker: {id: 'file-picker', isModal: true, getView: () => null, handleEvent: () => true, isActive: () => false},
     localSurface: {dismiss() {}, getSurface: () => null},
     popoverConsumers,
     render() {},
-    subagentView: {handleEvent: () => true, isActive: () => state.subagentActive},
-    toolApproval: {getSurface: () => null, handleEvent: () => true, handlePointerOption: () => false, hasActiveRequest: () => false},
+    subagentView: {id: 'subagent-view', viewKind: 'session-view', getView: () => null, handleEvent: () => true, isActive: () => state.subagentActive},
+    toolApproval: {id: 'tool-approval', isModal: true, getView: () => null, handleEvent: () => true, isActive: () => false},
     userQuestion: {
-      getSurface: () => null,
+      id: 'user-question', isModal: true,
+      getView: () => null,
       handleEvent: () => true,
-      handlePointerOption: () => false,
-      handlePointerTab: () => false,
-      hasActiveRequest: () => state.modalActive
+      isActive: () => state.modalActive
     }
   });
 }
@@ -155,7 +198,22 @@ test('fullscreen 装配提供专属交互、命令覆盖与页面预算', () => 
   const {calls, coordinatorOptions, state, ui, writes} = createFullscreenHarness();
 
   assert.notEqual(ui.notices.sink, null);
-  assert.deepEqual(ui.interaction.inputConsumers.map((consumer) => consumer.id), ['status-line-popover', 'context-popover', 'session-picker']);
+  const identities = [...ui.interaction.inputConsumers, ui.notices.sink].map((controller) => controller.id);
+  const otherUi = createFullscreenHarness().ui;
+  assert.ok(identities.every((id) => typeof id === 'string' && id.trim() !== ''));
+  assert.equal(new Set(identities).size, identities.length);
+  assert.deepEqual(identities, [...otherUi.interaction.inputConsumers, otherUi.notices.sink].map((controller) => controller.id));
+  for (const controller of ui.interaction.inputConsumers) {
+    assert.equal(controller.viewKind, 'popover');
+    assert.equal(typeof controller.getView, 'function');
+    assert.equal(typeof controller.handleEvent, 'function');
+    assert.equal(typeof controller.handlePointer, 'function');
+    assert.equal(controller.isModal, undefined);
+  }
+  assert.equal(ui.interaction.inputConsumers[1].handleWheel, undefined);
+  assert.equal(typeof ui.interaction.inputConsumers[0].handleWheel, 'function');
+  assert.equal(typeof ui.interaction.inputConsumers[2].handleWheel, 'function');
+  assert.equal(ui.notices.sink.handleEvent, undefined);
 
   // 呈现形态与可用高度都来自 fullscreen 自己的判定：页面用整屏主体，footer surface 让出会话窗口预留行。
   assert.equal(ui.surfaces.policy.presentation(PAGE_SURFACE), 'page');
@@ -203,7 +261,7 @@ test('fullscreen 装配提供专属交互、命令覆盖与页面预算', () => 
   state.popoverHandlers = [{id: 'session-picker'}];
   const {handlers, registry} = createRegistry();
   ui.interaction.registerPointerHandlers(registry);
-  assert.deepEqual([...handlers.keys()], ['viewport', 'transcript-selection', 'composer', 'session-picker']);
+  assert.deepEqual([...handlers.keys()], ['viewport', 'transcript-selection', 'composer', 'session-picker', 'notice-popover']);
 
   // 会话窗口滚轮与「回到底部」都走协调器的帧发布路径，而不是自己写终端。
   handlers.get('viewport').handleWheel({pane: 'transcript'}, 'down');
@@ -216,11 +274,17 @@ test('fullscreen 装配提供专属交互、命令覆盖与页面预算', () => 
   assert.equal(calls.clearFooter, 1);
 });
 
-test('fullscreen 输入被接管时冻结通知计时，回到普通输入态后继续', () => {
-  const {calls, state, ui} = createFullscreenHarness();
+test('fullscreen 通知仅在真实绘制后计时，输入接管时冻结并恢复剩余时间', () => {
+  const harness = createFullscreenHarness();
+  const {calls, state, ui} = harness;
 
   ui.notices.sink.show({level: 'success', text: '已复制选区'});
   assert.equal(calls.renders, 1);
+
+  ui.notices.tick(10_000);
+  assert.equal(calls.renders, 1);
+  assert.ok(paint(harness));
+  ui.notices.tick(1000);
 
   // 更高优先级消费者接管：驻留计时冻结在剩余时长上，不请求重绘。
   state.activeConsumer = {id: 'user-question'};
@@ -229,8 +293,233 @@ test('fullscreen 输入被接管时冻结通知计时，回到普通输入态后
 
   // 回到普通输入态后剩余时长继续有效，到期时才请求一次重绘。
   state.activeConsumer = null;
-  ui.notices.tick(2_800);
+  paint(harness);
+  ui.notices.tick(1_800);
   assert.equal(calls.renders, 2);
+});
+
+test('标签浮层和尺寸不足时不扣时，恢复后继续剩余时长', () => {
+  const h = createFullscreenHarness();
+  h.ui.notices.sink.show({level: 'success', text: '通知'});
+  paint(h);
+  h.ui.notices.tick(1000);
+
+  h.state.tabOverlay = {kind: 'close-confirm', title: '标签', reason: '运行中'};
+  // 即使浮层刚打开尚未发出新帧，也不能继续消费旧通知帧的驻留时间。
+  h.ui.notices.tick(10000);
+  assert.equal(h.calls.renders, 1);
+  paint(h);
+  h.ui.notices.tick(10000);
+  assert.equal(h.calls.renders, 1);
+  h.state.tabOverlay = null;
+  h.state.rows = 2;
+  paint(h);
+  h.ui.notices.tick(10000);
+  assert.equal(h.calls.renders, 1);
+  h.state.rows = 24;
+  paint(h);
+  h.ui.notices.tick(1799);
+  assert.equal(h.calls.renders, 1);
+  h.ui.notices.tick(1);
+  assert.equal(h.calls.renders, 2);
+});
+
+test('无差分成功帧和普通 composer 输入都维持可见通知计时', () => {
+  const h = createFullscreenHarness();
+  h.ui.notices.sink.show({level: 'success', text: '通知'});
+  paint(h);
+  const writesBefore = h.writes.length;
+  assert.ok(paint(h, false));
+  assert.equal(h.writes.length, writesBefore, '画面未改变时不需要输出差分字节');
+  h.ui.notices.tick(1000);
+
+  h.state.composerText = '普通输入';
+  paint(h, false);
+  h.ui.notices.tick(1799);
+  assert.equal(h.calls.renders, 1);
+  h.ui.notices.tick(1);
+  assert.equal(h.calls.renders, 2);
+});
+
+test('共享 painter 的其他标签绘制会使旧可见帧失效，返回后须重新绘制', () => {
+  const painter = createFullscreenFramePainter({write() { return true; }});
+  const first = createFullscreenHarness({painter});
+  const second = createFullscreenHarness({painter});
+  first.ui.notices.sink.show({level: 'success', text: '第一标签'});
+  paint(first);
+  first.ui.notices.tick(1000);
+  first.state.shouldPaint = false;
+  assert.equal(paint(first), null);
+  paint(second);
+  first.state.shouldPaint = true;
+  first.ui.notices.tick(10000);
+  assert.equal(first.calls.renders, 1);
+  paint(first);
+  first.ui.notices.tick(1800);
+  assert.equal(first.calls.renders, 2);
+});
+
+test('通知旧区域必须校验鼠标设置、优先级、尺寸、通知代次与会话归属', () => {
+  const h = createFullscreenHarness();
+  const {handlers, registry} = createRegistry();
+  h.ui.interaction.registerPointerHandlers(registry);
+  const handler = handlers.get('notice-popover');
+  h.ui.notices.sink.show({level: 'success', text: '第一条'});
+  const firstFrame = paint(h);
+  const first = firstFrame.regions.find((region) => region.owner === 'notice-popover').target;
+  const click = (target = first) => handler.handlePointer(target, 'activate');
+  const currentText = () => h.ui.notices.sink.getView()?.snapshot.text;
+
+  h.state.mouseEnabled = false;
+  click();
+  assert.equal(currentText(), '第一条');
+  assert.equal(paint(h).regions.some((region) => region.owner === 'notice-popover'), false);
+  h.state.mouseEnabled = true;
+  paint(h);
+  h.state.activeConsumer = {id: 'user-question'};
+  click();
+  assert.equal(currentText(), '第一条');
+  h.state.activeConsumer = null;
+  h.state.tabOverlay = {kind: 'close-confirm', title: '标签', reason: '运行中'};
+  click();
+  assert.equal(currentText(), '第一条');
+  h.state.tabOverlay = null;
+  h.state.columns = 81;
+  click();
+  assert.equal(currentText(), '第一条');
+  h.state.columns = 80;
+
+  h.ui.notices.sink.show({level: 'warning', text: '替换通知'});
+  const second = {kind: 'notice', instance: h.ui.notices.sink.getView().instance};
+  click(first);
+  click(second); // 第二条尚未画出。
+  assert.equal(currentText(), '替换通知');
+  paint(h);
+  click(first);
+  assert.equal(currentText(), '替换通知');
+  click(second);
+  assert.equal(currentText(), undefined);
+
+  h.ui.notices.sink.show({level: 'info', text: '旧会话'});
+  paint(h);
+  h.state.sessionGeneration += 1;
+  assert.equal(currentText(), undefined);
+  h.ui.notices.sink.show({level: 'info', text: '新会话'});
+  h.ui.notices.tick(10000);
+  assert.equal(currentText(), '新会话');
+});
+
+test('关闭可选鼠标交互后会话滚轮与选区仍能执行', async () => {
+  const original = clipboard.writeClipboardText;
+  const copies = [];
+  clipboard.writeClipboardText = async (text) => { copies.push(text); return {ok: true}; };
+  try {
+    const h = createFullscreenHarness();
+    h.state.mouseEnabled = false;
+    const {handlers, registry} = createRegistry();
+    h.ui.interaction.registerPointerHandlers(registry);
+    const frame = paint(h);
+    assert.ok(frame.regions.some((region) => region.owner === 'viewport'));
+    assert.ok(frame.regions.some((region) => region.owner === 'transcript-selection'));
+
+    handlers.get('viewport').handleWheel({pane: 'transcript'}, 'up');
+    assert.deepEqual(h.calls.scrolls, [{direction: 'up', step: undefined}]);
+    const selection = handlers.get('transcript-selection');
+    selection.handleSelection('start', {row: 2, column: 1});
+    selection.handleSelection('move', {row: 8, column: 79});
+    selection.handleSelection('end', {row: 8, column: 79});
+    assert.equal(copies.length, 1);
+    assert.notEqual(copies[0], '');
+    await Promise.resolve();
+  } finally {
+    clipboard.writeClipboardText = original;
+  }
+});
+
+test('选区复制的异步结果只投递到发起时仍存在的会话', async () => {
+  const original = clipboard.writeClipboardText;
+  const pending = [];
+  clipboard.writeClipboardText = (text) => new Promise((resolve) => pending.push({text, resolve}));
+  try {
+    const h = createFullscreenHarness();
+    const {handlers, registry} = createRegistry();
+    h.ui.interaction.registerPointerHandlers(registry);
+    paint(h);
+    const selection = handlers.get('transcript-selection');
+    const copy = () => {
+      selection.handleSelection('start', {row: 2, column: 1});
+      selection.handleSelection('end', {row: 8, column: 79});
+    };
+
+    copy();
+    assert.equal(pending.length, 1);
+    h.state.sessionGeneration += 1;
+    pending.shift().resolve({ok: true});
+    await Promise.resolve();
+    assert.deepEqual(h.calls.notices, []);
+
+    copy();
+    assert.equal(pending.length, 1);
+    pending.shift().resolve({ok: true});
+    await Promise.resolve();
+    assert.equal(h.calls.notices[0].text, '已复制选区');
+
+    copy();
+    assert.equal(pending.length, 1);
+    h.state.stopped = true;
+    pending.shift().resolve({ok: true});
+    await Promise.resolve();
+    assert.equal(h.calls.notices.length, 1);
+  } finally {
+    clipboard.writeClipboardText = original;
+  }
+});
+
+test('真实会话命令切换或新建时淘汰旧通知，失败和首次落盘不误清', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-notice-session-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const transcript = new TranscriptContext(createTranscriptStore({rootDir: path.join(root, 'store')}), () => root);
+  const h = createFullscreenHarness({transcriptContext: transcript});
+  let claim = false;
+  const port = createTranscriptCommandPort({
+    appContext: {
+      transcriptContext: transcript,
+      clearTranscriptRecords: () => transcript.clearRecords(),
+      clearContextUsage() {},
+      forkTranscriptSession: () => transcript.forkSession(),
+      loadTranscriptSession: (id) => transcript.loadSession(id)
+    },
+    claimSession: () => claim,
+    renderRecords() {},
+    renderResizeRecovery() {}
+  });
+  const show = (text) => h.ui.notices.sink.show({level: 'info', text});
+  const currentText = () => h.ui.notices.sink.getView()?.snapshot.text;
+
+  show('空白会话');
+  transcript.appendRecord({role: 'user', text: '首条消息'});
+  const sourceId = transcript.getCurrentSessionId();
+  assert.equal(currentText(), '空白会话');
+  assert.equal(port.loadSession('missing'), 'failed');
+  assert.equal(currentText(), '空白会话');
+  claim = true;
+  assert.equal(port.loadSession('already-open-in-another-tab'), 'claimed');
+  assert.equal(currentText(), '空白会话');
+  claim = false;
+
+  assert.equal(port.forkSession().ok, true);
+  assert.equal(currentText(), undefined);
+  show('分支通知');
+  assert.equal(port.loadSession(sourceId), 'loaded');
+  assert.equal(currentText(), undefined);
+  show('加载后通知');
+  assert.equal(port.loadSession(sourceId), 'loaded');
+  assert.equal(currentText(), '加载后通知');
+  port.clear();
+  assert.equal(currentText(), undefined);
+  show('另一个空白会话');
+  port.clear();
+  assert.equal(currentText(), undefined);
 });
 
 test('fullscreen context 卡片由 ctx 段打开，任意弹出层点击关闭且不越过更高优先级消费者', () => {
@@ -239,12 +528,14 @@ test('fullscreen context 卡片由 ctx 段打开，任意弹出层点击关闭�
   const {handlers, registry} = createRegistry();
   ui.interaction.registerPointerHandlers(registry);
   const routing = createRouting(ui.interaction.inputConsumers, state);
+  const context = ui.interaction.inputConsumers[1];
+  const contextId = context.id;
 
   // ctx 段只在有 provider usage 时可打开；快照走只读浮层端口。
   handlers.get('composer').handlePointer({kind: 'composer', control: 'context'}, 'activate');
-  assert.equal(routing.resolve().id, 'context-popover');
+  assert.strictEqual(routing.resolve(), context);
   assert.deepEqual(routing.getActivePopover(), {
-    owner: 'context-popover',
+    owner: context.id,
     snapshot: {kind: 'context-usage', title: '上下文占用', usage}
   });
 
@@ -253,21 +544,104 @@ test('fullscreen context 卡片由 ctx 段打开，任意弹出层点击关闭�
   state.activeConsumer = {id: 'user-question', isModal: true};
   assert.equal(routing.resolve().id, 'user-question');
   assert.equal(routing.getActivePopover(), null);
-  const popoverHandler = routing.createPopoverPointerHandlers().find((handler) => handler.id === 'context-popover');
+  const popoverHandler = routing.createPopoverPointerHandlers(() => true).find((handler) => handler.id === context.id);
   popoverHandler.handlePointer({kind: 'popover', action: 'dismiss'}, 'activate');
-  popoverHandler.handleWheel({pane: 'popover'}, 'down');
+  assert.equal(popoverHandler.handleWheel, undefined);
   assert.equal(routing.resolve().id, 'user-question');
 
   // 回到普通输入态：只读卡片没有选项，任何弹出层点击都只表示关闭。
   state.modalActive = false;
   state.activeConsumer = null;
-  assert.equal(routing.resolve().id, 'context-popover');
+  assert.strictEqual(routing.resolve(), context);
   popoverHandler.handlePointer({kind: 'popover', action: 'dismiss'}, 'activate');
   assert.equal(routing.resolve(), null);
+  assert.equal(context.id, contextId);
 
   // 没有 provider usage 时点击不进入输入链。
   state.usage = null;
   handlers.get('composer').handlePointer({kind: 'composer', control: 'context'}, 'activate');
+  assert.equal(routing.resolve(), null);
+});
+
+test('关闭鼠标设置后旧状态栏和会话浮层区域不能执行业务动作，键盘仍可关闭', () => {
+  const usage = {usedTokens: 1, contextWindow: 2, source: 'provider'};
+  const harness = createFullscreenHarness({usage, candidates: [
+    {sessionId: 'session-b', title: '另一会话', updatedAt: '2026-11-26T14:00:00.000Z'}
+  ]});
+  const {calls, state, ui} = harness;
+  const routing = createRouting(ui.interaction.inputConsumers, state);
+  state.popoverRouting = routing;
+  const {handlers, registry} = createRegistry();
+  ui.interaction.registerPointerHandlers(registry);
+  const composer = handlers.get('composer');
+  const context = ui.interaction.inputConsumers[1];
+
+  composer.handlePointer({kind: 'composer', control: 'context'}, 'activate');
+  assert.strictEqual(routing.resolve(), context);
+  paint(harness);
+  state.mouseEnabled = false;
+  handlers.get(context.id).handlePointer({kind: 'popover', action: 'dismiss'}, 'activate');
+  assert.strictEqual(routing.resolve(), context);
+  routing.resolve().handleEvent({type: 'escape'});
+  assert.equal(routing.resolve(), null);
+  composer.handlePointer({kind: 'composer', control: 'session'}, 'activate');
+  composer.handlePointer({kind: 'composer', control: 'scroll_bottom'}, 'activate');
+  assert.equal(routing.resolve(), null);
+  assert.equal(calls.toBottom, 0);
+
+  state.mouseEnabled = true;
+  composer.handlePointer({kind: 'composer', control: 'session'}, 'activate');
+  const picker = routing.resolve();
+  const selected = picker.getView().selectedIndex;
+  paint(harness);
+  state.mouseEnabled = false;
+  handlers.get(picker.id).handlePointer({kind: 'popover', action: 'select', index: 1}, 'activate');
+  handlers.get(picker.id).handleWheel({pane: 'popover'}, 'down');
+  assert.strictEqual(routing.resolve(), picker);
+  assert.equal(picker.getView().selectedIndex, selected);
+  assert.deepEqual(calls.switched, []);
+  assert.equal(calls.newSessions, 0);
+  picker.handleEvent({type: 'escape'});
+  assert.equal(routing.resolve(), null);
+});
+
+test('会话浮层必须实际绘制且未被标签遮挡，旧区域才能派发', () => {
+  const usage = {usedTokens: 1, contextWindow: 2, source: 'provider'};
+  const harness = createFullscreenHarness({usage});
+  const {state, ui} = harness;
+  const routing = createRouting(ui.interaction.inputConsumers, state);
+  state.popoverRouting = routing;
+  const {handlers, registry} = createRegistry();
+  ui.interaction.registerPointerHandlers(registry);
+  handlers.get('composer').handlePointer({kind: 'composer', control: 'context'}, 'activate');
+  const context = ui.interaction.inputConsumers[1];
+  const click = () => handlers.get(context.id).handlePointer({kind: 'popover', action: 'dismiss'}, 'activate');
+  click(); // 快照存在但尚未绘制。
+  assert.strictEqual(routing.resolve(), context);
+  paint(harness);
+
+  state.tabOverlay = {kind: 'close-confirm', title: '标签', reason: '运行中'};
+  click(); // 标签浮层刚打开，旧帧也不能执行。
+  assert.strictEqual(routing.resolve(), context);
+  paint(harness);
+  state.tabOverlay = null;
+  click(); // 标签浮层关闭后必须先重新画出会话浮层。
+  assert.strictEqual(routing.resolve(), context);
+  paint(harness);
+
+  state.rows = 2;
+  click(); // 终端几何改变时旧帧失效。
+  assert.strictEqual(routing.resolve(), context);
+  paint(harness);
+  state.rows = 24;
+  click(); // 空间不足的帧未画浮层，恢复尺寸后仍须重绘。
+  assert.strictEqual(routing.resolve(), context);
+  paint(harness);
+  state.shouldPaint = false;
+  click(); // 后台标签不能复用曾经的帧。
+  assert.strictEqual(routing.resolve(), context);
+  state.shouldPaint = true;
+  click();
   assert.equal(routing.resolve(), null);
 });
 
@@ -302,7 +676,7 @@ test('fullscreen 浮层接管固定优先级位置，被更高层接管时不可
   assert.equal(routing.resolve().id, 'user-question');
   assert.equal(routing.getActivePopover(), null);
   const rendersBeforeClick = calls.renders;
-  const popoverHandler = routing.createPopoverPointerHandlers().find((handler) => handler.id === 'session-picker');
+  const popoverHandler = routing.createPopoverPointerHandlers(() => true).find((handler) => handler.id === 'session-picker');
   popoverHandler.handlePointer({kind: 'popover', action: 'select', index: 2}, 'activate');
   popoverHandler.handlePointer({kind: 'popover', action: 'dismiss'}, 'activate');
   popoverHandler.handlePointer({kind: 'popover', action: 'select', index: 0}, 'activate');
@@ -315,13 +689,13 @@ test('fullscreen 浮层接管固定优先级位置，被更高层接管时不可
   // 回到普通输入态后浮层恢复可操作：会话行走组合根的切换事务，动作行走新建事务。
   state.modalActive = false;
   state.activeConsumer = null;
-  routing.createPopoverPointerHandlers()
+  routing.createPopoverPointerHandlers(() => true)
     .find((handler) => handler.id === 'session-picker')
     .handlePointer({kind: 'popover', action: 'select', index: 2}, 'activate');
   assert.deepEqual(calls.switched, ['session-b']);
 
   handlers.get('composer').handlePointer({kind: 'composer', control: 'session'}, 'activate');
-  routing.createPopoverPointerHandlers()
+  routing.createPopoverPointerHandlers(() => true)
     .find((handler) => handler.id === 'session-picker')
     .handlePointer({kind: 'popover', action: 'select', index: 0}, 'activate');
   assert.equal(calls.newSessions, 1);

@@ -10,6 +10,7 @@ const { renderFullscreenComposerSurface } = require('../../src/render-fullscreen
 const { MIN_TRANSCRIPT_ROWS, TAB_BAR_ROWS, composeFullscreenFrame, renderFullscreenFrameLayout } = require('../../src/render-fullscreen/frame-layout');
 const { createFullscreenAppRenderer } = require('../../src/render-fullscreen/app-renderer');
 const { createFrameDiffState } = require('../../src/render-fullscreen/frame-diff');
+const {createSubagentView} = require('../fixtures/subagent-view');
 
 const theme = createTuiTheme({});
 const STATUS_LINE = { projectName: 'echo_tui', model: { kind: 'default', label: 'GPT-4o' }, mode: 'idle' };
@@ -48,6 +49,22 @@ test('fullscreen footer sticks to the screen bottom and stays within budget', ()
     // status line 的模型段与推理强度段是合法控件；这里只关心没有浮层与槽位控件。
     assert.equal(layout.footer.regions.some((region) => region.target.kind === 'composer' && region.target.control === 'scroll_bottom'), false);
     assert.deepEqual(layout.overlayRegions, []);
+  }
+});
+
+test('鼠标关闭时会话浮层仍显示并保留键盘焦点，但不发布可选鼠标区域', () => {
+  const popovers = [
+    {owner: 'status-line-popover', snapshot: {kind: 'list-picker', title: '模型', items: [{label: '模型一'}], selectedIndex: 0}},
+    {owner: 'context-popover', snapshot: {kind: 'context-usage', title: '上下文', usage: {usedTokens: 1, contextWindow: 2, source: 'provider'}}}
+  ];
+  for (const popover of popovers) {
+    const enabled = renderFullscreenFrameLayout(createState(), {popover});
+    const disabled = renderFullscreenFrameLayout(createState({mouseInteractionEnabled: false}), {popover});
+    assert.ok(enabled.overlayRegions.some((region) => region.owner === popover.owner));
+    assert.deepEqual(disabled.overlayRegions, []);
+    assert.equal(disabled.overlay.takesFocus, true);
+    assert.equal(disabled.footer.showCursor, false);
+    assert.strictEqual(disabled.paintedPopover, popover);
   }
 });
 
@@ -295,10 +312,10 @@ test('fullscreen composer publishes local status controls in the main and BTW vi
 test('the subagent status line displays model and effort without hover or click targets', () => {
   const state = createState({
     statusLine: {...STATUS_LINE, mode: 'subagent_view', model: {kind: 'default', label: 'subagent-model', effort: 'high'}},
-    viewIndexLines: ['run A', 'run B']
+    subagentView: createSubagentView({count: 2, model: 'subagent-model', effort: 'high'})
   });
   const surface = renderFullscreenComposerSurface(state, 20, false);
-  assert.deepEqual(surface.lines.slice(0, -1), ['run A', 'run B']);
+  assert.match(surface.lines.slice(0, -1).map(stripAnsi).join('\n'), /共 2 个[\s\S]*task 1[\s\S]*task 2/u);
   assert.match(stripAnsi(surface.lines.at(-1)), /subagent-model.*effort high/);
   assert.deepEqual(surface.regions, []);
   assert.equal(surface.showCursor, false);
@@ -314,7 +331,7 @@ test('the subagent status line displays model and effort without hover or click 
 });
 
 test('the read-only composer keeps its existing height budget below the tab bar', () => {
-  const state = createState({rows: 6, statusLine: {...STATUS_LINE, mode: 'subagent_view'}, viewIndexLines: ['run A', 'run B']});
+  const state = createState({rows: 6, statusLine: {...STATUS_LINE, mode: 'subagent_view'}, subagentView: createSubagentView({count: 2})});
   const {footer, windowRows} = renderFullscreenFrameLayout(state);
   assert.equal(windowRows, 6 - TAB_BAR_ROWS - footer.lines.length);
   assert.equal(footer.lines.length, 2);

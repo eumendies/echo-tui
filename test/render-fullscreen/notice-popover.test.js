@@ -31,7 +31,7 @@ const NOTICE = {kind: 'notice', level: 'success', text: '已复制 2 条消息',
 const MAX_CONTENT_ROWS = 5;
 
 function renderFrame(state, snapshot = NOTICE) {
-  const layout = renderFullscreenFrameLayout(state, {popover: snapshot ? {owner: 'notice-popover', snapshot} : null});
+  const layout = renderFullscreenFrameLayout(state, {popover: snapshot ? {owner: 'notice-popover', instance: 7, snapshot} : null});
   const windowLines = Array.from({length: layout.windowRows}, () => 'left-content-padding'.padEnd(79, '.'));
   return {frame: composeFullscreenFrame(windowLines, layout), layout, windowLines};
 }
@@ -41,14 +41,14 @@ test('the card sits in the bottom-right corner of the transcript window', () => 
   const {layout, frame} = renderFrame(state);
   const {overlay} = layout;
 
-  // 通知只覆盖显示：不接管焦点（选区与视口滚轮照常可用），也不压暗会话。
+  // 通知不接管焦点（卡片外可拖选，视口滚轮照常可用），也不压暗会话。
   assert.equal(overlay.takesFocus, false);
   assert.equal(overlay.dimsTranscript, false);
   assert.equal(overlay.topRow + overlay.lines.length, layout.windowRows);
   assert.equal(overlay.columnStart + displayWidth(overlay.lines[0]) - 1, safeRenderWidth(state.width));
   // 卡片不改变 footer 行数、窗口高度与光标可见性。
   assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, layout.rows);
-  assert.equal(layout.overlayRegions.length, 0);
+  assert.equal(layout.overlayRegions.length, 1);
   assert.equal(layout.transcriptDim, undefined);
   assert.equal(layout.footer.showCursor, true);
   // 卡片上下各留一行底色，正文不贴边。
@@ -58,6 +58,53 @@ test('the card sits in the bottom-right corner of the transcript window', () => 
   assert.match(stripAnsi(overlay.lines[3]), /^ +$/);
   // 帧里卡片左侧仍是会话内容。
   assert.match(stripAnsi(frame[layout.tabBarLines.length + overlay.topRow + 1]), /^left-content-padding/);
+});
+
+test('notice hit rectangles follow the painted card including padding, offsets and narrow widths', () => {
+  for (const [rows, width, snapshot] of [
+    [20, 80, NOTICE],
+    [8, 80, NOTICE],
+    [20, 28, {...NOTICE, text: '已复制'.repeat(12)}],
+    [6, 9, {kind: 'notice', level: 'info', text: ''}]
+  ]) {
+    const state = createState({rows, width});
+    const popover = {owner: 'custom-notice', instance: 0, snapshot};
+    const layout = renderFullscreenFrameLayout(state, {popover});
+    const {overlay} = layout;
+
+    assert.ok(overlay, `rows=${rows}, width=${width}`);
+    assert.ok(overlay.lines.every((line) => displayWidth(line) === displayWidth(overlay.lines[0])));
+    assert.strictEqual(layout.paintedPopover, popover);
+    assert.deepEqual(layout.overlayRegions, [{
+      kind: 'click', space: 'screen', owner: 'custom-notice', target: {kind: 'notice', instance: 0},
+      rowStart: layout.tabBarLines.length + overlay.topRow + 1,
+      rowEnd: layout.tabBarLines.length + overlay.topRow + overlay.lines.length,
+      columnStart: overlay.columnStart,
+      columnEnd: overlay.columnStart + displayWidth(overlay.lines[0]) - 1
+    }]);
+  }
+});
+
+test('notice card publishes no regions without mouse interaction or a numeric instance', () => {
+  for (const [mouseInteractionEnabled, instance] of [
+    [false, 7], [undefined, 7], [true, undefined], [true, null], [true, '7']
+  ]) {
+    const popover = {owner: 'custom-notice', instance, snapshot: NOTICE};
+    const layout = renderFullscreenFrameLayout(createState({mouseInteractionEnabled}), {popover});
+    assert.ok(layout.overlay);
+    assert.strictEqual(layout.paintedPopover, popover);
+    assert.deepEqual(layout.overlayRegions, []);
+  }
+});
+
+test('a notice that cannot be drawn publishes neither card nor hit region', () => {
+  const popover = {owner: 'custom-notice', instance: 1, snapshot: NOTICE};
+  for (const state of [createState({width: 6}), createState({rows: 1})]) {
+    const layout = renderFullscreenFrameLayout(state, {popover});
+    assert.equal(layout.overlay, undefined);
+    assert.equal(layout.paintedPopover, null);
+    assert.deepEqual(layout.overlayRegions, []);
+  }
 });
 
 test('the notice card never dims, moves or rewrites the surrounding transcript', () => {

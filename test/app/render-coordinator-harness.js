@@ -73,8 +73,11 @@ function createCoordinatorHarness() {
     renderer,
     subagentView: {
       isActive: () => viewActive,
-      createRenderState: (state) => state,
-      getViewRecords: () => [{role: 'subagent', runId: 'run-1'}],
+      getView: () => {
+        if (!viewActive) return null;
+        const selectedRun = {runId: 'run-1', start: null, terminal: null, activity: null};
+        return {selectedRun, runs: [selectedRun], records: [{role: 'subagent', runId: 'run-1'}]};
+      },
       appendRecords: (records) => {
         viewBatches.push(records);
         return records.some((record) => record.runId === 'run-1');

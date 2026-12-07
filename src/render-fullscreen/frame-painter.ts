@@ -28,6 +28,7 @@ type FullscreenFramePaintInput = {
 type FullscreenFramePainter = {
   paint: (input: FullscreenFramePaintInput) => PointerFrame; // 绘制一帧并返回与 footer 协议兼容的指针帧快照。
   clear: () => void; // 退出前丢弃帧状态，避免下次启动复用旧帧内容。
+  frameVersion: () => number; // 当前物理屏幕所对应的最后一次成功绘制版本。
   windowRows: () => number; // 最近一帧的会话窗口高度；视口滚动与钳制都用它。
 };
 
@@ -42,7 +43,7 @@ function createFullscreenFramePainter(output: NodeJS.WriteStream): FullscreenFra
   function rememberFrame(layout: FullscreenFrameLayout, state: FullscreenRenderState): PointerFrame {
     const footerHeight = layout.footer.lines.length;
     const footerTopStable = footerHeight === lastFooterHeight;
-    // 接管焦点的浮层独占会话窗口的指针语义；瞬态通知只覆盖显示，底层交互照常发布。
+    // 接管焦点的浮层独占会话窗口；瞬态通知只覆盖卡片内点击，窗口其余交互照常发布。
     const exclusiveOverlay = layout.overlay?.takesFocus === true;
     lastFooterHeight = footerHeight;
     lastWindowRows = layout.windowRows;
@@ -54,12 +55,12 @@ function createFullscreenFramePainter(output: NodeJS.WriteStream): FullscreenFra
       footerCursorColumn: layout.footer.cursorColumn,
       footerTopStable,
       footerTopRow: layout.rows - footerHeight + 1,
-      // 区域顺序：标签栏 → footer → 浮层（遮罩、菜单项、面板滚轮）→ 窗口滚轮（浮层打开时不暴露）。
+      // 区域顺序：标签栏 → footer → 窗口选区 → 浮层 → 窗口滚轮；独占浮层不暴露窗口区域。
       regions: [
         ...layout.tabBarRegions,
         ...(layout.footer.regions || []),
-        ...layout.overlayRegions,
         ...(exclusiveOverlay ? [] : createTranscriptSelectionRegions(layout, state)),
+        ...layout.overlayRegions,
         ...(exclusiveOverlay ? [] : createViewportWheelRegions(layout, state))
       ]
     });
@@ -92,7 +93,9 @@ function createFullscreenFramePainter(output: NodeJS.WriteStream): FullscreenFra
     clear() {
       resetFrameDiffState(paintState);
       lastFooterHeight = -1;
+      renderVersion += 1;
     },
+    frameVersion: () => renderVersion,
     windowRows() {
       return lastWindowRows;
     }

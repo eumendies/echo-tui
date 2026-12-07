@@ -25,7 +25,7 @@
 #### Scenario: AppContext 模块路径
 - **WHEN** `AppContext` 与相关 app 模块参与运行源码构建
 - **THEN** `AppContext`、`ComposerContext`、`ModelContext`、`RenderContext`、`TranscriptContext`、`TurnContext`、slash suggestion context 等渲染快照实现的源码路径 SHALL 位于 `src/app/state/`
-- **THEN** 工具审批、用户问题、文件选择、启动更新与 status line 浮层这类独占键盘的提示面板 SHALL 位于 `src/app/modal/`
+- **THEN** 共享的工具审批、用户问题、文件选择、启动更新及子 Agent 会话窗口控制器 SHALL 位于 `src/app/ui-controller/`；仅 fullscreen 使用的 status line 浮层 SHALL 位于 `src/app/fullscreen/ui-controller/`
 - **THEN** `AppContext` SHALL NOT 导入具体提示面板类；其对审批状态的需求 SHALL 以结构化窄端口表达
 - **THEN** 这些模块 SHALL 通过仓库级 TypeScript 编译管线输出 CommonJS JavaScript 到 `dist/`
 

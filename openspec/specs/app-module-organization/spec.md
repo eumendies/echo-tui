@@ -20,7 +20,7 @@
 - **THEN** 对应外壳 SHALL 展示 terminal、renderer、AppContext、command runtime、MCP manager、agent runtime 与该模式专属交互的生产装配关系
 - **THEN** 外壳 SHALL 保留 render/append、MCP bootstrap、config watcher、shell execution、assistant interruption、resize、start 与退出清理
 - **THEN** 两个外壳各自的装配 SHALL 收敛在该模式目录下的同一个 `app.ts` 内，SHALL NOT 为单个流程再拆出新的目录层级
-- **THEN** 允许按渲染模式建立目录（`src/app/inline/`、`src/app/fullscreen/`），但该目录 SHALL 只收纳仅被这一个模式引用的模块；两种模式共用的模块 SHALL 留在 `src/app/` 根
+- **THEN** 允许按渲染模式建立目录（`src/app/inline/`、`src/app/fullscreen/`），但该目录 SHALL 只收纳仅被这一个模式引用的模块；两种模式共用的模块 SHALL 位于 `src/app/` 根或模式无关的职责子目录，SHALL NOT 放入模式专属目录
 
 #### Scenario: assistant turn 生命周期独立
 
@@ -45,40 +45,43 @@
 - **THEN** 系统 SHALL NOT 在两处分别枚举这些具体 modal 的顺序
 
 ### Requirement: App 内部文件按少量职责子目录归类
-
-系统 SHALL 将 `src/app/` 内部模块按少量自然职责子目录组织，而不是继续平铺所有 app 运行文件。目录划分 MUST 表达真实职责边界，并保持文件数量克制。独占输入的交互实现 SHALL 按消费者归属分目录：两种模式共享的留在 `src/app/modal/`，仅一个模式装配的进入该模式目录下的 `modal/`。
+系统 SHALL 将 `src/app/` 内部模块按少量自然职责子目录组织，目录划分 SHALL 表达真实职责和消费范围，并保持文件数量克制。两种 TUI 模式共享的 UI 控制器与共同协议 SHALL 位于 `src/app/ui-controller/`；仅 fullscreen 使用的会话浮层与通知控制器 SHALL 位于 `src/app/fullscreen/ui-controller/`；标签栏与标签浮层控制器 SHALL 继续位于 `src/app/fullscreen/tabs/`。目录归属 SHALL NOT 取决于控制器是否接管键盘，模式专属实现 SHALL NOT 迁入共享目录或要求其它模式补空实现。
 
 #### Scenario: state contexts 归类
-
-- **WHEN** 开发者查找 AppContext、ComposerContext、TranscriptContext、TurnContext、RenderContext、ModelContext、slash suggestion 这类渲染快照或跨 context 事务实现
-- **THEN** 这些 app 状态模块 SHALL 位于 app 内部 state 子目录中
-- **THEN** state 子目录 SHALL NOT 存放独占键盘、投影 surface 或持有挂起请求的交互控制器
+- **WHEN** 开发者查找 AppContext、ComposerContext、TranscriptContext、TurnContext、RenderContext、ModelContext 或 slash suggestion 等 app 状态模块
+- **THEN** 这些模块 SHALL 位于 app 内部 state 子目录
+- **THEN** state 子目录 SHALL NOT 存放独占键盘、投影视图或持有挂起请求的 UI 控制器
 
 #### Scenario: command runtime 归类
-
 - **WHEN** 开发者查找 app 内部 command host 或 command runtime
-- **THEN** 这些模块 SHALL 位于 app 内部 command 子目录或等价粗粒度命令运行目录中
-- **THEN** 它们 SHALL 与仓库顶层 `src/commands/` 的具体 slash command handlers 保持职责区分
+- **THEN** 这些模块 SHALL 位于 app 内部 command 子目录或等价的粗粒度命令运行目录
+- **THEN** 它们 SHALL 与 `src/commands/` 的具体 slash command handlers 以及 UI 控制器保持职责区分
 
-#### Scenario: 共享的独占输入交互归类
+#### Scenario: 共享 UI 控制器归类
+- **WHEN** 开发者查找共同 UI 控制器契约、工具审批、用户问题、文件选择、启动更新或子 Agent 会话窗口
+- **THEN** 契约 SHALL 位于 `src/app/ui-controller/ui-controller.ts`，这些共享控制器 SHALL 位于 `src/app/ui-controller/`
+- **THEN** 系统 SHALL NOT 为每个共享控制器单独创建子目录
 
-- **WHEN** 开发者查找工具审批、用户问题、文件选择或启动更新这类两种模式都会装配的独占键盘交互
-- **THEN** 这些模块 SHALL 位于 `src/app/modal/` 中
-- **THEN** 它们 SHALL 以提示面板或控制器的命名表达"有挂起请求、独占输入"的身份，SHALL NOT 继续使用状态 context 命名
-- **THEN** 系统 SHALL NOT 为每个面板单独创建子目录
+#### Scenario: 子 Agent 窗口按共同控制器归类
+- **WHEN** 开发者查找两种模式共享的子 Agent 窗口控制器
+- **THEN** 该控制器 SHALL 位于 `src/app/ui-controller/subagent-view-controller.ts` 并直接满足共同 UI 控制器契约
+- **THEN** 两种模式 SHALL 复用同一控制器实现，SHALL NOT 复制其窗口状态或记录缓存
 
-#### Scenario: 仅 fullscreen 装配的独占输入交互归类
+#### Scenario: fullscreen UI 控制器归类
+- **WHEN** 开发者查找 fullscreen 状态栏菜单、context 用量卡、会话选择器或瞬时通知
+- **THEN** 这些控制器 SHALL 位于 `src/app/fullscreen/ui-controller/`，并 SHALL 直接遵循共享 UI 控制器契约
+- **THEN** 通知 SHALL NOT 因不接管键盘而被排除到 fullscreen 目录根部
+- **THEN** inline SHALL NOT 被要求装配这些 fullscreen 专属控制器
 
-- **WHEN** 开发者查找 status line 浮层、context 用量卡或会话切换浮层这类只由 fullscreen 外壳注入到输入优先级链的交互
-- **THEN** 这些模块 SHALL 位于 `src/app/fullscreen/modal/` 中
-- **THEN** 它们 SHALL 与被两种模式共享的 `src/app/modal/` 分开存放，SHALL NOT 因为同名而迁回根目录
-- **THEN** 该划分 SHALL NOT 要求 inline 侧提供对应模块或占位实现
+#### Scenario: 标签栏控制器保持领域归属
+- **WHEN** 开发者查找负责标签条带、标签列表和关闭确认的控制器
+- **THEN** 该控制器 SHALL 留在 `src/app/fullscreen/tabs/` 并直接满足共同 UI 控制器契约
+- **THEN** 标签条带与标签浮层 SHALL 保持共享的应用级 owner 和处理器
 
-#### Scenario: 不参与输入仲裁的浮层不进入 modal
-
-- **WHEN** 开发者查找由 activity tick 驱动、定时自动消失且不声明输入消费者身份的通知浮层
-- **THEN** 该模块 SHALL 留在其所属模式目录根部，SHALL NOT 放入 `modal/`
-- **THEN** `modal/` 与模式目录下的 `modal/` 都 SHALL NOT 收纳没有挂起请求、不参与输入优先级链的模块
+#### Scenario: 项目约定随重组更新
+- **WHEN** UI 控制器目录及契约迁移完成
+- **THEN** `AGENTS.md` 与架构文档 SHALL 描述新的共享、fullscreen 和标签目录边界
+- **THEN** 系统 SHALL NOT 再把 `app/modal/`、`fullscreen/modal/` 或 fullscreen 根目录中的通知控制器作为当前归属约定
 
 ### Requirement: 重组不改变交互行为
 系统 SHALL 在拆分 `main.ts`、迁移 app 文件路径和统一输入端口后保持现有 TUI 行为不变。重组 SHALL 是结构性重构，不得改变 transcript record 追加顺序、response lock、surface 优先级、shell 命令记录、MCP diagnostic 展示或响应中断语义。

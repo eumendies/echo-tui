@@ -7,8 +7,8 @@ const path = require('node:path');
 const composerOps = require('../../src/input/composer');
 const { AppContext } = require('../../src/app/state/app-context');
 const { ComposerContext } = require('../../src/app/state/composer-context');
-const { ToolApprovalPrompt } = require('../../src/app/modal/tool-approval-prompt');
-const { UserQuestionPrompt } = require('../../src/app/modal/user-question-prompt');
+const { ToolApprovalPrompt } = require('../../src/app/ui-controller/tool-approval-prompt');
+const { UserQuestionPrompt } = require('../../src/app/ui-controller/user-question-prompt');
 const { ModelContext } = require('../../src/app/state/model-context');
 const { RenderContext } = require('../../src/app/state/render-context');
 const { SlashSuggestionContext } = require('../../src/app/state/slash-suggestion-context');
@@ -3089,7 +3089,7 @@ test('UserQuestionPrompt Esc closes surface without interrupting assistant turn,
 
   assert.equal(cancelled.ok, false);
   assert.deepEqual(JSON.parse(cancelled.text), { cancelled: true, reason: 'User cancelled ask_user_questions' });
-  assert.equal(userQuestion.hasActiveRequest(), false);
+  assert.equal(userQuestion.isActive(), false);
   assert.equal(turn.abortSignal.aborted, false);
   assert.equal(context.turnContext.responding, true);
   assert.equal(context.turnContext.isCurrentAssistantTurn(turn), true);
@@ -3109,10 +3109,10 @@ test('UserQuestionPrompt shows trusted Worker source and exposes one cancellatio
     questions: [{question: 'Proceed?', options: [{label: 'Yes'}, {label: 'No'}]}]
   }, {agentName: 'worker'});
 
-  assert.equal(userQuestion.getSurface().title, 'QUESTION · WORKER');
+  assert.equal(userQuestion.getView().title, 'QUESTION · WORKER');
   userQuestion.cancelActiveRequest('parent turn ended');
   assert.deepEqual(JSON.parse((await pending).text), {cancelled: true, reason: 'parent turn ended'});
-  assert.equal(userQuestion.getSurface(), null);
+  assert.equal(userQuestion.getView(), null);
 });
 
 test('UserQuestionPrompt and status detail format custom and malformed subagent names defensively', () => {
@@ -3121,14 +3121,14 @@ test('UserQuestionPrompt and status detail format custom and malformed subagent 
   customQuestion.request(call, {
     questions: [{question: 'Proceed?', options: [{label: 'Yes'}]}]
   }, {agentName: 'security-reviewer'});
-  assert.equal(customQuestion.getSurface().title, 'QUESTION · security-reviewer');
+  assert.equal(customQuestion.getView().title, 'QUESTION · security-reviewer');
 
   const invalidName = 'safe\u001b[31m\nINJECTED';
   const invalidQuestion = new UserQuestionPrompt(() => {});
   invalidQuestion.request(call, {
     questions: [{question: 'Proceed?', options: [{label: 'Yes'}]}]
   }, {agentName: invalidName});
-  assert.equal(invalidQuestion.getSurface().title, 'QUESTION · Subagent');
+  assert.equal(invalidQuestion.getView().title, 'QUESTION · Subagent');
 
   const context = createContext();
   context.subagentRunContext.acceptRecords([{
@@ -3148,7 +3148,7 @@ test('UserQuestionPrompt and status detail format custom and malformed subagent 
 test('UserQuestionPrompt supports multi-select answers and submits them from the final tab', async () => {
   let userQuestion;
   const surfaces = [];
-  userQuestion = new UserQuestionPrompt(() => surfaces.push(userQuestion.getSurface()));
+  userQuestion = new UserQuestionPrompt(() => surfaces.push(userQuestion.getView()));
   const call = {
     callId: 'call_questions',
     toolName: 'ask_user_questions',
@@ -3179,52 +3179,52 @@ test('UserQuestionPrompt supports multi-select answers and submits them from the
     resolved = true;
   });
 
-  assert.equal(userQuestion.getSurface().selectionMode, 'multiple');
-  assert.equal(userQuestion.getSurface().optionsTitle, '答案（多选）');
-  assert.equal(userQuestion.getSurface().focusedIndex, 0);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [false, false, false, false]);
+  assert.equal(userQuestion.getView().selectionMode, 'multiple');
+  assert.equal(userQuestion.getView().optionsTitle, '答案（多选）');
+  assert.equal(userQuestion.getView().focusedIndex, 0);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [false, false, false, false]);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT}), true);
   await Promise.resolve();
 
   assert.equal(resolved, false);
-  assert.equal(userQuestion.hasActiveRequest(), true);
+  assert.equal(userQuestion.isActive(), true);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [true, false, false, false]);
-
-  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
-  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [true, true, false, false]);
-  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [true, false, false, false]);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [true, false, false, false]);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [true, false, true, false]);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [true, true, false, false]);
+  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [true, false, false, false]);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
-  assert.equal(userQuestion.getSurface().focusedIndex, 3);
+  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [true, false, true, false]);
+
+  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
+  assert.equal(userQuestion.getView().focusedIndex, 3);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: 'custom'}), true);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: 'answer'}), true);
-  assert.equal(userQuestion.getSurface().options.at(-1).checked, true);
-  assert.equal(userQuestion.getSurface().options.at(-1).inlineInput.text, 'custom answer');
+  assert.equal(userQuestion.getView().options.at(-1).checked, true);
+  assert.equal(userQuestion.getView().options.at(-1).inlineInput.text, 'custom answer');
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT}), true);
-  assert.equal(userQuestion.getSurface().title, 'Question 2/2');
-  assert.equal(userQuestion.getSurface().selectionMode, undefined);
-  assert.equal(userQuestion.getSurface().optionsTitle, '答案（单选）');
-  assert.equal(userQuestion.getSurface().focusedIndex, 0);
-  assert.equal(userQuestion.getSurface().options.at(-1).inlineInput.text, '');
+  assert.equal(userQuestion.getView().title, 'Question 2/2');
+  assert.equal(userQuestion.getView().selectionMode, undefined);
+  assert.equal(userQuestion.getView().optionsTitle, '答案（单选）');
+  assert.equal(userQuestion.getView().focusedIndex, 0);
+  assert.equal(userQuestion.getView().options.at(-1).inlineInput.text, '');
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT}), true);
-  assert.equal(userQuestion.getSurface().title, '提交答案');
-  assert.match(userQuestion.getSurface().message, /Pick many\?/);
-  assert.match(userQuestion.getSurface().message, /A, C, Other：custom answer/);
-  assert.match(userQuestion.getSurface().message, /Pick one\?/);
-  assert.match(userQuestion.getSurface().message, /No/);
+  assert.equal(userQuestion.getView().title, '提交答案');
+  assert.match(userQuestion.getView().message, /Pick many\?/);
+  assert.match(userQuestion.getView().message, /A, C, Other：custom answer/);
+  assert.match(userQuestion.getView().message, /Pick one\?/);
+  assert.match(userQuestion.getView().message, /No/);
   assert.equal(resolved, false);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT}), true);
@@ -3238,7 +3238,7 @@ test('UserQuestionPrompt supports multi-select answers and submits them from the
       {index: 1, selected: 'No'}
     ]
   });
-  assert.equal(userQuestion.hasActiveRequest(), false);
+  assert.equal(userQuestion.isActive(), false);
   assert.ok(surfaces.some((surface) => surface && surface.selectionMode === 'multiple'));
 });
 
@@ -3258,26 +3258,26 @@ test('UserQuestionPrompt preserves question drafts across tabs and keeps Other a
   });
 
   userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT});
-  assert.equal(userQuestion.getSurface().title, 'Question 2/2');
+  assert.equal(userQuestion.getView().title, 'Question 2/2');
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_LEFT});
-  assert.equal(userQuestion.getSurface().title, 'Question 1/2');
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.selected), [true, false, false]);
+  assert.equal(userQuestion.getView().title, 'Question 1/2');
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.selected), [true, false, false]);
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
-  assert.equal(userQuestion.getSurface().focusedIndex, 1);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.selected), [true, false, false]);
+  assert.equal(userQuestion.getView().focusedIndex, 1);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.selected), [true, false, false]);
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
-  assert.equal(userQuestion.getSurface().focusedIndex, 2);
+  assert.equal(userQuestion.getView().focusedIndex, 2);
   userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: 'abc'});
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_LEFT});
-  assert.equal(userQuestion.getSurface().title, 'Question 1/2');
-  assert.equal(userQuestion.getSurface().options.at(-1).inlineInput.cursor, 2);
+  assert.equal(userQuestion.getView().title, 'Question 1/2');
+  assert.equal(userQuestion.getView().options.at(-1).inlineInput.cursor, 2);
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_UP});
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_RIGHT});
-  assert.equal(userQuestion.getSurface().title, 'Question 2/2');
+  assert.equal(userQuestion.getView().title, 'Question 2/2');
 });
 
 test('UserQuestionPrompt blocks incomplete submission and reports missing question tabs', () => {
@@ -3296,13 +3296,13 @@ test('UserQuestionPrompt blocks incomplete submission and reports missing questi
   });
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_LEFT});
-  assert.equal(userQuestion.getSurface().title, '提交答案');
-  assert.match(userQuestion.getSurface().message, /未选择/);
-  assert.deepEqual(userQuestion.getSurface().tabs.map((tab) => tab.status), ['missing', 'missing', 'blocked']);
+  assert.equal(userQuestion.getView().title, '提交答案');
+  assert.match(userQuestion.getView().message, /未选择/);
+  assert.deepEqual(userQuestion.getView().tabs.map((tab) => tab.status), ['missing', 'missing', 'blocked']);
 
   userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT});
-  assert.match(userQuestion.getSurface().message, /请先回答：Q1、Q2/);
-  assert.equal(userQuestion.hasActiveRequest(), true);
+  assert.match(userQuestion.getView().message, /请先回答：Q1、Q2/);
+  assert.equal(userQuestion.isActive(), true);
 });
 
 test('ToolApprovalPrompt Esc denies request without interrupting assistant turn, then next Esc can interrupt', async () => {
@@ -3322,7 +3322,7 @@ test('ToolApprovalPrompt Esc denies request without interrupting assistant turn,
   const decision = await pending;
 
   assert.deepEqual(decision, { kind: 'deny' });
-  assert.equal(toolApproval.hasActiveRequest(), false);
+  assert.equal(toolApproval.isActive(), false);
   assert.equal(turn.abortSignal.aborted, false);
   assert.equal(context.turnContext.responding, true);
 
@@ -3352,7 +3352,7 @@ test('ToolApprovalPrompt toggles allow-all session state and returns cached deci
 
   assert.deepEqual(decision, {kind: 'allow_all_for_session'});
   assert.equal(typeof decision.then, 'undefined');
-  assert.equal(toolApproval.hasActiveRequest(), false);
+  assert.equal(toolApproval.isActive(), false);
   assert.equal(toolApproval.toggleAllowAllForSession(), false);
   assert.equal(toolApproval.isAllowAllForSession(), false);
   assert.equal(updateCount, 2);
@@ -3375,7 +3375,7 @@ test('ToolApprovalPrompt returns synchronous cached tool and command decisions',
   const cachedToolDecision = toolApproval.request({...toolCall, callId: 'call_patch_cached'});
   assert.deepEqual(cachedToolDecision, {kind: 'allow_tool_for_session', toolName: 'apply_patch'});
   assert.equal(typeof cachedToolDecision.then, 'undefined');
-  assert.equal(toolApproval.hasActiveRequest(), false);
+  assert.equal(toolApproval.isActive(), false);
 
   const commandApproval = new ToolApprovalPrompt(() => {});
   const commandCall = {
@@ -3401,7 +3401,7 @@ test('ToolApprovalPrompt returns synchronous cached tool and command decisions',
     command: 'rm --help'
   });
   assert.equal(typeof cachedCommandDecision.then, 'undefined');
-  assert.equal(commandApproval.hasActiveRequest(), false);
+  assert.equal(commandApproval.isActive(), false);
 });
 
 test('AppContext keeps stale assistant turn cleanup from clearing a newer turn', () => {

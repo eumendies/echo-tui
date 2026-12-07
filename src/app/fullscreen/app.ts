@@ -4,7 +4,7 @@
  * 外壳独占进程级资源——终端、stdin/stdout、共享 store、后台任务管理器、MCP、hooks、
  * observation、配置监听、activity timer、唯一整帧绘制器、指针路由与标签注册表。
  * 每个标签的会话内对象由 `createSessionRuntime` 装配，本文件只负责"哪个标签可见"；
- * 输入、指针与绘制始终只指向活动标签，因此非活动标签的回调只推进自己的视图。
+ * 输入、指针与绘制始终只指向活动标签；非活动标签的业务状态仍独立推进，瞬时反馈由外壳转发。
  *
  * 与 inline 外壳的重复仅限于装配顺序：终端初始化、activity tick、配置与 MCP 广播、
  * 输入接线。会话领域逻辑留在共享的会话运行时里，不在此复制。
@@ -21,9 +21,8 @@ import { runUpdateAndRestart } from '../../update/update-runner';
 import { getDefaultUpdateStatePath, readUpdateState, writeUpdateState } from '../../update/update-state';
 import { setupTerminal } from '../../terminal/tty';
 import { createFullscreenFramePainter } from '../../render-fullscreen/frame-painter';
-import { TAB_BAR_OWNER } from '../../render-fullscreen/tab-bar/tab-strip';
 import { InputEventController } from '../input-event-controller';
-import { AutoUpdateController } from '../modal/auto-update-controller';
+import { AutoUpdateController } from '../ui-controller/auto-update-controller';
 import { PointerHandlerRegistry } from '../pointer/handler-registry';
 import { PointerRouter } from '../pointer/pointer-router';
 import { createSessionRuntime } from '../session-runtime';
@@ -107,8 +106,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
         return;
       }
 
-      // 后台标签的瞬时通知不可见、计时还冻结着，切回时会重复看到同一件事；
-      // 跨标签提示已经覆盖这次终态，因此只给活动标签补标签内的那份。
+      // 后台终态已有专门的跨标签提示，不能再经来源标签的通用通知出口发第二条。
+      // 只有来源本身活动时才显示包含命令和状态的标签内通知。
       if (entry.id === tabRegistry.activeId()) entry.runtime.notifyBackgroundTaskSettled(view);
       notifyInactiveTab(entry.id, 'info', (title) => `后台任务已完成 · 「${title}」`);
     }
@@ -143,22 +142,14 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     getActiveTabId: () => tabRegistry.activeId(),
     getCloseRisk: (id) => closeRisk(id),
     getItems: () => frameItems,
+    getHoveredRegionId: () => pointerRouter.hoveredRegionKey(),
     onActivate: (id) => activateTab(id),
     onClose: (id) => closeTab(id),
     onCreate: () => activateTab(openTab()),
     onFrame: () => activeRuntime().render()
   });
-  // 标签栏是 fullscreen 的核心交互，不随 `ui.mouseInteractionEnabled` 关闭而消失；
-  // 它也不属于任何标签的键盘消费者链，因此活动标签在等待审批时仍可切换。
-  pointerRegistry.register({
-    id: TAB_BAR_OWNER,
-    handlePointer(target, phase) {
-      if (target.kind === 'tab') tabBarController.handlePointer(target, phase);
-    },
-    handleWheel(target, direction) {
-      if (target.pane === 'popover') tabBarController.handleWheel(direction);
-    }
-  });
+  // 标签栏不受可选鼠标开关或会话审批限制，切换标签也不卸载它。
+  pointerRegistry.register(tabBarController);
 
   const inputController = new InputEventController({
     exit,
@@ -218,13 +209,39 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
       runAgent,
       sessionApprovalsStore,
       // 本标签的绘制出口与专属交互全部由本外壳提供，运行时内部不含后端判别。
-      ui: (ports) => createFullscreenUiComponents({
-        output,
-        painter,
-        shouldPaint: () => tabRegistry.activeId() === id,
-        // 标签快照属于本外壳：视图与它的协调器每帧现取，会话状态里不留副本。
-        tabFrame: createTabFrame
-      }, ports),
+      ui: (ports) => {
+        const ui = createFullscreenUiComponents({
+          output,
+          painter,
+          shouldPaint: () => tabRegistry.activeId() === id,
+          // 标签快照属于本外壳：视图与它的协调器每帧现取，会话状态里不留副本。
+          tabFrame: createTabFrame
+        }, ports);
+        const localSink = ui.notices.sink;
+
+        return {
+          ...ui,
+          notices: {
+            ...ui.notices,
+            sink: {
+              show(notice) {
+                if (lifecycle === 'stopped' || ports.isStopped() || !tabEntries.has(id)) return;
+                if (tabRegistry.activeId() === id) {
+                  localSink.show(notice);
+                  return;
+                }
+
+                // 新的后台瞬时反馈只进入活动标签；切走前已有的来源通知仍留在原标签冻结。
+                const activeId = tabRegistry.activeId();
+                const active = activeId ? tabEntries.get(activeId) : null;
+                if (!active) return;
+                tabRegistry.markUnread(id);
+                active.runtime.notifyNotice({...notice, text: `「${tabTitle(id)}」· ${notice.text}`});
+              }
+            }
+          }
+        };
+      },
       terminal,
       theme,
       transcriptStore,
@@ -350,7 +367,7 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     });
 
     const hoveredRegionId = pointerRouter.hoveredRegionKey();
-    const overlayState = tabBarController.createOverlayState(frameItems, hoveredRegionId);
+    const overlayState = tabBarController.getView();
 
     return {
       tabBar: {
@@ -413,7 +430,7 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
   /**
    * 非活动标签的跨标签反馈：标记未读，并在当前标签发一条带标签标题的瞬时通知。
    *
-   * 通知走活动标签的浮层：后台标签自己没有可见出口，写进它的通知永远不会被画出来；
+   * 通知直接走活动标签的浮层，不经过来源标签的通用跨标签转发，避免同一事件重复显示。
    * 未读标记留到用户进入该标签才清除，因此"看到过"和"被提醒过"是两件事。
    */
   function notifyInactiveTab(id: string, level: 'info' | 'warning', describe: (title: string) => string): void {
@@ -594,6 +611,7 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
         // 配置是进程级事实：广播到所有标签，各自决定是否需要重建。
         const recoveries: TabEntry[] = [];
         let wantsFooter = false;
+        let activeWantsFooter = false;
 
         for (const entry of tabEntries.values()) {
           const result = entry.runtime.applyConfigChange(change);
@@ -602,6 +620,7 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
             recoveries.push(entry);
           } else if (result === 'footer') {
             wantsFooter = true;
+            if (entry.id === tabRegistry.activeId()) activeWantsFooter = true;
           }
         }
 
@@ -613,6 +632,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
           // 恢复必须落到**发起请求的那个标签**：后台标签的缓冲同样要在新设置下重建，
           // 只是它画不出来（`shouldPaint` 为假），状态推进照常发生。
           for (const entry of recoveries) entry.runtime.renderResizeRecovery();
+          // 后台恢复不发布活动帧；活动标签只需刷新 footer 时不能被它遮掉。
+          if (activeWantsFooter) activeRuntime().render();
         } else if (wantsFooter) {
           activeRuntime().render();
         }

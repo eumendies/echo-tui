@@ -19,9 +19,9 @@ export type ListPopoverSnapshot = {
   selectedIndex: number; // 键盘焦点下标，移动焦点不提交。
 };
 
-/** 瞬态通知浮层：只覆盖显示，不参与输入仲裁、指针命中与 transcript 记录。 */
+/** 瞬态通知浮层：不参与输入仲裁或 transcript 记录，可在启用鼠标时点击卡片。 */
 export type NoticePopoverSnapshot = {
-  kind: 'notice'; // 与菜单浮层区分：不接管焦点、不压暗会话，也不发布任何指针区域。
+  kind: 'notice'; // 与菜单浮层区分：不接管焦点、不压暗会话，仅卡片可点击。
   level: NoticeLevel; // 决定卡片竖条颜色与驻留时长语义。
   text: string; // 卡片主行原始文本；渲染层负责净化、折行与截断。
   detail?: string; // 可选补充说明；只有在卡片还有行数时才绘制。
@@ -42,4 +42,5 @@ export type FullscreenPopoverSnapshot = ListPopoverSnapshot | NoticePopoverSnaps
 export type ActiveFullscreenPopover = {
   owner: string; // 输入仲裁选中的消费者身份，也用于标记本帧的浮层命中区域。
   snapshot: FullscreenPopoverSnapshot; // 控制器提供的绘制数据，不含回调和屏幕坐标。
+  instance?: number; // 通知的瞬时代次，用于区分新旧卡片；不写入持久化记录。
 };

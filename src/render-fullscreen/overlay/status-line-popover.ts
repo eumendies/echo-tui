@@ -30,7 +30,7 @@ const MAX_POPOVER_ROWS = 12;
  * 空间不足时优先保留键盘焦点，内边距、标题留白与 provider 列可降级。
  */
 export function renderStatusLinePopover(options: {
-  state: Pick<FullscreenRenderState, 'theme' | 'width' | 'hoveredRegionId' | 'mouseInteractionEnabled'>; // 只读终端宽度、主题和鼠标渲染态。
+  state: Pick<FullscreenRenderState, 'theme' | 'width' | 'hoveredRegionId'>; // 只读终端宽度、主题和 hover 状态。
   snapshot: ListPopoverSnapshot; // 仲裁选定的一份列表快照。
   owner: string; // 命中区域所属的输入消费者。
   rows: number; // 屏幕总行数，用于遮罩命中。
@@ -148,7 +148,7 @@ export function renderStatusLinePopover(options: {
   });
 
   // 滚轮使用整个浮层矩形，不依赖鼠标是否正好压着某个选项。
-  if (options.state.mouseInteractionEnabled && visibleRows < items.length) {
+  if (visibleRows < items.length) {
     regions.push({
       kind: 'wheel',
       space: 'screen',

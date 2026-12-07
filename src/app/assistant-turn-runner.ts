@@ -8,9 +8,9 @@ import type {ToolApprovalRequest, ToolCall, ToolResultAttachment} from '../types
 import type {SubagentTranscriptRecord, TranscriptRecord, UserTranscriptMetadata} from '../types/transcript';
 import type {AppContext} from './state/app-context';
 import type {SessionTitleGenerator} from './session-title-generator';
-import type {ToolApprovalPrompt} from './modal/tool-approval-prompt';
+import type {ToolApprovalPrompt} from './ui-controller/tool-approval-prompt';
 import type {ToolApprovalReviewer} from './tool-approval/resolver';
-import type {UserQuestionPrompt} from './modal/user-question-prompt';
+import type {UserQuestionPrompt} from './ui-controller/user-question-prompt';
 import type {TransientNotice} from '../types/notice';
 
 type AssistantTurnRunnerInput = {
@@ -78,11 +78,12 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<Assist
   const messagePolicy = userConfigSnapshot.getAppSettings().activeTurnMessagePolicy ?? 'pending';
   const turn = appContext.beginAssistantTurn(modelProfileIdOverride, reasoningEffortOverride, messagePolicy);
   const steeringInput = messagePolicy === 'steer' ? appContext.pendingMessageContext.createSteeringInputPort(turn.id) : undefined;
-  const cancelQuestionOnAbort = () => {
+  const cancelPromptsOnAbort = () => {
     // 父 turn 结束时一次结算当前与排队请求，避免过期来源在下一轮重新打开 surface。
     userQuestion.cancelAllRequests('User question was interrupted because the assistant turn ended.');
+    toolApproval.cancelAllPending();
   };
-  turn.abortSignal.addEventListener('abort', cancelQuestionOnAbort, {once: true});
+  turn.abortSignal.addEventListener('abort', cancelPromptsOnAbort, {once: true});
   const turnUserRecordIndex = appContext.transcriptContext.getRecordCount() - 1;
   const isCurrentTurn = () => appContext.turnContext.isCurrentAssistantTurn(turn);
   startSessionTitleGeneration(input, appContext, userRecord, turnUserRecordIndex, userConfigSnapshot);
@@ -392,7 +393,7 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<Assist
     }
   } finally {
     appContext.pendingMessageContext.finishTurn(turn.id);
-    turn.abortSignal.removeEventListener('abort', cancelQuestionOnAbort);
+    turn.abortSignal.removeEventListener('abort', cancelPromptsOnAbort);
     const wasCurrentTurn = isCurrentTurn();
 
     if (wasCurrentTurn) {
