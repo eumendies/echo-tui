@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const {ToolApprovalPrompt} = require('../../src/app/modal/tool-approval-prompt');
+const {ToolApprovalPrompt} = require('../../src/app/ui-controller/tool-approval-prompt');
 const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
 const {createViewCommandPort} = require('../../src/app/command/view-command-port');
 const {createTuiTheme} = require('../../src/config/theme-config');
@@ -52,14 +52,14 @@ test('reader toggles with i and returns without resolving', async () => {
   const {prompt, viewPort} = createPrompt();
   const decision = prompt.request(call, display);
 
-  assert.equal(prompt.getSurface().messageExpanded, undefined);
+  assert.equal(prompt.getView().messageExpanded, undefined);
   assert.equal(prompt.handleEvent({type: INPUT_EVENTS.TEXT, value: 'i'}), true);
-  assert.equal(prompt.getSurface().messageExpanded, true);
+  assert.equal(prompt.getView().messageExpanded, true);
   assert.deepEqual(viewPort.calls[0], ['edge', 'start']);
 
   assert.equal(prompt.handleEvent({type: INPUT_EVENTS.ESCAPE}), true);
-  assert.equal(prompt.getSurface().messageExpanded, undefined);
-  assert.equal(prompt.hasActiveRequest(), true);
+  assert.equal(prompt.getView().messageExpanded, undefined);
+  assert.equal(prompt.isActive(), true);
   assert.deepEqual(viewPort.calls.at(-1), ['reset']);
 
   prompt.handleEvent({type: INPUT_EVENTS.ESCAPE});
@@ -78,7 +78,7 @@ test('reader consumes decision keys but only scrolls', async () => {
   prompt.handleEvent({type: INPUT_EVENTS.SUBMIT});
 
   assert.deepEqual(viewPort.calls.slice(1), [['scroll', 1], ['scroll', -1], ['page', 1], ['page', -1]]);
-  assert.equal(prompt.hasActiveRequest(), true);
+  assert.equal(prompt.isActive(), true);
 
   prompt.handleEvent({type: INPUT_EVENTS.ESCAPE});
   prompt.handleEvent({type: INPUT_EVENTS.SUBMIT});
@@ -88,13 +88,13 @@ test('reader consumes decision keys but only scrolls', async () => {
 test('feedback focus keeps i as text input', () => {
   const {prompt} = createPrompt();
   prompt.request(call, display);
-  const feedbackIndex = prompt.getSurface().options.findIndex((option) => option.inlineInput);
-  prompt.handlePointerOption(feedbackIndex, false);
+  const feedbackIndex = prompt.getView().options.findIndex((option) => option.inlineInput);
+  prompt.handlePointer({kind: 'command', target: {kind: 'choice_option', index: feedbackIndex, inlineInput: true}}, 'hover');
 
   prompt.handleEvent({type: INPUT_EVENTS.TEXT, value: 'i'});
 
-  assert.equal(prompt.getSurface().messageExpanded, undefined);
-  assert.equal(prompt.getSurface().options[feedbackIndex].inlineInput.text, 'i');
+  assert.equal(prompt.getView().messageExpanded, undefined);
+  assert.equal(prompt.getView().options[feedbackIndex].inlineInput.text, 'i');
 });
 
 test('wheel scrolls only the open reader and reports support', () => {
@@ -102,12 +102,12 @@ test('wheel scrolls only the open reader and reports support', () => {
   prompt.request(call, display);
 
   assert.equal(prompt.canHandleWheel(), false);
-  assert.equal(prompt.handleWheel('secondary', 'down'), false);
+  assert.equal(prompt.handleWheel({pane: 'secondary'}, 'down'), false);
 
   prompt.handleEvent({type: INPUT_EVENTS.TEXT, value: 'i'});
   assert.equal(prompt.canHandleWheel(), true);
-  assert.equal(prompt.handleWheel('secondary', 'down'), true);
-  assert.equal(prompt.handleWheel('secondary', 'up'), true);
+  assert.equal(prompt.handleWheel({pane: 'secondary'}, 'down'), true);
+  assert.equal(prompt.handleWheel({pane: 'secondary'}, 'up'), true);
 });
 
 test('resolving the request drops reader state and position', async () => {
@@ -120,7 +120,7 @@ test('resolving the request drops reader state and position', async () => {
   assert.equal(viewPort.calls.at(-1)[0], 'reset');
 
   const second = prompt.request(call, display);
-  assert.equal(prompt.getSurface().messageExpanded, undefined);
+  assert.equal(prompt.getView().messageExpanded, undefined);
   prompt.cancelAllPending();
   await second;
 });
@@ -144,7 +144,7 @@ test('reader scrolls through the real view port and clamps at the last page', ()
   prompt.request(longCall, {preview: JSON.parse(longCall.argumentsText).command});
   prompt.handleEvent({type: INPUT_EVENTS.TEXT, value: 'i'});
 
-  const surface = prompt.getSurface();
+  const surface = prompt.getView();
   const page = renderPermissionReaderPage(surface, {width: 80, rows: 24, theme, scroll: store.scrollOf('preview')});
   const bodyHeight = 24 - PERMISSION_READER_CHROME_ROWS;
   assert.equal(bodyHeight, 20);

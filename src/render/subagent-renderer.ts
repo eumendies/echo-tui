@@ -14,7 +14,8 @@ import {
   renderSubagentRailSpacer
 } from './tool-message-renderers/shared';
 
-import type {SubagentPendingState} from '../types/render';
+import type {StatusLineState, SubagentPendingState} from '../types/render';
+import type {SubagentViewRun, SubagentViewSnapshot} from '../types/subagent-view';
 import type {
   SubagentTranscriptRecord,
   SubagentWorkspaceRecordFacts,
@@ -200,7 +201,7 @@ function renderSubagentPendingLines(pending: SubagentPendingState, width: number
 /** 内部工具保留既有布局，但其标题、状态、prefix 和正文都统一映射为工作过程暗色。 */
 function prefixNestedToolLines(lines: string[], outerPrefix: string, theme: TuiTheme): string[] {
   const prefix = blockText(theme, 'subagentRail', outerPrefix);
-  return lines.map((line) => `${prefix}${blockText(theme, 'toolOutput', stripAnsi(line))}`);
+  return lines.map((line) => `${prefix}${blockText(theme, 'toolOutput', sanitizeTerminalText(stripAnsi(line)))}`);
 }
 
 function toToolCallRecord(record: Extract<SubagentTranscriptRecord, {event: {kind: 'tool_call'}}> | SubagentTranscriptRecord): ToolCallTranscriptRecord {
@@ -238,7 +239,7 @@ function formatDuration(durationMs: number): string {
   return `${(durationMs / 1000).toFixed(durationMs < 10_000 ? 1 : 0)}s`;
 }
 
-/** subagent 会话窗口 body 顶部 run 索引的行输入；statusText 由控制器按瞬时活动或稳定终态准备。 */
+/** subagent 会话窗口索引的渲染行输入，由窗口事实在渲染时生成。 */
 export type SubagentViewIndexEntry = {
   runId: string; // run 身份，用于标注当前观看行。
   agentName: string; // 已安全格式化的 agent 显示名。
@@ -274,7 +275,7 @@ export function renderSubagentViewIndex(entries: SubagentViewIndexEntry[], curre
 
     const entry = row.item;
     const marker = row.index === currentIndex ? '  ▸ ' : '    ';
-    const text = `${row.index + 1}. ${entry.agentName} · ${collapseToSingleLine(entry.task)} · ${entry.statusText}`;
+    const text = `${row.index + 1}. ${singleLine(entry.agentName)} · ${singleLine(entry.task)} · ${singleLine(entry.statusText)}`;
     const plain = clampToDisplayWidth(`${marker}${text}`, safeWidth);
     const content = plain.slice(marker.length);
 
@@ -285,6 +286,58 @@ export function renderSubagentViewIndex(entries: SubagentViewIndexEntry[], curre
   });
 
   return [header, ...rows];
+}
+
+/** 从同一窗口快照生成状态栏与索引；文本净化、格式化和主题均只发生在渲染侧。 */
+export function renderSubagentViewPresentation(
+  view: SubagentViewSnapshot,
+  baseStatus: StatusLineState | undefined,
+  width: number,
+  theme: TuiTheme
+): {statusLine: StatusLineState; indexLines: string[]} {
+  const selected = view.selectedRun;
+  const start = selected.start?.event.kind === 'start' ? selected.start.event : undefined;
+  const activity = selected.activity;
+  const effort = activity?.reasoningEffort ?? start?.reasoningEffort;
+  const model = singleLine(activity?.model ?? start?.model ?? baseStatus?.model.label ?? 'model unavailable');
+  const agentName = singleLine(activity?.agentName ?? selected.start?.agentName ?? '');
+  const task = singleLine(activity?.task ?? start?.task ?? '');
+  const position = view.runs.indexOf(selected) + 1;
+  const statusLine: StatusLineState = {
+    projectName: baseStatus?.projectName ?? '',
+    model: {kind: 'default', label: model, ...(effort === undefined ? {} : {effort})},
+    mode: 'subagent_view',
+    detail: `subagent ${position}/${view.runs.length} · ${agentName} · ${task} · ${activity ? formatViewActivity(activity) : '已结束'}`,
+    keyHint: '↑/↓ 切换 · Ctrl+O/Esc 返回'
+  };
+  const entries = view.runs.map((run): SubagentViewIndexEntry => ({
+    runId: run.runId,
+    agentName: run.activity?.agentName ?? (run.start?.event.kind === 'start' ? run.start.agentName : 'Subagent'),
+    task: run.start?.event.kind === 'start' ? run.start.event.task : '',
+    statusText: formatViewRunStatus(run),
+    active: run.activity !== null
+  }));
+  const indexLines = renderSubagentViewIndex(entries, selected.runId, width, theme);
+  return {statusLine, indexLines: indexLines.length ? [...indexLines, ''] : []};
+}
+
+/** 活跃阶段与耗时在索引和状态栏使用同一格式，工具名在写入终端前净化。 */
+function formatViewActivity(activity: NonNullable<SubagentViewRun['activity']>): string {
+  return `${activity.phase.replace('_', ' ')}${activity.toolName ? ` · ${singleLine(activity.toolName)}` : ''} · ${(Math.max(0, activity.elapsedMs) / 1000).toFixed(1)}s`;
+}
+
+/** 将稳定终态转换成索引文案；缺少终态的历史保持既有意外中断提示。 */
+function formatViewRunStatus(run: SubagentViewRun): string {
+  if (run.activity) return formatViewActivity(run.activity);
+  const event = run.terminal?.event;
+  if (event?.kind !== 'completed' && event?.kind !== 'failed' && event?.kind !== 'cancelled') return '意外中断';
+  const label = event.kind === 'completed' ? '已结束' : event.kind === 'failed' ? '失败' : '已取消';
+  return `${label}${event.durationMs === undefined ? '' : ` · ${(Math.max(0, event.durationMs) / 1000).toFixed(1)}s`}`;
+}
+
+/** 外部原文先移除控制字符再折为单行，防止破坏 footer 帧几何或注入终端控制序列。 */
+function singleLine(text: string): string {
+  return collapseToSingleLine(sanitizeTerminalText(text));
 }
 
 /** 组装单行子 Agent 摘要：名称、任务摘要、阶段、可选工具名与 elapsed；外部文本先经控制字符净化。 */

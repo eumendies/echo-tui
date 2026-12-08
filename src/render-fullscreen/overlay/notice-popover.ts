@@ -1,5 +1,5 @@
 /**
- * 瞬时通知卡片：贴住会话窗口右下角，只覆盖显示，不参与输入与指针。
+ * 瞬时通知卡片：贴住会话窗口右下角，不参与输入仲裁；点击区域由浮层组合入口发布。
  *
  * 与 status line 菜单不同，卡片只占右侧列区间：左侧会话行由帧层按显示列截断后保留。
  * 空间不足时先丢上下内边距、再丢说明行、最后按行截断正文，主行文本永远优先。
@@ -11,7 +11,7 @@ import {sanitizeTerminalText} from '../../terminal/control-chars';
 import {clampPlainText, padVisibleText} from '../../render/footer/text';
 
 import type {NoticeLevel} from '../../types/notice';
-import type {RenderState} from '../../types/render';
+import type {FullscreenRenderState} from '../../types/render';
 import type {NoticePopoverSnapshot} from '../../types/fullscreen-popover';
 import type {FullscreenOverlay} from '../frame-layout';
 
@@ -20,24 +20,25 @@ export type NoticePopoverRender = {
 };
 
 const MAX_CARD_WIDTH = 44;
-// 卡片至少要放得下竖条、图标列和几个正文字符，否则只能整块省略。
+// 卡片至少要放得下竖条和几个正文字符，否则只能整块省略。
 const MIN_CARD_WIDTH = 8;
 const MAX_TITLE_ROWS = 2;
 const MAX_DETAIL_ROWS = 3;
 
-const LEVEL_STYLE: Record<NoticeLevel, {icon: string; token: keyof FooterTheme['colors']}> = {
-  success: {icon: '✓', token: 'success'},
-  info: {icon: '●', token: 'accent'},
-  warning: {icon: '!', token: 'warning'},
-  error: {icon: '✕', token: 'danger'}
+const LEVEL_COLOR: Record<NoticeLevel, keyof FooterTheme['colors']> = {
+  success: 'success',
+  info: 'accent',
+  warning: 'warning',
+  error: 'danger'
 };
 
 /**
  * 生成通知卡片；没有可用会话窗口行或宽度不足时返回 null。
  * `columnStart` 由安全渲染宽度反推，保证卡片右边界与其它整行渲染对齐。
+ * 标题与说明都从等级色竖条后的同一列开始，正文共享剩余宽度。
  */
 export function renderNoticePopover(options: {
-  state: Pick<RenderState, 'theme' | 'width'>; // 只读主题与终端宽度。
+  state: Pick<FullscreenRenderState, 'theme' | 'width'>; // 只读主题与终端宽度。
   snapshot: NoticePopoverSnapshot; // 仲裁选定的通知内容。
   windowRows: number; // 会话窗口行数，卡片的垂直预算。
 }): NoticePopoverRender | null {
@@ -51,14 +52,10 @@ export function renderNoticePopover(options: {
   }
 
   const theme = resolveFooterTheme(options.state.theme);
-  const style = LEVEL_STYLE[options.snapshot.level];
+  const color = LEVEL_COLOR[options.snapshot.level];
   const background = theme.colors.codeBackground;
   const bar = displayWidth(theme.focusBar) > 0 ? theme.focusBar : '▌';
-  // 图标列宽按图标自身宽度推导，不同等级的图标不会让正文起点错位。
-  const iconWidth = displayWidth(style.icon) + 1;
-  const indent = displayWidth(bar) + 1 + iconWidth;
-  const bodyWidth = cardWidth - indent;
-  const blankIcon = ' '.repeat(iconWidth);
+  const bodyWidth = cardWidth - displayWidth(bar) - 1;
 
   // 主题竖条异常宽时正文列会被挤成 0；此时宁可整块省略也不输出错行。
   if (bodyWidth < 1) {
@@ -69,7 +66,7 @@ export function renderNoticePopover(options: {
   const paint = (prefix: string, content: string): string =>
     colorBackground(background, padVisibleText(`${prefix}${content}`, cardWidth));
   const blankRow = (): string => colorBackground(background, ' '.repeat(cardWidth));
-  const barCell = `${tokenText(theme, style.token, bar)} `;
+  const barCell = `${tokenText(theme, color, bar)} `;
   const titleRows = clampRows(
     wrapTextToWidth(sanitizeTerminalText(options.snapshot.text), bodyWidth),
     Math.min(MAX_TITLE_ROWS, windowRows),
@@ -85,21 +82,22 @@ export function renderNoticePopover(options: {
   const lines: string[] = [];
 
   if (hasPadding) lines.push(blankRow());
-  titleRows.forEach((row, index) => {
-    const icon = index === 0 ? `${tokenText(theme, style.token, style.icon)} ` : blankIcon;
-    lines.push(paint(barCell, `${icon}${ansi.bold(tokenText(theme, 'text', row))}`));
+  titleRows.forEach((row) => {
+    lines.push(paint(barCell, ansi.bold(tokenText(theme, 'text', row))));
   });
   detailRows.forEach((row) => {
-    lines.push(paint(barCell, `${blankIcon}${tokenText(theme, 'muted', row)}`));
+    lines.push(paint(barCell, tokenText(theme, 'muted', row)));
   });
   if (hasPadding) lines.push(blankRow());
 
   return {
     overlay: {
-      kind: 'floating',
       topRow: windowRows - lines.length,
       columnStart: safeWidth - cardWidth + 1,
-      lines
+      lines,
+      // 通知不接管焦点（卡片以外可拖选、视口滚轮照常可用），也不压暗会话。
+      takesFocus: false,
+      dimsTranscript: false
     }
   };
 }

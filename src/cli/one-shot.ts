@@ -57,7 +57,7 @@ async function runOnce(options: RunOnceOptions): Promise<void> {
   });
   const usageStore = options.usageStore || createUsageStore();
   const observation = createObservation(debug, hooks);
-  const turnObservationScope: AssistantTurnScope = {interactionMode: 'normal', runtimeKind: 'headless'};
+  const turnObservationScope: AssistantTurnScope = {cwd, interactionMode: 'normal', runtimeKind: 'headless'};
   const runAgent = options.runAgent || createAgentLoopRuntime(cwd, userConfigContext, mcpManager, observation, usageStore);
   const abortController = new AbortController();
   const signalSource = options.process || process;

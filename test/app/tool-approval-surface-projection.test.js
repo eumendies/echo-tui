@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const {ToolApprovalPrompt} = require('../../src/app/modal/tool-approval-prompt');
+const {ToolApprovalPrompt} = require('../../src/app/ui-controller/tool-approval-prompt');
 
 const FEEDBACK_PLACEHOLDER = 'Type instruction for the model...';
 
@@ -22,7 +22,7 @@ const bashCall = {
 test('tool approval projects the permission surface variant and display fields', async () => {
   const prompt = createPrompt();
   const decision = prompt.request(bashCall, {preview: 'npm run typecheck', previewTitle: 'command'});
-  const surface = prompt.getSurface();
+  const surface = prompt.getView();
 
   assert.equal(surface.kind, 'choice');
   assert.equal(surface.variant, 'permission-surface');
@@ -51,7 +51,7 @@ test('tool approval only marks bash previews as shell commands', async () => {
     {callId: 'call-2', toolName: 'apply_patch', argumentsText: '{}'},
     {preview: '*** Begin Patch\n*** Update File: a.ts', previewTitle: 'patch'}
   );
-  const surface = prompt.getSurface();
+  const surface = prompt.getView();
 
   assert.equal(surface.variant, 'permission-surface');
   assert.equal(surface.messageMeta, '/demo/other');
@@ -64,7 +64,7 @@ test('tool approval only marks bash previews as shell commands', async () => {
 test('tool approval without a preview keeps only the surface variant', async () => {
   const prompt = createPrompt();
   const decision = prompt.request({callId: 'call-3', toolName: 'list_mcp_resources', argumentsText: '{}'});
-  const surface = prompt.getSurface();
+  const surface = prompt.getView();
 
   assert.equal(surface.variant, 'permission-surface');
   assert.equal(surface.message, undefined);
@@ -81,7 +81,7 @@ test('subagent approvals show the request exec directory instead of the parent c
     preview: 'rm output.log',
     origin: {kind: 'subagent', agentName: 'worker', runId: 'run-1', cwd: '/project/.echo/worktrees/w1/packages/app'}
   });
-  const surface = prompt.getSurface();
+  const surface = prompt.getView();
 
   assert.equal(surface.messageMeta, '/project/.echo/worktrees/w1/packages/app');
   assert.equal(surface.title, 'PERMISSION');
@@ -97,7 +97,7 @@ test('subagent approvals without an exec directory omit the cwd instead of showi
     preview: 'rm output.log',
     origin: {kind: 'subagent', agentName: 'worker', runId: 'run-2'}
   });
-  const surface = prompt.getSurface();
+  const surface = prompt.getView();
 
   assert.equal(surface.message, 'rm output.log');
   assert.equal(surface.messageMeta, undefined);

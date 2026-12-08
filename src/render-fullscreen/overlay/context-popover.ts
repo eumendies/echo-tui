@@ -15,11 +15,11 @@ import type {ContextUsageSegment} from '../../types/agent';
 import type {ContextUsageProjection} from '../../render/footer/context-surface/shape';
 import type {ContextUsagePopoverSnapshot} from '../../types/fullscreen-popover';
 import type {PointerRegion} from '../../types/pointer';
-import type {RenderState} from '../../types/render';
+import type {FullscreenRenderState} from '../../types/render';
 import type {FullscreenOverlay} from '../frame-layout';
 
 export type ContextPopoverRender = {
-  overlay: FullscreenOverlay; // 遮挡型矩形：整行覆盖、贴 composer 上沿。
+  overlay: FullscreenOverlay; // 通栏矩形：整行覆盖、贴 composer 上沿。
   regions: PointerRegion[]; // 恒为单条全屏遮罩：点击任意位置关闭。
 };
 
@@ -46,7 +46,7 @@ type BreakdownEntry =
  * `anchorRow` 是 composer 首行的 0-based 屏幕行，卡片底边贴住它但不覆盖。
  */
 export function renderContextPopover(options: {
-  state: Pick<RenderState, 'theme' | 'width'>; // 只读主题与终端宽度。
+  state: Pick<FullscreenRenderState, 'theme' | 'width'>; // 只读主题与终端宽度。
   snapshot: ContextUsagePopoverSnapshot; // 当前 provider usage 快照。
   owner: string; // 命中区域所属的输入消费者。
   rows: number; // 屏幕总行数，用于遮罩命中。
@@ -81,7 +81,8 @@ export function renderContextPopover(options: {
   }
 
   return {
-    overlay: {kind: 'blocking', topRow, lines},
+    // 通栏接管：只读卡片同样补齐到安全渲染宽度，从第 1 列起整行覆盖并压暗会话。
+    overlay: {topRow, columnStart: 1, lines, takesFocus: true, dimsTranscript: true},
     regions: [{
       kind: 'click',
       space: 'screen',

@@ -7,6 +7,7 @@ import { DEFAULT_RENDER_PREFERENCES } from '../config/app-settings-config';
 import { DEFAULT_TUI_THEME } from '../config/theme-config';
 import {createPointerFrame} from './pointer-frame';
 import { attachStatusLineActivity } from './footer/status-line-segments';
+import { renderSubagentViewPresentation } from './subagent-renderer';
 import { FOOTER_TOP_PADDING_LINES, calculateFooterMaxLines, offsetCandidates, stampFooterRegions } from './footer-layout-utils';
 
 import type { FooterLayout, FooterRenderer, RenderState } from '../types/render';
@@ -230,13 +231,17 @@ export function createFooterRenderer(output: NodeJS.WriteStream = process.stdout
  * `pending` 即使不展示预览也参与 status line 的计时派生，因此照常传入。
  */
 export function renderFooterInputSurface(state: RenderState, maxFooterLines: number): FooterLayout {
-  const { composer, conversationReference, pendingMessage, commandSurface, commandView, slashSuggestions, pending, working, viewIndexLines, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, statusLine, width } = state;
+  const { composer, conversationReference, pendingMessage, commandSurface, commandView, slashSuggestions, pending, working, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, width } = state;
   const footerWidth = width || 80;
   const inputMaxLines = calculateCommandSurfaceMaxLinesForFooter(maxFooterLines);
+  const view = !commandSurface && state.subagentView
+    ? renderSubagentViewPresentation(state.subagentView, state.statusLine, footerWidth, theme)
+    : null;
+  const statusLine = view?.statusLine ?? state.statusLine;
   // 只读会话窗口不渲染 composer 框；run 索引块直接贴状态行，仅预留 spacer 与状态行。
   const isSubagentViewSurface = !commandSurface && statusLine?.mode === 'subagent_view';
   // run 索引按终端高度封顶；普通 composer 分支额外预留 composer 最小框，避免索引把状态行挤出预算。
-  const boundedViewIndexLines = (viewIndexLines ?? []).slice(0, Math.max(0, maxFooterLines - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT - (isSubagentViewSurface ? VIEW_SURFACE_RESERVED_LINES : VIEW_INDEX_RESERVED_LINES)));
+  const boundedViewIndexLines = (view?.indexLines ?? []).slice(0, Math.max(0, maxFooterLines - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT - (isSubagentViewSurface ? VIEW_SURFACE_RESERVED_LINES : VIEW_INDEX_RESERVED_LINES)));
   const effectiveStatusLine = attachStatusLineActivity(statusLine, pending, working);
 
   return commandSurface

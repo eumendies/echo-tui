@@ -11,6 +11,7 @@ terminalModule.setupTerminal = () => ({
   requestCursorPosition() { return false; }
 });
 
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 const snapshots = [];
 function capture(options) {
   snapshots.push({
@@ -18,6 +19,7 @@ function capture(options) {
     surfaceKind: options.commandSurface?.kind || null,
     surfaceTitle: options.commandSurface?.title || null
   });
+  return createEmptyFooterFrame();
 }
 const renderer = {
   syncMainTranscript() {},

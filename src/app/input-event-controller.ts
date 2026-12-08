@@ -9,36 +9,39 @@ import type {PointerRouter} from './pointer/pointer-router';
 
 const ESCAPE_SEQUENCE_WAIT_MS = 30;
 
-type InputEventControllerOptions = {
+/**
+ * 活动标签的输入端口。
+ *
+ * 切换标签只改 `ports()` 的返回：key parser、孤立 ESC 的等待窗口与空闲计时
+ * 始终只有一份，因此不会出现两套按键状态互相抢 stdin。
+ */
+type InputPorts = {
   appContext: AppContext; // 提供普通 composer fallback 所需的状态与语义方法。
   resolver: ActiveInputResolver; // 按唯一注册顺序解析当前非协议输入消费者。
   openFilePicker(triggerStart: number): void; // 普通 composer 输入 @ 后打开文件选择器。
   openSubagentView(): void; // Ctrl+O 在没有 active surface 时尝试打开子 Agent窗口。
   toggleAllowAllForSession(): void; // 普通输入态 Shift+Tab 的工具授权快捷键。
-  clearTranscriptSelection(): boolean; // 清除会话窗口选区；返回是否存在被清除的选区。
+  clearTranscriptSelection?(): boolean; // 清除会话窗口选区并返回是否真的清掉；没有选区的后端不提供。
   submitComposer(): Promise<void>; // 提交或排队 live composer。
   interruptActiveShellCommand(): boolean; // 尝试中断当前 shell mode 进程。
   interruptActiveTurn(): boolean; // 尝试中断当前 assistant turn。
-  exit(): void; // 执行 app 退出与终端清理。
   render(): void; // 瞬时输入状态变化后刷新当前可见投影。
+};
+
+type InputEventControllerOptions = {
+  exit(): void; // 执行 app 退出与终端清理；退出属于进程语义，不随标签切换。
+  overlay?: (event: InputEvent) => boolean; // 外壳级浮层（标签列表、关闭确认）优先消费；返回 true 表示已处理。
   pointer?: Pick<PointerRouter, 'handleEvent'>; // 指针命中与 CPR 的临时路由。
+  ports: () => InputPorts; // 当前活动标签的输入端口；每次事件现读，标签切换无需重建控制器。
 };
 
 /**
  * 持有跨 chunk key parser，并将协议事件、active consumer 与普通 composer fallback 保持在同一输入协调边界。
  */
 class InputEventController {
-  private readonly appContext: AppContext;
-  private readonly resolver: ActiveInputResolver;
-  private readonly openFilePicker: (triggerStart: number) => void;
-  private readonly openSubagentView: () => void;
-  private readonly toggleAllowAllForSession: () => void;
-  private readonly clearTranscriptSelection: () => boolean;
-  private readonly submitComposer: () => Promise<void>;
-  private readonly interruptActiveShellCommand: () => boolean;
-  private readonly interruptActiveTurn: () => boolean;
+  private readonly ports: () => InputPorts;
   private readonly exit: () => void;
-  private readonly render: () => void;
+  private readonly overlay: ((event: InputEvent) => boolean) | null;
   private readonly pointer: Pick<PointerRouter, 'handleEvent'> | null;
   private readonly keyParser = createKeyParser();
   private lastInputAt = 0;
@@ -48,17 +51,9 @@ class InputEventController {
   } | null = null;
 
   constructor(options: InputEventControllerOptions) {
-    this.appContext = options.appContext;
-    this.resolver = options.resolver;
-    this.openFilePicker = options.openFilePicker;
-    this.openSubagentView = options.openSubagentView;
-    this.toggleAllowAllForSession = options.toggleAllowAllForSession;
-    this.clearTranscriptSelection = options.clearTranscriptSelection;
-    this.submitComposer = options.submitComposer;
-    this.interruptActiveShellCommand = options.interruptActiveShellCommand;
-    this.interruptActiveTurn = options.interruptActiveTurn;
+    this.ports = options.ports;
     this.exit = options.exit;
-    this.render = options.render;
+    this.overlay = options.overlay || null;
     this.pointer = options.pointer || null;
   }
 
@@ -114,10 +109,16 @@ class InputEventController {
       return undefined;
     }
 
-    const consumer = this.resolver.resolve();
+    // 标签浮层属于外壳：它先拿到 Esc，避免浮层打开时中断活动标签正在跑的请求。
+    if (this.overlay?.(event)) {
+      return undefined;
+    }
+
+    const ports = this.ports();
+    const consumer = ports.resolver.resolve();
 
     if (!consumer) {
-      return this.handleComposerFallback(event);
+      return this.handleComposerFallback(event, ports);
     }
 
     const result = consumer.handleEvent(event);
@@ -125,104 +126,106 @@ class InputEventController {
     if (isPromiseLike(result)) {
       return result.then((handled) => {
         if (handled === false) {
-          return this.handleComposerFallback(event);
+          return this.handleComposerFallback(event, ports);
         }
       });
     }
 
-    return result === false ? this.handleComposerFallback(event) : undefined;
+    return result === false ? this.handleComposerFallback(event, ports) : undefined;
   };
 
   /**
    * 处理未被 surface 消费的 composer 事件；主响应期 Tab 只选择后续提交模式，其他响应锁仍阻止切换。
    * 普通/计划模式仅在空白边界键入 @ 时打开选择器；粘贴与引用内部编辑保留普通文本语义。
    */
-  private handleComposerFallback(event: InputEvent): Promise<void> | void {
+  private handleComposerFallback(event: InputEvent, ports: InputPorts): Promise<void> | void {
+    const {appContext} = ports;
+
     if (event.type === INPUT_EVENTS.OPEN_SUBAGENT_VIEW) {
-      this.openSubagentView();
+      ports.openSubagentView();
       return undefined;
     }
 
     if (event.type === INPUT_EVENTS.TOGGLE_MODEL_TUNING) {
-      this.appContext.openModelTuning();
-      this.render();
+      appContext.openModelTuning();
+      ports.render();
       return undefined;
     }
 
     if (event.type === INPUT_EVENTS.SHIFT_TAB) {
-      this.toggleAllowAllForSession();
+      ports.toggleAllowAllForSession();
       return undefined;
     }
 
     if (event.type === INPUT_EVENTS.TEXT && event.value === '@' && event.source !== 'paste') {
-      const composer = this.appContext.composerContext.composer;
-      const mode = this.appContext.getInteractionMode();
+      const composer = appContext.composerContext.composer;
+      const mode = appContext.getInteractionMode();
       const atBoundary = composer.cursor === 0 || /^\s+$/u.test(composer.chars[composer.cursor - 1]);
       const insideMention = composer.fileMentions.some((mention) => mention.start < composer.cursor && composer.cursor < mention.end);
 
       if ((mode === 'normal' || mode === 'plan') && atBoundary && !insideMention) {
-        this.appContext.composerContext.leaveHistoryBrowsing();
+        appContext.composerContext.leaveHistoryBrowsing();
         composerOps.insertText(composer, '@');
-        this.openFilePicker(composer.cursor - 1);
+        ports.openFilePicker(composer.cursor - 1);
         return undefined;
       }
     }
 
     if (event.type === INPUT_EVENTS.TAB) {
-      if ((!this.appContext.turnContext.responding || this.appContext.turnContext.canInterruptAssistantTurn()) && this.appContext.getMcpBootstrapStatus() !== 'initializing') {
-        this.appContext.cycleInteractionMode();
+      if ((!appContext.turnContext.responding || appContext.turnContext.canInterruptAssistantTurn()) && appContext.getMcpBootstrapStatus() !== 'initializing') {
+        appContext.cycleInteractionMode();
       }
-      this.render();
+      ports.render();
       return undefined;
     }
 
-    if (composerOps.applyComposerEditEvent(this.appContext.composerContext.composer, event)) {
-      this.appContext.composerContext.leaveHistoryBrowsing();
-      this.render();
+    if (composerOps.applyComposerEditEvent(appContext.composerContext.composer, event)) {
+      appContext.composerContext.leaveHistoryBrowsing();
+      ports.render();
       return undefined;
     }
 
     switch (event.type) {
       case INPUT_EVENTS.MOVE_UP:
-        if (!this.appContext.composerContext.browseHistory(-1)) {
-          composerOps.moveUp(this.appContext.composerContext.composer);
+        if (!appContext.composerContext.browseHistory(-1)) {
+          composerOps.moveUp(appContext.composerContext.composer);
         }
-        this.render();
+        ports.render();
         return undefined;
       case INPUT_EVENTS.MOVE_DOWN:
-        if (!this.appContext.composerContext.browseHistory(1)) {
-          composerOps.moveDown(this.appContext.composerContext.composer);
+        if (!appContext.composerContext.browseHistory(1)) {
+          composerOps.moveDown(appContext.composerContext.composer);
         }
-        this.render();
+        ports.render();
         return undefined;
       case INPUT_EVENTS.INSERT_NEWLINE:
-        this.appContext.composerContext.leaveHistoryBrowsing();
-        composerOps.insertNewline(this.appContext.composerContext.composer);
-        this.render();
+        appContext.composerContext.leaveHistoryBrowsing();
+        composerOps.insertNewline(appContext.composerContext.composer);
+        ports.render();
         return undefined;
       case INPUT_EVENTS.ESCAPE:
-        if (this.appContext.pendingMessageContext.getPending()) {
-          this.appContext.pendingMessageContext.clear();
-          this.render();
+        if (appContext.pendingMessageContext.getPending()) {
+          appContext.pendingMessageContext.clear();
+          ports.render();
           return undefined;
         }
-        if (this.appContext.conversationReferenceContext.getPending()) {
-          this.appContext.conversationReferenceContext.clearPending();
-          this.render();
+        if (appContext.conversationReferenceContext.getPending()) {
+          appContext.conversationReferenceContext.clearPending();
+          ports.render();
           return undefined;
         }
         // 选区是最轻的可见状态：先撤掉它，再把 Esc 交给中断语义。
-        if (this.clearTranscriptSelection()) {
-          this.render();
+        if (ports.clearTranscriptSelection?.()) {
+          ports.render();
           return undefined;
         }
-        if (this.interruptActiveShellCommand()) {
+        if (ports.interruptActiveShellCommand()) {
           return undefined;
         }
-        this.interruptActiveTurn();
+        ports.interruptActiveTurn();
         return undefined;
       case INPUT_EVENTS.SUBMIT:
-        return this.submitComposer();
+        return ports.submitComposer();
       case INPUT_EVENTS.EXIT:
         this.exit();
         return undefined;
@@ -248,5 +251,6 @@ export {
 };
 
 export type {
-  InputEventControllerOptions
+  InputEventControllerOptions,
+  InputPorts
 };

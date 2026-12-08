@@ -51,7 +51,7 @@ import type { UsageDailyAggregate } from '../../types/usage';
 import type { PageSurfaceRenderOptions } from './page';
 
 const ROW_SUMMARY = 2; // 汇总行：合计与缓存命中，两栏各占一半信息时仍然只占一行。
-const DAY_MARKER_WIDTH = 2; // 日期行的焦点竖条与其后一个空格；非选中行用等宽空格占位。
+const DAY_MARKER_WIDTH = 1; // 日期行的焦点竖条宽度；非选中行用等宽空格占位，焦点背景直接贴住竖条。
 const SUMMARY_SEPARATOR = '   '; // 摘要并排时的词组分隔，宽于此值的终端才合成一行。
 
 /** 渲染用量页面。 */
@@ -164,7 +164,9 @@ export function renderUsagePage(surface: UsageCommandSurface, options: PageSurfa
 
 /**
  * 左栏行序列：表头占主体首行，其后是可见日期行。
- * 选中行用 `▌` 表达焦点，焦点栏再叠一层 `selectionBackground`；列对齐由共享表投影保证。
+ *
+ * 表头与日期行共用同一段前置留白：选中行用 `▌` 表达焦点，焦点栏再叠一层
+ * `selectionBackground`。表头若少写这两列，会比所有日期行左移，整张表就对不上了。
  */
 function buildDayRows(
   days: UsageDailyAggregate[],
@@ -178,15 +180,16 @@ function buildDayRows(
   const bodyWidth = Math.max(1, columnWidth - DAY_MARKER_WIDTH);
   // 日期行的选中标记由本层用竖条表达，因此投影侧不写 `›`。
   const table = projectUsageDayTable(days.slice(dayOffset, dayOffset + windowSize), bodyWidth, theme);
+  const gutter = ' '.repeat(DAY_MARKER_WIDTH);
 
-  return [fitRow(table.header, bodyWidth), ...table.rows.map((row, index) => {
+  return [`${gutter}${fitRow(table.header, bodyWidth)}`, ...table.rows.map((row, index) => {
     const body = fitRow(row, bodyWidth);
 
     if (dayOffset + index !== selectedIndex) {
-      return `${' '.repeat(DAY_MARKER_WIDTH)}${body}`;
+      return `${gutter}${body}`;
     }
 
-    return `${renderFocusBar(theme)} ${focused ? activeBackground(theme, body) : body}`;
+    return `${renderFocusBar(theme)}${focused ? activeBackground(theme, body) : body}`;
   })];
 }
 

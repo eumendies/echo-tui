@@ -5,9 +5,8 @@ import {clampPlainText, padVisibleText} from './text';
 import {actionRow, activeBodyWidth, bottom, boxWidth, calculateItemBudget, clampInnerText, contentWidth, dimHint, errorLine, feedbackLine, kvRow, line, moreRow, renderSelectableBody, renderTabsLine, sectionLine, splitRow, top} from './config-panel-rows';
 import {constrainLayoutTail, createSelectedWindowRows, normalizeLineLimit} from './window';
 import {getProviderPreset, listProviderPresets, providerRequiresApiKey} from '../../config/provider-presets';
-import {getGeneralConfigRowIds, getStatusLineConfigRowIds, configProviderSupportsReasoningEffort, getConfigModelReasoningEffort, getSandboxConfigRowIds} from '../../commands/config/state';
+import {getGeneralConfigRowIds, getStatusLineConfigRowIds, configProviderSupportsReasoningEffort, getConfigModelReasoningEffort, getSandboxConfigRowIds, SANDBOX_MODE_LABELS, STATUS_LINE_SEGMENT_LABELS} from '../../commands/config/state';
 import {describeSystemPromptSourceKind, renderSystemPromptSurface} from './system-prompt-surface';
-import type {SandboxMode} from '../../sandbox/types';
 import type {AppearanceConfigState, ConfigCommandState, ConfigCommandSurface, ConfigFormRow, ConfigSurfaceTab, ConfigTabId, GeneralConfigState, StatusLineConfigState} from '../../types/command';
 import type {SandboxConfigState, ToolsConfigState} from '../../types/command';
 import type {StatusLineSegment, StatusLineSegments} from '../../config/app-settings-config';
@@ -217,7 +216,8 @@ function renderToolsView(state: ToolsConfigState, tabs: ConfigSurfaceTab[], acti
       } else {
         const enabled = item.names.includes('run_bash_command') || !item.names.some((name) => state.draft.disabledTools.includes(name));
         const status = item.available ? item.description : `${item.description}（暂不可用）`;
-        lines.push(splitRow(width, `${enabled ? '●' : '○'} ${item.label}`, status, index === state.selectedIndex, theme));
+        const dot = {text: enabled ? '●' : '○', token: enabled ? 'success' as const : 'off' as const}; // 开关圆点与 /skills、/mcp 同一套标记色
+        lines.push(splitRow(width, item.label, status, index === state.selectedIndex, theme, dot));
       }
     }
   }
@@ -227,17 +227,6 @@ function renderToolsView(state: ToolsConfigState, tabs: ConfigSurfaceTab[], acti
   }
   return lines;
 }
-
-// 子面板行标签与 ui.statusLine 的字段一一对应；Record 保证新增字段不会漏掉文案。
-const STATUS_LINE_SEGMENT_LABELS: Record<StatusLineSegment, string> = {
-  approval: '全部工具已授权',
-  contextUsage: '上下文用量',
-  dir: '目录',
-  effort: '推理强度',
-  model: '模型',
-  rate: '输出速率',
-  title: '会话标题'
-};
 
 /**
  * 把开关集合压成单行摘要，供常规 Tab 的入口行展示；只表达数量，不重复列名。
@@ -321,12 +310,6 @@ function renderAppearanceView(state: AppearanceConfigState, tabs: ConfigSurfaceT
   lines.push(bottom(width, theme));
   return lines;
 }
-
-const SANDBOX_MODE_LABELS: Record<SandboxMode, string> = {
-  off: '关闭',
-  'read-only': '只读',
-  'workspace-write': '工作区可写'
-};
 
 /**
  * 渲染沙箱设置 Tab；行集合与 handler 共享投影，数值只显示草稿，保存动作与常规 Tab 同构。

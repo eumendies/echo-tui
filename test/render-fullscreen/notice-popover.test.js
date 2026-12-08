@@ -31,7 +31,7 @@ const NOTICE = {kind: 'notice', level: 'success', text: '已复制 2 条消息',
 const MAX_CONTENT_ROWS = 5;
 
 function renderFrame(state, snapshot = NOTICE) {
-  const layout = renderFullscreenFrameLayout(state, {popover: snapshot ? {owner: 'notice-popover', snapshot} : null});
+  const layout = renderFullscreenFrameLayout(state, {popover: snapshot ? {owner: 'notice-popover', instance: 7, snapshot} : null});
   const windowLines = Array.from({length: layout.windowRows}, () => 'left-content-padding'.padEnd(79, '.'));
   return {frame: composeFullscreenFrame(windowLines, layout), layout, windowLines};
 }
@@ -41,21 +41,70 @@ test('the card sits in the bottom-right corner of the transcript window', () => 
   const {layout, frame} = renderFrame(state);
   const {overlay} = layout;
 
-  assert.equal(overlay.kind, 'floating');
+  // 通知不接管焦点（卡片外可拖选，视口滚轮照常可用），也不压暗会话。
+  assert.equal(overlay.takesFocus, false);
+  assert.equal(overlay.dimsTranscript, false);
   assert.equal(overlay.topRow + overlay.lines.length, layout.windowRows);
   assert.equal(overlay.columnStart + displayWidth(overlay.lines[0]) - 1, safeRenderWidth(state.width));
   // 卡片不改变 footer 行数、窗口高度与光标可见性。
-  assert.equal(layout.windowRows + layout.footer.lines.length, layout.rows);
-  assert.equal(layout.overlayRegions.length, 0);
+  assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, layout.rows);
+  assert.equal(layout.overlayRegions.length, 1);
   assert.equal(layout.transcriptDim, undefined);
   assert.equal(layout.footer.showCursor, true);
   // 卡片上下各留一行底色，正文不贴边。
   assert.match(stripAnsi(overlay.lines[0]), /^ +$/);
-  assert.match(stripAnsi(overlay.lines[1]), /▌ ✓ 已复制 2 条消息/);
-  assert.match(stripAnsi(overlay.lines[2]), /▌   已写入剪贴板。/);
+  assert.match(stripAnsi(overlay.lines[1]), /^▌ 已复制 2 条消息/);
+  assert.match(stripAnsi(overlay.lines[2]), /^▌ 已写入剪贴板。/);
   assert.match(stripAnsi(overlay.lines[3]), /^ +$/);
   // 帧里卡片左侧仍是会话内容。
-  assert.match(stripAnsi(frame[overlay.topRow + 1]), /^left-content-padding/);
+  assert.match(stripAnsi(frame[layout.tabBarLines.length + overlay.topRow + 1]), /^left-content-padding/);
+});
+
+test('notice hit rectangles follow the painted card including padding, offsets and narrow widths', () => {
+  for (const [rows, width, snapshot] of [
+    [20, 80, NOTICE],
+    [8, 80, NOTICE],
+    [20, 28, {...NOTICE, text: '已复制'.repeat(12)}],
+    [6, 9, {kind: 'notice', level: 'info', text: ''}]
+  ]) {
+    const state = createState({rows, width});
+    const popover = {owner: 'custom-notice', instance: 0, snapshot};
+    const layout = renderFullscreenFrameLayout(state, {popover});
+    const {overlay} = layout;
+
+    assert.ok(overlay, `rows=${rows}, width=${width}`);
+    assert.ok(overlay.lines.every((line) => displayWidth(line) === displayWidth(overlay.lines[0])));
+    assert.strictEqual(layout.paintedPopover, popover);
+    assert.deepEqual(layout.overlayRegions, [{
+      kind: 'click', space: 'screen', owner: 'custom-notice', target: {kind: 'notice', instance: 0},
+      rowStart: layout.tabBarLines.length + overlay.topRow + 1,
+      rowEnd: layout.tabBarLines.length + overlay.topRow + overlay.lines.length,
+      columnStart: overlay.columnStart,
+      columnEnd: overlay.columnStart + displayWidth(overlay.lines[0]) - 1
+    }]);
+  }
+});
+
+test('notice card publishes no regions without mouse interaction or a numeric instance', () => {
+  for (const [mouseInteractionEnabled, instance] of [
+    [false, 7], [undefined, 7], [true, undefined], [true, null], [true, '7']
+  ]) {
+    const popover = {owner: 'custom-notice', instance, snapshot: NOTICE};
+    const layout = renderFullscreenFrameLayout(createState({mouseInteractionEnabled}), {popover});
+    assert.ok(layout.overlay);
+    assert.strictEqual(layout.paintedPopover, popover);
+    assert.deepEqual(layout.overlayRegions, []);
+  }
+});
+
+test('a notice that cannot be drawn publishes neither card nor hit region', () => {
+  const popover = {owner: 'custom-notice', instance: 1, snapshot: NOTICE};
+  for (const state of [createState({width: 6}), createState({rows: 1})]) {
+    const layout = renderFullscreenFrameLayout(state, {popover});
+    assert.equal(layout.overlay, undefined);
+    assert.equal(layout.paintedPopover, null);
+    assert.deepEqual(layout.overlayRegions, []);
+  }
 });
 
 test('the notice card never dims, moves or rewrites the surrounding transcript', () => {
@@ -66,10 +115,12 @@ test('the notice card never dims, moves or rewrites the surrounding transcript',
 
   assert.equal(withCard.layout.windowRows, without.layout.windowRows);
   assert.deepEqual(withCard.layout.footer.lines, without.layout.footer.lines);
+  // 浮层矩形相对标签栏以下的内容区，整帧把标签栏算在最前面。
+  const top = withCard.layout.tabBarLines.length;
   for (let row = 0; row < without.layout.windowRows; row += 1) {
     const covered = row >= overlay.topRow && row < overlay.topRow + overlay.lines.length;
-    assert.equal(withCard.frame[row], covered ? withCard.frame[row] : without.frame[row], `row ${row}`);
-    assert.ok(stripAnsi(withCard.frame[row]).startsWith('left-content-padding'), `row ${row}`);
+    assert.equal(withCard.frame[top + row], covered ? withCard.frame[top + row] : without.frame[top + row], `row ${row}`);
+    assert.ok(stripAnsi(withCard.frame[top + row]).startsWith('left-content-padding'), `row ${row}`);
   }
 });
 
@@ -119,6 +170,35 @@ test('narrow terminals shrink the card to the safe render width and wrap the tex
   assert.match(text, /复制选区失败/);
 });
 
+test('wrapped titles and details use the space after the rail without an icon column', () => {
+  const {overlay} = renderNoticePopover({
+    state: createState({width: 11}),
+    snapshot: {kind: 'notice', level: 'info', text: 'ABCDEFGH12345678', detail: 'abcdefgh12345678'},
+    windowRows: 4
+  });
+
+  assert.deepEqual(overlay.lines.map(stripAnsi), [
+    '▌ ABCDEFGH',
+    '▌ 12345678',
+    '▌ abcdefgh',
+    '▌ 12345678'
+  ]);
+  assert.equal(overlay.columnStart, 1);
+  for (const line of overlay.lines) assert.equal(displayWidth(line), safeRenderWidth(11));
+});
+
+test('a wide custom rail reserves its display width before the title and detail', () => {
+  const customTheme = createTuiTheme({footer: {focusBar: '界'}});
+  const {overlay} = renderNoticePopover({
+    state: createState({width: 11, theme: customTheme}),
+    snapshot: {kind: 'notice', level: 'warning', text: 'ABCDEFG', detail: '1234567'},
+    windowRows: 2
+  });
+
+  assert.deepEqual(overlay.lines.map(stripAnsi), ['界 ABCDEFG', '界 1234567']);
+  for (const line of overlay.lines) assert.equal(displayWidth(line), safeRenderWidth(11));
+});
+
 test('long text is truncated with an ellipsis instead of pushing the card wider', () => {
   const state = createState();
   const {overlay} = renderNoticePopover({
@@ -136,15 +216,32 @@ test('long text is truncated with an ellipsis instead of pushing the card wider'
 });
 
 test('levels pick their own accent without changing the card background', () => {
-  const backgrounds = new Set();
+  const coloredTheme = createTuiTheme({footer: {colors: {
+    success: [11, 22, 33],
+    accent: [44, 55, 66],
+    warning: [77, 88, 99],
+    danger: [110, 121, 132],
+    codeBackground: [10, 20, 30]
+  }}});
 
-  for (const [level, icon] of [['success', '✓'], ['info', '●'], ['warning', '!'], ['error', '✕']]) {
-    const {overlay} = renderNoticePopover({state: createState(), snapshot: {kind: 'notice', level, text: '提示'}, windowRows: 6});
-    const body = overlay.lines[1];
-    assert.match(stripAnsi(body), new RegExp(`▌ ${icon} 提示`));
-    backgrounds.add(body.slice(body.lastIndexOf('\x1b[48;5;'), body.lastIndexOf('\x1b[48;5;') + 12));
+  for (const [level, rgb] of [
+    ['success', '11;22;33'],
+    ['info', '44;55;66'],
+    ['warning', '77;88;99'],
+    ['error', '110;121;132']
+  ]) {
+    const {overlay} = renderNoticePopover({
+      state: createState({theme: coloredTheme}),
+      snapshot: {kind: 'notice', level, text: '提示', detail: '说明'},
+      windowRows: 6
+    });
+    for (const [index, text] of [[1, '提示'], [2, '说明']]) {
+      const row = overlay.lines[index];
+      assert.equal(stripAnsi(row).trimEnd(), `▌ ${text}`);
+      assert.ok(row.includes(`\x1b[38;2;${rgb}m▌\x1b[39m `), level);
+      assert.ok(row.startsWith('\x1b[48;2;10;20;30m'), level);
+    }
   }
-  assert.equal(backgrounds.size, 1);
 });
 
 test('control characters are stripped before rendering', () => {

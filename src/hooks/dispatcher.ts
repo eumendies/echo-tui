@@ -36,12 +36,15 @@ function createLifecycleHookDispatcher(options: CreateLifecycleHookDispatcherOpt
       return;
     }
 
-    const cwd = resolveCwd();
+    // 事件可以自带所属会话的目录快照：一个进程可能同时开着多个不同 cwd 的标签。
+    // 没有快照时才退回构造时给定的目录（headless 与进程级事件走这条路）。
+    const {cwd: eventCwd, ...payloadData} = data;
+    const cwd = eventCwd ?? resolveCwd();
     const payload: LifecycleHookPayload = {
       event,
       timestamp: now().toISOString(),
-      cwd,
-      ...data
+      ...payloadData,
+      cwd
     };
 
     for (const entry of entries) {

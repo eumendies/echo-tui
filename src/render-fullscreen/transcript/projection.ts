@@ -7,7 +7,7 @@
  */
 import { createSubagentAppendRenderState, pruneSubagentAppendState, rebuildSubagentAppendState } from '../../render/transcript-renderer';
 
-import type { PendingState, RenderState } from '../../types/render';
+import type { PendingState, FullscreenRenderState } from '../../types/render';
 import type { SubagentAppendRenderState } from '../../render/transcript-renderer';
 import type { TranscriptRecord } from '../../types/transcript';
 
@@ -45,7 +45,7 @@ export function syncMainBaseRecordIndex(
  * 主窗口身份与其他窗口分离：返回主窗口时释放历史投影的原始调用，
  * 但不抹掉仍在活动的主运行身份。
  */
-export function getSubagentAppendState(state: FullscreenProjectionState, options: RenderState): SubagentAppendRenderState {
+export function getSubagentAppendState(state: FullscreenProjectionState, options: FullscreenRenderState): SubagentAppendRenderState {
   const isMain = Boolean(options.mainTranscript);
 
   if (isMain && !state.mainProjectionVisible) {

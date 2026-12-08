@@ -76,7 +76,9 @@ type LifecycleHookPayload = {
   errorMessage?: string;
 };
 
-type LifecycleHookPayloadData = Omit<LifecycleHookPayload, 'event' | 'timestamp' | 'cwd'>;
+type LifecycleHookPayloadData = Omit<LifecycleHookPayload, 'event' | 'timestamp' | 'cwd'> & {
+  cwd?: string; // 事件所属运行的工作目录快照；缺省时派发器退回进程当前目录。
+};
 
 type LifecycleHookExecutorInput = {
   entry: LifecycleHookEntry;

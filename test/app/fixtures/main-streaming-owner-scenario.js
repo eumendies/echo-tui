@@ -12,14 +12,19 @@ terminalModule.setupTerminal = () => ({
 let streamingCommits = 0;
 let latestMainDraft = '';
 const destructiveFrames = [];
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 const renderer = {
   syncMainTranscript() {},
-  renderRecords() {},
+  renderRecords() {
+    return createEmptyFooterFrame();
+  },
   render(options) {
     if (options.streamingOwner === 'main' && options.pending?.kind === 'streaming' && options.pending.text !== latestMainDraft) {
       streamingCommits += 1;
       latestMainDraft = options.pending.text;
     }
+
+    return createEmptyFooterFrame();
   },
   clearFooter() {},
   renderDestructive(options) {
@@ -29,8 +34,12 @@ const renderer = {
         ? options.pending.text
         : ''
     });
+
+    return createEmptyFooterFrame();
   },
-  renderInitial() {}
+  renderInitial() {
+    return createEmptyFooterFrame();
+  }
 };
 require(path.join(root, 'dist/src/render/app-renderer')).createAppRenderer = () => renderer;
 

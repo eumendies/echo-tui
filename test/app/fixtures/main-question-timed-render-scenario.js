@@ -19,20 +19,25 @@ function capture(options) {
     surfaceTitle: options.commandSurface?.title || null
   };
 }
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 const renderer = {
   syncMainTranscript() {},
   renderRecords(options) {
     renders.push(capture(options));
+    return createEmptyFooterFrame();
   },
   clearFooter() {},
   render(options) {
     renders.push(capture(options));
+    return createEmptyFooterFrame();
   },
   renderDestructive(options) {
     renders.push(capture(options));
+    return createEmptyFooterFrame();
   },
   renderInitial(options) {
     renders.push(capture(options));
+    return createEmptyFooterFrame();
   }
 };
 const rendererModule = require(path.join(root, 'dist/src/render/app-renderer'));

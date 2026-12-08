@@ -3,10 +3,11 @@ import {resolveFooterTheme} from '../../render/colors';
 import {renderBoxedComposer, renderConversationReferenceLines, renderPendingMessageLines, renderSlashSuggestionLines, resolveComposerTheme} from '../../render/footer/composer-parts';
 import {offsetCandidates} from '../../render/footer-layout-utils';
 import {attachStatusLineActivity} from '../../render/footer/status-line-segments';
+import {renderSubagentViewPresentation} from '../../render/subagent-renderer';
 import {renderFullscreenStatusLine} from './status-line';
 
 import type {PointerRegion} from '../../types/pointer';
-import type {FooterLayout, RenderState} from '../../types/render';
+import type {FooterLayout, FullscreenRenderState} from '../../types/render';
 
 const COMPOSER_MAX_VISIBLE_LINES = 8;
 const MODEL_TUNING_PLACEHOLDER = 'Tab 切换字段 · ←/→ 调整 · Enter 应用 · Esc 取消';
@@ -17,15 +18,16 @@ export type FullscreenComposerSurface = FooterLayout & {
 };
 
 /** 组合全屏编辑区或只读子 Agent 状态栏；maxRows 已扣除帧的首行槽位。 */
-export function renderFullscreenComposerSurface(state: RenderState, maxRows: number, pickerOpen: boolean): FullscreenComposerSurface {
+export function renderFullscreenComposerSurface(state: FullscreenRenderState, maxRows: number, pickerOpen: boolean): FullscreenComposerSurface {
   const width = state.width || 80;
   const theme = resolveFooterTheme(state.theme);
   const preferences = state.renderPreferences ?? DEFAULT_RENDER_PREFERENCES;
-  const status = attachStatusLineActivity(state.statusLine, state.pending, state.working);
+  const view = state.subagentView ? renderSubagentViewPresentation(state.subagentView, state.statusLine, width, state.theme) : null;
+  const status = attachStatusLineActivity(view?.statusLine ?? state.statusLine, state.pending, state.working);
   const maxLines = Math.max(1, maxRows);
   const readOnly = status?.mode === 'subagent_view';
   // 保持只读视图原有预算：索引之外给状态栏与会话窗口各留一行。
-  const viewIndexLines = readOnly ? (state.viewIndexLines ?? []).slice(0, Math.max(0, maxRows - 2)) : [];
+  const viewIndexLines = readOnly ? (view?.indexLines ?? []).slice(0, Math.max(0, maxRows - 2)) : [];
   const tuning = status?.model.kind === 'tuning';
   let composerTopRow: number | undefined;
   let cursorRow = viewIndexLines.length;

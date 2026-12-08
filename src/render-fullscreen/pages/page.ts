@@ -10,6 +10,7 @@ import { budgetRows, clampCellText, normalizeSingleLineText, remainingRowsMarker
 import { clampPlainText, padVisibleText } from '../../render/footer/text';
 import { calculateSelectedWindowStart } from '../../render/footer/window';
 import { displayWidth } from '../../render/layout';
+import { truncateStyledLine } from '../overlay/line-slice';
 
 import type { TuiTheme } from '../../config/theme-config';
 import type { SurfaceContentView } from '../../types/command';
@@ -110,15 +111,53 @@ export function pageHeading(theme: FooterTheme, label: string, focused: boolean,
   return tokenText(theme, focused ? 'accentStrong' : 'accent', focused ? ansi.bold(text) : text);
 }
 
+/**
+ * 页面内分区标题：弱化的强调色标题 + 尾部横线。
+ *
+ * 比栏头低一档，用于在某一栏内部再分组（Provider 的连接信息 / 模型集合）；
+ * 标题超宽时以省略号收尾，横线让位。
+ */
+export function pageSectionTitle(theme: FooterTheme, label: string, width: number): string {
+  const text = tokenText(theme, 'accentDeep', ansi.bold(clampPlainText(label, Math.max(1, width - 1))));
+  const rail = tokenText(theme, 'accentDeep', '─'.repeat(Math.max(0, width - displayWidth(text) - 1)));
+
+  return `${text} ${rail}`;
+}
+
 /** 左右对齐：右侧放不下时丢弃右侧，避免挤压左侧文本。 */
 export function pageAlignRow(left: string, right: string, width: number): string {
   const gap = width - displayWidth(left) - displayWidth(right);
   return gap >= 2 ? `${left}${' '.repeat(gap)}${right}` : left;
 }
 
-/** 双栏拼接：左栏补到列宽，中间一条竖线，再放右栏。 */
+/**
+ * 把单栏内容收敛到精确列宽：超宽时按可见列裁剪，不足时补空格。
+ *
+ * 分栏拼接不能用 `padVisibleText` 兜底——它只补不裁，任一栏内容超宽都会把 `│` 顶向右，
+ * 整行越过终端宽度。裁剪保留 ANSI 序列，宽字符跨界时整字丢弃；空内容直接返回空格，
+ * 避免给真正的空行插入样式复位序列。
+ */
+export function fitColumn(content: string, width: number): string {
+  const safeWidth = Math.max(0, Math.floor(width));
+
+  if (safeWidth === 0) {
+    return '';
+  }
+
+  if (content === '') {
+    return ' '.repeat(safeWidth);
+  }
+
+  return displayWidth(content) > safeWidth ? truncateStyledLine(content, safeWidth) : padVisibleText(content, safeWidth);
+}
+
+/**
+ * 双栏拼接：两栏各自收敛到列宽后再放竖线。
+ *
+ * 分隔线列固定由左栏列宽决定：某一栏内容超宽只会被裁掉，不会推移另一栏与竖线。
+ */
 export function pageJoinColumns(left: string, right: string, leftWidth: number, rightWidth: number, theme: FooterTheme): string {
-  return `${padVisibleText(left, leftWidth)} ${tokenText(theme, 'frame', '│')} ${padVisibleText(right, rightWidth)}`;
+  return `${fitColumn(left, leftWidth)} ${tokenText(theme, 'frame', '│')} ${fitColumn(right, rightWidth)}`;
 }
 
 /**

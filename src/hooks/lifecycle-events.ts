@@ -5,6 +5,7 @@ import type {AskUserQuestionsRequest, ToolApprovalRequest, ToolCall, ToolExecuti
 type ToolApprovalRequestHookInput = {
   agentName?: string; // 子 Agent 发起审批时的稳定名称。
   conversationKind?: AgentConversationKind; // 审批所属的运行类型。
+  cwd?: string; // 审批所属会话的工作目录快照。
   interactionMode?: InteractionMode;
   toolCall: Readonly<ToolCall>;
   approval?: Readonly<ToolApprovalRequest>;
@@ -13,6 +14,7 @@ type ToolApprovalRequestHookInput = {
 type ToolApprovalResponseHookInput = {
   agentName?: string; // 子 Agent 获得审批结果时的稳定名称。
   conversationKind?: AgentConversationKind; // 审批所属的运行类型。
+  cwd?: string; // 审批所属会话的工作目录快照。
   interactionMode?: InteractionMode;
   toolCall: Readonly<ToolCall>;
   decision: ToolApprovalDecision;
@@ -21,6 +23,7 @@ type ToolApprovalResponseHookInput = {
 type UserQuestionRequestHookInput = {
   agentName?: string; // 子 Agent 发起问题时的稳定名称。
   conversationKind?: AgentConversationKind; // 问题所属的运行类型。
+  cwd?: string; // 提问所属会话的工作目录快照。
   interactionMode: InteractionMode;
   toolCall: Readonly<ToolCall>;
   request: Readonly<AskUserQuestionsRequest>;
@@ -29,6 +32,7 @@ type UserQuestionRequestHookInput = {
 type UserQuestionResponseHookInput = {
   agentName?: string; // 子 Agent 收到回答时的稳定名称。
   conversationKind?: AgentConversationKind; // 问题所属的运行类型。
+  cwd?: string; // 提问所属会话的工作目录快照。
   interactionMode: InteractionMode;
   toolCall: Readonly<ToolCall>;
   result: Readonly<ToolExecutionResult>;
@@ -39,6 +43,7 @@ function createToolApprovalRequestHookPayloadData(input: ToolApprovalRequestHook
   return {
     ...(input.agentName ? {agentName: input.agentName} : {}),
     ...(input.conversationKind ? {conversationKind: input.conversationKind} : {}),
+    ...(input.cwd ? {cwd: input.cwd} : {}),
     ...(input.interactionMode ? {interactionMode: input.interactionMode} : {}),
     toolCallId: input.toolCall.callId,
     toolName: input.toolCall.toolName,
@@ -59,6 +64,7 @@ function createToolApprovalResponseHookPayloadData(input: ToolApprovalResponseHo
   return {
     ...(input.agentName ? {agentName: input.agentName} : {}),
     ...(input.conversationKind ? {conversationKind: input.conversationKind} : {}),
+    ...(input.cwd ? {cwd: input.cwd} : {}),
     ...(input.interactionMode ? {interactionMode: input.interactionMode} : {}),
     toolCallId: input.toolCall.callId,
     toolName: input.toolCall.toolName,
@@ -72,6 +78,7 @@ function createUserQuestionRequestHookPayloadData(input: UserQuestionRequestHook
   return {
     ...(input.agentName ? {agentName: input.agentName} : {}),
     ...(input.conversationKind ? {conversationKind: input.conversationKind} : {}),
+    ...(input.cwd ? {cwd: input.cwd} : {}),
     interactionMode: input.interactionMode,
     toolCallId: input.toolCall.callId,
     toolName: input.toolCall.toolName,
@@ -86,6 +93,7 @@ function createUserQuestionResponseHookPayloadData(input: UserQuestionResponseHo
   return {
     ...(input.agentName ? {agentName: input.agentName} : {}),
     ...(input.conversationKind ? {conversationKind: input.conversationKind} : {}),
+    ...(input.cwd ? {cwd: input.cwd} : {}),
     interactionMode: input.interactionMode,
     toolCallId: input.toolCall.callId,
     toolName: input.toolCall.toolName,

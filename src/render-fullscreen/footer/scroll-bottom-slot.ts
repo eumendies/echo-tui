@@ -19,7 +19,7 @@ const SCROLL_BOTTOM_LABEL = ' 回到底部 ';
 const SCROLL_BOTTOM_OWNER = 'composer';
 const SCROLL_BOTTOM_TARGET: PointerClickTarget = {kind: 'composer', control: 'scroll_bottom'};
 
-/** 控件区域身份；渲染层用它比较 `RenderState.hoveredRegionId`，不复制键格式。 */
+/** 控件区域身份；渲染层用它比较 `FullscreenRenderState.hoveredRegionId`，不复制键格式。 */
 export const SCROLL_BOTTOM_REGION_KEY = createPointerRegionKey({owner: SCROLL_BOTTOM_OWNER, kind: 'click', target: SCROLL_BOTTOM_TARGET});
 
 export type ScrollBottomSlotOptions = {

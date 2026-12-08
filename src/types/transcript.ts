@@ -41,6 +41,10 @@ export type UserTranscriptMetadata = {
     name: string; // server 侧 prompt 名称。
     argumentsText?: string; // 用户在命令后传入的原始参数字符串。
   };
+  promptInvocation?: {
+    name: string; // 被调用的用户预设名称（不含前导 `/`）。
+    argumentsText?: string; // 追加到正文末尾的原始参数；未提供时缺省。
+  };
   conversationReference?: ConversationReferenceMetadata; // 标识该用户消息附加了一段历史会话引用。
 };
 
@@ -467,7 +471,8 @@ export type TranscriptSessionDeleteResult =
     }
   | {
       ok: false; // 表示没有完成删除，任何成功路径之外均不得视为目标已移除。
-      reason: 'current' | 'failed' | 'missing'; // 区分当前会话保护、I/O 失败和目标已不存在或不属于当前 cwd。
+      // 区分当前会话保护、被其他标签持有、I/O 失败和目标已不存在或不属于当前 cwd。
+      reason: 'current' | 'failed' | 'in-use' | 'missing';
       error?: string; // 仅 I/O 失败时携带的脱敏用户可见原因。
     };
 

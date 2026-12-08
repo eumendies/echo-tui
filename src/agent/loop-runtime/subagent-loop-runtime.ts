@@ -226,6 +226,7 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
         },
         observationScope: {
           conversationKind: 'subagent',
+          cwd,
           interactionMode: input.interactionMode,
           subagent: input.metadata
         },

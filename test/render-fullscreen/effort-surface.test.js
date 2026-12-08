@@ -59,7 +59,7 @@ test('fullscreen effort is borderless, full-width, and preserves transcript rows
   const {layout, lines, text} = renderPlain(createSurface(), {width: 100, rows: 22});
 
   assert.ok(layout.windowRows >= MIN_TRANSCRIPT_ROWS);
-  assert.equal(layout.windowRows + layout.footer.lines.length, 22);
+  assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, 22);
   assert.equal(layout.overlay, undefined);
   assert.doesNotMatch(text, /╭|╮|╰|╯/u);
   assert.match(text, /\/effort · gpt-5/u);
@@ -129,7 +129,7 @@ test('tiny effort terminals degrade to one safe line', () => {
 
     assert.equal(layout.footer.lines.length, 1);
     assert.match(text, /窗口太小 · Esc 取消/u);
-    assert.equal(layout.windowRows + layout.footer.lines.length, options.rows);
+    assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, options.rows);
     assert.ok(displayWidth(layout.footer.lines[0]) <= safeRenderWidth(options.width));
   }
 });
@@ -139,7 +139,7 @@ test('effort surface stays within safe width across widths and heights', () => {
     for (const rows of [8, 9, 12, 22, 40]) {
       const {layout, lines} = renderPlain(createSurface(), {width, rows});
 
-      assert.equal(layout.windowRows + layout.footer.lines.length, rows);
+      assert.equal(layout.tabBarLines.length + layout.windowRows + layout.footer.lines.length, rows);
       assert.ok(layout.windowRows >= MIN_TRANSCRIPT_ROWS);
       for (const line of lines) {
         assert.ok(displayWidth(line) <= safeRenderWidth(width));

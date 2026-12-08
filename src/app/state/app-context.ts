@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+
 import {ComposerContext} from './composer-context';
 import {ModelContext, type AgentModelSelectionOverride} from './model-context';
 import {ModelTuningContext} from './model-tuning-context';
@@ -74,12 +76,13 @@ function createCwdSwitchFailureMessage(reason: 'missing' | 'conflict' | 'failed'
 }
 
 /**
- * 组合单个 createApp 实例需要的语义 context；状态由各子 context 自己持有。
+ * 组合单个会话需要的语义 context；状态由各子 context 自己持有。
  */
 class AppContext {
   /** 后台 bash 管理器;只有交互式主会话装配,headless 与测试可缺省。 */
   readonly backgroundTasks: BackgroundTaskManager | null;
-  private readonly getCurrentCwdValue: string | (() => string);
+  private readonly initialCwd: string | (() => string);
+  private currentCwdOverride: string | null = null;
   private readonly getNodeVersionValue: string | (() => string);
   readonly composerContext: ComposerContext;
   readonly transcriptContext: TranscriptContext;
@@ -115,7 +118,7 @@ class AppContext {
     if (!userConfigContext) {
       throw new Error('AppContext 必须注入共享的 UserConfigContext');
     }
-    this.getCurrentCwdValue = cwd;
+    this.initialCwd = cwd;
     this.getNodeVersionValue = nodeVersion;
     this.backgroundTasks = backgroundTasks;
     this.userConfigContext = userConfigContext;
@@ -179,7 +182,11 @@ class AppContext {
    * 返回当前 app 工作目录；持久化分区和 banner 展示共用同一来源。
    */
   getCurrentCwd(): string {
-    return String(typeof this.getCurrentCwdValue === 'function' ? this.getCurrentCwdValue() : this.getCurrentCwdValue);
+    if (this.currentCwdOverride !== null) {
+      return this.currentCwdOverride;
+    }
+
+    return String(typeof this.initialCwd === 'function' ? this.initialCwd() : this.initialCwd);
   }
 
   /**
@@ -301,8 +308,8 @@ class AppContext {
       slashSuggestions
     });
 
-    // 全屏后端据此决定是否暴露会话视口滚轮区域；inline 渲染路径不读取该字段。
-    return {...state, mouseInteractionEnabled: this.isMouseInteractionEnabled()};
+    // 基础投影到这里为止：fullscreen 的鼠标开关、hover 身份与标签快照由该后端自己扩展。
+    return state;
   }
 
   /**
@@ -495,8 +502,9 @@ class AppContext {
   /**
    * 切换会话工作目录，并把已落盘会话的持久化状态迁到目标分区。
    *
-   * journal 迁移先于 chdir：迁移是最可能失败的步骤，它失败时工作目录完全没动过、无需回滚；
-   * 反过来 chdir 失败时用一次反向迁移把 journal 搬回原分区。
+   * journal 迁移先于目录提交：迁移是最可能失败的步骤，它失败时工作目录完全没动过、无需回滚；
+   * 反过来提交前发现目录不可用则用一次反向迁移把 journal 搬回原分区。
+   * 工作目录只属于本实例（一个标签一份）：切换不调用 `process.chdir`，因此不会改变其他标签。
    * 迁移成功后复用 `/resume` 的同一恢复事务，因此 journal、两个 sidecar、context usage 与重绘不会分叉。
    */
   switchCwd(toCwd: string): CommandWorkspaceSwitchResult {
@@ -517,7 +525,8 @@ class AppContext {
     }
 
     try {
-      process.chdir(toCwd);
+      // 两次校验之间目录可能被删除或失去进入权限；这里做提交前检查，替代过去的 chdir 失败边界。
+      fs.accessSync(toCwd, fs.constants.X_OK);
     } catch {
       if (sessionId && !this.transcriptContext.transcriptStore.relocateSession(toCwd, fromCwd, sessionId).ok) {
         // 反向迁移也失败：journal 留在目标分区而工作目录没变。继续持有旧指针会让后续写入落到错误分区，
@@ -528,6 +537,9 @@ class AppContext {
 
       return {ok: false, error: '无法切换到该目录'};
     }
+
+    // 提交点：只有上面全部通过才改本实例的工作目录。
+    this.currentCwdOverride = toCwd;
 
     if (sessionId) {
       this.relocateSessionSidecars(fromCwd, toCwd, sessionId);
@@ -811,6 +823,7 @@ class AppContext {
     const appSettings = capturedSnapshot.getAppSettings();
 
     return {
+      cwd: this.getCurrentCwd(),
       records: structuredClone(this.transcriptContext.getResidentRecords()),
       baseRecordIndex: this.transcriptContext.baseRecordIndex,
       recordsOwnership: 'transfer',

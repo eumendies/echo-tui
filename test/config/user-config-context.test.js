@@ -451,3 +451,32 @@ test('UserConfigContext sandbox draft supports missing files, rejects invalid sa
   assert.deepEqual(written.tools.sandbox, {mode: 'off', network: false, extraWritablePaths: []});
   context.close();
 });
+
+test('saveConfigDomains commits settings and sandbox in a single write', () => {
+  const {context, state} = createMemoryContext(createConfigRoot({}));
+  const result = context.saveConfigDomains({
+    settings: {...DEFAULT_APP_SETTINGS, compactionThresholdRatio: 0.7},
+    sandbox: {mode: 'off', network: false, extraWritablePaths: ['/tmp/extra']}
+  });
+
+  assert.equal(state.writes.length, 1);
+  assert.equal(result.changed, true);
+  const written = JSON.parse(state.writes[0][1]);
+  assert.deepEqual(written.tools.sandbox, {mode: 'off', network: false, extraWritablePaths: ['/tmp/extra']});
+  assert.equal(written.compaction.thresholdRatio, 0.7);
+  context.close();
+});
+
+test('saveConfigDomains leaves the file untouched when any domain is invalid', () => {
+  const {context, state} = createMemoryContext(createConfigRoot({}));
+
+  assert.throws(
+    () => context.saveConfigDomains({
+      settings: DEFAULT_APP_SETTINGS,
+      sandbox: {mode: 'bogus', network: true, extraWritablePaths: []}
+    }),
+    /tools\.sandbox\.mode/
+  );
+  assert.equal(state.writes.length, 0);
+  context.close();
+});

@@ -1,10 +1,10 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const {createPointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
+const {PointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
 
 test('handler registry resolves exact ids before matching rules', () => {
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   registry.register({id: 'viewport', handleWheel() {}});
   registry.register({id: 'command', matches: (owner) => owner.startsWith('session-'), handlePointer() {}});
 
@@ -14,7 +14,7 @@ test('handler registry resolves exact ids before matching rules', () => {
 });
 
 test('handler registry returns null for owners no handler claims', () => {
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   registry.register({id: 'command', matches: (owner) => owner === 'session-1', handlePointer() {}});
 
   assert.equal(registry.resolve('session-2'), null);
@@ -22,7 +22,7 @@ test('handler registry returns null for owners no handler claims', () => {
 });
 
 test('handler registry replaces a duplicate id and keeps registration order for matching', () => {
-  const registry = createPointerHandlerRegistry();
+  const registry = new PointerHandlerRegistry();
   const calls = [];
   const unregisterFirst = registry.register({id: 'command', matches: () => true, handlePointer() { calls.push('first'); }});
   const unregisterSecond = registry.register({id: 'command', matches: () => true, handlePointer() { calls.push('second'); }});

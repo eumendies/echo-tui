@@ -2,43 +2,63 @@ import { calculateFooterMaxLines, stampFooterRegions } from '../render/footer-la
 import { renderPendingAssistantLines } from '../render/blocks/pending-preview-renderer';
 import * as ansi from '../terminal/ansi';
 import { renderFullscreenFooterSurface } from './footer/surface';
-import { renderContextPopover } from './overlay/context-popover';
-import { renderNoticePopover } from './overlay/notice-popover';
-import { renderStatusLinePopover } from './overlay/status-line-popover';
+import { renderFrameOverlay, sessionPopoverTakesFocus } from './overlay';
 import { renderPageSurface } from './pages';
-import { renderPermissionReaderPage } from './footer/choice-surface/permission';
-import { isPermissionReaderSurface } from '../render/footer/choice-surface/reader';
+import { renderTabStrip } from './tab-bar/tab-strip';
 import { createTranscriptDimPalette, dimTranscriptLine, type TranscriptDimPalette } from './transcript/dim';
-import { truncateStyledLine } from './overlay/line-slice';
+import { sliceStyledLine, truncateStyledLine } from './overlay/line-slice';
+import { displayWidth } from '../render/layout';
 
-import type { FooterLayout, RenderState } from '../types/render';
+import type { FooterLayout, FullscreenRenderState } from '../types/render';
 import type { PointerRegion } from '../types/pointer';
-import type { ActiveFullscreenPopover, ContextUsagePopoverSnapshot, ListPopoverSnapshot, NoticePopoverSnapshot } from '../types/fullscreen-popover';
+import type { ActiveFullscreenPopover } from '../types/fullscreen-popover';
 
 /** 会话窗口在任意终端高度下至少保留的行数；footer 与面板预算都用它推导。 */
 export const MIN_TRANSCRIPT_ROWS = 3;
 
+/**
+ * 标签栏占用的整帧行数。
+ *
+ * 即使是单标签也保留这一行：标签栏是 fullscreen 的核心交互，帧形状不应随标签数量变化。
+ * 页面渲染器、footer 预算与视图端口只看到标签栏以下的可用行数。
+ */
+export const TAB_BAR_ROWS = 1;
+
 const DEFAULT_TERMINAL_ROWS = 24;
 
 /**
- * 浮层矩形：屏幕内 0-based 起始行与逐行内容；瞬态型另带 1-based 起始列。
+ * 浮层矩形：屏幕内 0-based 起始行、1-based 起始列与逐行内容。
  *
- * 遮挡型（菜单）从第 1 列起整行覆盖，接管交互；瞬态型（通知卡片）只占右侧列区间，
- * 左侧会话片段由帧层按显示列截断后保留，且不发布任何指针区域。
+ * 浮层是一个矩形加两个独立语义位，不再按形态分支：
+ * `takesFocus` 决定是否接管焦点（隐藏光标与选区、屏蔽底层滚轮与拖选），
+ * `dimsTranscript` 决定是否压暗会话前景。状态栏菜单、用量卡、标签下拉与关闭确认
+ * 都接管焦点，其中只有前两者压暗会话；瞬时通知两者都不。
+ *
+ * 覆盖范围不由类型表达，而由卡片自身宽度决定：合成统一走列区间拼接，左侧会话片段
+ * 按显示列截断后保留、右侧从卡片之后原样接回。因此「整行覆盖」等价于
+ * 「`columnStart` 为 1 且卡片补齐到安全渲染宽度」——会话行按安全渲染宽度折行，
+ * 满宽卡片右侧恒为空；卡片窄于其右侧内容时右侧会照常露出，这正是浮层该有的行为。
+ * 行号相对标签栏以下的内容区：合成整帧时由帧层加上标签栏占用的行数。
  */
-export type FullscreenOverlay =
-  // 遮挡型：从第 1 列起整行覆盖，接管交互并降焦会话。
-  | {kind: 'blocking'; topRow: number; lines: string[]}
-  // 瞬态型：只占 columnStart 起的列区间，左侧会话片段保留，不参与交互。
-  | {kind: 'floating'; topRow: number; columnStart: number; lines: string[]};
+export type FullscreenOverlay = {
+  topRow: number; // 0-based 起始行，相对标签栏以下的内容区。
+  columnStart: number; // 1-based 起始列；1 表示从第 1 列起。
+  lines: string[]; // 已带样式的卡片行，逐行按自身显示宽度嵌入原行。
+  takesFocus: boolean; // 是否接管焦点：隐藏光标与选区、屏蔽底层滚轮与拖选。
+  dimsTranscript: boolean; // 是否压暗会话前景；只有整行覆盖的选择面板与用量卡为真。
+};
 
 export type FullscreenFrameLayout = {
   footer: FooterLayout; // footer 区域的逐行布局，坐标仍相对 footer 自身。
   rows: number; // 归一化后的终端总行数，帧形状与光标换算都以它为准。
-  windowRows: number; // 会话窗口可用行数 = rows - footer 行数。
+  tabBarLines: string[]; // 标签栏逐行内容，从整帧首行开始绘制，恒为 TAB_BAR_ROWS 行。
+  tabBarRegions: PointerRegion[]; // 标签栏可点区域；屏幕绝对坐标，行恒为整帧首行。
+  tabListColumn: number; // 溢出入口起始列（1-based）；标签下拉用它右对齐，0 表示没有入口。
+  windowRows: number; // 会话窗口可用行数 = rows - 标签栏行数 - footer 行数。
   overlay?: FullscreenOverlay; // 浮层矩形；无浮层时不提供。
+  paintedPopover: ActiveFullscreenPopover | null; // 本帧实际合成的会话浮层；标签浮层、页面或未绘制时为 null。
   transcriptDim?: TranscriptDimPalette; // 仅选择面板打开时投影会话前景色，不修改行缓冲。
-  overlayRegions: PointerRegion[]; // 浮层区域（遮罩、菜单项、可选滚轮区域）；无浮层时为空。
+  overlayRegions: PointerRegion[]; // 浮层区域（遮罩、通知、菜单项、可选滚轮区域）；无浮层时为空。
 };
 
 export type FullscreenFrameLayoutOptions = {
@@ -46,155 +66,117 @@ export type FullscreenFrameLayoutOptions = {
   popover?: ActiveFullscreenPopover | null; // 组合根选定的唯一浮层（菜单优先，其次通知），供整帧布局与命中投影共用。
 };
 
-/** 本帧要绘制的浮层种类：遮挡型菜单接管交互，瞬态型通知只覆盖显示。 */
-type FramePopover =
-  | {kind: 'menu'; owner: string; snapshot: ListPopoverSnapshot} // 需要 owner 标记它的点击与遮罩区域。
-  | {kind: 'context'; owner: string; snapshot: ContextUsagePopoverSnapshot} // 只读卡片：遮挡型但只有遮罩区域。
-  | {kind: 'notice'; snapshot: NoticePopoverSnapshot}; // 不发布任何指针区域，因此不需要 owner。
-
-/** 浮层的渲染结果：矩形供帧合成，区域供指针命中（通知没有区域）。 */
-type FramePopoverRender = {
-  overlay: FullscreenOverlay; // 本帧要合成的浮层矩形。
-  regions: PointerRegion[]; // 菜单的遮罩与选项、用量卡的遮罩；通知恒为空。
-};
-
 /**
- * 选出本帧唯一的浮层，只做门控、不碰几何。
+ * 全屏整帧布局：高度分配、页面分支与整帧装配。
  *
- * 菜单绑定输入消费者，命令面板打开时 footer 自带提示行，不再叠加菜单；
- * 通知只覆盖会话窗口，因此不受命令面板影响。`rows` 为 1 时窗口行数为 0，两类浮层都无处安放。
+ * 三个变体集合各自收敛在自己的组合入口里：页面在 `renderPageSurface`、footer 在
+ * `renderFullscreenFooterSurface`、浮层在 `renderFrameOverlay`。本函数只回答两件事——
+ * 谁占多少行，以及把三段拼成恰好等于终端行数的一帧。
  */
-function selectFramePopover(
-  popover: ActiveFullscreenPopover | null,
-  context: {rows: number; hasCommandSurface: boolean}
-): FramePopover | null {
-  if (popover === null || context.rows <= 1) {
-    return null;
-  }
-
-  const {snapshot} = popover;
-
-  if (snapshot.kind === 'list-picker') {
-    // 空列表没有可选项，画出来只会挡住会话。
-    return snapshot.items.length > 0 && !context.hasCommandSurface
-      ? {kind: 'menu', owner: popover.owner, snapshot}
-      : null;
-  }
-
-  // 只读用量卡没有选项，command surface 接管 footer 时 status line 已不存在，同样不画。
-  if (snapshot.kind === 'context-usage') {
-    return context.hasCommandSurface ? null : {kind: 'context', owner: popover.owner, snapshot};
-  }
-
-  return {kind: 'notice', snapshot};
-}
-
-/** 按种类把浮层渲染成矩形与区域；渲染器自身判空（例如没有会话窗口行）时返回 null。 */
-function renderFramePopover(
-  popover: FramePopover,
-  geometry: {state: RenderState; rows: number; windowRows: number; anchorRow: number}
-): FramePopoverRender | null {
-  if (popover.kind === 'menu') {
-    const menu = renderStatusLinePopover({
-      state: geometry.state,
-      snapshot: popover.snapshot,
-      owner: popover.owner,
-      rows: geometry.rows,
-      windowRows: geometry.windowRows,
-      anchorRow: geometry.anchorRow
-    });
-    return menu === null ? null : {overlay: menu.overlay, regions: menu.regions};
-  }
-
-  if (popover.kind === 'context') {
-    const card = renderContextPopover({
-      state: geometry.state,
-      snapshot: popover.snapshot,
-      owner: popover.owner,
-      rows: geometry.rows,
-      windowRows: geometry.windowRows,
-      anchorRow: geometry.anchorRow
-    });
-    return card === null ? null : {overlay: card.overlay, regions: card.regions};
-  }
-
-  const card = renderNoticePopover({state: geometry.state, snapshot: popover.snapshot, windowRows: geometry.windowRows});
-  return card === null ? null : {overlay: card.overlay, regions: []};
-}
-
-/**
- * 全屏整帧布局：页面分支、footer surface、浮层与窗口行数。
- *
- * footer 的首行槽位、command surface 预算与 composer fallback 由
- * `renderFullscreenFooterSurface` 统一组装；本函数保留页面、浮层和整帧职责。
- */
-export function renderFullscreenFrameLayout(state: RenderState, options: FullscreenFrameLayoutOptions = {}): FullscreenFrameLayout {
+export function renderFullscreenFrameLayout(state: FullscreenRenderState, options: FullscreenFrameLayoutOptions = {}): FullscreenFrameLayout {
   const rows = resolveRows(state.rows);
-  // 整屏接管：审批阅读页（只读全文）与 command 页面共用同一套整帧语义，
-  // 没有会话窗口、没有 footer 首行槽位，也不投影浮层。
-  const takeover = state.commandSurface && isPermissionReaderSurface(state.commandSurface)
-    ? renderPermissionReaderPage(state.commandSurface, {
+  const tabBar = resolveTabBar(state);
+  const tabBarLines = tabBar.lines;
+  // 页面渲染器与视图端口只看到标签栏以下的可用行数，不再自己从终端行数里扣一次。
+  const contentRows = Math.max(0, rows - tabBarLines.length);
+  // 整屏接管：所有页面（含审批阅读页这个 choice 变体）都由同一个入口渲染。
+  // 页面没有会话窗口、没有 footer 首行槽位，也不投影会话浮层。
+  const takeover = state.commandSurface
+    ? renderPageSurface(state.commandSurface, {
       width: state.width || 80,
-      rows,
+      rows: contentRows,
       theme: state.theme,
-      scroll: state.commandView?.scroll.preview ?? 0
+      view: state.commandView
     })
-    : state.commandSurface
-      ? renderPageSurface(state.commandSurface, {
-        width: state.width || 80,
-        rows,
-        theme: state.theme,
-        view: state.commandView
-      })
-      : null;
+    : null;
 
   if (takeover !== null) {
+    // 整屏页面上标签栏同样可点：浮层必须一起合成。否则点开溢出列表或关闭确认时画面没有变化，
+    // 浮层的遮罩区域也会缺位，点击直接落到页面本体上。
+    const pageOverlay = renderFrameOverlay({tab: state.tabOverlay}, {
+      state,
+      rows: contentRows,
+      windowRows: contentRows,
+      anchorColumn: tabBar.listColumn
+    });
+    // 极矮终端先保标签栏：页面行不得把整帧首行挤掉。
+    const pageLines = takeover.lines.slice(0, contentRows);
+
     return {
       footer: {
         ...takeover,
-        regions: stampFooterRegions(takeover, state.footerInteractionId || null)
+        lines: pageLines,
+        // 页面行被裁掉时相对行号全部失效，区域一并放弃。
+        regions: pageLines.length === takeover.lines.length
+          ? stampFooterRegions(takeover, state.footerInteractionId || null)
+          : []
       },
       rows,
+      tabBarLines,
+      tabBarRegions: tabBar.regions,
+      tabListColumn: tabBar.listColumn,
       windowRows: 0,
-      overlayRegions: []
+      ...(pageOverlay ? {overlay: pageOverlay.overlay} : {}),
+      paintedPopover: null,
+      overlayRegions: offsetScreenRegions(pageOverlay?.regions ?? [], tabBarLines.length)
     };
   }
 
   // 与 view-command-port 共用同一份预算推导，避免面板滚动上界与实际可见高度差一行。
-  const footerBudget = calculateFooterMaxLines(rows, MIN_TRANSCRIPT_ROWS);
-  const framePopover = selectFramePopover(options.popover ?? null, {
-    rows,
-    hasCommandSurface: Boolean(state.commandSurface)
-  });
+  const footerBudget = calculateFooterMaxLines(contentRows, MIN_TRANSCRIPT_ROWS);
+  // 一帧的浮层来源只在这里定一次：渲染与 footer 退焦都读它，不各判一遍。
+  const overlaySources = {tab: state.tabOverlay, popover: options.popover};
   const footerSurface = renderFullscreenFooterSurface(state, {
     footerBudget,
     scrollBack: options.scrollBack === true,
-    // 菜单与用量卡都会让可选段退焦；瞬态通知只是显示层叠加，不改变 status line 配色。
-    deemphasizeComposer: framePopover !== null && framePopover.kind !== 'notice'
+    // 只有贴着 composer 上沿的菜单与用量卡会让 footer 退焦；通知与标签栏浮层都不会。
+    deemphasizeComposer: sessionPopoverTakesFocus(overlaySources)
   });
   const footerLayout = footerSurface.layout;
-  const windowRows = Math.max(0, rows - footerLayout.lines.length);
+  // 标签栏永远优先：多标签下先压会话窗口，再压 footer，帧仍恰好等于终端行数。
+  const footerLimit = Math.max(0, rows - tabBarLines.length);
+  const footerLines = footerLayout.lines.length > footerLimit
+    ? footerLayout.lines.slice(footerLayout.lines.length - footerLimit)
+    : footerLayout.lines;
+  const footerTrimmed = footerLines.length !== footerLayout.lines.length;
+  const windowRows = Math.max(0, contentRows - footerLayout.lines.length);
   // 覆盖 spacer 及输入框上方的附属提示，而不改变窗口高度或压住输入框。
   const composerAnchorRow = footerSurface.composerTopRow === undefined
     ? windowRows
     : windowRows + Math.max(0, 1 + footerSurface.composerTopRow - footerSurface.droppedHeadRows);
-  const popoverRender = framePopover === null || !footerSurface.allowOverlay
-    ? null
-    : renderFramePopover(framePopover, {state, rows, windowRows, anchorRow: composerAnchorRow});
-  // 只有遮挡型接管焦点与指针；瞬态通知不改变光标可见性，也不降焦会话。
-  const blocking = popoverRender?.overlay.kind === 'blocking';
+  // 标签栏浮层与会话浮层由同一个入口收敛：优先标签栏浮层，一帧至多一个。
+  const frameOverlay = renderFrameOverlay(overlaySources, {
+    state,
+    rows: contentRows,
+    windowRows,
+    anchorColumn: tabBar.listColumn,
+    popover: {
+      anchorRow: composerAnchorRow,
+      allowed: footerSurface.allowOverlay,
+      hasCommandSurface: Boolean(state.commandSurface)
+    }
+  });
+  const overlay = frameOverlay?.overlay;
 
   return {
     footer: {
       ...footerLayout,
-      regions: [...stampFooterRegions(footerLayout, state.footerInteractionId || null), ...(footerLayout.regions ?? [])],
-      showCursor: footerLayout.showCursor && !blocking
+      lines: footerLines,
+      // 极端矮屏裁掉 footer 头部后，footer 相对行号全部失效，区域一并放弃。
+      regions: footerTrimmed
+        ? []
+        : [...stampFooterRegions(footerLayout, state.footerInteractionId || null), ...(footerLayout.regions ?? [])],
+      showCursor: footerLayout.showCursor && !overlay?.takesFocus && !footerTrimmed
     },
     rows,
+    tabBarLines,
+    tabBarRegions: tabBar.regions,
+    tabListColumn: tabBar.listColumn,
     windowRows,
-    ...(popoverRender ? {overlay: popoverRender.overlay} : {}),
-    ...(blocking ? {transcriptDim: createTranscriptDimPalette(state.theme)} : {}),
-    overlayRegions: popoverRender?.regions ?? []
+    ...(overlay ? {overlay} : {}),
+    paintedPopover: frameOverlay?.popover ?? null,
+    ...(overlay?.dimsTranscript ? {transcriptDim: createTranscriptDimPalette(state.theme)} : {}),
+    overlayRegions: offsetScreenRegions(frameOverlay?.regions ?? [], tabBarLines.length)
   };
 }
 
@@ -202,13 +184,37 @@ export function renderFullscreenFrameLayout(state: RenderState, options: Fullscr
  * 渲染尚未提交的会话尾部（streaming、reasoning、tool 预览、shell 输出等）。
  * 跟随态下它贴在会话窗口底部；回看态不参与窗口，避免历史阅读被流式内容干扰。
  */
-export function renderPendingConversationLines(state: RenderState, maxLines: number): string[] {
+export function renderPendingConversationLines(state: FullscreenRenderState, maxLines: number): string[] {
   return state.pending ? renderPendingAssistantLines(state.pending, state.width, maxLines, state.theme) : [];
 }
 
 /** 归一化终端行数；未知或非法尺寸回退到稳定默认值，避免生成非法帧。 */
 export function resolveRows(rows: number | undefined): number {
   return Number.isFinite(rows) ? Math.max(1, Math.floor(Number(rows))) : DEFAULT_TERMINAL_ROWS;
+}
+
+/**
+ * 标签栏以下可用行数。
+ *
+ * 页面预算、footer 上限与视图端口必须读同一份推导，否则面板末行会滚不到或反之一行空转。
+ */
+export function resolveContentRows(rows: number | undefined): number {
+  return Math.max(0, resolveRows(rows) - TAB_BAR_ROWS);
+}
+
+/**
+ * 标签栏首行内容与可点区域。
+ *
+ * 外壳每帧给出标签快照；没有快照时仍保留空行，使帧形状、页面预算与指针行号
+ * 在只有单标签或测试直接调用布局时保持一致。
+ */
+function resolveTabBar(state: FullscreenRenderState): {lines: string[]; regions: PointerRegion[]; listColumn: number} {
+  if (!state.tabBar) {
+    return {lines: new Array<string>(TAB_BAR_ROWS).fill(''), regions: [], listColumn: 0};
+  }
+
+  const strip = renderTabStrip(state.tabBar, state.width || 80, state.theme);
+  return {lines: [strip.line], regions: strip.regions, listColumn: strip.listColumn};
 }
 
 /**
@@ -224,10 +230,10 @@ export function composeFullscreenFrame(windowLines: string[], layout: Fullscreen
 
   const dim = layout.transcriptDim;
   const transcript = dim ? window.map((line) => dimTranscriptLine(line, dim)) : window;
-  const frame = [...transcript, ...layout.footer.lines];
+  const frame = [...layout.tabBarLines, ...transcript, ...layout.footer.lines];
 
   if (layout.overlay) {
-    applyOverlay(frame, layout.overlay);
+    applyOverlay(frame, layout.overlay, layout.tabBarLines.length);
   }
 
   if (frame.length > layout.rows) {
@@ -245,16 +251,45 @@ export function composeFullscreenFrame(windowLines: string[], layout: Fullscreen
 /**
  * 把浮层覆盖到屏幕对应行。
  *
- * 遮挡型整行替换；瞬态型只替换右侧列区间，左侧会话片段按显示列截断后保留。
+ * 只有一条合成路径：卡片按显示列嵌进原行的列区间，左侧会话片段截断保留、
+ * 右侧从卡片之后原样接回，实际覆盖范围由卡片自身宽度决定。
  * 两端复位以隔离底层会话的样式，避免上一行残留的着色串进浮层；
  * 矩形容量按 windowRows 推导、锚点取 composer 行，因此始终落在整帧范围内。
  */
-function applyOverlay(frame: string[], overlay: FullscreenOverlay): void {
+function applyOverlay(frame: string[], overlay: FullscreenOverlay, rowOffset: number): void {
   overlay.lines.forEach((line, index) => {
-    const row = overlay.topRow + index;
-    frame[row] = overlay.kind === 'blocking'
-      ? `${ansi.reset()}${line}${ansi.reset()}`
-      // 瞬态型只替换右侧列区间：左侧会话片段按显示列截断并补齐，样式在卡片前复位。
-      : `${truncateStyledLine(frame[row], overlay.columnStart - 1)}${ansi.reset()}${line}${ansi.reset()}`;
+    // 浮层行号相对于标签栏以下的坐标系，合成时统一加上标签栏占用的行数。
+    const row = overlay.topRow + index + rowOffset;
+    frame[row] = spliceColumnRange(frame[row], overlay.columnStart, line);
   });
+}
+
+/**
+ * 把卡片嵌进原行的列区间：左邻按显示列截断，右邻从卡片之后原样接回。
+ *
+ * 只保留左侧会让卡片右边的会话文字整段消失，看起来就像「整行被黑色背景盖住」；
+ * 两侧都保留后，卡片才是真正浮在文字上的一层。
+ */
+function spliceColumnRange(source: string, columnStart: number, card: string): string {
+  const rightFrom = columnStart + displayWidth(card);
+  const left = truncateStyledLine(source, columnStart - 1);
+  const right = sliceStyledLine(source, rightFrom, Number.MAX_SAFE_INTEGER);
+
+  return `${left}${ansi.reset()}${card}${ansi.reset()}${right}`;
+}
+
+/**
+ * 浮层区域与浮层矩形共用同一份坐标系：合成整帧时一起加上标签栏占用的行数。
+ * 平移放在帧层完成，浮层渲染器只按自己收到的可用行数排版。
+ */
+function offsetScreenRegions(regions: PointerRegion[], rowOffset: number): PointerRegion[] {
+  if (rowOffset === 0) {
+    return regions;
+  }
+
+  return regions.map((region): PointerRegion => ({
+    ...region,
+    rowStart: region.rowStart + rowOffset,
+    rowEnd: region.rowEnd + rowOffset
+  }));
 }

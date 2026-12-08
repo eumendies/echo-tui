@@ -1,6 +1,6 @@
 const {AppContext} = require('../../src/app/state/app-context');
-const {ToolApprovalPrompt} = require('../../src/app/modal/tool-approval-prompt');
-const {UserQuestionPrompt} = require('../../src/app/modal/user-question-prompt');
+const {ToolApprovalPrompt} = require('../../src/app/ui-controller/tool-approval-prompt');
+const {UserQuestionPrompt} = require('../../src/app/ui-controller/user-question-prompt');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {createObservation} = require('../../src/observation/observation-projector');
 

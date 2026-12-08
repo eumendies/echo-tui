@@ -10,6 +10,7 @@ import { renderHooksSurface } from './hooks-surface';
 import { renderAgentsSurface } from './agents-surface/renderer';
 import { renderMcpSurface } from './mcp-surface';
 import { renderMemorySurface } from './memory-surface';
+import { renderPromptsSurface } from './prompts-surface';
 import { renderResumeSurface } from './resume-surface/renderer';
 import { renderScaleSurface } from './scale-surface';
 import { renderSkillsSurface } from './skills-surface';
@@ -72,6 +73,11 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
 
   if (commandSurface.kind === 'memory') {
     return constrainLayoutTail(renderMemorySurface(commandSurface, width, theme), options.maxLines);
+  }
+
+  if (commandSurface.kind === 'prompts') {
+    // 列表与表单都按语义窗口排版，行数不足时由统一尾部裁剪兜底。
+    return constrainLayoutTail(renderPromptsSurface(commandSurface, width, theme), options.maxLines);
   }
 
   if (commandSurface.kind === 'hooks') {

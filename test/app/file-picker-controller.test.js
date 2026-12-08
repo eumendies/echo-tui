@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { FilePickerController } = require('../../src/app/modal/file-picker-controller');
+const { FilePickerController } = require('../../src/app/ui-controller/file-picker-controller');
 const composerOps = require('../../src/input/composer');
 const { INPUT_EVENTS } = require('../../src/input/event-types');
 const {renderFilePickerSurface} = require('../../src/render/footer/file-picker-surface');
@@ -21,7 +21,7 @@ function createPicker(composer, options) {
     store: viewStore
   });
   const picker = new FilePickerController(composer, {cwd: options.cwd, onChange: options.onChange, viewPort});
-  const render = (width, maxLines) => renderFilePickerSurface(picker.getSurface(), width, maxLines, undefined, {
+  const render = (width, maxLines) => renderFilePickerSurface(picker.getView(), width, maxLines, undefined, {
     focusedPane: viewStore.focusedPane(),
     scroll: viewStore.scrollOf('content')
   });
@@ -47,10 +47,10 @@ test('FilePickerController query resegmentation and backspace never consume the 
   for (const char of Array.from('e\u0301👩‍💻')) {
     picker.handleEvent({type: INPUT_EVENTS.TEXT, value: char});
   }
-  assert.equal(picker.getSurface().query, 'e\u0301👩‍💻');
+  assert.equal(picker.getView().query, 'e\u0301👩‍💻');
   assert.equal(composerOps.getText(composer), '@e\u0301👩‍💻 保留后文');
   picker.handleEvent({type: INPUT_EVENTS.BACKSPACE});
-  assert.equal(picker.getSurface().query, 'e\u0301');
+  assert.equal(picker.getView().query, 'e\u0301');
   assert.equal(composerOps.getText(composer), '@e\u0301 保留后文');
   picker.handleEvent({type: INPUT_EVENTS.SUBMIT});
   assert.equal(composerOps.getText(composer), `@${name}  保留后文`);
@@ -63,15 +63,15 @@ test('FilePickerController uses Enter to insert directories without entering the
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
-  assert.equal(picker.getSurface().currentDir, cwd);
+  assert.equal(picker.getView().currentDir, cwd);
   // 面板与整屏页面共用同一个标题来源，标题文案是唯一从本控制器流出的可见文案。
-  assert.equal(picker.getSurface().title, '选择文件');
-  assert.equal(picker.getSurface().entries[0].kind, 'directory');
-  assert.equal(picker.getSurface().entries[0].selectable, true);
+  assert.equal(picker.getView().title, '选择文件');
+  assert.equal(picker.getView().entries[0].kind, 'directory');
+  assert.equal(picker.getView().entries[0].selectable, true);
 
   picker.handleEvent({type: INPUT_EVENTS.SUBMIT});
 
-  assert.equal(picker.getSurface(), null);
+  assert.equal(picker.getView(), null);
   assert.equal(composerOps.getText(composer), '@app ');
   assert.deepEqual(composer.fileMentions, [{start: 0, end: 4, path: 'app'}]);
 });
@@ -84,7 +84,7 @@ test('FilePickerController uses Right to enter directories and updates absolute 
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.MOVE_RIGHT});
 
-  const surface = picker.getSurface();
+  const surface = picker.getView();
   assert.equal(surface.currentDir, path.join(cwd, 'app'));
   assert.equal(surface.entries[0].name, 'main.ts');
   assert.equal(surface.previewMode, 'code');
@@ -98,7 +98,7 @@ test('FilePickerController previews text without padded line numbers', () => {
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
 
-  const surface = picker.getSurface();
+  const surface = picker.getView();
   assert.equal(surface.entries.find((entry) => entry.path === surface.selectedId).name, 'README.md');
   assert.equal(surface.previewLines[2], '1 # project');
   assert.equal(surface.previewMode, 'text');
@@ -138,7 +138,7 @@ test('FilePickerController expands text preview window from terminal height', ()
 
   picker.open(0);
 
-  const surface = picker.getSurface();
+  const surface = picker.getView();
   assert.equal(surface.previewLines[2], '1 line 1');
   assert.equal(surface.previewLines[29], '28 line 28');
 });
@@ -184,16 +184,16 @@ test('FilePickerController lazy loads direct children without recursive descenda
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
-  let surface = picker.getSurface();
+  let surface = picker.getView();
   assert.deepEqual(surface.entries.map((entry) => entry.name), ['app', 'README.md']);
   assert.ok(!surface.entries.some((entry) => entry.name === 'main.ts'));
 
   picker.handleEvent({type: INPUT_EVENTS.MOVE_RIGHT});
-  surface = picker.getSurface();
+  surface = picker.getView();
   assert.deepEqual(surface.entries.map((entry) => entry.name), ['nested', 'main.ts']);
 
   picker.handleEvent({type: INPUT_EVENTS.MOVE_LEFT});
-  surface = picker.getSurface();
+  surface = picker.getView();
   assert.equal(surface.currentDir, cwd);
   assert.deepEqual(surface.entries.map((entry) => entry.name), ['app', 'README.md']);
 });
@@ -209,7 +209,7 @@ test('FilePickerController filters the loaded directory without scanning descend
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: 'i'});
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: 'n'});
 
-  const surface = picker.getSurface();
+  const surface = picker.getView();
   assert.deepEqual(surface.entries, []);
   assert.equal(composerOps.getText(composer), '@main');
 });
@@ -220,13 +220,13 @@ test('FilePickerController shows notice for empty and missing directories', () =
   const {picker} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
-  assert.deepEqual(picker.getSurface().entries, []);
-  assert.match(picker.getSurface().notice, /没有可显示路径/);
+  assert.deepEqual(picker.getView().entries, []);
+  assert.match(picker.getView().notice, /没有可显示路径/);
 
   const {picker: missingPicker} = createPicker(composerOps.createComposer('@'), {columns: () => 80, cwd: () => path.join(cwd, 'missing'), onChange: () => {}});
   missingPicker.open(0);
-  assert.deepEqual(missingPicker.getSurface().entries, []);
-  assert.match(missingPicker.getSurface().notice, /读取目录失败/);
+  assert.deepEqual(missingPicker.getView().entries, []);
+  assert.match(missingPicker.getView().notice, /读取目录失败/);
 });
 
 test('FilePickerController opens large parent directories without full-tree scanning', () => {
@@ -240,7 +240,7 @@ test('FilePickerController opens large parent directories without full-tree scan
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
-  const surface = picker.getSurface();
+  const surface = picker.getView();
   assert.deepEqual(surface.entries.map((entry) => entry.name), ['repo', 'root.txt']);
   assert.equal(surface.notice, undefined);
 });
@@ -252,12 +252,12 @@ test('FilePickerController consumes Esc by closing the picker surface', () => {
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});
 
   picker.open(0);
-  assert.equal(picker.hasActiveRequest(), true);
+  assert.equal(picker.isActive(), true);
 
   picker.handleEvent({type: INPUT_EVENTS.ESCAPE});
 
-  assert.equal(picker.hasActiveRequest(), false);
-  assert.equal(picker.getSurface(), null);
+  assert.equal(picker.isActive(), false);
+  assert.equal(picker.getView(), null);
   assert.equal(composerOps.getText(composer), '@');
   assert.equal(updates, 2);
   assert.deepEqual(composer.fileMentions, []);
@@ -269,17 +269,20 @@ test('FilePickerController mouse entry handling focuses entries, enters director
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
 
   picker.open(0);
-  assert.equal(picker.handlePointerEntry('README.md', false), true);
-  assert.equal(picker.getSurface().entries.find((entry) => entry.path === picker.getSurface().selectedId).name, 'README.md');
+  assert.equal(picker.handlePointer({kind: 'composer', control: 'model'}, 'activate'), false);
+  assert.equal(picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: ''}}, 'activate'), false);
+  assert.equal(picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'missing'}}, 'activate'), false);
+  assert.equal(picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'README.md'}}, 'hover'), true);
+  assert.equal(picker.getView().entries.find((entry) => entry.path === picker.getView().selectedId).name, 'README.md');
   assert.equal(composerOps.getText(composer), '@');
 
-  picker.handlePointerEntry('README.md', true);
-  assert.deepEqual(picker.getSurface().selectedPaths, ['README.md']);
+  picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'README.md'}}, 'activate');
+  assert.deepEqual(picker.getView().selectedPaths, ['README.md']);
   assert.equal(composerOps.getText(composer), '@');
   assert.deepEqual(composer.fileMentions, []);
 
-  picker.handlePointerEntry('app', true);
-  assert.equal(picker.getSurface().currentDir, path.join(cwd, 'app'));
+  picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'app'}}, 'activate');
+  assert.equal(picker.getView().currentDir, path.join(cwd, 'app'));
   assert.equal(composerOps.getText(composer), '@');
   assert.deepEqual(composer.fileMentions, []);
 });
@@ -299,7 +302,7 @@ test('FilePickerController confirms quoted Unicode paths and preserves existing 
   picker.open(triggerStart);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: '笔记', source: 'paste'});
   assert.deepEqual(composer.fileMentions, [firstMention]);
-  assert.equal(picker.getSurface().entries.length, 1);
+  assert.equal(picker.getView().entries.length, 1);
   picker.handleEvent({type: INPUT_EVENTS.SUBMIT});
 
   const display = '@"笔记 e\u0301👩‍💻.md"';
@@ -307,7 +310,7 @@ test('FilePickerController confirms quoted Unicode paths and preserves existing 
   assert.equal(composerOps.getText(composer), `🙂 e\u0301 @README.md ${display} 后文`);
   assert.deepEqual(composer.fileMentions, [firstMention, {start: triggerStart, end: mentionEnd, path: selectedPath}]);
   assert.equal(composer.cursor, mentionEnd + 1);
-  assert.equal(picker.hasActiveRequest(), false);
+  assert.equal(picker.isActive(), false);
 });
 
 test('FilePickerController query matches, Space selection and Esc cancellation never establish references', (t) => {
@@ -318,16 +321,16 @@ test('FilePickerController query matches, Space selection and Esc cancellation n
 
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: 'README.md', source: 'paste'});
-  assert.equal(picker.getSurface().entries.length, 1);
+  assert.equal(picker.getView().entries.length, 1);
   assert.deepEqual(composer.fileMentions, []);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '});
-  assert.deepEqual(picker.getSurface().selectedPaths, ['README.md']);
+  assert.deepEqual(picker.getView().selectedPaths, ['README.md']);
   assert.deepEqual(composer.fileMentions, []);
   picker.handleEvent({type: INPUT_EVENTS.ESCAPE});
 
   assert.equal(composerOps.getText(composer), '@README.md');
   assert.deepEqual(composer.fileMentions, []);
-  assert.equal(picker.hasActiveRequest(), false);
+  assert.equal(picker.isActive(), false);
 });
 
 test('FilePickerController confirms mouse-selected directory and quoted file as separate references only on Enter', (t) => {
@@ -338,8 +341,8 @@ test('FilePickerController confirms mouse-selected directory and quoted file as 
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '});
-  picker.handlePointerEntry('my note.md', true);
-  assert.deepEqual(picker.getSurface().selectedPaths, ['app', 'my note.md']);
+  picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'my note.md'}}, 'activate');
+  assert.deepEqual(picker.getView().selectedPaths, ['app', 'my note.md']);
   assert.deepEqual(composer.fileMentions, []);
   assert.equal(composerOps.getText(composer), '@');
 
@@ -360,7 +363,7 @@ test('FilePickerController cannot confirm empty, unmatched or unsupported entrie
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.SUBMIT});
-  assert.equal(picker.hasActiveRequest(), true);
+  assert.equal(picker.isActive(), true);
   assert.deepEqual(composer.fileMentions, []);
   assert.equal(composerOps.getText(composer), '@');
 
@@ -369,15 +372,15 @@ test('FilePickerController cannot confirm empty, unmatched or unsupported entrie
   picker.open(0);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '});
   picker.handleEvent({type: INPUT_EVENTS.SUBMIT});
-  assert.match(picker.getSurface().notice, /不支持选择/);
-  assert.deepEqual(picker.getSurface().selectedPaths, []);
+  assert.match(picker.getView().notice, /不支持选择/);
+  assert.deepEqual(picker.getView().selectedPaths, []);
   assert.deepEqual(composer.fileMentions, []);
   assert.equal(composerOps.getText(composer), '@');
 
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: 'missing'});
   picker.handleEvent({type: INPUT_EVENTS.SUBMIT});
-  assert.deepEqual(picker.getSurface().entries, []);
-  assert.match(picker.getSurface().notice, /没有可插入路径/);
+  assert.deepEqual(picker.getView().entries, []);
+  assert.match(picker.getView().notice, /没有可插入路径/);
   assert.deepEqual(composer.fileMentions, []);
   assert.equal(composerOps.getText(composer), '@missing');
 });
@@ -389,18 +392,18 @@ test('FilePickerController ignores unavailable previews without changing selecti
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});
   picker.open(0);
   const opened = updates;
-  const initialSelection = picker.getSurface().selectedId;
+  const initialSelection = picker.getView().selectedId;
 
-  assert.equal(picker.handleWheel('secondary', 'down'), false);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'down'), false);
   assert.equal(updates, opened);
-  assert.equal(picker.getSurface().selectedId, initialSelection, '滚轮不改变列表选中项');
+  assert.equal(picker.getView().selectedId, initialSelection, '滚轮不改变列表选中项');
   assert.equal(viewStore.focusedPane(), 'list');
   assert.equal(updates, opened);
-  assert.equal(picker.getSurface().currentDir, cwd);
-  assert.deepEqual(picker.getSurface().selectedPaths, []);
+  assert.equal(picker.getView().currentDir, cwd);
+  assert.deepEqual(picker.getView().selectedPaths, []);
   assert.equal(composerOps.getText(composer), '@');
   picker.close();
-  assert.equal(picker.handleWheel('secondary', 'up'), false);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'up'), false);
   assert.equal(updates, opened + 1);
 });
 
@@ -412,21 +415,21 @@ test('FilePickerController wheel scrolls only the visible text preview range and
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }, rows: () => 18});
   picker.open(0);
   const opened = updates;
-  const initialSelection = picker.getSurface().selectedId;
+  const initialSelection = picker.getView().selectedId;
 
-  assert.equal(picker.handleWheel('secondary', 'up'), false);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'up'), false);
   assert.equal(updates, opened);
   // 滚轮在内容区生效，并在边界处静默；具体步数由视口高度决定，不作为契约。
   let steps = 0;
-  while (picker.handleWheel('secondary', 'down')) steps += 1;
+  while (picker.handleWheel({pane: 'secondary'}, 'down')) steps += 1;
   assert.ok(steps > 0, '文本预览必须可滚轮滚动');
   assert.ok(viewStore.scrollOf('content') > 0);
   assert.equal(viewStore.focusedPane(), 'content');
-  assert.equal(picker.handleWheel('secondary', 'down'), false);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'down'), false);
   assert.ok(updates >= opened + steps);
-  assert.equal(picker.getSurface().selectedId, initialSelection, '滚轮不改变列表选中项');
-  assert.deepEqual(picker.getSurface().selectedPaths, []);
-  assert.equal(picker.handleWheel('secondary', 'up'), true);
+  assert.equal(picker.getView().selectedId, initialSelection, '滚轮不改变列表选中项');
+  assert.deepEqual(picker.getView().selectedPaths, []);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'up'), true);
   assert.equal(composerOps.getText(composer), '@');
 });
 
@@ -444,17 +447,17 @@ test('FilePickerController wheel reaches file tail after wrapped rows and scroll
   assert.equal(rightPane().includes('END_LINE_14'), false);
 
   let steps = 0;
-  while (picker.handleWheel('secondary', 'down')) steps += 1;
+  while (picker.handleWheel({pane: 'secondary'}, 'down')) steps += 1;
   // 折行把一行拆成多行，因此到达尾部需要多步；这是折行语义的行为断言。
   assert.ok(steps > 8, '长行折行后需要多步才能到达尾部');
   assert.equal(rightPane().includes('END_LINE_14'), true);
-  assert.equal(picker.handleWheel('secondary', 'down'), false);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'down'), false);
 
   fs.writeFileSync(path.join(cwd, 'single.txt'), 'Z'.repeat(600));
   picker.close();
   picker.open(0);
-  picker.handlePointerEntry('single.txt', false);
-  assert.equal(picker.handleWheel('secondary', 'down'), true);
+  picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'single.txt'}}, 'hover');
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'down'), true);
   assert.ok(viewStore.scrollOf('content') > 0);
 });
 
@@ -467,10 +470,10 @@ test('FilePickerController recalculates wrapped preview bounds after terminal re
     columns: () => columns, cwd: () => cwd, onChange: () => { updates += 1; }, rows: () => 18
   });
   picker.open(0);
-  assert.equal(picker.handleWheel('secondary', 'down'), false);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'down'), false);
   assert.equal(viewStore.focusedPane(), 'list');
   columns = 30;
-  assert.equal(picker.handleWheel('secondary', 'down'), true);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'down'), true);
   assert.ok(viewStore.scrollOf('content') > 0, '缩窄后折行产生可滚动内容');
   assert.equal(viewStore.focusedPane(), 'content');
   assert.ok(updates > 0, '滚动必须触发重绘');
@@ -482,11 +485,11 @@ test('FilePickerController wheel leaves empty and short previews untouched', () 
   const {picker, viewStore} = createPicker(composerOps.createComposer('@'), {columns: () => 80, cwd: () => cwd, onChange: () => { updates += 1; }});
   picker.open(0);
   const before = updates;
-  assert.equal(picker.handleWheel('secondary', 'down'), false);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'down'), false);
   assert.equal(updates, before);
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: 'missing'});
   const filtered = updates;
-  assert.deepEqual(picker.getSurface().entries, []);
-  assert.equal(picker.handleWheel('secondary', 'down'), false);
+  assert.deepEqual(picker.getView().entries, []);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'down'), false);
   assert.equal(updates, filtered);
 });

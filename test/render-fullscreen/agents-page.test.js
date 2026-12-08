@@ -143,9 +143,9 @@ test('agents surface is dispatched as a whole-screen page', () => {
 
   const layout = renderFullscreenFrameLayout(createState({commandSurface: createListSurface()}));
   assert.equal(layout.windowRows, 0);
-  assert.equal(layout.footer.lines.length, 20);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
   assert.equal(layout.footer.showCursor, false);
-  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+  assert.deepEqual(composeFullscreenFrame([], layout), [...layout.tabBarLines, ...layout.footer.lines]);
 });
 
 test('agents page uses the shared shell rows and keeps the title on the first line', () => {

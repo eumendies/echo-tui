@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const {UserQuestionPrompt} = require('../../src/app/modal/user-question-prompt');
+const {UserQuestionPrompt} = require('../../src/app/ui-controller/user-question-prompt');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {
   ASK_USER_QUESTIONS_TOOL_NAME,
@@ -120,8 +120,8 @@ test('UserQuestionPrompt refuses oversized definitions before opening a surface'
     questions: [{question: 'Q'.repeat(MAX_ASK_USER_QUESTION_BYTES + 1), options: [{label: 'A'}]}]
   });
 
-  assert.equal(context.hasActiveRequest(), false);
-  assert.equal(context.getSurface(), null);
+  assert.equal(context.isActive(), false);
+  assert.equal(context.getView(), null);
   assert.equal(updates, 0);
   assert.equal(result.ok, false);
   assertBoundedPlainText(result);
@@ -140,7 +140,7 @@ test('UserQuestionPrompt blocks custom answers beyond the UTF-8 limit and return
   context.handleEvent({type: INPUT_EVENTS.TEXT, value: answer});
   context.handleEvent({type: INPUT_EVENTS.TEXT, value: 'x'});
 
-  const surface = context.getSurface();
+  const surface = context.getView();
   assert.equal(surface.options.at(-1).inlineInput.text, answer);
   // 超限原因属于领域校验状态，不再塞进键位提示；断言 context 明确记录了截断理由。
   assert.match(surface.validationMessage, /最多/u);

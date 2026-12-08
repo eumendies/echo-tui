@@ -75,6 +75,7 @@ export type {
   ClipboardWriteResult,
   CommandCompactionResult,
   CommandConfigSaveResult,
+  CommandConfigSaveChanges,
   CommandSystemPromptDeleteResult,
   CommandSystemPromptReadResult,
   CommandSystemPromptSaveResult,
@@ -82,6 +83,7 @@ export type {
   CommandHostApp,
   CommandMcpPromptReadResult,
   CommandMcpSaveResult,
+  CommandPromptSubmissionResult,
   CommandReferencePrepareResult,
   CommandReferenceSubmissionOptions,
   CommandReferenceSubmissionResult,
@@ -92,6 +94,8 @@ export type {
   CommandWorkspacePathResult,
   CommandWorkspaceSwitchResult
 } from './host';
+
+export type {TranscriptSessionLoadOutcome} from './host';
 
 export type {
   CommandDeepseekBalanceInfo,
@@ -148,6 +152,13 @@ export type {
   SkillsCommandActiveField,
   SkillsCommandSurface
 } from './model-skills-surface';
+
+export type {
+  CommandPromptEntry,
+  PromptsCommandDraft,
+  PromptsCommandMode,
+  PromptsCommandSurface
+} from './prompt-surface';
 
 export type {
   EffortCommandOption,

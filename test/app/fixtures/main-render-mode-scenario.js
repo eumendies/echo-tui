@@ -45,6 +45,7 @@ const renderers = [];
 let lastSurfaceTitle = null;
 let lastSuggestionLabels = [];
 
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 function recordRenderState(options) {
   if (!options) return;
   if (options.commandSurface) lastSurfaceTitle = options.commandSurface.title || null;
@@ -57,18 +58,18 @@ function createRendererStub(kind) {
     return {
       syncMainTranscript() {},
       clearFooter() {},
-      renderInitial() { return null; },
+      renderInitial() { return createEmptyFooterFrame(); },
       render(options) {
         recordRenderState(options);
-        return null;
+        return createEmptyFooterFrame();
       },
       renderRecords(options) {
         recordRenderState(options);
-        return null;
+        return createEmptyFooterFrame();
       },
       renderDestructive(options) {
         recordRenderState(options);
-        return null;
+        return createEmptyFooterFrame();
       },
       scrollViewport() { return null; },
       scrollViewportToBottom() { return null; },
@@ -87,6 +88,7 @@ requireDist('src/render-fullscreen/app-renderer').createFullscreenAppRenderer = 
 
 // fullscreen 专属控制器：只记录是否被创建，行为仍由真实实现提供。
 const controllers = [];
+const controllerIds = [];
 function recordController(modulePath, name) {
   const module = requireDist(modulePath);
   const Original = module[name];
@@ -94,25 +96,23 @@ function recordController(modulePath, name) {
     constructor(options) {
       super(options);
       controllers.push(name);
+      controllerIds.push(this.id);
     }
   };
 }
-recordController('src/app/notice-popover-controller', 'NoticePopoverController');
-recordController('src/app/modal/status-line-popover-controller', 'StatusLinePopoverController');
-recordController('src/app/modal/context-popover-controller', 'ContextPopoverController');
-recordController('src/app/modal/session-picker-controller', 'SessionPickerController');
+recordController('src/app/fullscreen/ui-controller/notice-popover-controller', 'NoticePopoverController');
+recordController('src/app/fullscreen/ui-controller/status-line-popover-controller', 'StatusLinePopoverController');
+recordController('src/app/fullscreen/ui-controller/context-popover-controller', 'ContextPopoverController');
+recordController('src/app/fullscreen/ui-controller/session-picker-controller', 'SessionPickerController');
 
 const pointerOwners = [];
 const registryModule = requireDist('src/app/pointer/handler-registry');
-const createRealRegistry = registryModule.createPointerHandlerRegistry;
-registryModule.createPointerHandlerRegistry = () => {
-  const registry = createRealRegistry();
-  const register = registry.register.bind(registry);
-  registry.register = (handler) => {
+const RealRegistry = registryModule.PointerHandlerRegistry;
+registryModule.PointerHandlerRegistry = class extends RealRegistry {
+  register(handler) {
     pointerOwners.push(handler.id);
-    return register(handler);
-  };
-  return registry;
+    return super.register(handler);
+  }
 };
 
 // 命令端口的 surface 策略就是滚动上界与绘制预算的来源，直接读取它的装配入参。
@@ -154,13 +154,14 @@ const dailyUsage = [{
   uncachedInputTokens: 12
 }];
 
+const userConfigContext = new UserConfigContext();
 const app = createApp(
   async () => {},
   {bootstrap: async () => {}, close: async () => {}, getDiagnostics: () => [], getPrompt: async () => ({messages: []}), listPrompts: () => [], listTools: () => [], reload: async () => {}},
   {emit() {}, updateConfig() {}},
   disabledObservation,
   {appendEvent: () => null, listDailyUsage: () => dailyUsage, listModelUsage: () => []},
-  new UserConfigContext()
+  userConfigContext
 );
 
 (async () => {
@@ -171,6 +172,15 @@ const app = createApp(
   const suggestionLabels = [...lastSuggestionLabels];
   app.handleEvent({type: INPUT_EVENTS.SUBMIT});
   const usageSurfaceTitle = lastSurfaceTitle;
+
+  // 有效模式在启动时判定一次：改配置只影响下次启动，不重建外壳。
+  userConfigContext.saveAppSettingsDraft({
+    ...userConfigContext.capture().getAppSettings(),
+    renderMode: mode === 'fullscreen' ? 'inline' : 'fullscreen'
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const shellCountAfterModeSwitch = renderers.length;
+  const backendAfterModeSwitch = renderers[0] || null;
 
   // 预算函数按两个终端行数求值：等价于 resize 前后命令端口推导出的滚动上界。
   const pageSurface = {kind: 'usage'};
@@ -194,10 +204,13 @@ const app = createApp(
   process.stdout.write = originalWrite;
   originalWrite(JSON.stringify({
     backend: renderers[0] || null,
+    backendAfterModeSwitch,
     controllers,
+    controllerIds,
     newlineWrites: writes.filter((chunk) => chunk === '\n').length,
     pointerOwners,
     policy,
+    shellCountAfterModeSwitch,
     setupFullscreen: Boolean(setupOptions && setupOptions.fullscreen),
     suggestionLabels,
     terminalCleanups: terminal.cleanups,

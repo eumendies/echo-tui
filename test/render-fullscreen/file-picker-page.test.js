@@ -70,7 +70,7 @@ test('the page fills the frame with title, path, rules, query and hints', () => 
   assert.match(lines[0], /^ {3}选择文件$/);
   assert.match(lines[1], /^ {3}路径 {2}\/Users\/.+\/src\/render\/footer$/);
   assert.match(lines[2], /^ {3}─+$/);
-  assert.match(lines[3], /^ {3}@ ▏按文件名过滤当前目录$/);
+  assert.match(lines[3], /^ {3}@ █按文件名过滤当前目录$/);
   assert.match(lines[5], /文件/);
   assert.match(lines[5], /3 \/ 7/);
   assert.match(lines[5], /预览/);
@@ -161,11 +161,11 @@ test('the selection tray collapses to the fitting paths plus a remainder count',
 
 test('the query row keeps the tail of a long filter and marks the cursor', () => {
   const query = render(createSurface({query: 'sur'})).lines.map(stripAnsi);
-  assert.match(query[3], /^ {3}@ sur▏$/);
+  assert.match(query[3], /^ {3}@ sur█$/);
 
   const long = render(createSurface({query: `${'a'.repeat(120)}tail`}));
   const row = stripAnsi(long.lines[3]);
-  assert.match(row, /^ {3}@ ….*tail▏$/);
+  assert.match(row, /^ {3}@ ….*tail█$/);
   assert.ok(displayWidth(long.lines[6]) <= safeRenderWidth(100));
 });
 
@@ -304,10 +304,10 @@ test('the fullscreen frame hands the whole screen to the picker page', () => {
   });
 
   assert.equal(layout.windowRows, 0);
-  assert.equal(layout.footer.lines.length, 24);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
   assert.equal(layout.overlay, undefined);
   assert.equal(layout.overlayRegions.length, 0);
-  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+  assert.deepEqual(composeFullscreenFrame([], layout), [...layout.tabBarLines, ...layout.footer.lines]);
   // 页面自己的区域全部按 footer 相对行发布，owner 是当前指针消费者。
   assert.ok(layout.footer.regions.length > 0);
   assert.equal(layout.footer.regions.every((region) => region.owner === 'file-picker' && region.space === 'footer'), true);

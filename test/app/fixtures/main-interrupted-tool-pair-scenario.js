@@ -20,21 +20,26 @@ let lastPendingKind = null;
 function capturePending(options) {
   lastPendingKind = options.pending?.kind || null;
 }
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 const renderer = {
   syncMainTranscript() {},
   clearFooter() {},
   render(options) {
     capturePending(options);
+    return createEmptyFooterFrame();
   },
   renderRecords(options) {
     capturePending(options);
     batches.push(options.records);
+    return createEmptyFooterFrame();
   },
   renderDestructive(options) {
     capturePending(options);
+    return createEmptyFooterFrame();
   },
   renderInitial(options) {
     capturePending(options);
+    return createEmptyFooterFrame();
   }
 };
 const rendererModule = require(path.join(root, 'dist/src/render/app-renderer'));

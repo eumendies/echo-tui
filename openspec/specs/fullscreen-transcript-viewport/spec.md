@@ -18,7 +18,12 @@ fullscreen 后端 SHALL 为行缓冲设置实现定义的有限上限，并 SHAL
 - **THEN** 可达回看范围 SHALL NOT 被描述为完整历史
 
 ### Requirement: 视口高度与跟随
-会话窗口高度 SHALL 等于 `rows` 减去当前 footer 行数，并 SHALL NOT 超过行缓冲行数。视口 SHALL 使用距底部偏移表达位置：偏移为 `0` 时跟随尾部，窗口显示最新已提交行；偏移大于 `0` 时显示较早内容。新内容到达且偏移为 `0` 时，窗口 SHALL 自动推进以保持跟随；偏移收缩到 `0` 时系统 SHALL 恢复跟随状态。
+每个标签的会话窗口高度 SHALL 等于 `rows` 减去标签栏占用行数与当前 footer 行数，并 SHALL NOT 超过该标签行缓冲行数。标签栏可见时 SHALL 扣减 1 行；标签栏省略时 SHALL NOT 扣减。存在多个标签时标签栏 SHALL 始终可见，极端矮终端下会话窗口高度 MAY 为 0。视口 SHALL 使用距底部偏移表达位置：偏移为 `0` 时跟随尾部，窗口显示最新已提交行；偏移大于 `0` 时显示较早内容。新内容到达且偏移为 `0` 时，窗口 SHALL 自动推进以保持跟随；偏移收缩到 `0` 时系统 SHALL 恢复跟随状态。
+
+#### Scenario: 标签栏占用后的窗口高度
+- **WHEN** fullscreen 在 `rows = 24` 的终端上绘制，标签栏占 1 行且 footer 占 6 行
+- **THEN** 活动标签的会话窗口高度 SHALL 为 17 行
+- **THEN** 帧总行数 SHALL 仍恰好为 24
 
 #### Scenario: 空闲时窗口贴尾
 - **WHEN** 会话没有新增内容且视口偏移为 0
@@ -34,6 +39,11 @@ fullscreen 后端 SHALL 为行缓冲设置实现定义的有限上限，并 SHAL
 - **WHEN** 行缓冲行数小于窗口高度
 - **THEN** 窗口 SHALL 从缓冲首行开始显示
 - **THEN** 余下区域 SHALL 保持为空且 SHALL NOT 重复显示内容
+
+#### Scenario: 多标签矮终端窗口可以为 0
+- **WHEN** 存在多个标签且终端高度只够标签栏与 1 行 footer
+- **THEN** 会话窗口高度 SHALL 为 0
+- **THEN** 标签栏 SHALL 仍可见并可切换标签
 
 ### Requirement: 回看不打断输出
 视口偏移大于 `0` 时，新到达的已提交内容与 pending 变化 SHALL NOT 改变当前窗口内容；footer 区域 SHALL 照常刷新以反映运行状态。回看期间系统 SHALL NOT 丢弃尚未显示的新内容，且 SHALL NOT 用新内容覆盖当前窗口。
@@ -101,17 +111,27 @@ fullscreen 模式在 stdin/stdout 均为 TTY 时 SHALL 始终启用终端鼠标�
 - **THEN** 系统 SHALL 清除视口滚轮区域、footer 命中区域与定位状态
 
 ### Requirement: 投影重建与 owner 切换的视口状态
-任意一次会话投影重建（resize、主题或显示偏好变化、历史预算变化、`/resume`、Undo、BTW 或子 Agent 视图切换）SHALL 把视口偏移重置为 `0`。系统 SHALL NOT 在重建后沿用旧偏移，也 SHALL NOT 用重建结果补足旧窗口位置。
+任意一次会话投影重建（resize、主题或显示偏好变化、历史预算变化、`/resume`、Undo、BTW 或子 Agent 视图切换）SHALL 把该标签的视口偏移重置为 `0`。系统 SHALL NOT 在重建后沿用旧偏移，也 SHALL NOT 用重建结果补足旧窗口位置。标签切换本身 SHALL NOT 被视为该标签的投影重建：系统 SHALL 保留目标标签自己的视口偏移、草稿与会话视图。若目标标签自上次激活后终端宽度发生变化且尚未重建，激活时 SHALL 先按新宽度重建该标签视图，并把视口偏移重置为 `0`。
 
 #### Scenario: resize 后回到跟随
-- **WHEN** 用户正在回看历史时终端尺寸发生变化
-- **THEN** 系统 SHALL 按新宽度重建行缓冲
-- **THEN** 视口 SHALL 回到跟随尾部状态
+- **WHEN** 用户在活动标签中回看历史时终端尺寸发生变化
+- **THEN** 系统 SHALL 按新宽度重建该标签的行缓冲
+- **THEN** 该标签的视口 SHALL 回到跟随尾部状态
 
 #### Scenario: 切换视图后不沿用偏移
 - **WHEN** 用户在回看状态下进入 BTW 或子 Agent 视图，随后返回主会话
 - **THEN** 两个 owner 的投影 SHALL 各自重建
 - **THEN** 返回后的视口 SHALL 处于跟随尾部状态
+
+#### Scenario: 切换标签保留各自偏移
+- **WHEN** 标签 A 在回看态，用户切换到标签 B 后再切回标签 A，且终端宽度未变化
+- **THEN** 标签 A 的会话视图与视口偏移 SHALL 保持离开时的状态
+- **THEN** 系统 SHALL NOT 为切换标签回放完整历史或重置滚动位置
+
+#### Scenario: 后台标签 resize 后首次激活
+- **WHEN** 标签 B 在后台期间终端宽度发生变化，用户随后激活标签 B
+- **THEN** 标签 B 的激活首帧 SHALL 使用新宽度重建
+- **THEN** 该标签的视口 SHALL 回到跟随尾部状态
 
 ### Requirement: 回看态的「回到底部」控件
 fullscreen 模式 SHALL 在回看态（视口偏移大于 0）于 footer 首行槽位显示「回到底部」控件，在跟随态（视口偏移为 0）显示该槽位原有的空行。该控件 SHALL 恰好占用一行，SHALL NOT 改变 footer 行数、会话窗口高度或 footer 首行的屏幕位置。控件可命中范围 SHALL 只覆盖其可见文本区间；hover SHALL 只改变视觉表现；激活 SHALL 使视口恢复跟随并重绘。该控件属于可点击 UI：`ui.mouseInteractionEnabled` 为 false 时 SHALL 整体隐藏（首行槽位保持空行、footer 行数不变），SHALL NOT 显示成不可点的文本；滚轮与拖选 SHALL 仍然可用，用户可继续滚动回看或以滚轮回到跟随态。

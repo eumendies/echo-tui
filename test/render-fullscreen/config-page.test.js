@@ -6,7 +6,8 @@ const {DEFAULT_APP_SETTINGS, DEFAULT_RENDER_PREFERENCES} = require('../../src/co
 const {createComposer} = require('../../src/input/composer');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
 const {resolveFooterTheme, tokenText} = require('../../src/render/colors');
-const {getGeneralConfigGroups, getGeneralConfigRowIds} = require('../../src/commands/config/state');
+const {getFullscreenGeneralRowIds} = require('../../src/commands/fullscreen/general-config-rows');
+const {attachSandboxDraft, createInitialGeneralConfigState} = require('../../src/commands/config/state');
 const {surfaceScrollMetrics} = require('../../src/render/footer/surface-metrics');
 const {pageSurfaceBodyHeight, renderPageSurface} = require('../../src/render-fullscreen/pages');
 const {composeFullscreenFrame, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
@@ -42,14 +43,13 @@ function generalState(overrides = {}) {
     savedRenderMode: 'inline',
     selectedIndex: 0,
     systemPromptSummary: {kind: 'builtin'},
-    sandboxSummary: '工作区可写 · 网络开 · 1 个目录',
     ...overrides
   };
 }
 
 function generalSurface(overrides = {}) {
   const state = generalState(overrides);
-  const rows = getGeneralConfigRowIds(state);
+  const rows = getFullscreenGeneralRowIds(state);
   return {
     kind: 'config',
     view: 'general',
@@ -110,6 +110,26 @@ function render(surface, options = {}) {
   return layout;
 }
 
+function firstDividerColumn(line) {
+  let column = 0;
+  for (const char of line) {
+    if (char === '│') return column;
+    column += displayWidth(char);
+  }
+  return -1;
+}
+
+/** 分栏页的竖线必须落在同一列，且任何一行都不能越过终端安全宽度。 */
+function assertSplitColumnsAligned(layout, width) {
+  const lines = layout.lines.map(stripAnsi);
+  const columns = [...new Set(lines.map(firstDividerColumn).filter((column) => column >= 0))];
+
+  assert.equal(columns.length, 1, `divider drifts across rows: ${columns.join(', ')}`);
+  for (const line of lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(width), `line exceeds safe width: ${JSON.stringify(line)}`);
+  }
+}
+
 test('the config page fills the frame with four tabs and general groups', () => {
   const layout = render(generalSurface());
   const text = layout.lines.map(stripAnsi);
@@ -138,14 +158,14 @@ test('group focus enters fields, moves inside the group, and renders inline edit
   assert.match(content.lines.map(stripAnsi).join('\n'), /▌ 设置详情/);
   assert.match(content.lines.map(stripAnsi).join('\n'), /▌ 渲染模式/);
 
-  const rows = getGeneralConfigRowIds(surface.state);
+  const rows = getFullscreenGeneralRowIds(surface.state);
   const editing = render({...surface, state: {...surface.state, selectedIndex: rows.indexOf('compactionThreshold'), inlineEdit: {replace: true, rowId: 'compactionThreshold', text: '75'}}}, {view: {focusedPane: 'content', scroll: {}}});
-  assert.match(editing.lines.map(stripAnsi).join('\n'), /75▏/);
+  assert.match(editing.lines.map(stripAnsi).join('\n'), /75█/);
 });
 
 test('the save group drops the detail column and rewrites the hint as an action', () => {
   const surface = generalSurface();
-  const rows = getGeneralConfigRowIds(surface.state);
+  const rows = getFullscreenGeneralRowIds(surface.state);
   const layout = render({...surface, state: {...surface.state, selectedIndex: rows.indexOf('save')}});
   const text = layout.lines.map(stripAnsi);
 
@@ -162,7 +182,7 @@ test('the save group drops the detail column and rewrites the hint as an action'
 
 test('hiding the detail column keeps the group list at its split width', () => {
   const surface = generalSurface();
-  const rows = getGeneralConfigRowIds(surface.state);
+  const rows = getFullscreenGeneralRowIds(surface.state);
   // 列表项本身不带右栏：取竖线左侧并按可见文本裁剪尾部空白，才能和单栏时的同一行对比。
   const listWidth = (rowId) => {
     const layout = render({...surface, state: {...surface.state, selectedIndex: rows.indexOf(rowId)}});
@@ -216,6 +236,136 @@ test('the models page shows the provider list and detail side by side', () => {
   assert.match(text, /API Key/);
   assert.match(text, /\+ 新增 Provider/);
   assert.match(text, /保存更改/);
+});
+
+test('a long provider name keeps the models divider column stable', () => {
+  const width = 92;
+  const provider = {
+    id: 'custom',
+    label: 'Provider with a very long label name',
+    preset: 'openai-chat-compatible-api',
+    apiKey: 'key',
+    models: [{id: 'm1', model: 'gpt-chat'}]
+  };
+  const layout = render({
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [],
+    state: {
+      draft: {providers: [provider], selectedModelId: 'm1', rootConfig: {}},
+      editBuffer: '',
+      editReplacePending: false,
+      formIndex: 0,
+      headerDetailIndex: 0,
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'list',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  }, {width});
+
+  assertSplitColumnsAligned(layout, width);
+  // 名称优先于统计：模型数整块让位，名称以省略号收尾，而不是把竖线顶向右。
+  assert.match(stripAnsi(layout.lines[6]), /● Provider w…/);
+});
+
+test('a long theme label keeps the appearance divider column stable', () => {
+  const width = 92;
+  const layout = render({
+    kind: 'config',
+    view: 'appearance',
+    activeTab: 'appearance',
+    tabs: TABS,
+    state: {
+      selectedIndex: 0,
+      themes: [{id: 'default', label: 'Echo Default 默认主题长名称', description: '深色高对比，适合长时间阅读', selected: true, preview: theme}]
+    }
+  }, {width});
+
+  assertSplitColumnsAligned(layout, width);
+  assert.match(stripAnsi(layout.lines[6]), /● Echo Default/);
+});
+
+function formSurface(models, formIndex = 0) {
+  return {
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [
+      {kind: 'preset'},
+      {kind: 'field', field: 'apiKey'},
+      {kind: 'headers'},
+      ...models.map((_model, modelIndex) => ({kind: 'model', modelIndex})),
+      {kind: 'addModel'},
+      {kind: 'listModels'},
+      {kind: 'deleteProvider'},
+      {kind: 'save'}
+    ],
+    state: {
+      draft: {
+        providers: [{id: 'chat', label: 'Chat', preset: 'openai-chat-compatible-api', apiKey: 'key', models}],
+        selectedModelId: models[0]?.id,
+        rootConfig: {}
+      },
+      editBuffer: '',
+      editReplacePending: false,
+      formIndex,
+      headerDetailIndex: 0,
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'form',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  };
+}
+
+function rightPane(layout) {
+  return layout.lines.map((line) => stripAnsi(line.split('│')[1] ?? '')).join('\n');
+}
+
+test('the models form separates connection fields, models and actions', () => {
+  const models = [{id: 'm1', model: 'gpt-chat'}, {id: 'm2', model: 'gpt-mini'}];
+  const layout = render(formSurface(models), {rows: 26, view: {focusedPane: 'content', scroll: {}}});
+  const right = rightPane(layout);
+
+  assert.match(right, /连接信息 ─+/);
+  assert.match(right, /模型 \(2\) ─+/);
+  // 分区顺序：连接信息 → 模型 → 操作。
+  assert.ok(right.indexOf('连接信息') < right.indexOf('模型 (2)'));
+  assert.ok(right.indexOf('模型 (2)') < right.indexOf('删除 Provider'));
+
+  // 焦点落在模型项时，分区标题仍留在窗口内。
+  const focused = rightPane(render(formSurface(models, 3), {rows: 26, view: {focusedPane: 'content', scroll: {}}}));
+  assert.match(focused, /模型 \(2\) ─+/);
+  assert.match(focused, /▌.*gpt-chat/);
+
+  // 窄屏单栏沿用同一组分区标题。
+  const narrow = render(formSurface(models), {width: 80, rows: 24}).lines.map(stripAnsi).join('\n');
+  assert.match(narrow, /连接信息 ─+/);
+  assert.match(narrow, /模型 \(2\) ─+/);
+});
+
+test('a long models form shrinks its window instead of overflowing the pane', () => {
+  const width = 100;
+  const models = Array.from({length: 20}, (_value, index) => ({id: `m${index}`, model: `model-${index}`}));
+  const layout = render(formSurface(models), {rows: 22, view: {focusedPane: 'content', scroll: {}}});
+  const right = rightPane(layout);
+
+  assertSplitColumnsAligned(layout, width);
+  assert.match(right, /模型 \(20\) ─+/);
+  assert.match(right, /更多/);
+  // 焦点在首条配置项时，窗口仍从连接信息开始，不因收缩而丢掉标题。
+  assert.match(right, /连接信息 ─+/);
+  assert.match(right, /Provider 类型/);
 });
 
 test('model page action rows use action and danger colors', () => {
@@ -306,9 +456,10 @@ test('tools and appearance pages render toggles and a theme preview', () => {
     activeTab: 'tools',
     tabs: TABS,
     state: {
-      draft: {disabledTools: ['bash']},
+      draft: {disabledTools: ['edit_file']},
       items: [
         {names: ['read_files'], label: 'read_files', description: '读取文件', available: true},
+        {names: ['edit_file'], label: 'edit_file', description: '替换文件内容', available: true},
         {names: ['run_bash_command'], label: 'bash', description: '运行命令', available: true}
       ],
       initialDraftFingerprint: '',
@@ -317,6 +468,12 @@ test('tools and appearance pages render toggles and a theme preview', () => {
   });
   assert.match(tools.lines.map(stripAnsi).join('\n'), /主 Agent 工具/);
   assert.match(tools.lines.map(stripAnsi).join('\n'), /● read_files/);
+  // 开关圆点与 /skills、/mcp 同一套标记色，且不与标签共用同一个渲染 token。
+  const footerTheme = resolveFooterTheme(theme);
+  const enabledRow = tools.lines.find((line) => stripAnsi(line).includes(' read_files'));
+  assert.ok(enabledRow.includes(tokenText(footerTheme, 'success', '●')), enabledRow);
+  const disabledRow = tools.lines.find((line) => stripAnsi(line).includes(' edit_file'));
+  assert.ok(disabledRow.includes(tokenText(footerTheme, 'off', '○')), disabledRow);
 
   const appearance = render({
     kind: 'config',
@@ -359,25 +516,29 @@ test('tools and appearance pages render toggles and a theme preview', () => {
   assert.doesNotMatch(hiddenStatusText, /echo_tui/);
 });
 
-test('the sandbox subpage renders its rows and the discard page centers the options', () => {
-  const sandbox = render({
-    kind: 'config',
-    view: 'sandbox',
-    activeTab: 'general',
-    tabs: TABS,
-    state: {draft: {mode: 'read-only', network: false, extraWritablePaths: ['/tmp/a']}, initialDraftFingerprint: '', selectedIndex: 0}
-  });
+test('the sandbox group renders on the general page and the discard page centers the options', () => {
+  const state = attachSandboxDraft(
+    createInitialGeneralConfigState(DEFAULT_APP_SETTINGS),
+    {mode: 'read-only', network: false, extraWritablePaths: ['/tmp/a']}
+  );
+  state.selectedIndex = getFullscreenGeneralRowIds(state).indexOf('sandbox:mode');
+  const sandbox = render({kind: 'config', view: 'general', activeTab: 'general', tabs: TABS, state});
   assert.match(sandbox.lines.map(stripAnsi).join('\n'), /沙箱档位\s+只读/);
-  assert.match(sandbox.lines.map(stripAnsi).join('\n'), /保存沙箱设置/);
-  assert.ok(sandbox.lines.join('\n').includes(tokenText(resolveFooterTheme(theme), 'danger', '  ↳ /tmp/a')));
+  assert.match(sandbox.lines.map(stripAnsi).join('\n'), /↳ \/tmp\/a/);
+  assert.match(sandbox.lines.map(stripAnsi).join('\n'), /\+ 添加可写目录/);
+  // 目录行是可删除动作，保留 danger 色，避免与普通「打开」行动作混淆。
+  const pathLine = sandbox.lines.find((line) => stripAnsi(line).includes('↳ /tmp/a'));
+  assert.ok(pathLine.includes(tokenText(resolveFooterTheme(theme), 'danger', '↳ /tmp/a')));
 
-  const discard = render({kind: 'config', view: 'discardConfirm', activeTab: 'general', tabs: TABS, dirtyTabs: ['常规', '沙箱'], selectedIndex: 0});
+  const discard = render({kind: 'config', view: 'discardConfirm', activeTab: 'general', tabs: TABS, dirtyTabs: ['常规'], selectedIndex: 0});
   assert.match(discard.lines.map(stripAnsi).join('\n'), /放弃未保存的更改/);
   assert.match(discard.lines.map(stripAnsi).join('\n'), /继续编辑/);
   assert.ok(discard.lines.join('\n').includes(tokenText(resolveFooterTheme(theme), 'danger', '放弃并关闭')));
+  // 确认页从主体第一行开始，不再垂直居中。
+  assert.equal(stripAnsi(discard.lines[4]).trim(), '放弃未保存的更改？');
 });
 
-test('system prompt and status line subpages render as full pages', () => {
+test('system prompt subpages render as full pages', () => {
   const menu = render({
     kind: 'config',
     view: 'systemPrompt',
@@ -408,18 +569,6 @@ test('system prompt and status line subpages render as full pages', () => {
   assert.match(read.lines.map(stripAnsi).join('\n'), /只读 · 项目 SYSTEM\.md/);
   assert.match(read.lines.map(stripAnsi).join('\n'), /1 │ 第 1 行提示词/);
 
-  const statusLine = render({
-    kind: 'config',
-    view: 'statusLine',
-    activeTab: 'general',
-    tabs: TABS,
-    state: {selectedIndex: 0},
-    segments: {approval: true, contextUsage: true, dir: false, effort: true, model: true, rate: true, title: true}
-  });
-  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /状态栏显示项/);
-  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /全部工具已授权\s+开/);
-  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /目录\s+关/);
-  assert.match(statusLine.lines.map(stripAnsi).join('\n'), /保存常规设置/);
 });
 
 test('system prompt read metrics and page share the same geometry', () => {
@@ -489,6 +638,112 @@ test('the fullscreen frame hands the whole screen to config', () => {
   });
 
   assert.equal(layout.windowRows, 0);
-  assert.equal(layout.footer.lines.length, 20);
-  assert.deepEqual(composeFullscreenFrame([], layout), layout.footer.lines);
+  assert.equal(layout.footer.lines.length, layout.rows - 1);
+  assert.deepEqual(composeFullscreenFrame([], layout), [...layout.tabBarLines, ...layout.footer.lines]);
+});
+
+test('获取到的模型列表超出可视区时窗口跟随焦点，而不是让焦点条走出画面', () => {
+  const models = Array.from({length: 40}, (_value, index) => ({id: `model-${index}`}));
+  const createSurface = (selectedIndex) => ({
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [],
+    state: {
+      draft: {
+        providers: [{id: 'p', label: 'P', preset: 'openai-chat-compatible-api', apiKey: 'key', models: []}],
+        selectedModelId: '',
+        rootConfig: {}
+      },
+      editBuffer: '',
+      editReplacePending: false,
+      formIndex: 0,
+      headerDetailIndex: 0,
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'modelList',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      modelList: {models, requestId: 1, selectedIndex, status: 'ready'},
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  });
+
+  // 24 行终端下详情栏只有 12 行：选中第 40 个模型时窗口必须整体下移。
+  const text = render(createSurface(models.length - 1)).lines.map(stripAnsi).join('\n');
+  assert.match(text, /▌ model-39/);
+  assert.match(text, /更多/);
+  // 顶部已被窗口裁掉的模型不再出现在画面上。
+  assert.doesNotMatch(text, /model-0\b/);
+});
+
+test('可编辑行在编辑态显示输入缓冲，而不是停留在落库值', () => {
+  const modelSurface = (editTarget, editBuffer) => ({
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [],
+    state: {
+      draft: {
+        providers: [{id: 'p', label: 'P', preset: 'openai-chat-compatible-api', apiKey: 'key', models: [{id: 'm', model: 'gpt-chat', contextWindow: 200000}]}],
+        selectedModelId: 'm',
+        rootConfig: {}
+      },
+      editBuffer,
+      editReplacePending: false,
+      editTarget,
+      formIndex: 0,
+      headerDetailIndex: 0,
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'modelDetail',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  });
+  const headerSurface = (editTarget, editBuffer) => ({
+    kind: 'config',
+    view: 'models',
+    activeTab: 'models',
+    tabs: TABS,
+    rows: [],
+    state: {
+      draft: {
+        providers: [{id: 'p', label: 'P', preset: 'openai-chat-compatible-api', apiKey: 'key', models: [], headers: {'X-Trace': 'secret'}}],
+        selectedModelId: '',
+        rootConfig: {}
+      },
+      editBuffer,
+      editReplacePending: false,
+      editTarget,
+      formIndex: 0,
+      headerDetailIndex: 1,
+      headerEditor: {name: 'X-Trace', value: 'secret', originalName: 'X-Trace', isNew: false},
+      headerIndex: 0,
+      initialDraftFingerprint: '',
+      mode: 'headerDetail',
+      modelDetailIndex: 0,
+      modelIndex: 0,
+      presetIndex: 0,
+      providerIndex: 0
+    }
+  });
+  const text = (surface) => render(surface, {rows: 26, view: {focusedPane: 'content', scroll: {}}}).lines.map(stripAnsi).join('\n');
+
+  // Context window：未编辑时是千分位数字，按 Enter 后显示输入缓冲。
+  assert.match(text(modelSurface(undefined, '')), /Context window\s+200,000/u);
+  assert.match(text(modelSurface({kind: 'contextWindow'}, '8192')), /Context window\s+8192█/u);
+  // Model API ID 同样跟着 buffer 走。
+  assert.match(text(modelSurface({kind: 'modelName'}, 'new-id')), /Model API ID\s+new-id█/u);
+
+  // Header 的名称直接显示，值在编辑时只打点。
+  assert.match(text(headerSurface({kind: 'headerName'}, 'X-Renamed')), /名称\s+X-Renamed█/u);
+  const valueEdit = text(headerSurface({kind: 'headerValue'}, 'abc'));
+  assert.match(valueEdit, /值\s+•••█/u);
+  assert.doesNotMatch(valueEdit, /abc/u);
 });

@@ -156,7 +156,7 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
         ...(config.reasoningEffort ? {reasoningEffort: config.reasoningEffort} : {}),
         ...(config.reasoningSummary ? {reasoningSummary: config.reasoningSummary} : {})
       },
-      observationScope: {conversationKind, interactionMode},
+      observationScope: {conversationKind, cwd: runCwd, interactionMode},
       toolPolicy,
       readonlyBashSandboxed: toolPolicy === 'readonly' && bashSandboxEffective,
       // 收紧派生只发生在 default 工具策略的 plan 运行,因此该分层事实也只在同样的组合下成立。
@@ -169,7 +169,8 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
   const runAgentLoop: RunAgent = async function runAgentLoop(session: AgentSessionInput, callbacks: AgentCallbacks = {}): Promise<string> {
     let baseRecordIndex = session.baseRecordIndex ?? 0;
     // 工作目录在这次 run 内固定：它同时决定工具根、system prompt 目录与 usage 账本分区。
-    const runCwd = typeof cwd === 'function' ? cwd() : cwd;
+    // 会话输入里的快照优先——多标签下每个标签有自己的目录，进程级 getter 只是兜底。
+    const runCwd = session.cwd ?? (typeof cwd === 'function' ? cwd() : cwd);
     const cwdHash = createUsageCwdHash(runCwd);
     const initialActiveStart = Math.max(0, (session.compaction?.activeStartIndex ?? baseRecordIndex) - baseRecordIndex);
     // 默认保留调用方输入，但不让运行闭包继续持有其完整 records；转移的独立快照只保留唯一记录区。

@@ -2146,6 +2146,7 @@ test('createAgentLoopRuntime emits tool lifecycle hooks without changing continu
       event: 'tool_call_start',
       payload: {
         conversationKind: 'primary',
+        cwd: TEST_CWD,
         interactionMode: 'normal',
         toolCallId: 'call-1',
         toolName: 'missing_tool',
@@ -2156,6 +2157,7 @@ test('createAgentLoopRuntime emits tool lifecycle hooks without changing continu
       event: 'tool_call_end',
       payload: {
         conversationKind: 'primary',
+        cwd: TEST_CWD,
         interactionMode: 'normal',
         toolCallId: 'call-1',
         toolName: 'missing_tool',

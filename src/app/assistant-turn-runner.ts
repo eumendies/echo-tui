@@ -8,9 +8,9 @@ import type {ToolApprovalRequest, ToolCall, ToolResultAttachment} from '../types
 import type {SubagentTranscriptRecord, TranscriptRecord, UserTranscriptMetadata} from '../types/transcript';
 import type {AppContext} from './state/app-context';
 import type {SessionTitleGenerator} from './session-title-generator';
-import type {ToolApprovalPrompt} from './modal/tool-approval-prompt';
+import type {ToolApprovalPrompt} from './ui-controller/tool-approval-prompt';
 import type {ToolApprovalReviewer} from './tool-approval/resolver';
-import type {UserQuestionPrompt} from './modal/user-question-prompt';
+import type {UserQuestionPrompt} from './ui-controller/user-question-prompt';
 import type {TransientNotice} from '../types/notice';
 
 type AssistantTurnRunnerInput = {
@@ -40,7 +40,10 @@ type AssistantTurnRunnerInput = {
  * 驱动一次普通 assistant turn，把 agent callback 翻译为 app 状态变化和 transcript 追加。
  * 调用方负责提交前路由；本模块只处理 user record 之后的模型响应生命周期。
  */
-async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> {
+/** 一轮主会话工作的收尾结论；用于给非活动标签发一次跨标签反馈。 */
+type AssistantTurnOutcome = 'completed' | 'failed' | 'interrupted';
+
+async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<AssistantTurnOutcome> {
   const {
     appContext,
     runAgent,
@@ -75,11 +78,12 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
   const messagePolicy = userConfigSnapshot.getAppSettings().activeTurnMessagePolicy ?? 'pending';
   const turn = appContext.beginAssistantTurn(modelProfileIdOverride, reasoningEffortOverride, messagePolicy);
   const steeringInput = messagePolicy === 'steer' ? appContext.pendingMessageContext.createSteeringInputPort(turn.id) : undefined;
-  const cancelQuestionOnAbort = () => {
+  const cancelPromptsOnAbort = () => {
     // 父 turn 结束时一次结算当前与排队请求，避免过期来源在下一轮重新打开 surface。
     userQuestion.cancelAllRequests('User question was interrupted because the assistant turn ended.');
+    toolApproval.cancelAllPending();
   };
-  turn.abortSignal.addEventListener('abort', cancelQuestionOnAbort, {once: true});
+  turn.abortSignal.addEventListener('abort', cancelPromptsOnAbort, {once: true});
   const turnUserRecordIndex = appContext.transcriptContext.getRecordCount() - 1;
   const isCurrentTurn = () => appContext.turnContext.isCurrentAssistantTurn(turn);
   startSessionTitleGeneration(input, appContext, userRecord, turnUserRecordIndex, userConfigSnapshot);
@@ -121,6 +125,9 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
     })]);
   }
   observation.assistantTurnStarted({scope: observationScope, userText, recordCount: appContext.transcriptContext.getRecordCount()});
+
+  // 默认按「被打断」收尾：只有真的走到完成或失败分支才改写，被新 turn 取代的旧 run 因此不会被报成完成。
+  let outcome: AssistantTurnOutcome = 'interrupted';
 
   try {
     const session = appContext.getAgentSession({modelProfileIdOverride, reasoningEffortOverride}, userConfigSnapshot, toolPolicy);
@@ -346,6 +353,7 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
           return;
         }
 
+        outcome = 'completed';
         appContext.turnContext.stopSpinner();
         const assistant = appContext.turnContext.finishAssistantTurn(finalText);
 
@@ -360,7 +368,7 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
 
   } catch (error: unknown) {
     if (!isCurrentTurn()) {
-      return;
+      return outcome;
     }
 
     appContext.turnContext.stopSpinner();
@@ -375,15 +383,17 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
     }
 
     if (isAbortError(error) || turn.abortSignal.aborted) {
+      outcome = 'interrupted';
       renderRecords([appContext.turnContext.cancelAssistantTurn()]);
       observation.assistantTurnCancelled({scope: observationScope});
     } else {
+      outcome = 'failed';
       renderRecords([appContext.turnContext.failAssistantTurn(error)]);
       observation.assistantTurnFailed({scope: observationScope, error});
     }
   } finally {
     appContext.pendingMessageContext.finishTurn(turn.id);
-    turn.abortSignal.removeEventListener('abort', cancelQuestionOnAbort);
+    turn.abortSignal.removeEventListener('abort', cancelPromptsOnAbort);
     const wasCurrentTurn = isCurrentTurn();
 
     if (wasCurrentTurn) {
@@ -401,6 +411,8 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<void> 
       render();
     }
   }
+
+  return outcome;
 }
 
 /**
@@ -462,3 +474,5 @@ function startSessionTitleGeneration(
 export {
   runAssistantTurn
 };
+
+export type {AssistantTurnOutcome};
