@@ -14,7 +14,8 @@ const HELP_SURFACE: InfoCommandSurface = {
     '会话：/cd <path> 切换目录并把当前会话迁移过去',
     '工作流：/init 生成或评审当前指令文件 · /review 审查当前代码变更',
     '旁路：/btw [问题] 打开临时只读多轮会话 · Esc 丢弃并返回主会话',
-    'Skills：/<skill-name> [arguments] 调用已启用 skill'
+    'Skills：/<skill-name> [arguments] 调用已启用 skill',
+    '预设：/prompts 管理预设提示词 · /<name> [补充说明] 发送正文'
   ]
 };
 

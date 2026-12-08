@@ -198,6 +198,11 @@ const SURFACE_GOLDEN = {
     80: '5a69e1b8e2b349310ecba2d83c3d3f0e7588797a',
     120: '414f0b5e676501a32a03c4978af364b6f8d34594',
   },
+  'prompts': {
+    48: 'c585ee8cc800bb3e46a694bf66a5c0e30f71f052',
+    80: '0d860c63dbaa1bc235daa884072bff7cedf4e077',
+    120: '3f9411a3646141975ae7db41d7b083bb91852fec',
+  },
   'resume': {
     48: '5307bbc7d6bd56bfe84d0ec7db88a682f7e715f6',
     80: '68440fd675d5b1f31fd99c12d6d635dfea6b0a75',

@@ -8,6 +8,7 @@ import {createHooksCommandPort} from './hooks-command-port';
 import {createMcpCommandPort} from './mcp-command-port';
 import {createMemoryCommandPort} from './memory-command-port';
 import {createModelCommandPorts} from './model-command-ports';
+import {createPromptsCommandPort} from './prompts-command-port';
 import {createSettingsCommandPorts} from './settings-command-ports';
 import {createSkillsCommandPort} from './skills-command-port';
 import {createStatusCommandPorts, createStatusSnapshot} from './status-command-ports';
@@ -84,6 +85,7 @@ function createCommandHost(options: CommandHostOptions): CommandHostApp {
     model: modelPorts.model,
     config: configPorts,
     skills: createSkillsCommandPort({cwd, clearContextUsage: () => appContext.clearContextUsage()}),
+    prompts: createPromptsCommandPort(),
     mcp: createMcpCommandPort({appContext, mcpManager, render, userConfigContext}),
     memory: createMemoryCommandPort(cwd),
     agents: createAgentsCommandPort({

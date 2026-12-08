@@ -15,7 +15,7 @@ This repository is a Node.js terminal TUI prototype with a real LLM adapter.
 - `src/mcp/`: MCP client, manager, and provider-neutral tool adapter.
 - `src/hooks/`: lifecycle hook configuration, dispatching, and subprocess execution.
 - `src/debug/`: optional debug context and redacted runtime diagnostics.
-- `src/persistence/`: cwd-partitioned transcript session storage.
+- `src/persistence/`: cwd-partitioned transcript session storage, per-session sidecars, usage records, and user prompt presets.
 - `src/input/`: key parsing, input event types, and composer state.
 - `src/render/`: transcript blocks, Markdown/table/code projection, tool rendering, footer/status-line redraw logic, and layout helpers.
 - `src/terminal/`: ANSI helpers and TTY raw-mode setup/cleanup.

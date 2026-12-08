@@ -8,6 +8,7 @@ import type {
   InfoCommandSurface,
   McpCommandSurface,
   MemoryCommandSurface,
+  PromptsCommandSurface,
   ResumeCommandSurface,
   SkillsCommandSurface,
   StatusCommandSurface,
@@ -79,6 +80,8 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
       return tasksHint(surface, context.width);
     case 'skills':
       return skillsHint(surface, context.width);
+    case 'prompts':
+      return promptsHint(surface, context.width);
     case 'status':
       return statusHint(surface);
     case 'usage':
@@ -353,6 +356,35 @@ function skillsHint(surface: SkillsCommandSurface, width = Number.POSITIVE_INFIN
   ];
 
   return candidates.find((hint) => displayWidth(hint) <= width) ?? 'Esc 取消';
+}
+
+/**
+ * status 面板：Tab 切页；详情页与 fullscreen 概览页都可滚动。
+ */
+function promptsHint(surface: PromptsCommandSurface, width = Number.POSITIVE_INFINITY): string {
+  if (surface.mode === 'list') {
+    const candidates = ['↑/↓ 选择 · Enter 打开 · Esc 关闭', '↑/↓ 选择 · Enter 打开 · Esc', 'Enter 打开 · Esc'];
+    return candidates.find((hint) => displayWidth(hint) <= width) ?? 'Esc';
+  }
+
+  if (surface.mode === 'deleteConfirm') {
+    const candidates = ['↑/↓ 选择 · Enter 确认 · Esc 返回', '↑/↓ 选择 · Enter 确认 · Esc', 'Enter · Esc'];
+    return candidates.find((hint) => displayWidth(hint) <= width) ?? 'Esc';
+  }
+
+  if (surface.draft?.editField) {
+    const candidates = [
+      ...(surface.draft.editField === 'body' ? [['Ctrl+J', '换行']] : []),
+      ['Enter', '应用'],
+      ['Esc', '取消编辑']
+    ];
+    const full = candidates.map(([name, label]) => `${name} ${label}`).join(' · ');
+    const short = candidates.map(([name]) => name).join(' · ');
+    return [full, short, 'Esc'].find((hint) => displayWidth(hint) <= width) ?? 'Esc';
+  }
+
+  const candidates = ['↑/↓ 选择 · Enter 编辑/激活 · Esc 返回', '↑/↓ 选择 · Enter 激活 · Esc', 'Enter · Esc'];
+  return candidates.find((hint) => displayWidth(hint) <= width) ?? 'Esc';
 }
 
 /**
