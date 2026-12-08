@@ -16,7 +16,6 @@ function createHarness(options = {}) {
   let risk = options.risk || null;
   let hovered = null;
   const controller = createTabBarController({
-    getActiveIndex: () => items.findIndex((item) => item.active),
     getActiveTabId: () => items.find((item) => item.active)?.id || null,
     getCloseRisk: () => (risk ? { reason: risk } : null),
     getItems: () => items,
@@ -185,3 +184,75 @@ test('浮层高亮跟指针走：菜单行点亮该行，标签槽位的 hover �
     'cancel-close'
   );
 });
+
+test('标签快捷键：新建与顺序切换走同名鼠标动作', () => {
+  const { calls, controller, items } = createHarness();
+
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEW_TAB }), true);
+  assert.deepEqual(calls, ['create']);
+
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEXT_TAB }), true);
+  assert.deepEqual(calls, ['activate:tab-2']);
+
+  // 末位继续向后环绕到首位，首位向前环绕到末位。
+  items.forEach((item) => { item.active = item.id === 'tab-2'; });
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEXT_TAB }), true);
+  assert.deepEqual(calls, ['activate:tab-1']);
+
+  items.forEach((item) => { item.active = item.id === 'tab-1'; });
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.PREVIOUS_TAB }), true);
+  assert.deepEqual(calls, ['activate:tab-2']);
+});
+
+test('标签快捷键：单标签空转与直跳越界都只消费不动作', () => {
+  const single = createHarness({ items: [barItem('tab-1', { active: true })] });
+
+  assert.equal(single.controller.handleEvent({ type: INPUT_EVENTS.NEXT_TAB }), true);
+  assert.equal(single.controller.handleEvent({ type: INPUT_EVENTS.PREVIOUS_TAB }), true);
+  // 空转不请求重绘：空闲标签栏不该产生新帧。
+  assert.deepEqual(single.calls, []);
+
+  const { calls, controller } = createHarness();
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.SELECT_TAB, index: 2 }), true);
+  assert.deepEqual(calls, ['activate:tab-2']);
+
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.SELECT_TAB, index: 5 }), true);
+  assert.deepEqual(calls, []);
+});
+
+test('标签快捷键：列表打开时按点击语义执行并收起列表', () => {
+  const { calls, controller } = createHarness();
+
+  click(controller, { action: 'list' });
+  assert.equal(controller.getView().kind, 'tab-list');
+
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEXT_TAB }), true);
+  assert.deepEqual(calls, ['activate:tab-2']);
+  assert.equal(controller.getView(), null);
+
+  click(controller, { action: 'list' });
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEW_TAB }), true);
+  assert.deepEqual(calls, ['create']);
+  assert.equal(controller.getView(), null);
+});
+
+test('标签快捷键：关闭确认打开时不生效并继续下传', () => {
+  const { calls, controller } = createHarness({ risk: '有未发送草稿' });
+
+  click(controller, { action: 'close' });
+  assert.equal(controller.getView().kind, 'close-confirm');
+
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEW_TAB }), false);
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEXT_TAB }), false);
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.SELECT_TAB, index: 1 }), false);
+  assert.deepEqual(calls, []);
+  assert.equal(controller.getView().kind, 'close-confirm');
+});
+

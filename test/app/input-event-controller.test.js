@@ -101,6 +101,7 @@ function createHarness(overrides = {}) {
   ]);
   const controller = new InputEventController({
     exit: () => calls.push('exit'),
+    overlay: overrides.overlay,
     // 端口按标签提供：控制器只保存取值函数，标签切换不需要重建 key parser。
     ports: () => ({
       appContext,
@@ -235,6 +236,51 @@ test('InputEventController records the latest input timestamp for idle gating', 
 
   await harness.controller.handleChunk('\r');
   assert.ok(harness.controller.getLastInputAt() >= afterEvent);
+});
+
+test('InputEventController keeps tab shortcuts out of composer and interaction mode without a tab boundary', async () => {
+  const harness = createHarness();
+  const composer = harness.appContext.composerContext.composer;
+  const mode = harness.appContext.getInteractionMode();
+
+  await harness.controller.handleEvent({type: INPUT_EVENTS.NEW_TAB});
+  await harness.controller.handleEvent({type: INPUT_EVENTS.PREVIOUS_TAB});
+  await harness.controller.handleEvent({type: INPUT_EVENTS.NEXT_TAB});
+  await harness.controller.handleEvent({type: INPUT_EVENTS.SELECT_TAB, index: 2});
+
+  // 没有标签外壳的后端（inline / headless 输入路径）不该把标签键退化成 composer 编辑或模式切换。
+  assert.equal(composerOps.getText(composer), '');
+  assert.equal(harness.appContext.getInteractionMode(), mode);
+  assert.deepEqual(harness.calls, []);
+});
+
+test('InputEventController withholds overlay-consumed tab shortcuts from the session chain', async () => {
+  const consumed = [];
+  const harness = createHarness({
+    // 外壳级标签边界：只认标签快捷键，其余按键必须原样下传。
+    overlay: (event) => {
+      const isTabShortcut = event.type === INPUT_EVENTS.NEW_TAB
+        || event.type === INPUT_EVENTS.PREVIOUS_TAB
+        || event.type === INPUT_EVENTS.NEXT_TAB
+        || event.type === INPUT_EVENTS.SELECT_TAB;
+      if (isTabShortcut) consumed.push(event.type);
+      return isTabShortcut;
+    },
+    userQuestion: {
+      isActive: () => true,
+      handleEvent: () => harness.calls.push('question')
+    }
+  });
+
+  await harness.controller.handleEvent({type: INPUT_EVENTS.NEXT_TAB});
+  await harness.controller.handleEvent({type: INPUT_EVENTS.SELECT_TAB, index: 2});
+  assert.deepEqual(consumed, [INPUT_EVENTS.NEXT_TAB, INPUT_EVENTS.SELECT_TAB]);
+  // 高优先级 modal 仍然拿不到这些事件：外壳边界在 resolver 之前。
+  assert.deepEqual(harness.calls, []);
+
+  // 未消费的普通按键继续按既有优先级交给会话输入链。
+  await harness.controller.handleEvent({type: INPUT_EVENTS.TEXT, value: 'x'});
+  assert.deepEqual(harness.calls, ['question']);
 });
 
 test('InputEventController lets a modal consume Esc before an active BTW command session', () => {

@@ -82,8 +82,6 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
   const painter = createFullscreenFramePainter(output);
   const tabRegistry = new TabRegistry();
   const tabEntries = new Map<string, TabEntry>();
-  // 最近一帧的标签快照：标签栏控制器用它夹取滚轮焦点上界。
-  let frameItems: TabBarItem[] = [];
   // 已在等待确认的标签：只在「没在等 → 在等」时提醒一次，重复 tick 不重复通知。
   const waitingTabs = new Set<string>();
 
@@ -138,10 +136,10 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
   });
 
   const tabBarController = createTabBarController({
-    getActiveIndex: () => tabRegistry.list().findIndex((tab) => tab.id === tabRegistry.activeId()),
     getActiveTabId: () => tabRegistry.activeId(),
     getCloseRisk: (id) => closeRisk(id),
-    getItems: () => frameItems,
+    // 标签动作读实时投影：键盘入口不依赖上一帧，标签栏与动作两侧不会各说一套顺序。
+    getItems: () => projectTabItems(),
     getHoveredRegionId: () => pointerRouter.hoveredRegionKey(),
     onActivate: (id) => activateTab(id),
     onClose: (id) => closeTab(id),
@@ -153,7 +151,7 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
 
   const inputController = new InputEventController({
     exit,
-    // 标签浮层属于外壳：浮层打开时由它先消费 Esc，避免中断活动标签正在跑的请求。
+    // 标签快捷键与标签浮层属于外壳：在会话输入链之前消费，浮层的 Esc 不会落到活动标签的中断路径。
     overlay: (event) => tabBarController.handleEvent(event),
     pointer: pointerRouter,
     ports: () => activeRuntime().input
@@ -341,16 +339,16 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
   }
 
   /**
-   * 本帧的标签快照。
+   * 标签投影：身份与顺序来自外壳的标签集合，标题与运行状态每次从各自运行时现读。
    *
-   * 标题、运行状态、等待确认与 session 归属每帧从运行时现取，注册表只提供身份与未读标记，
-   * 因此这里不存在需要与运行时保持同步的第二份状态。
+   * 帧绘制与标签键盘动作共用这一次投影，因此键盘读到的顺序与身份永远是最新的；
+   * 注册表只提供身份与未读标记，不存在需要与运行时保持同步的第二份状态。
    */
-  function createTabFrame(): TabFrameRender {
+  function projectTabItems(): TabBarItem[] {
     const entries = [...tabEntries.values()];
     const emptyTotal = entries.filter((entry) => entry.runtime.appContext.transcriptContext.getRecordCount() === 0).length;
 
-    frameItems = entries.map((entry, index) => {
+    return entries.map((entry, index) => {
       const context = entry.runtime.appContext;
       const empty = context.transcriptContext.getRecordCount() === 0;
 
@@ -365,13 +363,17 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
         waiting: entry.runtime.isWaitingForUser()
       };
     });
+  }
 
+  /** 本帧的标签栏与标签浮层投影；条带内容与浮层候选来自同一份标签投影。 */
+  function createTabFrame(): TabFrameRender {
+    const items = projectTabItems();
     const hoveredRegionId = pointerRouter.hoveredRegionKey();
     const overlayState = tabBarController.getView();
 
     return {
       tabBar: {
-        items: frameItems,
+        items,
         shimmerStep: tabBarController.shimmerStep(),
         // 列表打开时入口保持强调态；这里只读快照，不额外持有开关状态。
         listOpen: overlayState?.kind === 'tab-list',
@@ -420,9 +422,9 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     return null;
   }
 
-  /** 标签标题：优先用最近一帧的标签栏快照，其次回退到会话标题。 */
+  /** 标签标题：优先用同一份标签投影里的标题，其次回退到会话标题。 */
   function tabTitle(id: string): string {
-    return frameItems.find((item) => item.id === id)?.title
+    return projectTabItems().find((item) => item.id === id)?.title
       ?? tabEntries.get(id)?.runtime.appContext.transcriptContext.getSessionTitle()
       ?? '标签';
   }

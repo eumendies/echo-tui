@@ -67,7 +67,7 @@ TUI SHALL 定义模式无关的 `UiController` 契约，由控制器本身提供
 - **THEN** 共同协议 SHALL NOT 要求复制标签条带状态或把标签条带变为会话级浮层
 
 ### Requirement: 控制器直接接入既有路由并保持优先级
-两种模式 SHALL 复用现有输入解析、`ActiveInputResolver`、指针注册和当前帧命中；共享提示、子 Agent 窗口与 fullscreen 会话键盘浮层 SHALL 直接作为消费者接入既有顺序，通知 SHALL NOT 接入键盘仲裁。系统 SHALL NOT 以 `withModal`、fullscreen 登记项或逐控制器转发对象重复映射共同协议；已有指针路由、winner 校验和需要的语义目标分发 SHALL 继续承担有效性边界。应用级标签浮层 SHALL 在会话输入链之前仅按既有规则处理 Esc，未消费的键 SHALL 进入当前会话。
+两种模式 SHALL 复用现有输入解析、`ActiveInputResolver`、指针注册和当前帧命中；共享提示、子 Agent 窗口与 fullscreen 会话键盘浮层 SHALL 直接作为消费者接入既有顺序，通知 SHALL NOT 接入键盘仲裁。系统 SHALL NOT 以 `withModal`、fullscreen 登记项或逐控制器转发对象重复映射共同协议；已有指针路由、winner 校验和需要的语义目标分发 SHALL 继续承担有效性边界。应用级标签输入边界 SHALL 在会话输入链之前处理 `Esc` 与标签快捷键，未消费的键 SHALL 进入当前会话。
 
 #### Scenario: 子 Agent 窗口直接接入输入链
 - **WHEN** 会话运行时构建输入仲裁链
@@ -88,6 +88,11 @@ TUI SHALL 定义模式无关的 `UiController` 契约，由控制器本身提供
 - **WHEN** 当前唯一有效的会话消费者处理一个按键并返回 `false`
 - **THEN** 系统 SHALL 按既有规则交给 composer fallback
 - **THEN** 系统 SHALL NOT 继续遍历并调用下一个较低优先级消费者
+
+#### Scenario: 标签快捷键由外壳消费
+- **WHEN** fullscreen 中应用级标签输入边界收到标签快捷键
+- **THEN** 该按键 SHALL 由应用外壳消费，SHALL NOT 进入 `ActiveInputResolver` 选出的会话消费者
+- **THEN** 应用外壳 SHALL 复用既有标签动作，SHALL NOT 为该快捷键引入第二套标签状态或独立控制器身份
 
 #### Scenario: 标签浮层遮住会话菜单
 - **WHEN** 标签浮层遮住一个仍打开的会话菜单
@@ -134,3 +139,4 @@ inline SHALL 使用共享控制器与自身 surface renderer，SHALL NOT 实例�
 - **WHEN** 用户启动一个有交互 surface 的 slash command
 - **THEN** 系统 SHALL 继续由 `CommandRuntime` 与对应 handler 处理其原有状态和交互
 - **THEN** 系统 SHALL NOT 为共同 UI 控制器协议把该 surface 改成 fullscreen popover
+

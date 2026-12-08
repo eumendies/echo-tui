@@ -4,7 +4,7 @@ export type InputEventType = (typeof INPUT_EVENTS)[keyof typeof INPUT_EVENTS];
 
 export type ControlInputEventType = Exclude<
   InputEventType,
-  typeof INPUT_EVENTS.TEXT | typeof INPUT_EVENTS.UNKNOWN | typeof INPUT_EVENTS.MOUSE | typeof INPUT_EVENTS.MOUSE_WHEEL | typeof INPUT_EVENTS.CURSOR_POSITION
+  typeof INPUT_EVENTS.TEXT | typeof INPUT_EVENTS.UNKNOWN | typeof INPUT_EVENTS.MOUSE | typeof INPUT_EVENTS.MOUSE_WHEEL | typeof INPUT_EVENTS.CURSOR_POSITION | typeof INPUT_EVENTS.SELECT_TAB
 >;
 
 export type TextInputEvent = {
@@ -20,6 +20,11 @@ export type UnknownInputEvent = {
 
 export type ControlInputEvent = {
   type: ControlInputEventType;
+};
+
+export type SelectTabInputEvent = {
+  type: typeof INPUT_EVENTS.SELECT_TAB; // 标签直跳：把 Alt+数字 翻译成「第 N 个标签」。
+  index: number; // 目标标签的 1-based 序号；越界判定属于外壳，parser 只负责取数。
 };
 
 export type MouseInputEvent = {
@@ -48,4 +53,4 @@ export type CursorPositionInputEvent = {
   row: number; // 终端屏幕 1-based 光标行坐标。
 };
 
-export type InputEvent = TextInputEvent | UnknownInputEvent | ControlInputEvent | MouseInputEvent | MouseWheelInputEvent | CursorPositionInputEvent;
+export type InputEvent = TextInputEvent | UnknownInputEvent | ControlInputEvent | SelectTabInputEvent | MouseInputEvent | MouseWheelInputEvent | CursorPositionInputEvent;

@@ -10,8 +10,8 @@ export type TranscriptAction = 'toggle_collapse' | 'copy_record' | 'select';
 /**
  * 标签栏与标签浮层的动作。
  *
- * v1 的标签操作只有鼠标：这些动作由标签栏的 pointer owner 翻译成标签生命周期事务，
- * 不产生任何专用键位。
+ * 这些动作由标签栏的 pointer owner 翻译成标签生命周期事务；标签键盘快捷键映射到同一组
+ * 动作（见 tab-bar-controller 的快捷键分派），因此不引入第二套标签语义。
  */
 export type TabPointerAction =
   | 'activate' // 激活某个标签。

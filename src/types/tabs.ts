@@ -23,7 +23,7 @@ export type TabBarRenderState = {
   hoveredRegionId?: string; // 当前 hover 的指针区域身份，与 footer 共用同一份回填。
 };
 
-/** 标签栏浮层：溢出列表与关闭确认；两者都只接受鼠标操作。 */
+/** 标签栏浮层：溢出列表与关闭确认；两者自身的焦点与选择只走鼠标，标签快捷键按同名动作执行。 */
 export type TabOverlayRenderState =
   | {
     kind: 'tab-list'; // 溢出列表：全部标签与当前标记。

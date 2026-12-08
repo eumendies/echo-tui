@@ -1,9 +1,9 @@
 import { INPUT_EVENTS } from './event-types';
-import type { ControlInputEventType, InputEvent, MouseInputEvent, MouseWheelInputEvent } from '../types/input';
+import type { ControlInputEvent, ControlInputEventType, InputEvent, MouseInputEvent, MouseWheelInputEvent, SelectTabInputEvent } from '../types/input';
 
 type SequenceMatch = {
-  sequence: string;
-  type: ControlInputEventType;
+  sequence: string; // 命中的原始字节序列。
+  event: ControlInputEvent | SelectTabInputEvent; // 表内只有无参控制事件与带目标序号的标签直跳。
 };
 
 type KeyParser = {
@@ -27,6 +27,9 @@ const KEY_SEQUENCES = new Map<string, ControlInputEventType>([
   ['\x0b', INPUT_EVENTS.DELETE_TO_LINE_END], // Ctrl+K
   ['\x17', INPUT_EVENTS.DELETE_PREVIOUS_WORD], // Ctrl+W
   ['\x0f', INPUT_EVENTS.OPEN_SUBAGENT_VIEW], // Ctrl+O
+  ['\x14', INPUT_EVENTS.NEW_TAB], // Ctrl+T
+  ['\x10', INPUT_EVENTS.PREVIOUS_TAB], // Ctrl+P
+  ['\x0e', INPUT_EVENTS.NEXT_TAB], // Ctrl+N
   ['\x1b[A', INPUT_EVENTS.MOVE_UP], // Up Arrow
   ['\x1bOA', INPUT_EVENTS.MOVE_UP], // Up Arrow (application mode)
   ['\x1b[B', INPUT_EVENTS.MOVE_DOWN], // Down Arrow
@@ -67,10 +70,25 @@ const KEY_SEQUENCES = new Map<string, ControlInputEventType>([
   ['\n', INPUT_EVENTS.INSERT_NEWLINE] // Ctrl+J / Line Feed
 ]);
 
-// 按照长度进行排序，先匹配长序列。
-const ORDERED_KEY_SEQUENCES = Array.from(KEY_SEQUENCES.entries()).sort(
-  (left, right) => right[0].length - left[0].length
-);
+// 标签直跳：`Alt+1..9` 的 ESC 前缀序列，值即目标标签的 1-based 序号。
+// 只注册整串，裸数字仍由 parseCharacter 当作普通文本；未启用 Option-as-Meta 的终端行为不变。
+const TAB_SELECT_SEQUENCES = new Map<string, number>([
+  ['\x1b1', 1],
+  ['\x1b2', 2],
+  ['\x1b3', 3],
+  ['\x1b4', 4],
+  ['\x1b5', 5],
+  ['\x1b6', 6],
+  ['\x1b7', 7],
+  ['\x1b8', 8],
+  ['\x1b9', 9]
+]);
+
+// 按照长度进行排序，先匹配长序列；两张表合并成一张有序表，带参事件在这里成形，app 层不接触字节。
+const ORDERED_KEY_SEQUENCES: readonly SequenceMatch[] = [
+  ...Array.from(KEY_SEQUENCES, ([sequence, type]) => ({ sequence, event: { type } })),
+  ...Array.from(TAB_SELECT_SEQUENCES, ([sequence, index]) => ({ sequence, event: { type: INPUT_EVENTS.SELECT_TAB, index } }))
+].sort((left, right) => right.sequence.length - left.sequence.length);
 
 /**
  * 创建跨 stdin chunk 保持状态的按键解析器；运行时使用它避免 bracketed paste 被拆包后误触发提交。
@@ -208,7 +226,8 @@ export function parseKeyChunk(chunk: string | Buffer): InputEvent[] {
     const matched = findSequenceAt(text, index);
 
     if (matched) {
-      events.push({ type: matched.type });
+      // 表内事件是共享模板：命中时复制一份，避免调用方就地改写污染整张表。
+      events.push({ ...matched.event });
       index += matched.sequence.length;
       continue;
     }
@@ -422,9 +441,9 @@ function findSequenceAt(text: string, index: number): SequenceMatch | null {
   // 先匹配长序列，避免 "\x1b[3~" 被短前缀提前吞掉。
   // 只匹配多字节序列：裸 ESC 在表里长度为 1，优先匹配会抢走 "\x1b[12;40R" 一类终端报告的首字节，
   // 让 CPR 与 SGR 鼠标退化成逐字符文本。单字节控制键由 parseCharacter 查同一张表兜底，语义不变。
-  for (const [sequence, type] of ORDERED_KEY_SEQUENCES) {
-    if (sequence.length > 1 && text.startsWith(sequence, index)) {
-      return { sequence, type };
+  for (const match of ORDERED_KEY_SEQUENCES) {
+    if (match.sequence.length > 1 && text.startsWith(match.sequence, index)) {
+      return match;
     }
   }
 

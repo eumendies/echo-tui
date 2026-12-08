@@ -30,7 +30,7 @@ type InputPorts = {
 
 type InputEventControllerOptions = {
   exit(): void; // 执行 app 退出与终端清理；退出属于进程语义，不随标签切换。
-  overlay?: (event: InputEvent) => boolean; // 外壳级浮层（标签列表、关闭确认）优先消费；返回 true 表示已处理。
+  overlay?: (event: InputEvent) => boolean; // 外壳级标签边界（标签快捷键、标签浮层）优先消费；返回 true 表示已处理。
   pointer?: Pick<PointerRouter, 'handleEvent'>; // 指针命中与 CPR 的临时路由。
   ports: () => InputPorts; // 当前活动标签的输入端口；每次事件现读，标签切换无需重建控制器。
 };
@@ -109,7 +109,7 @@ class InputEventController {
       return undefined;
     }
 
-    // 标签浮层属于外壳：它先拿到 Esc，避免浮层打开时中断活动标签正在跑的请求。
+    // 标签快捷键与标签浮层属于外壳：先于会话输入链消费，浮层的 Esc 不会中断活动标签正在跑的请求。
     if (this.overlay?.(event)) {
       return undefined;
     }

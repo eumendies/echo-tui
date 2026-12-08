@@ -4,6 +4,32 @@ const assert = require('node:assert/strict');
 const { INPUT_EVENTS } = require('../../src/input/event-types');
 const { createKeyParser, parseKeyChunk } = require('../../src/input/key-parser');
 
+test('parseKeyChunk parses tab shortcuts as semantic events', () => {
+  assert.deepEqual(parseKeyChunk('\x14\x10\x0e'), [
+    {type: INPUT_EVENTS.NEW_TAB},
+    {type: INPUT_EVENTS.PREVIOUS_TAB},
+    {type: INPUT_EVENTS.NEXT_TAB}
+  ]);
+});
+
+test('parseKeyChunk parses Alt+digit as indexed tab selection next to bare digits', () => {
+  // 只匹配 ESC 前缀整串：紧随其后的裸数字仍是普通文本。
+  assert.deepEqual(parseKeyChunk('\x1b11\x1b9'), [
+    {type: INPUT_EVENTS.SELECT_TAB, index: 1},
+    {type: INPUT_EVENTS.TEXT, value: '1'},
+    {type: INPUT_EVENTS.SELECT_TAB, index: 9}
+  ]);
+});
+
+test('createKeyParser merges a split Alt+digit prefix into one tab selection', () => {
+  const parser = createKeyParser();
+
+  assert.deepEqual(parser.parse('\x1b'), []);
+  assert.equal(parser.hasPendingEscape(), true);
+  assert.deepEqual(parser.parse('3'), [{type: INPUT_EVENTS.SELECT_TAB, index: 3}]);
+  assert.equal(parser.hasPendingEscape(), false);
+});
+
 test('parseKeyChunk parses text, tab, shift tab, submit, and backspace events from one chunk', () => {
   assert.deepEqual(parseKeyChunk('ab\t\x1b[Z\r\x7f'), [
     { type: INPUT_EVENTS.TEXT, value: 'a' },

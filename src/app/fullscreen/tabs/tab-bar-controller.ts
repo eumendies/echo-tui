@@ -1,9 +1,10 @@
 /**
- * 标签栏交互控制器：把鼠标命中的语义目标翻译成标签生命周期动作。
+ * 标签栏交互控制器：把鼠标命中与标签快捷键翻译成标签生命周期动作。
  *
- * v1 的标签操作只有鼠标。本控制器唯一的键盘职责是「关闭自己打开的浮层」这一条
- * 模态取消语义：浮层打开时吞掉 `Esc`，避免它落到 composer 触发中断；
- * 其余按键照常交给活动标签，因此这里不声明任何标签快捷键。
+ * 键盘职责有两条：标签快捷键（新建、上一个、下一个、直跳）与「关闭自己打开的浮层」
+ * 这一条模态取消语义。快捷键不另建标签事务，而是复用同名鼠标动作，因此首尾环绕、
+ * 单标签空转、越界与浮层交互都不需要第二套规则。浮层打开时吞掉 `Esc`，避免它落到
+ * composer 触发中断；其余按键照常交给活动标签。
  */
 import { INPUT_EVENTS } from '../../../input/event-types';
 import { TAB_BAR_OWNER, parseTabHoverTarget } from '../../../input/tab-hover';
@@ -17,10 +18,9 @@ import type { UiController } from '../../ui-controller/ui-controller';
 type TabCloseRisk = { reason: string };
 
 type TabBarControllerOptions = {
-  getActiveIndex: () => number; // 活动标签下标；打开列表时把焦点放上去。
   getActiveTabId: () => string | null; // 活动标签身份；关闭按钮缺省作用于它。
   getCloseRisk: (id: string) => TabCloseRisk | null; // 关闭前判断草稿、运行、任务与等待提示。
-  getItems: () => TabBarItem[]; // 最近一帧的标签快照；滚轮用它夹取焦点上界。
+  getItems: () => TabBarItem[]; // 实时标签投影：顺序与身份供浮层、键盘环回与滚轮夹取共用。
   getHoveredRegionId: () => string | null; // 当前指针命中身份；浮层快照不另存 hover 状态。
   onActivate: (id: string) => void; // 激活标签；由外壳切换运行时与视图。
   onClose: (id: string) => void; // 执行关闭事务；确认已在前一步完成。
@@ -29,7 +29,7 @@ type TabBarControllerOptions = {
 };
 
 type TabBarController = Omit<UiController<TabOverlayRenderState>, 'handleEvent' | 'handlePointer' | 'handleWheel'> & {
-  handleEvent: (event: InputEvent) => boolean; // 只消费浮层打开时的 `Esc`。
+  handleEvent: (event: InputEvent) => boolean; // 消费标签快捷键与浮层打开时的 `Esc`。
   handlePointer: (target: PointerClickTarget, phase: 'hover' | 'activate') => void; // 点击与 hover。
   handleWheel: (target: PointerWheelTarget, direction: MouseWheelDirection) => void; // 列表内滚轮只移动焦点。
   shimmerStep: () => number; // 当前亮带步进，交给标签栏渲染。
@@ -50,7 +50,7 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
 
   function openList(): void {
     listOpen = true;
-    listIndex = Math.max(0, options.getActiveIndex());
+    listIndex = Math.max(0, options.getItems().findIndex((item) => item.active));
     options.onFrame();
   }
 
@@ -91,6 +91,65 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
     options.onFrame();
   }
 
+  /** 激活标签并收起自己打开的列表；键盘与点击共用这一条路径。 */
+  function activateTab(id: string): void {
+    listOpen = false;
+    options.onActivate(id);
+  }
+
+  /** 新建标签并收起自己打开的列表；与点击新建入口同义。 */
+  function createTab(): void {
+    listOpen = false;
+    options.onCreate();
+  }
+
+  /**
+   * 把标签快捷键翻译成同名鼠标动作。
+   *
+   * 返回 true 表示事件已属标签语义，包含「单标签无可切换目标」与「直跳越界」这类
+   * 消费但不动作的情况——它们不请求重绘，避免空闲时空转；返回 false 表示该事件
+   * 不是标签快捷键，仍需交给会话输入链。
+   */
+  function handleShortcut(event: InputEvent): boolean {
+    if (event.type === INPUT_EVENTS.NEW_TAB) {
+      createTab();
+      return true;
+    }
+
+    const items = options.getItems();
+
+    if (event.type === INPUT_EVENTS.SELECT_TAB) {
+      const target = items[event.index - 1];
+
+      if (target) {
+        activateTab(target.id);
+      }
+
+      return true;
+    }
+
+    let step: number;
+
+    if (event.type === INPUT_EVENTS.PREVIOUS_TAB) {
+      step = -1;
+    } else if (event.type === INPUT_EVENTS.NEXT_TAB) {
+      step = 1;
+    } else {
+      return false;
+    }
+
+    // 单标签没有可切换的目标：消费事件但不动作、也不重绘。
+    if (items.length < 2) {
+      return true;
+    }
+
+    // 顺序切换首尾相接：从活动标签出发按集合顺序环回，关闭过标签也不会留下空洞。
+    const active = items.findIndex((item) => item.active);
+    const next = ((active < 0 ? 0 : active) + step + items.length) % items.length;
+    activateTab(items[next].id);
+    return true;
+  }
+
   return {
     id: TAB_BAR_OWNER,
 
@@ -123,12 +182,18 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
     },
 
     handleEvent(event: InputEvent): boolean {
+      // 标签快捷键与浮层同属外壳级边界；关闭确认打开时它不生效，事件继续下传，
+      // 与鼠标在该状态下点击其它标签无效保持一致。
+      if (confirm === null && handleShortcut(event)) {
+        return true;
+      }
+
       if (confirm === null && !listOpen) {
         return false;
       }
 
       if (event.type !== INPUT_EVENTS.ESCAPE) {
-        // 除 Esc 外不占用任何键位：列表打开时仍可继续打字。
+        // 除 Esc 与标签快捷键外不占用任何键位：列表打开时仍可继续打字。
         return false;
       }
 
@@ -165,8 +230,7 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
 
       const activate = (): void => {
         if (target.id) {
-          listOpen = false;
-          options.onActivate(target.id);
+          activateTab(target.id);
         }
       };
       const actions: Record<TabPointerAction, () => void> = {
@@ -180,10 +244,7 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
             requestClose(id);
           }
         },
-        new: () => {
-          listOpen = false;
-          options.onCreate();
-        },
+        new: createTab,
         list: () => {
           if (listOpen) {
             dismissOverlay();
