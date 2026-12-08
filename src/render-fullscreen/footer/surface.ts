@@ -11,6 +11,7 @@ import {constrainLayoutTail} from '../../render/footer/window';
 import {renderFullscreenComposerSurface} from './composer-surface';
 import {CONTEXT_SURFACE_MAX_ROWS, renderFullscreenContextSurface} from './context-surface';
 import {renderFullscreenEffortSurface} from './effort-surface';
+import {renderDefaultChoiceSurface} from './choice-surface/default';
 import {renderPermissionSurface} from './choice-surface/permission';
 import {renderQuestionSurface} from './choice-surface/question';
 import {renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY} from './scroll-bottom-slot';
@@ -57,6 +58,21 @@ export function renderFullscreenFooterSurface(
     // 审批面板同属阻塞 modal：独占 footer 预算，不插入「回到底部」首行，也不叠加浮层。
     return {
       layout: renderPermissionSurface(
+        state.commandSurface,
+        state.width || 80,
+        options.footerBudget,
+        state.theme
+      ),
+      droppedHeadRows: 0,
+      allowOverlay: false
+    };
+  }
+
+  if (state.commandSurface?.kind === 'choice') {
+    // 默认 choice（启动更新提示、MCP 参数收集）同样是阻塞 modal：独占 footer 预算，
+    // 不插入「回到底部」首行，也不叠加浮层。呈现形态由后端决定，surface 数据不携带后端信息。
+    return {
+      layout: renderDefaultChoiceSurface(
         state.commandSurface,
         state.width || 80,
         options.footerBudget,

@@ -220,18 +220,26 @@ test('mouse wheel scrolls transcript while the question surface is active', () =
   assert.equal(calls.question, 0);
 });
 
-test('inline choice card and non-question choice surfaces stay on the card renderer', () => {
+test('inline keeps the card renderer and fullscreen default choice uses the wide surface', () => {
   const inlineWithVariant = renderChoiceSurface(createSurface(), 80);
   const inlineWithoutVariant = renderChoiceSurface({...createSurface(), variant: undefined}, 80);
   assert.deepEqual(inlineWithVariant.lines, inlineWithoutVariant.lines);
 
-  const approval = renderFullscreenFrameLayout(createState({
+  const plain = renderFullscreenFrameLayout(createState({
     kind: 'choice',
-    title: 'Tool approval',
+    title: '更新可用',
+    message: '发现新版本 v1.6.0（当前 v1.5.8）。',
+    messageTitle: '版本',
     optionsTitle: '操作',
-    options: [{label: 'Allow'}, {label: 'Deny'}],
-    focusedIndex: 0,
-    keymap: 'confirm'
+    options: [{label: '立即更新'}, {label: '稍后提醒'}, {label: '忽略此版本'}],
+    focusedIndex: 1,
+    keymap: 'snooze'
   }));
-  assert.match(stripAnsi(approval.footer.lines.join('\n')), /╭/u);
+  const text = stripAnsi(plain.footer.lines.join('\n'));
+  assert.doesNotMatch(text, /╭|╰/u);
+  assert.match(text, /更新可用/u);
+  assert.match(text, /▌ ● 稍后提醒/u);
+  assert.match(text, /Esc 稍后提醒/u);
+  // 默认 choice 是阻塞 modal：不占用 footer 首行「回到底部」槽位。
+  assert.equal(stripAnsi(plain.footer.lines[0]).trim(), '');
 });
