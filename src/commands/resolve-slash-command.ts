@@ -20,6 +20,8 @@ import { McpPromptCommandHandler } from './mcp-prompt-command-handler';
 import { MemoryCommandHandler } from './memory-command-handler';
 import { ModelCommandHandler } from './model-command-handler';
 import { ModeCommandHandler } from './mode-command-handler';
+import { PromptInvocationCommandHandler } from './prompt-invocation-command-handler';
+import { PromptsCommandHandler } from './prompts-command-handler';
 import { ResumeCommandHandler } from './resume-command-handler';
 import { ReferenceCommandHandler } from './reference-command-handler';
 import { SkillInvocationCommandHandler } from './skill-invocation-command-handler';
@@ -33,8 +35,10 @@ import { UsageCommandHandler } from './usage-command-handler';
  * 装配默认 slash command handlers；具体 app 能力由 CommandHost 在运行时提供。
  *
  */
-export function createDefaultSlashCommandHandlers(getAgentInstructionFileName?: () => AgentInstructionFileName, listMcpPrompts?: () => CommandMcpPromptInfo[]): MatchableCommandHandler[] {
-  return [
+export function createDefaultSlashCommandHandlers(getAgentInstructionFileName?: () => AgentInstructionFileName, listMcpPrompts?: () => CommandMcpPromptInfo[], listPromptNames?: () => readonly string[]): MatchableCommandHandler[] {
+  // 内置命令名要等全部 handler 装配完成才完整，因此先建空集合并用 getter 暴露给 /prompts。
+  const builtinCommandNames: string[] = [];
+  const handlers: MatchableCommandHandler[] = [
     new HelpCommandHandler(),
     new BtwCommandHandler(),
     new ConfigCommandHandler(),
@@ -59,11 +63,17 @@ export function createDefaultSlashCommandHandlers(getAgentInstructionFileName?: 
     new AgentsCommandHandler(),
     new HooksCommandHandler(),
     new SkillsCommandHandler(),
+    new PromptsCommandHandler(() => builtinCommandNames),
     ...createBuiltInAgentWorkflowHandlers(getAgentInstructionFileName),
     // prompt 命令必须排在 direct skill invocation fallback 之前,否则会被万能匹配吞掉。
     ...(listMcpPrompts ? [new McpPromptCommandHandler(listMcpPrompts)] : []),
+    // 预设调用同样必须排在 skill fallback 之前，否则 `/<preset>` 会被吞掉。
+    ...(listPromptNames ? [new PromptInvocationCommandHandler(listPromptNames)] : []),
     new SkillInvocationCommandHandler()
   ];
+
+  builtinCommandNames.push(...handlers.flatMap((handler) => handler.name ? [handler.name] : []));
+  return handlers;
 }
 
 /**

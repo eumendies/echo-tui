@@ -17,6 +17,7 @@ import { filePickerPageHasNotice, filePickerPagePreviewHeight } from '../../rend
 import { hooksPageBodyHeight } from './hooks-page';
 import { mcpPageBodyHeight } from './mcp-page';
 import { memoryPageBodyHeight } from './memory-page';
+import { promptsPageBodyHeight } from './prompts-page';
 import { skillsPageBodyHeight } from './skills-page';
 import { tasksPageBodyHeight } from './tasks-page';
 import { usagePageBodyHeight } from '../../render/footer/usage-surface/page-windows';
@@ -28,6 +29,7 @@ import { renderFilePickerPage } from './file-picker-page';
 import { renderHooksPage } from './hooks-page';
 import { renderMcpPage } from './mcp-page';
 import { renderMemoryPage } from './memory-page';
+import { renderPromptsPage } from './prompts-page';
 import { renderSkillsPage } from './skills-page';
 import { renderResumePage } from './resume-page';
 import { renderTasksPage } from './tasks-page';
@@ -44,7 +46,7 @@ export type RenderPageSurfaceOptions = {
   view?: SurfaceViewSnapshot; // 当前 command session 的视图态。
 };
 
-const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents', 'mcp', 'memory', 'skills', 'hooks', 'tasks']);
+const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents', 'mcp', 'memory', 'skills', 'prompts', 'hooks', 'tasks']);
 
 /** 是否已有整屏页面实现；供组合根推导页面预算与断言分派一致。 */
 export function isPageSurface(kind: CommandSurface['kind']): boolean {
@@ -115,6 +117,11 @@ export function pageSurfaceBodyHeight(surface: CommandSurface, rows: number): nu
     return memoryPageBodyHeight(surface, rows);
   }
 
+  if (surface.kind === 'prompts') {
+    // 列表层多出栏头与栏头下的空行；表单层把这些行还给字段与正文窗口。
+    return promptsPageBodyHeight(surface, rows);
+  }
+
   if (surface.kind === 'skills') {
     // 表格与预览同屏：主体高度只由页面外壳推导，与列表是否溢出无关。
     return skillsPageBodyHeight(rows);
@@ -180,6 +187,8 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
       return renderMcpPage(surface, renderOptions);
     case 'memory':
       return renderMemoryPage(surface, renderOptions);
+    case 'prompts':
+      return renderPromptsPage(surface, renderOptions);
     case 'skills':
       return renderSkillsPage(surface, renderOptions);
     case 'hooks':

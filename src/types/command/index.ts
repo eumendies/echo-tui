@@ -83,6 +83,7 @@ export type {
   CommandHostApp,
   CommandMcpPromptReadResult,
   CommandMcpSaveResult,
+  CommandPromptSubmissionResult,
   CommandReferencePrepareResult,
   CommandReferenceSubmissionOptions,
   CommandReferenceSubmissionResult,
@@ -151,6 +152,13 @@ export type {
   SkillsCommandActiveField,
   SkillsCommandSurface
 } from './model-skills-surface';
+
+export type {
+  CommandPromptEntry,
+  PromptsCommandDraft,
+  PromptsCommandMode,
+  PromptsCommandSurface
+} from './prompt-surface';
 
 export type {
   EffortCommandOption,

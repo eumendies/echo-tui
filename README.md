@@ -106,8 +106,10 @@ macOS 上 `Option` 即 `Alt`：iTerm2 与 Terminal.app 默认把 `Option+←/→
 | `/tasks` | 查看后台任务 |
 | `/mcp` `/hooks` `/skills` | `/mcp` 启停、编辑 MCP Server 配置并浏览其 tools/resources/prompts，管理 Hooks 和 Skills |
 | `/agents` | 查看和管理内置、用户级与项目级 Subagent |
+| `/prompts` | 查看、新建、编辑和删除预设提示词 |
 | `/init` `/review` | 初始化项目指令、审查当前 Git 改动 |
 | `/<skill-name> [args]` | 调用已启用的 Skill |
+| `/<preset-name> [补充说明]` | 发送一条预设提示词；补充说明以空行追加到正文末尾 |
 
 ### 上下文压缩与历史
 
@@ -174,6 +176,14 @@ Inspect only authentication-related code. Cite file paths and return prioritized
 - Server 在 `tools/list` 中声明 `readOnlyHint: true` 的工具按只读放行，调用时不请求审批；该注解由 Server 提供、属于不可信提示，只应连接你信任的 MCP Server。
 - 使用 `/hooks` 在回答、工具调用或上下文压缩等事件发生时运行本地命令 (比如使用terminal-notifier在完成回答、需要审批时发送通知)。
 - 使用 `/config` 的“外观”页面切换主题；自定义主题保存在 `~/.echo/theme.json`。
+
+### 预设提示词
+
+用 `/prompts` 维护自己的常用指令，保存在 `~/.echo/prompts.json`，可以直接手工编辑；与内置命令或当前 skill 重名会在保存时被拒绝。
+
+保存后输入 `/<preset-name>` 就能直接发送，命令后追加的补充说明会用空行拼在正文末尾，例如 `/pr-notes 这次只写风险和测试`。
+
+未知的 `/<name>` 不会被拦截：它和以前一样作为普通消息发给模型。
 
 ## 工具与授权
 

@@ -314,6 +314,44 @@ function createSurfaceFixtures() {
       })),
     }],
 
+    prompts: [{
+      kind: 'prompts',
+      title: '预设提示词',
+      mode: 'list',
+      prompts: Array.from({length: 10}, (_value, index) => ({
+        name: `preset-${index + 1}`,
+        description: `第 ${index + 1} 条预设的说明文本，会在安全宽度内截断`,
+        body: `第 ${index + 1} 条预设的正文。\n按「变更摘要」「测试」「风险」分节。`
+      })),
+      selectedIndex: 4,
+      confirmIndex: 0,
+    }, {
+      kind: 'prompts',
+      title: '编辑预设',
+      mode: 'edit',
+      prompts: [{name: 'preset-1', description: '生成 PR 说明', body: '第一行\n第二行'}],
+      selectedIndex: 0,
+      confirmIndex: 0,
+      editingName: 'preset-1',
+      draft: {
+        name: 'preset-1',
+        description: '生成 PR 说明',
+        body: '第一行',
+        focusIndex: 2,
+        cursor: 4,
+        editField: 'body',
+        editText: '第一行\n第二行'
+      },
+    }, {
+      kind: 'prompts',
+      title: '删除预设',
+      mode: 'deleteConfirm',
+      prompts: [{name: 'preset-1', description: '生成 PR 说明', body: '第一行'}],
+      selectedIndex: 0,
+      confirmIndex: 1,
+      editingName: 'preset-1',
+    }],
+
     'mcp-overview': [{
       kind: 'mcp',
       view: 'overview',

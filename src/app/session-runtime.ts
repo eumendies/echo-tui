@@ -317,7 +317,9 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
   });
   const defaultSlashCommandHandlers = createDefaultSlashCommandHandlers(
     () => userConfigContext.capture().getAppSettings().agentInstructionFileName,
-    () => commandHost.mcp.listPrompts()
+    () => commandHost.mcp.listPrompts(),
+    // 预设名用于精确 match：命中判断要有真实数据，否则会吞掉排在后面的 skill fallback。
+    () => commandHost.prompts.listDescriptors().map((descriptor) => descriptor.name)
   );
   // 命令覆盖只在模式装配里发生一次；执行、识别与 slash 建议读同一份结果，handler 不检查后端。
   const slashCommandHandlers = surfaces.selectCommandHandlers(defaultSlashCommandHandlers);
@@ -330,8 +332,9 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
   appContext.configureSlashSuggestions({
     commands: () => [
       ...createSlashCommandDescriptors(slashCommandHandlers),
-      ...commandHost.skills.listEnabledSkillDescriptors(),
-      ...commandHost.mcp.listPromptCommands()
+      ...commandHost.prompts.listDescriptors(),
+      ...commandHost.mcp.listPromptCommands(),
+      ...commandHost.skills.listEnabledSkillDescriptors()
     ]
       .filter((descriptor, index, descriptors) => descriptors.findIndex((item) => item.name === descriptor.name) === index),
     hasActiveCommandSession: () => commandRuntime.hasActiveSession(),

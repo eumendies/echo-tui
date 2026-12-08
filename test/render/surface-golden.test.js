@@ -33,6 +33,7 @@ const EXPECTED_SURFACE_KINDS = [
   'info',
   'mcp',
   'memory',
+  'prompts',
   'resume',
   'scale',
   'select',

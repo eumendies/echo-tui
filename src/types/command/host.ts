@@ -24,6 +24,7 @@ import type {CommandEffortInfoResult, CommandModelInfoResult, CommandSkillInfo} 
 import type {CommandCodexUsageResult, CommandDeepseekBalanceResult, CommandOpencodeUsageResult, CommandStatusSnapshot} from './status-surface';
 import type {CopyableMessageRecord, SlashCommandDescriptor} from './surface';
 import type {CommandViewPort} from './view';
+import type {UserPromptMutationResult, UserPromptReadResult, UserPromptSaveInput} from '../prompt';
 
 export type ClipboardWriteResult =
   | {ok: true}
@@ -74,6 +75,17 @@ export type CommandSelectModelResult = {
   ok: boolean;
   error?: string;
 };
+
+/**
+ * 预设调用组装结果。
+ *
+ * `text` 是交给 provider 的正文（可能已追加参数），`displayText` 由调用方提供，
+ * 因此这里不重复返回；`missing` 表示该名称当前没有对应预设，handler 据此回落到既有路由。
+ */
+export type CommandPromptSubmissionResult =
+  | {ok: true; metadata: UserTranscriptMetadata; text: string} // 已按预设正文与参数拼装完成。
+  | {ok: false; reason: 'missing'} // 名称当前没有对应预设；调用方应视为未命中命令。
+  | {ok: false; message: string; reason: 'failed'}; // 预设存储不可读，message 可直接展示。
 
 export type CommandSelectEffortResult = {
   ok: boolean;
@@ -267,6 +279,13 @@ export type CommandHostApp = {
     listSkills(): CommandSkillInfo[];
     listEnabledSkillDescriptors(): SlashCommandDescriptor[];
     saveSkillStates(skills: CommandSkillInfo[]): void;
+  };
+  prompts: {
+    list(): UserPromptReadResult; // 读取全部预设；文件缺失是空列表，结构无效是失败。
+    listDescriptors(): SlashCommandDescriptor[]; // slash 补全候选；读取失败时为空数组，不打断输入。
+    save(input: UserPromptSaveInput): UserPromptMutationResult; // 新增或改名保存；失败带字段用于定位焦点。
+    remove(name: string): UserPromptMutationResult; // 按名称删除并返回剩余列表。
+    createSubmission(name: string, argumentsText?: string): CommandPromptSubmissionResult; // 组装正文、参数追加与溯源 metadata。
   };
   mcp: {
     listServers(): CommandMcpServerInfo[];

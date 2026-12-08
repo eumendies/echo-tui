@@ -41,6 +41,10 @@ export type UserTranscriptMetadata = {
     name: string; // server 侧 prompt 名称。
     argumentsText?: string; // 用户在命令后传入的原始参数字符串。
   };
+  promptInvocation?: {
+    name: string; // 被调用的用户预设名称（不含前导 `/`）。
+    argumentsText?: string; // 追加到正文末尾的原始参数；未提供时缺省。
+  };
   conversationReference?: ConversationReferenceMetadata; // 标识该用户消息附加了一段历史会话引用。
 };
 

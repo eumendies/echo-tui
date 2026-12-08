@@ -26,6 +26,8 @@ const { ResumeCommandHandler } = require('../../src/commands/resume-command-hand
 const { ReferenceCommandHandler } = require('../../src/commands/reference-command-handler');
 const { SkillsCommandHandler } = require('../../src/commands/skills-command-handler');
 const { SkillInvocationCommandHandler } = require('../../src/commands/skill-invocation-command-handler');
+const {PromptInvocationCommandHandler} = require('../../src/commands/prompt-invocation-command-handler');
+const {PromptsCommandHandler} = require('../../src/commands/prompts-command-handler');
 const { StatusCommandHandler } = require('../../src/commands/status-command-handler');
 const { UndoCommandHandler } = require('../../src/commands/undo-command-handler');
 const { TasksCommandHandler } = require('../../src/commands/tasks-command-handler');
@@ -638,7 +640,7 @@ test('resolveSlashCommand asks handlers in order and returns the first match', (
 test('createDefaultSlashCommandHandlers wires handlers in order', () => {
   const handlers = createDefaultHandlersForTest();
 
-  assert.equal(handlers.length, 27);
+  assert.equal(handlers.length, 28);
   assert.equal(handlers.some((handler) => handler.name === 'skill'), false);
   assert.equal(handlers[0].name, 'help');
   assert.equal(handlers[1].name, 'btw');
@@ -663,9 +665,10 @@ test('createDefaultSlashCommandHandlers wires handlers in order', () => {
   assert.equal(handlers[21].name, 'agents');
   assert.equal(handlers[22].name, 'hooks');
   assert.equal(handlers[23].name, 'skills');
-  assert.equal(handlers[24].name, 'init');
-  assert.equal(handlers[25].name, 'review');
-  assert.equal(handlers[26].name, undefined);
+  assert.equal(handlers[24].name, 'prompts');
+  assert.equal(handlers[25].name, 'init');
+  assert.equal(handlers[26].name, 'review');
+  assert.equal(handlers[27].name, undefined);
   assert.equal(handlers[0] instanceof HelpCommandHandler, true);
   assert.equal(handlers[1] instanceof BtwCommandHandler, true);
   assert.equal(handlers[2] instanceof ConfigCommandHandler, true);
@@ -689,9 +692,27 @@ test('createDefaultSlashCommandHandlers wires handlers in order', () => {
   assert.equal(handlers[21] instanceof AgentsCommandHandler, true);
   assert.equal(handlers[22] instanceof HooksCommandHandler, true);
   assert.equal(handlers[23] instanceof SkillsCommandHandler, true);
-  assert.equal(handlers[24] instanceof AgentWorkflowCommandHandler, true);
+  assert.equal(handlers[24] instanceof PromptsCommandHandler, true);
   assert.equal(handlers[25] instanceof AgentWorkflowCommandHandler, true);
-  assert.equal(handlers[26] instanceof SkillInvocationCommandHandler, true);
+  assert.equal(handlers[26] instanceof AgentWorkflowCommandHandler, true);
+  assert.equal(handlers[27] instanceof SkillInvocationCommandHandler, true);
+});
+
+test('预设调用排在内置命令之后、skill fallback 之前', () => {
+  const prompts = ['pr-notes'];
+  const handlers = createDefaultSlashCommandHandlers(undefined, undefined, () => prompts);
+  const promptHandlerIndex = handlers.findIndex((handler) => handler instanceof PromptInvocationCommandHandler);
+  const skillHandlerIndex = handlers.findIndex((handler) => handler instanceof SkillInvocationCommandHandler);
+
+  assert.ok(promptHandlerIndex > 0);
+  assert.ok(promptHandlerIndex < skillHandlerIndex);
+  // 命中预设时由调用 handler 认领；名字不存在时仍落到 skill fallback，不吞掉其它路由。
+  assert.equal(resolveSlashCommand('/pr-notes 补充说明', handlers), handlers[promptHandlerIndex]);
+  assert.equal(resolveSlashCommand('/unknown', handlers), handlers[skillHandlerIndex]);
+  // 内置命令永远优先于同名预设。
+  assert.equal(resolveSlashCommand('/review', handlers)?.name, 'review');
+  // 预设调用 handler 不产生 descriptor，补全项由端口另行提供。
+  assert.equal(handlers[promptHandlerIndex].name, undefined);
 });
 
 test('statusCommandHandler navigates session details and refreshes only the local snapshot', () => {
@@ -2537,6 +2558,7 @@ test('createSlashCommandDescriptors derives display metadata from handlers', () 
     { name: 'agents', description: '查看和管理自定义与内置 Agents' },
     { name: 'hooks', description: '查看、管理和测试 lifecycle hooks' },
     { name: 'skills', description: '查看和管理 skills' },
+    { name: 'prompts', description: '查看和管理预设提示词' },
     { name: 'init', description: '分析项目并生成或评审当前指令文件' },
     { name: 'review', description: '审查当前代码变更' }
   ]);
