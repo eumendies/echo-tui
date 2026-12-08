@@ -312,6 +312,82 @@ test('the scroll bound reaches the last model row without overshooting', () => {
   assert.notDeepEqual(bottom.lines, scrolled.lines);
 });
 
+test('the model table header starts each column on the same cell as its data row', () => {
+  // 数值宽度刻意覆盖 2 / 4 / 5 列：数据比中文表头（固定 4 列）窄或宽时都必须同起点。
+  const surface = createSurface({
+    view: 'dayModels',
+    selectedIndex: 0,
+    offset: 0,
+    dailyUsage: [createDay(0, {outputTokens: 17_300})],
+    modelUsage: [createModel(0, {
+      providerId: 'openai-chat-compatible-api',
+      model: 'deepseek-v4.1-flash',
+      inputTokens: 2_000_000,
+      outputTokens: 17_300,
+      cacheReadInputTokens: 1_700_000,
+      totalTokens: 2_000_000,
+      eventCount: 39,
+      hitRate: 0.89,
+      share: 1
+    })]
+  });
+  const lines = render(surface, {width: 235, rows: 24}).lines.map(stripAnsi);
+  const header = lines.find((line) => line.includes('模型') && line.includes('输入'));
+  const row = lines.find((line) => line.includes('openai-chat-compatible-api'));
+  // 只看两栏分隔符之后的模型栏，避免左栏同名表头干扰。
+  const modelColumn = (line) => line.slice(line.indexOf('│') + 2);
+  const cellStart = (line, needle) => displayWidth(line.slice(0, line.indexOf(needle)));
+
+  for (const [label, value] of [
+    ['输入', '2M'],
+    ['输出', '17.3K'],
+    ['缓存', '1.7M'],
+    ['命中', '89%'],
+    ['调用', '39'],
+    ['占比', '100%']
+  ]) {
+    assert.equal(
+      cellStart(modelColumn(row), value),
+      cellStart(modelColumn(header), label),
+      `${label} 列表头与数据应落在同一列`
+    );
+  }
+});
+
+test('the day list header keeps the focus gutter so its columns line up with the rows', () => {
+  const surface = createSurface({
+    // 焦点在左栏时选中日期行才会铺高亮背景，这是「竖条紧贴背景」可断言的前提。
+    view: 'daily',
+    selectedIndex: 0,
+    offset: 0,
+    dailyUsage: [createDay(0, {outputTokens: 17_300})],
+    modelUsage: [createModel(0)]
+  });
+  const lines = render(surface, {width: 235, rows: 24}).lines.map(stripAnsi);
+  const header = lines.find((line) => line.includes('日期') && line.includes('输入'));
+  const row = lines.find((line) => line.includes('▌') && line.includes('12K'));
+  // 日期栏在分隔符之前；选中行的 `▌ ` 与表头的等价留白必须同宽。
+  const listColumn = (line) => line.split('│')[0];
+  const cellStart = (line, needle) => displayWidth(line.slice(0, line.indexOf(needle)));
+
+  for (const [label, value] of [['日期', '01/01'], ['输入', '12K'], ['输出', '17.3K'], ['缓存', '6K'], ['命中', '32%']]) {
+    assert.equal(
+      cellStart(listColumn(row), value),
+      cellStart(listColumn(header), label),
+      `${label} 列表头与日期行应落在同一列`
+    );
+  }
+
+  // 选中行的高亮背景必须紧贴焦点竖条，中间不能再夹一列无背景的空格。
+  // 栏头行也有一个焦点竖条，因此这里必须锁定日期行本身。
+  const selectedRaw = render(surface, {width: 235, rows: 24}).lines.find((line) => {
+    const plain = stripAnsi(line);
+    return plain.includes('▌') && plain.includes('12K');
+  });
+  assert.ok(selectedRaw, '应能找到选中的日期行');
+  assert.ok(selectedRaw.includes('▌\u001b[39m\u001b[48'), '竖条与高亮背景之间不应有空列');
+});
+
 test('the fullscreen frame hands the whole screen to the usage page', () => {
   const layout = renderFullscreenFrameLayout({
     composer: createComposer('draft'),

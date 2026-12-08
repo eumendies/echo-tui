@@ -25,11 +25,10 @@ const MIN_CARD_WIDTH = 54;
 const MAX_CARD_WIDTH = 112;
 
 type UsageColumn = {
-  align: 'left' | 'right';
-  color?: 'usageInput' | 'usageOutput' | 'usageCached' | 'text' | 'muted';
-  key: string;
-  label: string;
-  width: number;
+  color?: 'usageInput' | 'usageOutput' | 'usageCached' | 'text' | 'muted'; // 数值语义色；未指定时随外层行样式
+  key: string; // 取值键，对应数据行 values 的键
+  label: string; // 表头文案；与数据同列左对齐，宽度只由内容决定
+  width: number; // 列宽（终端列）；单元格在此宽度内截断或右侧补空格
 };
 
 type UsageListLayout<T> = {
@@ -369,17 +368,18 @@ function projectUsageModelTable(models: UsageModelAggregate[], inner: number, th
 
 function resolveTableColumns(days: UsageDailyAggregate[], inner: number): UsageColumn[] {
   const base: UsageColumn[] = [
-    {key: 'date', label: '日期', width: 7, align: 'left', color: 'muted'},
-    {key: 'input', label: '输入', width: maxTokenWidth(days, 'inputTokens', 4), align: 'right', color: 'usageInput'},
-    {key: 'output', label: '输出', width: maxTokenWidth(days, 'outputTokens', 4), align: 'right', color: 'usageOutput'},
-    {key: 'cached', label: '缓存', width: maxTokenWidth(days, 'cacheReadInputTokens', 4), align: 'right', color: 'usageCached'},
-    {key: 'hit', label: '命中', width: Math.max(4, ...days.map((day) => displayWidth(`${Math.round(day.hitRate * 100)}%`))), align: 'right', color: 'text'}
+    // 日期值带 `› `/两个空格的焦点占位，表头必须让出同样两列，否则「日期」比所有日期行左移。
+    {key: 'date', label: '  日期', width: 7, color: 'muted'},
+    {key: 'input', label: '输入', width: maxTokenWidth(days, 'inputTokens', 4), color: 'usageInput'},
+    {key: 'output', label: '输出', width: maxTokenWidth(days, 'outputTokens', 4), color: 'usageOutput'},
+    {key: 'cached', label: '缓存', width: maxTokenWidth(days, 'cacheReadInputTokens', 4), color: 'usageCached'},
+    {key: 'hit', label: '命中', width: Math.max(4, ...days.map((day) => displayWidth(`${Math.round(day.hitRate * 100)}%`))), color: 'text'}
   ];
   const baseWidth = tableWidth(base);
   const trendWidth = clamp(inner - baseWidth - 1, 6, 14);
 
   if (inner >= baseWidth + 1 + 6) {
-    return [...base, {key: 'trend', label: '趋势', width: trendWidth, align: 'left'}];
+    return [...base, {key: 'trend', label: '趋势', width: trendWidth}];
   }
 
   return base;
@@ -389,37 +389,37 @@ function resolveTableColumns(days: UsageDailyAggregate[], inner: number): UsageC
  * 按终端内宽逐级投影模型列；宽终端会按实际身份标签扩展模型列，最高使用 112 列卡片上限。
  */
 function resolveModelTableColumns(models: UsageModelAggregate[], inner: number): UsageColumn[] {
-  const input: UsageColumn = {key: 'input', label: '输入', width: maxTokenWidth(models, 'inputTokens', 4), align: 'right', color: 'usageInput'};
-  const output: UsageColumn = {key: 'output', label: '输出', width: maxTokenWidth(models, 'outputTokens', 4), align: 'right', color: 'usageOutput'};
-  const total: UsageColumn = {key: 'total', label: '合计', width: maxTokenWidth(models, 'totalTokens', 4), align: 'right', color: 'text'};
+  const input: UsageColumn = {key: 'input', label: '输入', width: maxTokenWidth(models, 'inputTokens', 4), color: 'usageInput'};
+  const output: UsageColumn = {key: 'output', label: '输出', width: maxTokenWidth(models, 'outputTokens', 4), color: 'usageOutput'};
+  const total: UsageColumn = {key: 'total', label: '合计', width: maxTokenWidth(models, 'totalTokens', 4), color: 'text'};
   const columns: UsageColumn[] = [input, output, total];
 
   if (inner >= 50) {
     columns.splice(2, 0,
-      {key: 'cached', label: '缓存', width: maxTokenWidth(models, 'cacheReadInputTokens', 4), align: 'right', color: 'usageCached'},
-      {key: 'hit', label: '命中', width: Math.max(4, ...models.map((model) => displayWidth(`${Math.round(model.hitRate * 100)}%`))), align: 'right', color: 'text'}
+      {key: 'cached', label: '缓存', width: maxTokenWidth(models, 'cacheReadInputTokens', 4), color: 'usageCached'},
+      {key: 'hit', label: '命中', width: Math.max(4, ...models.map((model) => displayWidth(`${Math.round(model.hitRate * 100)}%`))), color: 'text'}
     );
   }
 
   if (inner >= 62) {
     columns.push(
-      {key: 'events', label: '调用', width: Math.max(4, ...models.map((model) => displayWidth(humanizeTokens(model.eventCount)))), align: 'right', color: 'muted'},
-      {key: 'share', label: '占比', width: Math.max(4, ...models.map((model) => displayWidth(`${Math.round(model.share * 100)}%`))), align: 'right', color: 'text'}
+      {key: 'events', label: '调用', width: Math.max(4, ...models.map((model) => displayWidth(humanizeTokens(model.eventCount)))), color: 'muted'},
+      {key: 'share', label: '占比', width: Math.max(4, ...models.map((model) => displayWidth(`${Math.round(model.share * 100)}%`))), color: 'text'}
     );
   }
 
   if (inner >= 68) {
-    columns.push({key: 'trend', label: '趋势', width: 6, align: 'left'});
+    columns.push({key: 'trend', label: '趋势', width: 6});
   }
 
   const fixedWidth = tableWidth(columns) + 1;
   const widestModelLabel = Math.max(28, ...models.map((model) => displayWidth(formatModelLabel(model))));
   const modelWidth = clamp(widestModelLabel, 8, inner - fixedWidth);
-  return [{key: 'model', label: '模型', width: modelWidth, align: 'left', color: 'text'}, ...columns];
+  return [{key: 'model', label: '模型', width: modelWidth, color: 'text'}, ...columns];
 }
 
 function tableHeaderLine(columns: UsageColumn[]): string {
-  return ansi.dim(joinCells(columns.map((column) => alignCell(column.label, column.width, column.align))));
+  return ansi.dim(joinCells(columns.map((column) => fitCell(column.label, column.width))));
 }
 
 function renderCell(value: string, column: UsageColumn, theme: FooterTheme): string {
@@ -427,7 +427,7 @@ function renderCell(value: string, column: UsageColumn, theme: FooterTheme): str
     return padVisibleText(clampStyledLine(value, column.width), column.width);
   }
 
-  const text = alignCell(value, column.width, column.align);
+  const text = fitCell(value, column.width);
 
   if (!column.color) {
     return text;
@@ -445,24 +445,22 @@ function tableWidth(columns: UsageColumn[]): number {
 }
 
 /**
- * 从按日或按模型聚合项中取 token 数显示宽度，保证数值列在同一表内右对齐。
+ * 从按日或按模型聚合项中取 token 数显示宽度，保证同一表内该列的数值都放得下。
  */
 function maxTokenWidth(entries: Array<UsageDailyAggregate | UsageModelAggregate>, key: 'inputTokens' | 'outputTokens' | 'cacheReadInputTokens' | 'totalTokens', minimum: number): number {
   return Math.max(minimum, ...entries.map((entry) => displayWidth(humanizeTokens(entry[key]))));
 }
 
-function alignCell(value: string, width: number, align: 'left' | 'right'): string {
-  const plain = clampCellText(stripAnsi(value), width);
-  const pad = Math.max(0, width - displayWidth(plain));
-  return align === 'right' ? `${' '.repeat(pad)}${plain}` : `${plain}${' '.repeat(pad)}`;
-}
-
-function clampCellText(text: string, width: number): string {
-  if (displayWidth(text) <= width) {
-    return text;
-  }
-
-  return clampPlainText(text, width + 1);
+/**
+ * 把单元格收敛到列宽：超宽截断到恰好 width 列，不足在右侧补空格。
+ *
+ * 表头与数据共用这一份实现，且必须严格不越过列宽——一旦某个单元格多占一列，
+ * 该行后续列会整体右移，表头与数据行就再也对不上。
+ */
+function fitCell(value: string, width: number): string {
+  const plain = stripAnsi(value);
+  const visible = displayWidth(plain) <= width ? plain : clampPlainText(plain, width);
+  return `${visible}${' '.repeat(Math.max(0, width - displayWidth(visible)))}`;
 }
 
 function trendBar(tokens: number, peak: number, width: number, theme: FooterTheme): string {
