@@ -216,7 +216,8 @@ function renderToolsView(state: ToolsConfigState, tabs: ConfigSurfaceTab[], acti
       } else {
         const enabled = item.names.includes('run_bash_command') || !item.names.some((name) => state.draft.disabledTools.includes(name));
         const status = item.available ? item.description : `${item.description}（暂不可用）`;
-        lines.push(splitRow(width, `${enabled ? '●' : '○'} ${item.label}`, status, index === state.selectedIndex, theme));
+        const dot = {text: enabled ? '●' : '○', token: enabled ? 'success' as const : 'off' as const}; // 开关圆点与 /skills、/mcp 同一套标记色
+        lines.push(splitRow(width, item.label, status, index === state.selectedIndex, theme, dot));
       }
     }
   }

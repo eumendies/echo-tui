@@ -8,6 +8,7 @@ const {DEFAULT_APP_SETTINGS, HISTORY_RENDER_LINE_LIMIT_OPTIONS} = require('../..
 const { handleConfigPanelEvent } = require('../../src/commands/config/panel-state');
 const { listProviderPresets } = require('../../src/config/provider-presets');
 const { renderConfigSurface } = require('../../src/render/footer/config-surface');
+const { resolveFooterTheme, tokenText } = require('../../src/render/colors');
 
 function renderConfigPanel(state, width, options = {}) {
   return renderConfigSurface({
@@ -744,6 +745,12 @@ test('tools surface shows compact Chinese choices, one Todo, independent editors
   assert.match(text, /○ mcp__offline__search.*暂不可用/);
   assert.match(text, /Space\/Enter 切换/);
   assert.match(text, /保存主 Agent 工具/);
+  // 开关圆点与 /skills、/mcp 同一套标记色：开启绿实心，停用弱化空心，标签仍走双列行原语的颜色。
+  const footerTheme = resolveFooterTheme(undefined);
+  const enabledRow = lines.find((line) => stripAnsi(line).includes(' apply_patch '));
+  assert.ok(enabledRow.includes(tokenText(footerTheme, 'success', '●')), enabledRow);
+  const disabledRow = lines.find((line) => stripAnsi(line).includes(' edit_file '));
+  assert.ok(disabledRow.includes(tokenText(footerTheme, 'off', '○')), disabledRow);
   assertUniformLineWidths(lines);
 });
 

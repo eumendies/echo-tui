@@ -278,19 +278,37 @@ function renderFieldWindow(
   });
 }
 
-/** 两列设置/动作行；action 使用强调色，`danger` 用于删除等破坏性动作。 */
-function renderTwoColumnRow(label: string, value: string, current: boolean, focused: boolean, width: number, theme: FooterTheme, action: boolean | 'danger' = false, editing = false): string {
+/**
+ * 两列设置/动作行；action 使用强调色，`danger` 用于删除等破坏性动作。
+ *
+ * `dot` 是行首状态圆点，颜色独立于标签：宽度在纯文本阶段计入左列预算，
+ * 着色放到截断之后，避免带 ANSI 的文本被按字符截断时误算宽度。
+ */
+function renderTwoColumnRow(
+  label: string,
+  value: string,
+  current: boolean,
+  focused: boolean,
+  width: number,
+  theme: FooterTheme,
+  action: boolean | 'danger' = false,
+  editing = false,
+  dot?: {text: string; token: keyof FooterTheme['colors']} // 行首圆点字形，及其开关语义色的 theme token
+): string {
   const actionable = action !== false;
   const danger = action === 'danger';
   const marker = current ? renderFocusBar(theme) : ' ';
   const labelWidth = actionable && value === '' ? Math.max(1, width - 2) : Math.max(8, Math.floor(width * 0.5));
-  const labelText = clampPlainText(label, labelWidth);
-  const valueWidth = Math.max(1, width - displayWidth(labelText) - 3);
+  const dotWidth = dot ? displayWidth(dot.text) + 1 : 0;
+  const labelText = clampPlainText(label, Math.max(1, labelWidth - dotWidth));
+  const labelPlainWidth = dotWidth + displayWidth(labelText);
+  const valueWidth = Math.max(1, width - labelPlainWidth - 3);
   const valueText = clampPlainTextKeepEnd(value, valueWidth);
-  const gap = ' '.repeat(Math.max(1, width - displayWidth(labelText) - displayWidth(valueText) - 2));
+  const gap = ' '.repeat(Math.max(1, width - labelPlainWidth - displayWidth(valueText) - 2));
   const tone = danger ? 'danger' : (actionable || editing || current) ? 'accentStrong' : 'text';
   const valueTone = danger ? 'danger' : (actionable || editing) ? 'accentStrong' : 'muted';
-  const body = `${tokenText(theme, tone, current ? ansi.bold(labelText) : labelText)}${gap}${tokenText(theme, valueTone, valueText)}`;
+  const dotText = dot ? `${tokenText(theme, dot.token, dot.text)} ` : '';
+  const body = `${dotText}${tokenText(theme, tone, current ? ansi.bold(labelText) : labelText)}${gap}${tokenText(theme, valueTone, valueText)}`;
 
   if (!current) {
     // 与「竖条 + 空格」保持同样的两列前导空白，选中行文字不左右跳动。
@@ -640,7 +658,9 @@ function renderToolsBody(state: ToolsConfigState, options: {bodyHeight: number; 
     const item = row.item.item;
     const enabled = item.names.includes('run_bash_command') || !item.names.some((name) => state.draft.disabledTools.includes(name));
     const description = item.available ? item.description : `${item.description}（暂不可用）`;
-    return indent + renderTwoColumnRow(`${enabled ? '●' : '○'} ${item.label}`, description, row.index === state.selectedIndex, true, contentWidth, theme);
+    // 圆点走独立染色通道（与 /skills、/mcp 同一套标记色），标签仍保持配置页的正文色。
+    const dot = {text: enabled ? '●' : '○', token: enabled ? 'success' as const : 'off' as const};
+    return indent + renderTwoColumnRow(item.label, description, row.index === state.selectedIndex, true, contentWidth, theme, false, false, dot);
   });
   const enabledCount = state.items.filter((item) => item.names.includes('run_bash_command') || !item.names.some((name) => state.draft.disabledTools.includes(name))).length;
 

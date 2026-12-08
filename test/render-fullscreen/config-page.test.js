@@ -456,9 +456,10 @@ test('tools and appearance pages render toggles and a theme preview', () => {
     activeTab: 'tools',
     tabs: TABS,
     state: {
-      draft: {disabledTools: ['bash']},
+      draft: {disabledTools: ['edit_file']},
       items: [
         {names: ['read_files'], label: 'read_files', description: '读取文件', available: true},
+        {names: ['edit_file'], label: 'edit_file', description: '替换文件内容', available: true},
         {names: ['run_bash_command'], label: 'bash', description: '运行命令', available: true}
       ],
       initialDraftFingerprint: '',
@@ -467,6 +468,12 @@ test('tools and appearance pages render toggles and a theme preview', () => {
   });
   assert.match(tools.lines.map(stripAnsi).join('\n'), /主 Agent 工具/);
   assert.match(tools.lines.map(stripAnsi).join('\n'), /● read_files/);
+  // 开关圆点与 /skills、/mcp 同一套标记色，且不与标签共用同一个渲染 token。
+  const footerTheme = resolveFooterTheme(theme);
+  const enabledRow = tools.lines.find((line) => stripAnsi(line).includes(' read_files'));
+  assert.ok(enabledRow.includes(tokenText(footerTheme, 'success', '●')), enabledRow);
+  const disabledRow = tools.lines.find((line) => stripAnsi(line).includes(' edit_file'));
+  assert.ok(disabledRow.includes(tokenText(footerTheme, 'off', '○')), disabledRow);
 
   const appearance = render({
     kind: 'config',
