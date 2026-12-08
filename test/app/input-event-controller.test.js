@@ -90,15 +90,6 @@ function createHarness(overrides = {}) {
       }
     },
     {
-      id: 'model-tuning',
-      isActive: () => appContext.modelTuningContext.isActive(),
-      handleEvent(event) {
-        const handled = appContext.handleModelTuningEvent(event);
-        if (handled) calls.push('render');
-        return handled;
-      }
-    },
-    {
       id: 'slash',
       isActive: () => appContext.slashSuggestionContext.isVisible(),
       handleEvent(event) {
@@ -520,12 +511,10 @@ test('InputEventController routes @ to active surfaces before considering a pick
   }
 });
 
-test('InputEventController handles tuning, approval shortcut, slash completion, and history browsing', () => {
+test('InputEventController handles the approval shortcut, slash completion, and history browsing', () => {
   const harness = createHarness();
-  harness.controller.handleEvent({type: INPUT_EVENTS.TOGGLE_MODEL_TUNING});
-  harness.controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
   harness.controller.handleEvent({type: INPUT_EVENTS.SHIFT_TAB});
-  assert.deepEqual(harness.calls, ['render', 'render', 'toggle-approval']);
+  assert.deepEqual(harness.calls, ['toggle-approval']);
 
   harness.appContext.configureSlashSuggestions({
     commands: [

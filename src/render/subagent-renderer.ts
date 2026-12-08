@@ -305,7 +305,7 @@ export function renderSubagentViewPresentation(
   const position = view.runs.indexOf(selected) + 1;
   const statusLine: StatusLineState = {
     projectName: baseStatus?.projectName ?? '',
-    model: {kind: 'default', label: model, ...(effort === undefined ? {} : {effort})},
+    model: {label: model, ...(effort === undefined ? {} : {effort})},
     mode: 'subagent_view',
     detail: `subagent ${position}/${view.runs.length} · ${agentName} · ${task} · ${activity ? formatViewActivity(activity) : '已结束'}`,
     keyHint: '↑/↓ 切换 · Ctrl+O/Esc 返回'

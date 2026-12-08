@@ -2,7 +2,6 @@ import fs from 'node:fs';
 
 import {ComposerContext} from './composer-context';
 import {ModelContext, type AgentModelSelectionOverride} from './model-context';
-import {ModelTuningContext} from './model-tuning-context';
 import {RenderContext} from './render-context';
 import {SlashSuggestionContext} from './slash-suggestion-context';
 import {TranscriptContext} from './transcript-context';
@@ -11,13 +10,11 @@ import {SubagentRunContext} from './subagent-run-context';
 import {ChangeHistoryContext} from './change-history-context';
 import {ConversationReferenceContext} from './conversation-reference-context';
 import {PendingMessageContext} from './pending-message-context';
-import {INPUT_EVENTS} from '../../input/event-types';
 import {createDiffSourceResult} from '../diff/source';
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
 import {STATUS_LINE_SEGMENT_KEYS} from '../../config/app-settings-config';
 import type {UserConfigContext, UserConfigSnapshot} from '../../config/user-config-context';
 import {createSessionModelSettingsStore} from '../../persistence/session-model-settings-store';
-import {isShellInteractionMode} from '../../types/agent';
 import {createModeTransitionUserMessage} from '../../agent/context/interaction-mode';
 import {hasUnconfirmedBashCommands, UNCONFIRMED_BASH_UNDO_REASON} from '../../tools/bash-command-runner';
 
@@ -28,7 +25,6 @@ import type {BackgroundTaskManager} from '../../types/background-task';
 import type {ToolApprovalSettings} from '../../config/app-settings-config';
 import type {DiffSourceResult} from '../../types/diff';
 import type {CommandArgumentSuggestionWorkspace, CommandSurface, CommandWorkspaceSwitchResult, SlashCommandDescriptor} from '../../types/command';
-import type {InputEvent} from '../../types/input';
 import type {RenderState, StatusLineModelRenderState} from '../../types/render';
 import type {ToolExecutionResult} from '../../types/tool';
 import type {TranscriptForkResult, TranscriptRecord, TranscriptSessionDeleteResult, TranscriptStore, UserTranscriptMetadata} from '../../types/transcript';
@@ -87,7 +83,6 @@ class AppContext {
   readonly composerContext: ComposerContext;
   readonly transcriptContext: TranscriptContext;
   readonly modelContext: ModelContext;
-  readonly modelTuningContext: ModelTuningContext;
   readonly turnContext: TurnContext;
   readonly subagentRunContext: SubagentRunContext;
   readonly changeHistoryContext: ChangeHistoryContext;
@@ -138,7 +133,6 @@ class AppContext {
       getCurrentSessionId: () => this.transcriptContext.getCurrentSessionId(),
       settingsStore: sessionModelSettingsStore
     });
-    this.modelTuningContext = new ModelTuningContext();
     this.turnContext = new TurnContext(this.transcriptContext);
     this.subagentRunContext = new SubagentRunContext();
     this.changeHistoryContext = new ChangeHistoryContext();
@@ -276,19 +270,8 @@ class AppContext {
   createRenderState(options: {commandSurface?: CommandSurface | null; footerInteractionId?: RenderState['footerInteractionId']; toolApproval?: {isAllowAllForSession(): boolean} | null} = {}): RenderState {
     const appSettings = this.userConfigContext.capture().getAppSettings();
     const commandSurface = options.commandSurface ?? null;
-    const modelTuningSnapshot = commandSurface ? null : this.modelTuningContext.getRenderState();
-    const slashSuggestions = commandSurface || modelTuningSnapshot || this.mcpBootstrapStatus === 'initializing' ? null : this.slashSuggestions.getState();
-    const model = commandSurface
-      ? undefined
-      : modelTuningSnapshot
-        ? {
-            kind: 'tuning' as const,
-            label: modelTuningSnapshot.modelLabel,
-            effort: modelTuningSnapshot.effort,
-            activeField: modelTuningSnapshot.activeField,
-            ...(modelTuningSnapshot.error ? {error: modelTuningSnapshot.error} : {})
-          }
-        : this.createStatusLineModelRenderState();
+    const slashSuggestions = commandSurface || this.mcpBootstrapStatus === 'initializing' ? null : this.slashSuggestions.getState();
+    const model = commandSurface ? undefined : this.createStatusLineModelRenderState();
 
     const state = this.renderContext.createRenderState({
       commandSurface,
@@ -310,71 +293,6 @@ class AppContext {
 
     // 基础投影到这里为止：fullscreen 的鼠标开关、hover 身份与标签快照由该后端自己扩展。
     return state;
-  }
-
-  /**
-   * 从当前模型快照启动 composer 调节；配置不可用时返回 false 且不创建瞬时状态。
-   */
-  openModelTuning(): boolean {
-    if (this.turnContext.responding || this.mcpBootstrapStatus === 'initializing' || isShellInteractionMode(this.interactionMode)) {
-      return false;
-    }
-
-    return this.modelTuningContext.open(this.modelContext.createModelCommandInfo());
-  }
-
-  /**
-   * 原子应用暂存 model/effort；失败时保留调节状态并显示脱敏错误。
-   */
-  applyModelTuning(): boolean {
-    const selection = this.modelTuningContext.getSelection();
-
-    if (!selection) {
-      return false;
-    }
-
-    const result = this.modelContext.selectModelAndEffort(selection.modelId, selection.effort);
-
-    if (!result.ok) {
-      this.modelTuningContext.setError(result.error || '无法保存模型调节选择');
-      return false;
-    }
-
-    this.clearContextUsage();
-
-    this.modelTuningContext.cancel();
-    return true;
-  }
-
-  /**
-   * 消费活跃调节模式的 modal 输入；Exit 留给 app 全局退出流程处理。
-   */
-  handleModelTuningEvent(event: InputEvent): boolean {
-    if (!this.modelTuningContext.isActive() || event.type === INPUT_EVENTS.EXIT) {
-      return false;
-    }
-
-    if (event.type === INPUT_EVENTS.ESCAPE || event.type === INPUT_EVENTS.TOGGLE_MODEL_TUNING) {
-      this.modelTuningContext.cancel();
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.TAB || event.type === INPUT_EVENTS.SHIFT_TAB) {
-      this.modelTuningContext.toggleField();
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT) {
-      this.modelTuningContext.cycle(event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1);
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.SUBMIT) {
-      this.applyModelTuning();
-      return true;
-    }
-
-    return true;
   }
 
   /**
@@ -447,7 +365,6 @@ class AppContext {
     const model = this.turnContext.getActiveStatusLineModelState() ?? this.modelContext.getStatusLineModelState();
 
     return {
-      kind: 'default',
       label: model.modelLabel,
       ...(model.reasoningEffort ? {effort: model.reasoningEffort} : {}),
       ...(model.skillOverride ? {skillOverride: true} : {})

@@ -749,7 +749,7 @@ function renderThemePreview(selected: CommandThemeInfo | undefined, width: numbe
   const tool = trimPreviewBlock(renderToolPairBlock(call, result, width, previewTheme));
   const composer = renderBoxedComposer(createComposer('总结这次改动'), width, 3, resolveComposerTheme(undefined, footerTheme));
   const status = renderFullscreenStatusLine(
-    {model: {kind: 'default', label: 'gpt-5.4'}, mode: 'idle', projectName: 'echo_tui'},
+    {model: {label: 'gpt-5.4'}, mode: 'idle', projectName: 'echo_tui'},
     width,
     footerTheme,
     statusLineSegments,

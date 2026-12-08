@@ -13,7 +13,7 @@ const ALL_SEGMENTS_VISIBLE = DEFAULT_RENDER_PREFERENCES.statusLineSegments;
 function streamingStatusLine(overrides = {}) {
   return {
     projectName: 'echo-tui',
-    model: { kind: 'default', label: 'deepseek-v4.1-flash', effort: 'max' },
+    model: { label: 'deepseek-v4.1-flash', effort: 'max' },
     mode: 'streaming',
     activity: { kind: 'working', elapsedMs: 5000 },
     contextUsage: { usedTokens: 12000, contextWindow: 200000 },
@@ -95,18 +95,6 @@ test('status line stays left aligned when every left segment is disabled', () =>
 
   assert.equal(plain.startsWith(' '), false);
   assert.ok(plain.includes('ready'));
-});
-
-test('model tuning keeps both model and effort visible in narrow terminals', () => {
-  const { plain } = renderStatusLine(52, {
-    projectName: 'echo-tui',
-    model: { kind: 'tuning', label: 'deepseek-v4.1-flash', effort: 'max', activeField: 'effort' },
-    mode: 'idle'
-  });
-
-  assert.ok(plain.includes('deepseek-v4.1-flash'));
-  assert.ok(plain.includes('effort'));
-  assert.ok(plain.includes('‹max›'));
 });
 
 test('narrow fallback does not resurrect segments disabled by ui.statusLine', () => {

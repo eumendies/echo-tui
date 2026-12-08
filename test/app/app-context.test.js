@@ -1731,7 +1731,8 @@ test('ModelContext merges skill fields over session settings and ignores stale s
     }
   }, () => {
     const context = createModelContext();
-    assert.deepEqual(context.selectModelAndEffort('deep', 'high'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.selectEffort('high'), {ok: true});
 
     assert.deepEqual(context.resolveAgentSelection(), {
       modelProfileId: 'deep',
@@ -1823,7 +1824,8 @@ test('AppContext falls back and retries persistence when config removes the curr
     const userConfigContext = new UserConfigContext();
     const settingsStore = createFakeSessionModelSettingsStore();
     const context = createContext({sessionModelSettingsStore: settingsStore, userConfigContext});
-    assert.deepEqual(context.modelContext.selectModelAndEffort('deep', 'high'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.modelContext.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.modelContext.selectEffort('high'), {ok: true});
     context.beginUserTurn('bind session');
     context.turnContext.finishAssistantTurn('bound');
     const sessionId = context.transcriptContext.getCurrentSessionId();
@@ -1841,152 +1843,6 @@ test('AppContext falls back and retries persistence when config removes the curr
     context.beginUserTurn('persist fallback');
     assert.equal(settingsStore.settings.get(sessionId).modelProfileId, 'fast');
     assert.equal(settingsStore.settings.get(sessionId).reasoningEffortOverride, undefined);
-  });
-});
-
-test('AppContext tunes model and effort without changing composer draft or history', () => {
-  const config = {
-    llm: {
-      selectedModel: 'fast',
-      providers: {
-        openai: {preset: 'openai-responses-api', apiKey: 'openai-api-key'}
-      },
-      models: [
-        {id: 'fast', provider: 'openai', model: 'gpt-fast'},
-        {id: 'deep', provider: 'openai', model: 'gpt-deep', reasoning: {effort: 'high'}}
-      ]
-    }
-  };
-
-  withTemporaryModelConfig(config, ({readConfig}) => {
-    const context = createContext();
-    context.configureSlashSuggestions({
-    commands: [{name: 'model', description: '切换模型'}],
-    hasActiveCommandSession: () => false
-  });
-    context.composerContext.setText('/mo');
-    context.composerContext.recordInput(composerOps.captureSnapshot(composerOps.createComposer('older prompt')));
-    context.setContextUsage({usedTokens: 10, contextWindow: 100, source: 'provider'});
-    const originalComposer = structuredClone(context.composerContext.composer);
-
-    assert.equal(context.openModelTuning(), true);
-    assert.equal(context.createRenderState().slashSuggestions, null);
-    assert.deepEqual(context.composerContext.composer, originalComposer);
-
-    assert.equal(context.handleModelTuningEvent({type: INPUT_EVENTS.MOVE_RIGHT}), true);
-    assert.deepEqual(context.createRenderState().statusLine.model, {
-      kind: 'tuning',
-      label: 'gpt-deep',
-      activeField: 'model',
-      effort: 'high'
-    });
-    context.handleModelTuningEvent({type: INPUT_EVENTS.TAB});
-    context.handleModelTuningEvent({type: INPUT_EVENTS.MOVE_RIGHT});
-    context.handleModelTuningEvent({type: INPUT_EVENTS.TEXT, value: 'ignored'});
-    assert.deepEqual(context.composerContext.composer, originalComposer);
-
-    context.handleModelTuningEvent({type: INPUT_EVENTS.SUBMIT});
-
-    assert.equal(context.modelTuningContext.isActive(), false);
-    assert.equal(readConfig().llm.selectedModel, 'fast');
-    assert.equal(readConfig().llm.models[1].reasoning.effort, 'high');
-    assert.deepEqual(context.modelContext.getAgentSelection(), {modelProfileId: 'deep', reasoningEffortOverride: 'xhigh'});
-    assert.deepEqual(context.composerContext.inputHistory, [composerOps.captureSnapshot(composerOps.createComposer('older prompt'))]);
-    assert.deepEqual(context.composerContext.composer, originalComposer);
-    assert.equal(context.getContextUsage(), null);
-    assert.equal(context.createRenderState().statusLine.model.label, 'gpt-deep');
-    assert.equal(context.createRenderState().statusLine.model.effort, 'xhigh');
-    assert.ok(context.createRenderState().slashSuggestions);
-  });
-});
-
-test('AppContext cancels model tuning with Esc or Ctrl+T without persisting changes', () => {
-  const config = {
-    llm: {
-      selectedModel: 'fast',
-      providers: {
-        openai: {preset: 'openai-responses-api', apiKey: 'openai-api-key'}
-      },
-      models: [
-        {id: 'fast', provider: 'openai', model: 'gpt-fast'},
-        {id: 'deep', provider: 'openai', model: 'gpt-deep'}
-      ]
-    }
-  };
-
-  withTemporaryModelConfig(config, ({readConfig}) => {
-    const context = createContext();
-    context.composerContext.setText('keep me');
-    context.openModelTuning();
-    context.handleModelTuningEvent({type: INPUT_EVENTS.MOVE_RIGHT});
-    context.handleModelTuningEvent({type: INPUT_EVENTS.ESCAPE});
-    assert.equal(context.modelTuningContext.isActive(), false);
-    assert.deepEqual(readConfig(), config);
-    assert.equal(context.composerContext.getText(), 'keep me');
-
-    context.openModelTuning();
-    context.handleModelTuningEvent({type: INPUT_EVENTS.TOGGLE_MODEL_TUNING});
-    assert.equal(context.modelTuningContext.isActive(), false);
-    assert.deepEqual(readConfig(), config);
-  });
-});
-
-test('AppContext blocks model tuning during bootstrap, response, and shell modes', () => {
-  withTemporaryModelConfig({
-    llm: {
-      selectedModel: 'fast',
-      providers: {
-        openai: {preset: 'openai-responses-api', apiKey: 'openai-api-key'}
-      },
-      models: [{id: 'fast', provider: 'openai', model: 'gpt-fast'}]
-    }
-  }, () => {
-    const context = createContext();
-    context.setMcpBootstrapStatus('initializing');
-    assert.equal(context.openModelTuning(), false);
-
-    context.setMcpBootstrapStatus('ready');
-    context.setInteractionMode('shell');
-    assert.equal(context.openModelTuning(), false);
-    context.setInteractionMode('shell-local');
-    assert.equal(context.openModelTuning(), false);
-
-    context.setInteractionMode('plan');
-    assert.equal(context.openModelTuning(), true);
-    context.modelTuningContext.cancel();
-
-    context.setInteractionMode('normal');
-    context.beginUserTurn('responding');
-    assert.equal(context.openModelTuning(), false);
-  });
-});
-
-test('AppContext applies model tuning when sidecar persistence fails', () => {
-  const fakeApiKey = 'sk-tuning-secret';
-  withTemporaryModelConfig({
-    llm: {
-      selectedModel: 'fast',
-      providers: {
-        openai: {preset: 'openai-responses-api', apiKey: fakeApiKey}
-      },
-      models: [
-        {id: 'fast', provider: 'openai', model: 'gpt-fast'},
-        {id: 'deep', provider: 'openai', model: 'gpt-deep'}
-      ]
-    }
-  }, () => {
-    const context = createContext({sessionModelSettingsStore: createFailingSessionModelSettingsStore(`cannot write ${fakeApiKey}`)});
-    context.transcriptContext.appendRecord({role: 'user', text: 'existing'});
-    context.composerContext.setText('draft');
-    context.openModelTuning();
-    context.handleModelTuningEvent({type: INPUT_EVENTS.MOVE_RIGHT});
-    context.handleModelTuningEvent({type: INPUT_EVENTS.SUBMIT});
-    const renderState = context.createRenderState();
-
-    assert.equal(context.modelTuningContext.isActive(), false);
-    assert.equal(renderState.statusLine.model.error, undefined);
-    assert.equal(context.composerContext.getText(), 'draft');
-    assert.equal(context.modelContext.getStatusLineModelState().modelLabel, 'gpt-deep');
   });
 });
 
@@ -2112,7 +1968,7 @@ test('ModelContext does not create profile reasoning when selecting session effo
   });
 });
 
-test('ModelContext atomically selects a session model and effort while preserving global config', () => {
+test('ModelContext keeps session model and effort selection out of global config', () => {
   withTemporaryModelConfig({
     unrelated: {keep: true},
     llm: {
@@ -2128,7 +1984,8 @@ test('ModelContext atomically selects a session model and effort while preservin
   }, ({readConfig}) => {
     const context = createModelContext();
 
-    assert.deepEqual(context.selectModelAndEffort('deep', 'xhigh'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.selectEffort('xhigh'), {ok: true});
     assert.equal(readConfig().llm.selectedModel, 'fast');
     assert.deepEqual(readConfig().llm.models[1].reasoning, {summary: 'auto', effort: 'low'});
     assert.deepEqual(context.getStatusLineModelState(), {modelLabel: 'gpt-deep', reasoningEffort: 'xhigh'});
@@ -2150,15 +2007,17 @@ test('ModelContext keeps explicit session effort outside previously unconfigured
   }, ({readConfig}) => {
     const context = createModelContext();
 
-    assert.deepEqual(context.selectModelAndEffort('deep', 'medium'), {ok: true, modelChanged: false});
+    assert.deepEqual(context.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.selectEffort('medium'), {ok: true});
     assert.deepEqual(readConfig().llm.models[0].reasoning, {summary: 'auto'});
-    assert.deepEqual(context.selectModelAndEffort('plain', 'none'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.selectModel('plain'), {ok: true});
+    assert.deepEqual(context.selectEffort('none'), {ok: true});
     assert.equal(readConfig().llm.models[1].reasoning, undefined);
     assert.deepEqual(context.getAgentSelection(), {modelProfileId: 'plain', reasoningEffortOverride: 'none'});
   });
 });
 
-test('ModelContext rejects invalid combined selection without changing config or cache', () => {
+test('ModelContext rejects an unknown session model selection without changing config or cache', () => {
   const config = {
     llm: {
       selectedModel: 'fast',
@@ -2171,7 +2030,7 @@ test('ModelContext rejects invalid combined selection without changing config or
 
   withTemporaryModelConfig(config, ({readConfig}) => {
     const context = createModelContext();
-    const result = context.selectModelAndEffort('missing', 'high');
+    const result = context.selectModel('missing');
 
     assert.equal(result.ok, false);
     assert.match(result.error, /不存在的模型/);
@@ -2180,8 +2039,8 @@ test('ModelContext rejects invalid combined selection without changing config or
   });
 });
 
-test('ModelContext keeps combined selection in memory when sidecar writes fail', () => {
-  const fakeApiKey = 'sk-combined-secret';
+test('ModelContext keeps session selection in memory when sidecar writes fail', () => {
+  const fakeApiKey = 'sk-selection-secret';
   withTemporaryModelConfig({
     llm: {
       selectedModel: 'fast',
@@ -2198,9 +2057,8 @@ test('ModelContext keeps combined selection in memory when sidecar writes fail',
       getCurrentSessionId: () => 'session-1',
       settingsStore: createFailingSessionModelSettingsStore(`cannot write ${fakeApiKey}`)
     });
-    const result = context.selectModelAndEffort('deep', 'high');
-
-    assert.deepEqual(result, {ok: true, modelChanged: true});
+    assert.deepEqual(context.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.selectEffort('high'), {ok: true});
     assert.deepEqual(context.getStatusLineModelState(), {modelLabel: 'gpt-deep', reasoningEffort: 'high'});
   });
 });
@@ -2640,7 +2498,8 @@ test('AppContext isolates session settings across clear and resume', () => {
     const settingsStore = createFakeSessionModelSettingsStore();
     const context = createContext({transcriptStore, sessionModelSettingsStore: settingsStore});
 
-    assert.deepEqual(context.modelContext.selectModelAndEffort('deep', 'high'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.modelContext.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.modelContext.selectEffort('high'), {ok: true});
     context.beginUserTurn('first session');
     context.turnContext.finishAssistantTurn('first reply');
     const firstSessionId = context.transcriptContext.getCurrentSessionId();

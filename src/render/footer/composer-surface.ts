@@ -11,7 +11,6 @@ import type { ComposerState } from '../../types/composer';
 import type { FooterLayout, RenderPreferences, RenderState, SlashSuggestionState, StatusLineState } from '../../types/render';
 import type { StatusLineSegments } from '../../config/app-settings-config';
 
-const MODEL_TUNING_PLACEHOLDER = 'Tab 切换字段 · ←/→ 调整 · Enter 应用 · Esc 取消';
 const COMPOSER_MAX_VISIBLE_LINES = 8;
 const STATUS_SEPARATOR = '│';
 /** 已拼接的左右栏文本；不再参与按段丢弃，因此不携带语义身份。 */
@@ -52,18 +51,13 @@ export function renderComposerSurface(
   const suggestionLines = suggestionSurface.lines;
   const composerBudget = Math.min(COMPOSER_MAX_VISIBLE_LINES, Math.max(1, contentBudget - suggestionLines.length));
   const composerTheme = resolveComposerTheme(statusLine, theme);
-  const composerLayout = renderBoxedComposer(
-    composer,
-    width,
-    composerBudget,
-    statusLine?.model.kind === 'tuning' ? {...composerTheme, placeholder: MODEL_TUNING_PLACEHOLDER} : composerTheme
-  );
+  const composerLayout = renderBoxedComposer(composer, width, composerBudget, composerTheme);
 
   return {
     lines: [...referenceLines, ...pendingMessageLines, ...composerLayout.lines, ...suggestionLines, statusLineText],
     cursorRow: referenceLines.length + pendingMessageLines.length + composerLayout.cursorRow,
     cursorColumn: composerLayout.cursorColumn,
-    showCursor: statusLine?.model.kind !== 'tuning',
+    showCursor: true,
     ...(suggestionSurface.clickCandidates.length > 0 ? {
       clickCandidates: suggestionSurface.clickCandidates.map((region) => ({
         ...region,
@@ -138,7 +132,7 @@ function renderStatusLineText(statusLine: StatusLineState | undefined, width: nu
   }
 
   // 极端窄屏：只保留一个必要段并裁剪。已被 ui.statusLine 关闭的段不得因降级重新出现。
-  const essential = statusLine.model.kind === 'tuning' || visible.model
+  const essential = visible.model
     ? statusLine.model.label
     : visible.effort && statusLine.model.effort
       ? `effort ${statusLine.model.effort}`

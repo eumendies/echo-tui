@@ -124,20 +124,11 @@ export type StatusLineModelState = {
   skillOverride?: boolean;
 };
 
-export type StatusLineModelRenderState =
-  | {
-      kind: 'default';
-      label: string;
-      effort?: ReasoningEffort;
-      skillOverride?: boolean;
-    }
-  | {
-      kind: 'tuning';
-      label: string;
-      effort: ReasoningEffort;
-      activeField: 'model' | 'effort';
-      error?: string;
-    };
+export type StatusLineModelRenderState = {
+  label: string; // 当前 session 展示用模型名；空串由渲染层替换为占位文案。
+  effort?: ReasoningEffort; // 有效推理强度；缺省表示该 profile 没有显式 effort。
+  skillOverride?: boolean; // 该模型来自显式 skill 覆盖，渲染时追加 override 标记。
+};
 
 export type StatusLineActivityState = {
   kind: 'thinking' | 'working';

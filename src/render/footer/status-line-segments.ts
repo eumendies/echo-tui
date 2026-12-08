@@ -20,15 +20,12 @@ export type StatusSegment = {
 
 /**
  * 投影 status line 左侧 segment：模型、推理强度、会话标题、全部工具授权和目录。
- * 模型调节态跳过标题段并强制保留 model/effort，避免开关把焦点反馈一起隐藏。
  */
 export function createLeftStatusSegments(statusLine: StatusLineState, theme: FooterTheme, visible: StatusLineSegments): StatusSegment[] {
-  const segments = statusLine.model.kind === 'tuning'
-    ? createModelTuningStatusSegments(statusLine.model, theme)
-    : createDefaultModelStatusSegments(statusLine.model, theme, visible);
+  const segments = createModelStatusSegments(statusLine.model, theme, visible);
 
-  // 标题紧随 model/effort，位于工具与目录之前；模型调节期间让位给专用交互行。
-  if (visible.title && statusLine.sessionTitle && statusLine.model.kind !== 'tuning') {
+  // 标题紧随 model/effort，位于工具与目录之前。
+  if (visible.title && statusLine.sessionTitle) {
     const title = clampPlainText(statusLine.sessionTitle, STATUS_SESSION_TITLE_BUDGET);
     segments.push({
       key: 'title',
@@ -68,9 +65,9 @@ export function createLeftStatusSegments(statusLine: StatusLineState, theme: Foo
 
 /**
  * 投影普通或 skill override 的模型信息，保持既有 model/effort 分段语义。
- * visible 决定是否输出 model/effort 段；调节态不走此分支，由调用方强制保留。
+ * visible 决定是否输出 model/effort 段。
  */
-function createDefaultModelStatusSegments(model: Extract<StatusLineState['model'], {kind: 'default'}>, theme: FooterTheme, visible: StatusLineSegments): StatusSegment[] {
+function createModelStatusSegments(model: StatusLineState['model'], theme: FooterTheme, visible: StatusLineSegments): StatusSegment[] {
   const modelLabel = model.skillOverride
     ? `${model.label} (SKILL override)`
     : model.label;
@@ -96,43 +93,11 @@ function createDefaultModelStatusSegments(model: Extract<StatusLineState['model'
 }
 
 /**
- * 将暂存 model/effort 投影为 status segments；活动字段用成对尖括号表达键盘焦点。
- * 模型调节态无条件输出这两段：开关在此让位，否则调节过程没有可见反馈。
- */
-function createModelTuningStatusSegments(model: Extract<StatusLineState['model'], {kind: 'tuning'}>, theme: FooterTheme): StatusSegment[] {
-  const modelFocused = model.activeField === 'model';
-  const effortFocused = model.activeField === 'effort';
-  const modelText = modelFocused ? `‹${model.label}›` : model.label;
-  const effortValue = effortFocused ? `‹${model.effort}›` : model.effort;
-
-  return [
-    {
-      key: 'model',
-      plain: modelText,
-      rendered: tokenText(theme, modelFocused ? 'accentStrong' : 'accent', modelFocused ? ansi.bold(modelText) : modelText)
-    },
-    {
-      key: 'effort',
-      plain: `effort ${effortValue}`,
-      rendered: `${ansi.dim('effort')} ${tokenText(theme, effortFocused ? 'accentStrong' : 'accent', effortFocused ? ansi.bold(effortValue) : effortValue)}`
-    }
-  ];
-}
-
-/**
- * 投影 status line 右侧 segment：调节错误、context usage、mode 与 key hint。
+ * 投影 status line 右侧 segment：context usage、mode 与 key hint。
  * 只有 context usage 可配；mode 和 key hint 是运行状态与中断入口，始终保留。
  */
 export function createRightStatusSegments(statusLine: StatusLineState, theme: FooterTheme, visible: StatusLineSegments): StatusSegment[] {
   const segments: StatusSegment[] = [];
-
-  if (statusLine.model.kind === 'tuning' && statusLine.model.error) {
-    segments.push({
-      key: 'error',
-      plain: `保存失败 ${statusLine.model.error}`,
-      rendered: tokenText(theme, 'danger', `保存失败 ${statusLine.model.error}`)
-    });
-  }
 
   if (visible.contextUsage && statusLine.contextUsage) {
     const text = `${formatTokenCount(statusLine.contextUsage.usedTokens)}/${formatTokenCount(statusLine.contextUsage.contextWindow)}`;

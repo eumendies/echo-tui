@@ -133,7 +133,7 @@ test('usage without segments keeps the overview and omits the composition rows',
 
 const STATUS_LINE = {
   projectName: 'echo_tui',
-  model: { kind: 'default', label: 'gpt-4o', effort: 'medium' },
+  model: { label: 'gpt-4o', effort: 'medium' },
   mode: 'idle',
   contextUsage: { usedTokens: 48000, contextWindow: 128000 }
 };

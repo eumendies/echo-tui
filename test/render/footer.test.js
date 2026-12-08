@@ -21,7 +21,7 @@ const WHITE_FG = fgCode(DEFAULT_TUI_THEME.footer.colors.white);
 
 const DEFAULT_STATUS_LINE = {
   projectName: 'echo_tui',
-  model: {kind: 'default', label: 'GPT-4o'},
+  model: {label: 'GPT-4o'},
   mode: 'idle'
 };
 
@@ -35,7 +35,7 @@ test('renderFooterLayout renders BTW composer and keeps MAIN activity beside sid
     working: null,
     statusLine: {
       projectName: 'echo_tui',
-      model: {kind: 'default', label: 'GPT-4o'},
+      model: {label: 'GPT-4o'},
       mode: 'btw',
       detail: 'readonly · MAIN streaming',
       keyHint: 'Esc 返回主会话'
@@ -360,7 +360,7 @@ test('renderFooterLayout renders empty composer placeholder without changing cur
 
   const plainLines = layout.lines.map((line) => stripAnsi(line));
 
-  assert.ok(plainLines.some((line) => line.includes('> / 命令 · @ 路径 · TAB mode · Ctrl+T 模型 · Shift+Tab 授权 · Ctrl+J 换行')));
+  assert.ok(plainLines.some((line) => line.includes('> / 命令 · @ 路径 · TAB mode · Shift+Tab 授权 · Ctrl+J 换行')));
   assert.equal(plainLines.some((line) => line.includes('Enter 发送')), false);
   assert.equal(layout.cursorRow, 2);
   assert.equal(layout.cursorColumn, 4);
@@ -477,117 +477,6 @@ test('renderFooterLayout changes the reference hint while deferred summary is ru
   assert.equal(plainLines.some((line) => line.includes('Esc 移除')), false);
 });
 
-test('renderFooterLayout replaces the empty composer placeholder while model tuning', () => {
-  const normal = renderFooterLayout({
-    composer: createComposer(''),
-    commandSurface: null,
-    pending: null,
-    statusLine: DEFAULT_STATUS_LINE,
-    width: 100
-  });
-  const tuning = renderFooterLayout({
-    composer: createComposer(''),
-    commandSurface: null,
-    pending: null,
-    statusLine: {
-      ...DEFAULT_STATUS_LINE,
-      model: {
-        kind: 'tuning',
-        label: 'gpt-deep',
-        activeField: 'model',
-        effort: 'medium'
-      }
-    },
-    width: 100
-  });
-  const plainLines = tuning.lines.map((line) => stripAnsi(line));
-
-  assert.equal(tuning.lines.length, normal.lines.length);
-  assert.ok(plainLines.some((line) => line.includes('> Tab 切换字段 · ←/→ 调整 · Enter 应用 · Esc 取消')));
-  assert.equal(plainLines.some((line) => line.includes('/ 命令 · @ 路径')), false);
-  assert.ok(plainLines.at(-1).includes('‹gpt-deep›'));
-  assert.ok(plainLines.at(-1).includes('effort medium'));
-  assert.equal(plainLines.at(-1).includes('● effort'), false);
-  assert.equal(tuning.showCursor, false);
-});
-
-test('renderFooterLayout keeps typed composer text and focuses the tuning effort only in status line', () => {
-  const layout = renderFooterLayout({
-    composer: createComposer('keep this draft'),
-    commandSurface: null,
-    pending: null,
-    statusLine: {
-      ...DEFAULT_STATUS_LINE,
-      model: {
-        kind: 'tuning',
-        label: 'gpt-deep',
-        activeField: 'effort',
-        effort: 'high'
-      }
-    },
-    width: 100
-  });
-  const plainLines = layout.lines.map((line) => stripAnsi(line));
-
-  assert.ok(plainLines.some((line) => line.includes('> keep this draft')));
-  assert.equal(plainLines.some((line) => line.includes('Tab 切换字段 · ←/→ 调整')), false);
-  assert.ok(plainLines.at(-1).includes('gpt-deep'));
-  assert.ok(plainLines.at(-1).includes('effort ‹high›'));
-  assert.equal(layout.showCursor, false);
-});
-
-test('renderFooterLayout renders tuning errors safely and restores mode placeholders after exit', () => {
-  const tuning = renderFooterLayout({
-    composer: createComposer(''),
-    commandSurface: null,
-    pending: null,
-    statusLine: {
-      ...DEFAULT_STATUS_LINE,
-      mode: 'plan',
-      model: {
-        kind: 'tuning',
-        label: 'very-long-model-name',
-        activeField: 'model',
-        effort: 'low',
-        error: '无法保存'
-      }
-    },
-    width: 42
-  });
-  const resized = renderFooterLayout({
-    composer: createComposer(''),
-    commandSurface: null,
-    pending: null,
-    statusLine: {
-      ...DEFAULT_STATUS_LINE,
-      mode: 'plan',
-      model: {
-        kind: 'tuning',
-        label: 'very-long-model-name',
-        activeField: 'model',
-        effort: 'low',
-        error: '无法保存'
-      }
-    },
-    width: 100
-  });
-  const restored = renderFooterLayout({
-    composer: createComposer(''),
-    commandSurface: null,
-    pending: null,
-    statusLine: {...DEFAULT_STATUS_LINE, mode: 'plan'},
-    width: 80
-  });
-
-  assert.ok(tuning.lines.every((line) => displayWidth(line) <= safeRenderWidth(42)));
-  assert.ok(stripAnsi(tuning.lines.at(-1)).includes('very-long-model-name'));
-  assert.ok(stripAnsi(resized.lines.at(-1)).includes('保存失败 无法保存'));
-  assert.ok(stripAnsi(resized.lines.at(-1)).includes('‹very-long-model-name›'));
-  assert.equal(resized.showCursor, false);
-  assert.ok(stripAnsi(restored.lines[2]).includes('? 计划问题'));
-  assert.equal(restored.showCursor, true);
-});
-
 test('renderFooterLayout keeps boxed composer borders aligned for tab-indented text', () => {
   const width = 24;
   const composer = createComposer('\tat stack');
@@ -635,7 +524,7 @@ test('renderFooterLayout renders effort as a compact separate colored segment', 
     pending: null,
     statusLine: {
       ...DEFAULT_STATUS_LINE,
-      model: {kind: 'default', label: 'GPT-5.5', effort: 'high'}
+      model: {label: 'GPT-5.5', effort: 'high'}
     },
     width: 80
   });
@@ -656,7 +545,7 @@ test('renderFooterLayout renders skill model override as part of the model label
     pending: {kind: 'thinking', elapsedMs: 0},
     statusLine: {
       ...DEFAULT_STATUS_LINE,
-      model: {kind: 'default', label: 'claude-sonnet-4-6', skillOverride: true},
+      model: {label: 'claude-sonnet-4-6', skillOverride: true},
       mode: 'thinking'
     },
     width: 100
@@ -697,7 +586,7 @@ test('renderFooterLayout places the session title between effort and TOOLS all',
     pending: null,
     statusLine: {
       ...DEFAULT_STATUS_LINE,
-      model: {kind: 'default', label: 'GPT-4o', effort: 'high'},
+      model: {label: 'GPT-4o', effort: 'high'},
       allowAllTools: true,
       sessionTitle: '优化 undo 机制'
     },
@@ -710,23 +599,6 @@ test('renderFooterLayout places the session title between effort and TOOLS all',
   assert.ok(plainStatusLine.indexOf('effort high') < plainStatusLine.indexOf('优化 undo 机制'));
   assert.ok(plainStatusLine.indexOf('优化 undo 机制') < plainStatusLine.indexOf('TOOLS all'));
   assert.ok(plainStatusLine.indexOf('TOOLS all') < plainStatusLine.indexOf('dir echo_tui'));
-});
-
-test('renderFooterLayout hides the session title during model tuning', () => {
-  const layout = renderFooterLayout({
-    composer: createComposer('hello'),
-    commandSurface: null,
-    pending: null,
-    statusLine: {
-      ...DEFAULT_STATUS_LINE,
-      model: {kind: 'tuning', label: 'GPT-4o', effort: 'high', activeField: 'model'},
-      sessionTitle: '优化 undo 机制'
-    },
-    theme: CUSTOM_THEME,
-    width: 120
-  });
-
-  assert.ok(!stripAnsi(layout.lines.at(-1)).includes('优化 undo 机制'));
 });
 
 test('renderFooterLayout truncates the session title at narrow widths', () => {
@@ -1812,7 +1684,7 @@ test('renderFooterLayout clamps long status line to safe width', () => {
     pending: null,
     statusLine: {
       projectName: 'very-long-project-name',
-      model: {kind: 'default', label: 'very-long-model-name'},
+      model: {label: 'very-long-model-name'},
       mode: 'idle'
     },
     width: 30
@@ -1872,9 +1744,9 @@ test('renderFooterLayout uses mode-specific composer prefix and border color', (
     width: 80
   });
 
-  assert.ok(stripAnsi(normal.lines[2]).includes('> / 命令 · @ 路径 · TAB mode · Ctrl+T 模型'));
+  assert.ok(stripAnsi(normal.lines[2]).includes('> / 命令 · @ 路径 · TAB mode · Shift+Tab 授权'));
   assert.ok(stripAnsi(normal.lines[2]).includes('Shift+Tab 授权'));
-  assert.ok(stripAnsi(plan.lines[2]).includes('? 计划问题 · @ 路径 · TAB 切换 mode · Ctrl+T 模型'));
+  assert.ok(stripAnsi(plan.lines[2]).includes('? 计划问题 · @ 路径 · TAB 切换 mode · Ctrl+J 换行'));
   assert.equal(stripAnsi(plan.lines[2]).includes('Shift+Tab 工具授权'), false);
   assert.equal(stripAnsi(plan.lines[2]).includes('Enter 发送'), false);
   assert.ok(stripAnsi(shell.lines[2]).includes('$ bash 命令 · TAB 切换 mode · 结果进上下文'));
@@ -4260,7 +4132,7 @@ test('renderFooterLayout shows the subagent view detail instead of the working s
     working: null,
     statusLine: {
       projectName: 'echo_tui',
-      model: {kind: 'default', label: 'GPT-4o'},
+      model: {label: 'GPT-4o'},
       mode: 'subagent_view',
       detail: 'subagent 1/2 · explorer · 调查任务 · thinking · 1.2s',
       keyHint: '↑/↓ 切换 · Ctrl+O/Esc 返回',
@@ -4277,7 +4149,7 @@ test('renderFooterLayout shows the subagent view detail instead of the working s
 });
 
 test('renderFooterLayout renders the subagent view surface without a composer box', () => {
-  const statusLine = {projectName: 'echo_tui', model: {kind: 'default', label: 'GPT-4o'}, mode: 'subagent_view', detail: 'subagent 2/3'};
+  const statusLine = {projectName: 'echo_tui', model: {label: 'GPT-4o'}, mode: 'subagent_view', detail: 'subagent 2/3'};
   const layout = renderRuntimeFooterLayout({
     composer: createComposer(''),
     commandSurface: null,
@@ -4460,7 +4332,7 @@ test('renderFooterLayout keeps the subagent view detail while the main turn time
     working: {elapsedMs: 65000},
     statusLine: {
       projectName: 'echo_tui',
-      model: {kind: 'default', label: 'GPT-4o'},
+      model: {label: 'GPT-4o'},
       mode: 'subagent_view',
       detail: 'subagent 1/1 · explorer · investigate · tool · grep · 4.2s'
     },
@@ -4571,27 +4443,6 @@ test('renderFooterLayout keeps the mode segment when every optional segment is h
 
   assert.ok(statusLine.includes('ready'));
   assert.equal(statusLine.trim(), '● ready');
-});
-
-test('renderFooterLayout keeps model and effort visible while tuning with both segments hidden', () => {
-  const layout = renderFooterLayout({
-    composer: createComposer(''),
-    commandSurface: null,
-    pending: null,
-    statusLine: {
-      ...DEFAULT_STATUS_LINE,
-      model: {kind: 'tuning', label: 'gpt-deep', activeField: 'effort', effort: 'high'}
-    },
-    renderPreferences: {
-      ...DEFAULT_RENDER_PREFERENCES,
-      statusLineSegments: {approval: false, contextUsage: false, dir: false, effort: false, model: false, rate: false, title: false}
-    },
-    width: 100
-  });
-  const statusLine = stripAnsi(layout.lines.at(-1));
-
-  assert.ok(statusLine.includes('gpt-deep'));
-  assert.ok(statusLine.includes('‹high›'));
 });
 
 test('renderFooterLayout applies hidden segments to the subagent view status line', () => {

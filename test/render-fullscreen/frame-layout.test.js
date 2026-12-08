@@ -13,7 +13,7 @@ const { createFrameDiffState } = require('../../src/render-fullscreen/frame-diff
 const {createSubagentView} = require('../fixtures/subagent-view');
 
 const theme = createTuiTheme({});
-const STATUS_LINE = { projectName: 'echo_tui', model: { kind: 'default', label: 'GPT-4o' }, mode: 'idle' };
+const STATUS_LINE = { projectName: 'echo_tui', model: { label: 'GPT-4o' }, mode: 'idle' };
 
 function createState(overrides = {}) {
   return {
@@ -311,7 +311,7 @@ test('fullscreen composer publishes local status controls in the main and BTW vi
 
 test('the subagent status line displays model and effort without hover or click targets', () => {
   const state = createState({
-    statusLine: {...STATUS_LINE, mode: 'subagent_view', model: {kind: 'default', label: 'subagent-model', effort: 'high'}},
+    statusLine: {...STATUS_LINE, mode: 'subagent_view', model: {label: 'subagent-model', effort: 'high'}},
     subagentView: createSubagentView({count: 2, model: 'subagent-model', effort: 'high'})
   });
   const surface = renderFullscreenComposerSurface(state, 20, false);

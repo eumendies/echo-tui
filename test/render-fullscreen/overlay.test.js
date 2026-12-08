@@ -16,7 +16,7 @@ function createState(overrides = {}) {
     commandSurface: null,
     pending: null,
     working: null,
-    statusLine: { projectName: 'echo_tui', model: { kind: 'default', label: 'gpt-4o', effort: 'medium' }, mode: 'idle' },
+    statusLine: { projectName: 'echo_tui', model: { label: 'gpt-4o', effort: 'medium' }, mode: 'idle' },
     theme,
     renderPreferences: DEFAULT_RENDER_PREFERENCES,
     mouseInteractionEnabled: true,
@@ -41,7 +41,7 @@ function stateWithTitle(overrides = {}) {
     statusLine: {
       projectName: 'echo_tui',
       sessionTitle: SESSION_TITLE,
-      model: {kind: 'default', label: 'gpt-4o', effort: 'medium'},
+      model: {label: 'gpt-4o', effort: 'medium'},
       mode: 'idle'
     },
     ...overrides
@@ -314,14 +314,6 @@ test('the session title segment opens the session picker and honours the same ga
   assert.equal(control(noTitleSegment), undefined);
   assert.equal(control(stateWithTitle({mouseInteractionEnabled: false})), undefined);
   assert.equal(control(stateWithTitle({commandSurface: {kind: 'info', title: '面板', lines: ['正文'], dismissal: 'esc'}})), undefined);
-
-  // 模型调节态用专用交互行，标题段同样收起。
-  assert.equal(control(stateWithTitle({statusLine: {
-    projectName: 'echo_tui',
-    sessionTitle: '会话标题',
-    model: {kind: 'tuning', label: 'gpt-4o', effort: 'medium', activeField: 'model'},
-    mode: 'idle'
-  }})), undefined);
 });
 
 test('the session title stays visible and clickable while the agent loop runs', () => {

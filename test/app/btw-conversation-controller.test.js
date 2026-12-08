@@ -43,7 +43,7 @@ function createBaseRenderState() {
     working: null,
     theme: {},
     renderPreferences: {showReasoningSummary: true, slashSuggestionMaxVisible: 8},
-    statusLine: {projectName: 'project', model: {kind: 'default', label: 'main-model'}, mode: 'idle'},
+    statusLine: {projectName: 'project', model: {label: 'main-model'}, mode: 'idle'},
     width: 80
   };
 }

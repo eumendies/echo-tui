@@ -16,7 +16,7 @@ const { INPUT_EVENTS } = require('../../src/input/event-types');
 const { createSurfaceFixtures } = require('../fixtures/command-surfaces');
 
 const theme = createTuiTheme({});
-const STATUS_LINE = { projectName: 'echo_tui', model: { kind: 'default', label: 'GPT-4o' }, mode: 'idle' };
+const STATUS_LINE = { projectName: 'echo_tui', model: { label: 'GPT-4o' }, mode: 'idle' };
 
 function createOutput() {
   return {
@@ -559,7 +559,7 @@ test('clicking the model status segment immediately reopens the picker after sel
 
   function render() {
     snapshot = renderer.render(createState({
-      statusLine: {...STATUS_LINE, model: {kind: 'default', label: models[selectedIndex].model}},
+      statusLine: {...STATUS_LINE, model: {label: models[selectedIndex].model}},
       hoveredRegionId: router.hoveredRegionKey()
     }));
     router.update(snapshot);

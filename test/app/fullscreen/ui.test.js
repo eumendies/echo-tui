@@ -131,7 +131,7 @@ function paint(harness, initial = true) {
     commandSurface: null,
     pending: null,
     working: null,
-    statusLine: {projectName: 'echo_tui', model: {kind: 'default', label: 'GPT-4o'}, mode: 'idle'},
+    statusLine: {projectName: 'echo_tui', model: {label: 'GPT-4o'}, mode: 'idle'},
     theme: createTuiTheme({}),
     renderPreferences: DEFAULT_RENDER_PREFERENCES,
     mouseInteractionEnabled: state.mouseEnabled,
@@ -150,9 +150,7 @@ function createRouting(popoverConsumers, state) {
   return createActiveInputRouting({
     appContext: {
       conversationReferenceContext: {isPreparing: () => false},
-      modelTuningContext: {isActive: () => false},
       getMcpBootstrapStatus: () => 'idle',
-      handleModelTuningEvent: () => false,
       // 建议状态现在是独立 context，resolver 直接读它的三个能力。
       slashSuggestionContext: {
         getState: () => null,

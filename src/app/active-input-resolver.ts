@@ -43,7 +43,7 @@ type LocalInputSurfacePort = {
 };
 
 type ActiveInputRoutingOptions = {
-  appContext: AppContext; // 提供 reference、model tuning、slash suggestion 与普通 app 瞬时状态。
+  appContext: AppContext; // 提供 reference、slash suggestion 与普通 app 瞬时状态。
   autoUpdate: UiInputController<CommandSurface>; // 最低优先级更新 modal。
   cancelReferencePreparation(): void; // 取消仍在准备中的会话引用总结。
   command: CommandInputPort; // 活跃 slash command session 的输入与 surface 端口。
@@ -52,7 +52,7 @@ type ActiveInputRoutingOptions = {
   filePicker: UiInputController<CommandSurface>; // composer @ 文件选择 surface。
   localSurface: LocalInputSurfacePort; // main 持有的 reference error 与 MCP diagnostic surface。
   popoverConsumers?: readonly InputConsumer[]; // 模式装配提供的浮层消费者；固定插在更新提示之后、子 Agent 视图之前。
-  render(): void; // 需要主动重绘的 model/slash/local 语义入口。
+  render(): void; // 需要主动重绘的 slash/local 语义入口。
   subagentView: UiInputController<SubagentViewSnapshot> & {readonly viewKind: 'session-view'}; // 直接参与仲裁的只读窗口。
   toolApproval: UiInputController<CommandSurface>; // 工具审批 modal。
   userQuestion: UiInputController<CommandSurface>; // 用户问题 modal。
@@ -197,17 +197,6 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
         return true;
       },
       getView: (owner) => owner === 'main' ? options.localSurface.getSurface() : null
-    },
-    {
-      id: 'model-tuning',
-      isActive: () => options.appContext.modelTuningContext.isActive(),
-      handleEvent(event) {
-        const handled = options.appContext.handleModelTuningEvent(event);
-        if (handled) {
-          options.render();
-        }
-        return handled;
-      }
     },
     {
       id: 'slash-suggestion',

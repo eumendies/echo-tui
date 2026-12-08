@@ -46,7 +46,7 @@ function createHarness({records = [], activity = null, activityFor = null} = {})
 function renderBase(width = 100) {
   return {
     composer: {}, commandSurface: null, pending: null, working: null,
-    statusLine: {projectName: 'p', model: {kind: 'default', label: 'main'}, mode: 'idle'},
+    statusLine: {projectName: 'p', model: {label: 'main'}, mode: 'idle'},
     theme: DEFAULT_TUI_THEME,
     width
   };
@@ -208,14 +208,14 @@ test('SubagentViewController projects a positioned status line with a live draft
     commandSurface: null,
     pending: {kind: 'thinking', elapsedMs: 1},
     working: {elapsedMs: 9},
-    statusLine: {projectName: 'echo', model: {kind: 'default', label: 'gpt'}, mode: 'streaming', detail: 'streaming'},
+    statusLine: {projectName: 'echo', model: {label: 'gpt'}, mode: 'streaming', detail: 'streaming'},
     width: 100
   });
   assert.equal(state.pending.kind, 'subagent');
   assert.equal(state.pending.runId, 'run-2');
   assert.equal(state.pending.draft, 'partial grep output');
   assert.equal(state.statusLine.mode, 'subagent_view');
-  assert.deepEqual(state.statusLine.model, {kind: 'default', label: 'live-child-model', effort: 'high'});
+  assert.deepEqual(state.statusLine.model, {label: 'live-child-model', effort: 'high'});
   assert.equal(state.statusLine.detail, 'subagent 2/2 · explorer · second investigation · tool · grep · 4.2s');
   assert.equal(state.statusLine.keyHint, '↑/↓ 切换 · Ctrl+O/Esc 返回');
 });
@@ -233,7 +233,7 @@ test('SubagentViewController marks ended runs and drops the draft tail', () => {
     commandSurface: null,
     pending: null,
     working: null,
-    statusLine: {projectName: 'p', model: {kind: 'default', label: 'm'}, mode: 'idle'},
+    statusLine: {projectName: 'p', model: {label: 'm'}, mode: 'idle'},
     width: 100
   });
   assert.equal(state.pending, null);
@@ -251,7 +251,7 @@ test('SubagentViewController keeps modal surfaces visible by dropping the view s
     commandSurface: {kind: 'info', title: 'approval', lines: []},
     pending: null,
     working: null,
-    statusLine: {projectName: 'p', model: {kind: 'default', label: 'm'}, mode: 'idle'},
+    statusLine: {projectName: 'p', model: {label: 'm'}, mode: 'idle'},
     width: 100
   });
   assert.equal(state.statusLine, undefined);
@@ -322,7 +322,7 @@ test('SubagentViewController flattens multi-line tasks in the view status line',
     commandSurface: null,
     pending: null,
     working: null,
-    statusLine: {projectName: 'p', model: {kind: 'default', label: 'm'}, mode: 'idle'},
+    statusLine: {projectName: 'p', model: {label: 'm'}, mode: 'idle'},
     width: 100
   });
 
@@ -365,7 +365,7 @@ test('SubagentViewController cycles all runs including finished ones while watch
   assert.equal(controller.getActiveRunId(), 'run-2');
   const state = renderView(controller, {
     composer: {}, commandSurface: null, pending: null, working: null,
-    statusLine: {projectName: 'p', model: {kind: 'default', label: 'm'}, mode: 'idle'}, width: 100
+    statusLine: {projectName: 'p', model: {label: 'm'}, mode: 'idle'}, width: 100
   });
   assert.match(state.statusLine.detail, /^subagent 2\/3 · /u);
 
@@ -373,7 +373,7 @@ test('SubagentViewController cycles all runs including finished ones while watch
   assert.equal(controller.getActiveRunId(), 'run-1'); // 活跃 run 仍存在时也可落入已结束的 run-1
   const finishedState = renderView(controller, {
     composer: {}, commandSurface: null, pending: null, working: null,
-    statusLine: {projectName: 'p', model: {kind: 'default', label: 'm'}, mode: 'idle'}, width: 100
+    statusLine: {projectName: 'p', model: {label: 'm'}, mode: 'idle'}, width: 100
   });
   assert.match(finishedState.statusLine.detail, /^subagent 1\/3 · /u);
   assert.match(finishedState.statusLine.detail, /已结束/u);
@@ -398,7 +398,7 @@ test('SubagentViewController exposes the run index below the composer in createR
 
   const base = {
     composer: {}, commandSurface: null, pending: null, working: null,
-    statusLine: {projectName: 'p', model: {kind: 'default', label: 'm'}, mode: 'idle'}, width: 100
+    statusLine: {projectName: 'p', model: {label: 'm'}, mode: 'idle'}, width: 100
   };
 
   const lines = (renderView(controller, base).viewIndexLines ?? []).map(stripAnsi);
@@ -425,11 +425,11 @@ test('SubagentViewController falls back to the main session model when the run h
 
   const base = {
     composer: {}, commandSurface: null, pending: null, working: null,
-    statusLine: {projectName: 'p', model: {kind: 'default', label: 'm'}, mode: 'idle'}, width: 100
+    statusLine: {projectName: 'p', model: {label: 'm'}, mode: 'idle'}, width: 100
   };
 
   // activity 与 start record 均无模型事实 → 状态行回退主会话模型且不显示 effort 段
-  assert.deepEqual(renderView(controller, base).statusLine.model, {kind: 'default', label: 'm'});
+  assert.deepEqual(renderView(controller, base).statusLine.model, {label: 'm'});
 });
 
 test('SubagentViewController reads full history only once across footer, timer, destructive and resize projections', () => {
@@ -495,7 +495,7 @@ test('SubagentViewController ingests new runs and unwatched body and terminal ev
   assert.equal(controller.getActiveRunId(), 'run-2');
   assert.deepEqual((controller.getView()?.records ?? []).map((record) => record.event.kind), ['start', 'assistant', 'failed']);
   assert.equal((controller.getView()?.records ?? [])[1].text, 'unwatched body');
-  assert.deepEqual(renderView(controller, renderBase()).statusLine.model, {kind: 'default', label: 'child-model', effort: 'high'});
+  assert.deepEqual(renderView(controller, renderBase()).statusLine.model, {label: 'child-model', effort: 'high'});
   controller.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
   assert.equal(controller.getActiveRunId(), 'run-3');
   assert.deepEqual((controller.getView()?.records ?? []).map((record) => record.event.kind), ['start', 'cancelled']);
@@ -531,7 +531,7 @@ test('SubagentViewController drops its cache on every close path and reads the l
     assert.equal(controller.getActiveRunId(), 'run-1');
     assert.equal((controller.getView()?.records ?? []).length, 2);
     const state = renderView(controller, renderBase());
-    assert.deepEqual(state.statusLine.model, {kind: 'default', label: 'old-model', effort: 'low'});
+    assert.deepEqual(state.statusLine.model, {label: 'old-model', effort: 'low'});
     assert.match(state.viewIndexLines.map(stripAnsi).join('\n'), /old · 已结束 · 1\.0s/u);
     assert.equal(calls.getRecords, 2);
 

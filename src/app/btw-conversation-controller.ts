@@ -184,7 +184,7 @@ class BtwConversationController {
     const working = state.working ? {elapsedMs} : null;
     const statusLine: StatusLineState | undefined = base.commandSurface ? undefined : {
       projectName: base.statusLine?.projectName || '',
-      model: state.modelLabel ? {kind: 'default', label: state.modelLabel} : base.statusLine?.model || {kind: 'default', label: 'model unavailable'},
+      model: state.modelLabel ? {label: state.modelLabel} : base.statusLine?.model || {label: 'model unavailable'},
       mode: 'btw',
       detail: `readonly · ${this.getParentActivity()}`,
       ...(state.activeTurnId === null ? {} : {outputRatePerSecond: this.outputRateTracker.getRate()}),

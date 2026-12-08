@@ -16,7 +16,7 @@ function createState(overrides = {}) {
     commandSurface: null,
     pending: null,
     working: null,
-    statusLine: {projectName: 'echo_tui', model: {kind: 'default', label: 'gpt-4o', effort: 'medium'}, mode: 'idle'},
+    statusLine: {projectName: 'echo_tui', model: {label: 'gpt-4o', effort: 'medium'}, mode: 'idle'},
     theme,
     renderPreferences: DEFAULT_RENDER_PREFERENCES,
     mouseInteractionEnabled: true,

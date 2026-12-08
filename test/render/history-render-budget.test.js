@@ -21,7 +21,7 @@ function createHarness(overrides = {}) {
     composer: createComposer('draft'), commandSurface: null, pending: null, working: null,
     theme: DEFAULT_TUI_THEME, renderPreferences: {...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit: 500},
     streamingOwner: 'main', mainTranscript: {baseRecordIndex: 0, compaction: null},
-    statusLine: {projectName: 'budget-test', model: {kind: 'default', label: 'fake'}, mode: 'idle'},
+    statusLine: {projectName: 'budget-test', model: {label: 'fake'}, mode: 'idle'},
     width: 100, rows: 30, ...overrides
   };
   function recover(records, next = {}) {

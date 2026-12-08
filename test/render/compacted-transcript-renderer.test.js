@@ -29,7 +29,7 @@ function harness(records = [{role: 'assistant', text: 'active answer'}]) {
     composer: createComposer('composer draft'), commandSurface: null, pending: null, working: null,
     theme: createTuiTheme(), renderPreferences: DEFAULT_RENDER_PREFERENCES,
     streamingOwner: 'main', rows: 24, width: 100,
-    statusLine: {projectName: 'project', model: {kind: 'default', label: 'test-model'}, mode: 'idle'},
+    statusLine: {projectName: 'project', model: {label: 'test-model'}, mode: 'idle'},
     mainTranscript: {baseRecordIndex: 800, compaction}
   };
   const bannerContext = {cwd: '/tmp/project', nodeVersion: 'v20', terminalSize: {columns: 100, rows: 24}, mode: 'current terminal'};

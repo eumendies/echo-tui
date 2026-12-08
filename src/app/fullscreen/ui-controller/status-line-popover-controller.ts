@@ -1,6 +1,6 @@
 /**
  * status line 浮层的状态与输入：只持有打开的菜单、选项和焦点，
- * 选项来自既有模型通道，提交也复用同一通道，因此与 `/model`、`Ctrl+T` 语义一致。
+ * 选项来自既有模型通道，提交也复用同一通道，因此与 `/model`、`/effort` 语义一致。
  */
 import { INPUT_EVENTS } from '../../../input/event-types';
 

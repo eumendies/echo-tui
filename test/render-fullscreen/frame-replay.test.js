@@ -13,7 +13,7 @@ const { TAB_BAR_ROWS, renderFullscreenFrameLayout } = require('../../src/render-
 const theme = createTuiTheme({});
 const COLUMNS = 80;
 const ROWS = 24;
-const STATUS_LINE = { projectName: 'echo-tui', model: { kind: 'default', label: 'deepseek-v4.1-flash' }, mode: 'idle' };
+const STATUS_LINE = { projectName: 'echo-tui', model: { label: 'deepseek-v4.1-flash' }, mode: 'idle' };
 const BANNER_CONTEXT = {
   cwd: '/Users/eumendies/code/node/echo-tui',
   nodeVersion: 'v24.2.0',

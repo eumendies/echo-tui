@@ -14,7 +14,7 @@ function stateFor(view, width, theme) {
   return {
     composer: createComposer('must not appear'), commandSurface: null,
     subagentView: view, pending: {kind: 'subagent', runId: view.selectedRun.runId, agentName: 'worker', task: 'task', phase: 'streaming', elapsedMs: 200, draft: '唯一草稿'},
-    working: null, statusLine: {projectName: 'repo', model: {kind: 'default', label: 'main'}, mode: 'idle'},
+    working: null, statusLine: {projectName: 'repo', model: {label: 'main'}, mode: 'idle'},
     renderPreferences: DEFAULT_RENDER_PREFERENCES, theme, width, rows: 24
   };
 }
@@ -47,7 +47,7 @@ test('窗口索引与状态行净化输入，但快照保留原始任务与终�
   view.runs[1].terminal.event = {kind: 'failed', durationMs: 2000};
   view.runs[2].terminal.event = {kind: 'cancelled', durationMs: 3000};
   const theme = createTuiTheme({});
-  const projected = renderSubagentViewPresentation(view, {projectName: 'repo', model: {kind: 'default', label: 'main'}, mode: 'idle'}, 120, theme);
+  const projected = renderSubagentViewPresentation(view, {projectName: 'repo', model: {label: 'main'}, mode: 'idle'}, 120, theme);
   const text = projected.indexLines.join('\n');
   assert.match(stripAnsi(text), /第一行 第二行/u);
   assert.match(stripAnsi(text), /失败 · 2\.0s/u);

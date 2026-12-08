@@ -146,12 +146,6 @@ class InputEventController {
       return undefined;
     }
 
-    if (event.type === INPUT_EVENTS.TOGGLE_MODEL_TUNING) {
-      appContext.openModelTuning();
-      ports.render();
-      return undefined;
-    }
-
     if (event.type === INPUT_EVENTS.SHIFT_TAB) {
       ports.toggleAllowAllForSession();
       return undefined;

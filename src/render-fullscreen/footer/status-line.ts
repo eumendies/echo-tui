@@ -48,7 +48,7 @@ export function renderFullscreenStatusLine(
   visible: StatusLineSegments,
   options: StatusLineOptions
 ): {line: string; regions: FooterRegion[]} {
-  const mouseEnabled = options.mouseInteractionEnabled && statusLine?.model.kind === 'default';
+  const mouseEnabled = options.mouseInteractionEnabled && Boolean(statusLine);
   const highlight = mouseEnabled && !options.pickerOpen
     ? STATUS_LINE_CONTROLS.find((control) => control.regionId === options.hoveredRegionId)?.key
     : undefined;
@@ -156,7 +156,7 @@ function renderStatusLineText(
 
   // 极端窄屏：只保留一个必要段并裁剪。已被 ui.statusLine 关闭的段不得因降级重新出现。
   // 段身份与文本一并产出，开关只判断一次，标签为空串时同样退回右侧兜底。
-  const essential: {key: StatusSegmentKey; text: string} | null = statusLine.model.kind === 'tuning' || visible.model
+  const essential: {key: StatusSegmentKey; text: string} | null = visible.model
     ? {key: 'model', text: statusLine.model.label}
     : visible.effort && statusLine.model.effort
       ? {key: 'effort', text: `effort ${statusLine.model.effort}`}

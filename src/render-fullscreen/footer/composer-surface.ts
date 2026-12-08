@@ -10,7 +10,6 @@ import type {PointerRegion} from '../../types/pointer';
 import type {FooterLayout, FullscreenRenderState} from '../../types/render';
 
 const COMPOSER_MAX_VISIBLE_LINES = 8;
-const MODEL_TUNING_PLACEHOLDER = 'Tab 切换字段 · ←/→ 调整 · Enter 应用 · Esc 取消';
 
 export type FullscreenComposerSurface = FooterLayout & {
   composerTopRow?: number; // 输入框首行，含前置引用与排队提示的偏移；只读视图没有输入框。
@@ -28,7 +27,6 @@ export function renderFullscreenComposerSurface(state: FullscreenRenderState, ma
   const readOnly = status?.mode === 'subagent_view';
   // 保持只读视图原有预算：索引之外给状态栏与会话窗口各留一行。
   const viewIndexLines = readOnly ? (view?.indexLines ?? []).slice(0, Math.max(0, maxRows - 2)) : [];
-  const tuning = status?.model.kind === 'tuning';
   let composerTopRow: number | undefined;
   let cursorRow = viewIndexLines.length;
   let cursorColumn = 0;
@@ -53,7 +51,7 @@ export function renderFullscreenComposerSurface(state: FullscreenRenderState, ma
       state.composer,
       width,
       Math.min(COMPOSER_MAX_VISIBLE_LINES, Math.max(1, contentBudget - suggestions.lines.length)),
-      tuning ? {...composerTheme, placeholder: MODEL_TUNING_PLACEHOLDER} : composerTheme
+      composerTheme
     );
     lines = [...referenceLines, ...pendingLines, ...composer.lines, ...suggestions.lines];
     cursorRow = composerTopRow + composer.cursorRow;
@@ -73,7 +71,7 @@ export function renderFullscreenComposerSurface(state: FullscreenRenderState, ma
     lines: [...lines, statusLine.line],
     cursorRow,
     cursorColumn,
-    showCursor: !readOnly && !tuning,
+    showCursor: !readOnly,
     composerTopRow,
     clickCandidates,
     regions: offsetCandidates(statusLine.regions, statusRow) ?? []

@@ -8,7 +8,7 @@ const ansi = require('../../src/terminal/ansi');
 
 const STATUS_LINE = {
   projectName: 'echo_tui',
-  model: {kind: 'default', label: 'GPT-4o'},
+  model: {label: 'GPT-4o'},
   mode: 'idle'
 };
 

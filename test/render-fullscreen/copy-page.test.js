@@ -67,7 +67,7 @@ function createState(overrides = {}) {
     footerInteractionId: 'command-session',
     pending: null,
     working: null,
-    statusLine: {projectName: 'echo_tui', model: {kind: 'default', label: 'gpt-4o'}, mode: 'idle'},
+    statusLine: {projectName: 'echo_tui', model: {label: 'gpt-4o'}, mode: 'idle'},
     theme,
     renderPreferences: DEFAULT_RENDER_PREFERENCES,
     mouseInteractionEnabled: true,

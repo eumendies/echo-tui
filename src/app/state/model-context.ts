@@ -18,12 +18,6 @@ type ModelStateFingerprintProfile = CommandModelProfile & {
   contextWindow?: number;
 };
 
-type SelectModelAndEffortResult = {
-  ok: boolean;
-  error?: string;
-  modelChanged?: boolean;
-};
-
 type ModelStatusInfo = {
   agentType: AgentType;
   model: string;
@@ -310,17 +304,6 @@ class ModelContext {
   }
 
   /**
-   * 一次性保存 composer tuning 的当前 session model 与显式 effort。
-   */
-  selectModelAndEffort(modelId: string, effort: ReasoningEffort): SelectModelAndEffortResult {
-    const previousModelId = this.selectedModelId;
-    const result = this.commitSelection(modelId, effort);
-    return result.ok
-      ? {ok: true, modelChanged: previousModelId !== modelId}
-      : result;
-  }
-
-  /**
    * 恢复指定持久化 session 的 sidecar；缺失、损坏或失效时直接保留全局默认。
    */
   restoreSession(sessionId: string): void {
@@ -451,6 +434,5 @@ export type {
   ModelConfigSource,
   ModelContextOptions,
   ModelStatusInfo,
-  ModelStatusInfoResult,
-  SelectModelAndEffortResult
+  ModelStatusInfoResult
 };

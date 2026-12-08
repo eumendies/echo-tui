@@ -9,8 +9,8 @@ import {calculateSelectedWindowStart, clampIndex, normalizeLineLimit} from './wi
 import type {ComposerState} from '../../types/composer';
 import type {FooterClickCandidate, FooterLayout, RenderState, SlashSuggestionState, StatusLineState} from '../../types/render';
 
-const COMPOSER_PLACEHOLDER = '/ 命令 · @ 路径 · TAB mode · Ctrl+T 模型 · Shift+Tab 授权 · Ctrl+J 换行';
-const PLAN_COMPOSER_PLACEHOLDER = '计划问题 · @ 路径 · TAB 切换 mode · Ctrl+T 模型 · Ctrl+J 换行';
+const COMPOSER_PLACEHOLDER = '/ 命令 · @ 路径 · TAB mode · Shift+Tab 授权 · Ctrl+J 换行';
+const PLAN_COMPOSER_PLACEHOLDER = '计划问题 · @ 路径 · TAB 切换 mode · Ctrl+J 换行';
 const SHELL_CONTEXT_COMPOSER_PLACEHOLDER = 'bash 命令 · TAB 切换 mode · 结果进上下文 · Enter 执行';
 const SHELL_LOCAL_COMPOSER_PLACEHOLDER = 'bash 命令 · TAB 切换 mode · 仅本地显示 · Enter 执行';
 const BTW_COMPOSER_PLACEHOLDER = '临时只读旁路问题 · Ctrl+J 换行 · Esc 返回主会话';
