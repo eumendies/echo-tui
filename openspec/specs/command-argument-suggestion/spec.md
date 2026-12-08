@@ -28,7 +28,7 @@ TBD - created by archiving change add-command-argument-suggestion. Update Purpos
 ### Requirement: 参数建议的触发边界
 系统 SHALL 把 composer 中的 slash 输入分成两个阶段：首个空白之前是命令名阶段，首个空白之后是参数阶段。命令名阶段的候选来源与匹配规则 SHALL 保持既有行为不变。
 
-参数阶段 SHALL 只在对应命令声明了参数候选能力时求值候选；参数文本 SHALL 取首个空白之后的完整剩余输入，并 MAY 包含空白。命令 session 活跃、模型调节激活或 MCP 初始化期间 SHALL NOT 显示参数建议。
+参数阶段 SHALL 只在对应命令声明了参数候选能力时求值候选；参数文本 SHALL 取首个空白之后的完整剩余输入，并 MAY 包含空白。命令 session 活跃或 MCP 初始化期间 SHALL NOT 显示参数建议。
 
 候选结果为空时系统 SHALL NOT 显示建议，也 SHALL NOT 修改 composer 文本。
 
@@ -53,7 +53,7 @@ TBD - created by archiving change add-command-argument-suggestion. Update Purpos
 - **THEN** 系统 SHALL NOT 把该文本当作 `/cd` 的参数阶段
 
 #### Scenario: 高优先级状态抑制参数建议
-- **WHEN** 活跃 command session、模型调节或 MCP 初始化正在进行
+- **WHEN** 活跃 command session 或 MCP 初始化正在进行
 - **THEN** 系统 SHALL NOT 显示参数建议
 
 ### Requirement: `/cd` 的目录候选

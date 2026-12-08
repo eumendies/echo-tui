@@ -61,6 +61,6 @@ TBD - created by archiving change refactor-modal-prompt-layer. Update Purpose af
 
 #### Scenario: 输入优先级不因统一改变
 - **WHEN** 多个提示或 fullscreen 会话浮层同时活跃
-- **THEN** 解析顺序 SHALL 保持用户问题、工具审批、文件选择、启动更新、fullscreen 会话浮层、subagent 视图、活跃 command session、会话引用准备、本地 surface、model tuning、slash suggestion 与普通 composer fallback
+- **THEN** 解析顺序 SHALL 保持用户问题、工具审批、文件选择、启动更新、fullscreen 会话浮层、subagent 视图、活跃 command session、会话引用准备、本地 surface、slash suggestion 与普通 composer fallback
 - **THEN** 高优先级面板关闭后 SHALL 按既有规则回落到仍活跃的次高优先级消费者
 

@@ -170,7 +170,7 @@ TBD - created by archiving change add-session-tabs. Update Purpose after archive
 - **THEN** 系统 SHALL NOT 重复关闭 MCP、配置监听或终端
 
 ### Requirement: 全局配置与自动更新
-用户配置、主题与全局模型默认值 SHALL 为进程级共享。配置变化时系统 SHALL 把新的配置快照广播到所有标签的运行时，并刷新各自的模型缓存、渲染偏好与失效的 context usage；SHALL NOT 只刷新活动标签。自动更新提示 SHALL 仅在所有标签都空闲时呈现，包括没有任何标签正在运行 assistant turn、shell、pending 消息、引用准备、审批、提问、文件选择、命令面板、subagent 视图、BTW 会话或模型调节。任一标签忙碌时，更新提示 SHALL 保持待命并在后续重试。
+用户配置、主题与全局模型默认值 SHALL 为进程级共享。配置变化时系统 SHALL 把新的配置快照广播到所有标签的运行时，并刷新各自的模型缓存、渲染偏好与失效的 context usage；SHALL NOT 只刷新活动标签。自动更新提示 SHALL 仅在所有标签都空闲时呈现，包括没有任何标签正在运行 assistant turn、shell、pending 消息、引用准备、审批、提问、文件选择、命令面板、subagent 视图或 BTW 会话。任一标签忙碌时，更新提示 SHALL 保持待命并在后续重试。
 
 #### Scenario: 配置变化刷新所有标签
 - **WHEN** 用户通过 `/config` 修改模型或状态栏设置并保存

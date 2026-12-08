@@ -4,7 +4,7 @@
 TBD - created by archiving change add-fullscreen-status-line-popover. Update Purpose after archive.
 ## Requirements
 ### Requirement: status line 段的可交互性
-fullscreen 模式 SHALL 为主会话和 `/btw` 的 status line 上的模型段、推理强度段与会话标题段产出 footer 坐标空间的可点区域，并声明 hover 高亮语义。当主会话 status line 渲染了 `ctx` 段（即存在最近一次真实 provider context usage）时，该段 SHALL 同样产出 footer 坐标空间的可点区域。hover SHALL 只改变该段的视觉表现并请求一次重绘，SHALL NOT 改变选中项、模型、effort、当前会话、浮层开关或任何持久化状态。点击 SHALL 打开与该段对应的浮层：模型段与推理强度段分别打开模型列表与推理强度列表，会话标题段打开会话切换浮层，`ctx` 段打开 context 用量浮层。可命中范围 SHALL 只覆盖该段的可见文本区间。该段被配置关闭、status line 处于模型调节态或显示只读子 Agent 视图时，系统 SHALL NOT 产出对应区域；`ctx` 段还 SHALL 在没有 provider context usage 时不产出区域。助手回合进行中点击会话标题段时 SHALL NOT 打开浮层，SHALL 通过既有本地提示通道给出中文提示；助手回合进行中点击 `ctx` 段 SHALL 照常打开 context 用量浮层，且 SHALL NOT 中断该回合。
+fullscreen 模式 SHALL 为主会话和 `/btw` 的 status line 上的模型段、推理强度段与会话标题段产出 footer 坐标空间的可点区域，并声明 hover 高亮语义。当主会话 status line 渲染了 `ctx` 段（即存在最近一次真实 provider context usage）时，该段 SHALL 同样产出 footer 坐标空间的可点区域。hover SHALL 只改变该段的视觉表现并请求一次重绘，SHALL NOT 改变选中项、模型、effort、当前会话、浮层开关或任何持久化状态。点击 SHALL 打开与该段对应的浮层：模型段与推理强度段分别打开模型列表与推理强度列表，会话标题段打开会话切换浮层，`ctx` 段打开 context 用量浮层。可命中范围 SHALL 只覆盖该段的可见文本区间。该段被配置关闭或显示只读子 Agent 视图时，系统 SHALL NOT 产出对应区域；`ctx` 段还 SHALL 在没有 provider context usage 时不产出区域。助手回合进行中点击会话标题段时 SHALL NOT 打开浮层，SHALL 通过既有本地提示通道给出中文提示；助手回合进行中点击 `ctx` 段 SHALL 照常打开 context 用量浮层，且 SHALL NOT 中断该回合。
 
 #### Scenario: hover 只改视觉
 - **WHEN** 指针移入或移出模型段、推理强度段、会话标题段或 `ctx` 段的可见文本区间
@@ -31,8 +31,8 @@ fullscreen 模式 SHALL 为主会话和 `/btw` 的 status line 上的模型段�
 - **THEN** 系统 SHALL 视为未命中任何区域
 - **THEN** 系统 SHALL NOT 打开浮层或产生高亮
 
-#### Scenario: 段被关闭或处于调节态
-- **WHEN** 用户配置关闭了模型段、推理强度段、会话标题段或 `ctx` 段，或 status line 处于 `Ctrl+T` 模型调节态
+#### Scenario: 段被关闭
+- **WHEN** 用户配置关闭了模型段、推理强度段、会话标题段或 `ctx` 段
 - **THEN** 系统 SHALL NOT 为该段产出可点区域
 - **THEN** 该段 SHALL 保持纯展示
 

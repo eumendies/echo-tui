@@ -40,7 +40,7 @@
 #### Scenario: ModelContext 缓存保持实例隔离
 - **WHEN** 测试或 CLI 创建多个 `createApp()` 实例
 - **THEN** 每个实例 SHALL 拥有独立的 `ModelContext` session 模型状态缓存
-- **THEN** 一个实例中通过 `/model`、`/effort` 或 composer tuning 更新的缓存 SHALL NOT 污染另一个实例
+- **THEN** 一个实例中通过 `/model` 或 `/effort` 更新的缓存 SHALL NOT 污染另一个实例
 
 #### Scenario: 配置读取失败时 footer 保持稳定
 - **WHEN** `ModelContext` 刷新模型目录或恢复 session settings 时无法读取或解析所需配置
@@ -48,7 +48,7 @@
 - **THEN** 后续普通 footer redraw SHALL 使用该状态渲染稳定占位，而不是在 render path 抛出配置读取异常
 
 ### Requirement: 应用内模型配置写入刷新 ModelContext 缓存
-系统 SHALL 在 `/model`、`/effort` 或 composer tuning 确认有效选择后立即刷新 `ModelContext` 的 session 选择缓存，并 SHALL 在 `/config` 成功写入用户级 LLM 配置后刷新模型目录和当前 profile 展示信息。Session settings sidecar 写入是尽力同步，失败 SHALL NOT 阻止缓存更新；全局配置刷新 SHALL NOT 在当前 session profile 仍有效时用新的 `llm.selectedModel` 替换它。
+系统 SHALL 在 `/model` 或 `/effort` 确认有效选择后立即刷新 `ModelContext` 的 session 选择缓存，并 SHALL 在 `/config` 成功写入用户级 LLM 配置后刷新模型目录和当前 profile 展示信息。Session settings sidecar 写入是尽力同步，失败 SHALL NOT 阻止缓存更新；全局配置刷新 SHALL NOT 在当前 session profile 仍有效时用新的 `llm.selectedModel` 替换它。
 
 #### Scenario: /model 更新 session 后刷新缓存
 - **WHEN** 用户通过 `/model` 成功保存当前 session 的新 model profile id
@@ -75,7 +75,7 @@
 - **THEN** 系统 SHALL 清空旧 context usage，并在后续同步机会尽力更新 session settings
 
 #### Scenario: 写入失败仍更新缓存
-- **WHEN** `/model`、`/effort` 或 composer tuning 尝试保存当前 session settings但写入失败
+- **WHEN** `/model` 或 `/effort` 尝试保存当前 session settings但写入失败
 - **THEN** `ModelContext` SHALL 用用户确认的选择或 effort 更新缓存
 - **THEN** UI SHALL 展示新的有效模型状态，后续当前进程内请求 SHALL 使用它
 

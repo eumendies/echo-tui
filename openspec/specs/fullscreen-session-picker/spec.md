@@ -4,7 +4,7 @@
 定义 fullscreen 状态行会话切换浮层：打开入口与鼠标门控、列表内容与「当前」标记、键盘与鼠标语义、切换事务与失败处理、与既有浮层的互斥、空列表与极小终端降级，以及 inline 后端不受影响。
 ## Requirements
 ### Requirement: 会话切换浮层的打开入口
-fullscreen 后端 SHALL 把 status line 的会话标题段作为会话切换浮层的唯一打开入口：该段 SHALL 产出 footer 坐标空间的可点区域并声明 hover 高亮语义，可命中范围 SHALL 只覆盖该段的可见文本区间。区域产出 SHALL 与模型段、推理强度段使用同一条门控——`ui.mouseInteractionEnabled` 关闭、该段被配置关闭、status line 处于模型调节态或显示只读子 Agent 视图时 SHALL NOT 产出区域。助手回合进行中点击该段时，系统 SHALL NOT 打开浮层，SHALL 通过既有本地提示通道给出一条中文提示；回合空闲时 SHALL 打开浮层。当前目录没有持久化会话时 SHALL 照常打开浮层，SHALL NOT 因此给出拒绝提示。
+fullscreen 后端 SHALL 把 status line 的会话标题段作为会话切换浮层的唯一打开入口：该段 SHALL 产出 footer 坐标空间的可点区域并声明 hover 高亮语义，可命中范围 SHALL 只覆盖该段的可见文本区间。区域产出 SHALL 与模型段、推理强度段使用同一条门控——`ui.mouseInteractionEnabled` 关闭、该段被配置关闭或显示只读子 Agent 视图时 SHALL NOT 产出区域。助手回合进行中点击该段时，系统 SHALL NOT 打开浮层，SHALL 通过既有本地提示通道给出一条中文提示；回合空闲时 SHALL 打开浮层。当前目录没有持久化会话时 SHALL 照常打开浮层，SHALL NOT 因此给出拒绝提示。
 
 #### Scenario: 点击标题段打开浮层
 - **WHEN** 助手回合空闲且鼠标左键落在会话标题段的可见文本区间内
@@ -19,7 +19,7 @@ fullscreen 后端 SHALL 把 status line 的会话标题段作为会话切换浮�
 - **THEN** 当前助手回合、候选列表与已选会话 SHALL 保持不变
 
 #### Scenario: 门控与只读视图
-- **WHEN** `ui.mouseInteractionEnabled` 为关闭、会话标题段被配置关闭、status line 处于模型调节态，或当前显示只读子 Agent 视图
+- **WHEN** `ui.mouseInteractionEnabled` 为关闭、会话标题段被配置关闭，或当前显示只读子 Agent 视图
 - **THEN** 系统 SHALL NOT 为标题段产出可点区域
 - **THEN** 该段 SHALL 保持纯展示，点击 SHALL NOT 命中任何区域
 

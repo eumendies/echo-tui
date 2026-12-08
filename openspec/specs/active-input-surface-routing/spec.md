@@ -17,7 +17,7 @@
 - **THEN** 系统 SHALL NOT 要求调用方手动恢复或重新打开该较低优先级状态
 
 ### Requirement: 输入优先级与既有行为保持一致
-resolver 的注册顺序 SHALL 保持既有输入优先级：用户问题、工具审批、文件选择、自动更新、fullscreen 会话键盘浮层、subagent view、活跃 command session、会话引用准备、本地 info surface、model tuning，最后才是普通 composer fallback。普通 composer 中可见的 slash suggestion SHALL 作为低优先级输入 interceptor 接入；其处理结果 SHALL 能表达继续本次事件路由。打开尚未活跃的 subagent view、打开 model tuning 以及其他普通 composer 快捷键 SHALL 保持既有 fallback/生命周期语义。
+resolver 的注册顺序 SHALL 保持既有输入优先级：用户问题、工具审批、文件选择、自动更新、fullscreen 会话键盘浮层、subagent view、活跃 command session、会话引用准备、本地 info surface，最后才是普通 composer fallback。普通 composer 中可见的 slash suggestion SHALL 作为低优先级输入 interceptor 接入；其处理结果 SHALL 能表达继续本次事件路由。打开尚未活跃的 subagent view 以及其他普通 composer 快捷键 SHALL 保持既有 fallback/生命周期语义。
 
 补全语义 SHALL 按 slash 建议的阶段区分：命令名阶段的 Enter SHALL 补全选中命令名后继续进入提交流程，Tab SHALL 补全并消费事件；参数阶段的 Tab SHALL 补全并消费事件，Enter SHALL 先由该命令判定当前参数是否已是完整可提交的值——已完整时 SHALL 原样提交用户输入，未完整时才补全后提交。两个阶段的 Enter 都 SHALL 继续进入普通提交路径，SHALL NOT 被 interceptor 无条件吞掉。
 
@@ -42,7 +42,7 @@ resolver 的注册顺序 SHALL 保持既有输入优先级：用户问题、工�
 - **THEN** 系统 SHALL NOT 因补全而提交
 
 ### Requirement: 可见 footer surface 与有效输入焦点一致
-系统 SHALL 从同一 resolver 结果派生高优先级 footer `CommandSurface`，避免 render 路径与键盘路径分别维护 modal 顺序。消费者提供的全局 overlay surface SHALL 在主会话、BTW 或 subagent view owner 可见时覆盖 footer；主会话专属 command/local surface SHALL 继续仅在 main owner 可见。没有 `CommandSurface` 投影的消费者 SHALL 保持既有 composer、model tuning、reference preparation 或 owner 专属 footer 渲染方式。
+系统 SHALL 从同一 resolver 结果派生高优先级 footer `CommandSurface`，避免 render 路径与键盘路径分别维护 modal 顺序。消费者提供的全局 overlay surface SHALL 在主会话、BTW 或 subagent view owner 可见时覆盖 footer；主会话专属 command/local surface SHALL 继续仅在 main owner 可见。没有 `CommandSurface` 投影的消费者 SHALL 保持既有 composer、reference preparation 或 owner 专属 footer 渲染方式。
 
 #### Scenario: 用户问题覆盖 subagent view
 - **WHEN** subagent view 是当前可见 owner，且用户问题成为最高优先级消费者

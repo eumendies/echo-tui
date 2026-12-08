@@ -60,7 +60,7 @@
 - **THEN** transcript SHALL NOT 新增任何记录
 
 ### Requirement: 更新提示的呈现门控与输入优先级
-系统 SHALL 仅在用户空闲时呈现更新提示：存在进行中的 assistant turn、shell 命令、pending 消息、会话引用准备或总结、用户问题、工具审批、文件选择、其它 modal、command session、subagent 视图、BTW 会话、model tuning 面板或本地错误 surface 时 SHALL NOT 呈现；fullscreen 多标签下，任一标签存在上述进行中状态 SHALL 视为不空闲。活动标签 composer 非空或最近 1 秒内存在 stdin 输入时 SHALL NOT 呈现；MCP bootstrap 完成前 SHALL NOT 呈现。门控不满足时系统 SHALL 保持待命并在后续时机重试，SHALL NOT 以降级形式（toast、transcript 记录、状态行常驻提示）打扰用户。提示激活期间 SHALL 以最低优先级 modal 参与输入路由：优先级低于用户问题、工具审批与文件选择，并 SHALL 消费所有输入直到用户做出决策。
+系统 SHALL 仅在用户空闲时呈现更新提示：存在进行中的 assistant turn、shell 命令、pending 消息、会话引用准备或总结、用户问题、工具审批、文件选择、其它 modal、command session、subagent 视图、BTW 会话或本地错误 surface 时 SHALL NOT 呈现；fullscreen 多标签下，任一标签存在上述进行中状态 SHALL 视为不空闲。活动标签 composer 非空或最近 1 秒内存在 stdin 输入时 SHALL NOT 呈现；MCP bootstrap 完成前 SHALL NOT 呈现。门控不满足时系统 SHALL 保持待命并在后续时机重试，SHALL NOT 以降级形式（toast、transcript 记录、状态行常驻提示）打扰用户。提示激活期间 SHALL 以最低优先级 modal 参与输入路由：优先级低于用户问题、工具审批与文件选择，并 SHALL 消费所有输入直到用户做出决策。
 
 #### Scenario: 用户正在输入时不打断
 - **WHEN** 检查发现新版本但活动标签 composer 非空，或最近 1 秒内存在 stdin 输入
