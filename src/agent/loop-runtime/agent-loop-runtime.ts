@@ -13,9 +13,9 @@ import {prepareAgent} from '../agent-setup';
 import {createCompactionNoticeRecord, runCompaction} from '../context/context-compaction';
 import {boundConversationImages} from '../context/conversation-image-budget';
 import {createUsageCwdHash} from '../../persistence/usage-store';
-import {createSandboxRuntimeNote, isReadonlyBashSandboxEffective} from '../../sandbox/provider';
+import {resolveRunSandboxFacts} from '../../sandbox/provider';
 import {createModeTransitionUserMessage} from '../context/interaction-mode';
-import {createSubagentToolPort} from '../subagent/runtime';
+import {createSubagentSchemaPort, createSubagentToolPort} from '../subagent/runtime';
 import {createSubagentLoopRuntime} from './subagent-loop-runtime';
 import type {SandboxModeOverride} from '../../sandbox/types';
 import {buildProviderRecords, createRejectedToolResult, hasRecordableProviderUsage} from './shared';
@@ -59,7 +59,8 @@ type AgentLoopRunState = ToolConcurrencyRuntime & {
   mcpManager?: McpManager; // 主运行可用的共享 MCP manager；子运行缺省。
   sessionId?: string; // 本次运行的会话稳定身份；provider 用它生成会话级缓存键。
   observationProvider: ProviderObservationConfig; // 从完整配置显式挑选的非敏感 provider 诊断事实。
-  sandboxNote: string | null; // bash 沙箱生效时的 transient 边界说明;null 表示本次运行未包装沙箱。
+  sandboxNote: string | null; // 配置档位下的沙箱基线说明;进入 system prompt,不随运行级收紧变化。
+  sandboxOverrideNote: string | null; // 运行级收紧后的真实边界;仅在与基线不同时存在,进入 runtime context suffix。
 };
 
 /**
@@ -78,14 +79,19 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
    */
   function initializeRunState(runCwd: string, interactionMode: InteractionMode, abortSignal: AbortSignal | undefined, executionMode: AgentExecutionMode, compactionThresholdRatio: number, skillCatalogContextRatio: number, agentInstructionFileName: AgentInstructionFileName, toolPolicy: AgentToolPolicy, getSandboxModeOverride: () => SandboxModeOverride | undefined, conversationKind: AgentConversationKind, configSnapshot: AgentUserConfigSnapshot, modelProfileId?: string, reasoningEffortOverride?: LlmConfig['reasoningEffort'], subagentPort?: SubagentToolPort, sessionId?: string, backgroundTaskManager?: BackgroundTaskManager): AgentLoopRunState {
     // 只读 subagent 名称集合在 run 启动时固定；并发分类不得在运行中重新读取目录。
-    const readonlySubagentNames = subagentPort
+    // 只有主运行能真正执行委派：BTW 携带 schema-only 端口时不能把只读子 Agent 名称算进来，
+    // 否则 readonly 分类会放行 run_subagent，再落到执行期"不可用"失败而不是准入期策略拒绝。
+    const readonlySubagentNames = conversationKind === 'primary' && subagentPort
       ? new Set(subagentPort.listDefinitions()
           .filter((descriptor) => descriptor.executionPolicy === 'readonly_investigation')
           .map((descriptor) => descriptor.name))
       : undefined;
     // 独立工作区资格只认启用且为 general_purpose 的内置 worker；自定义 Agent 不参与。
-    const workerAgentName = subagentPort?.listDefinitions()
-      .find((descriptor) => descriptor.name === 'worker' && descriptor.executionPolicy === 'general_purpose')?.name;
+    // 与 readonlySubagentNames 共用同一闸门：schema-only 端口不承载执行，派生 worker 名没有意义。
+    const workerAgentName = conversationKind === 'primary' && subagentPort
+      ? subagentPort.listDefinitions()
+          .find((descriptor) => descriptor.name === 'worker' && descriptor.executionPolicy === 'general_purpose')?.name
+      : undefined;
     // MCP 只读工具名称集合同样在 run 启动时固定,与本次 registry 同源;普通审批与只读运行准入共用同一份事实。
     const readonlyMcpToolNames = mcpManager ? mcpManager.listReadonlyToolNames() : undefined;
     // 单次 assistant run 只在启动时物化 Skill 快照；primary catalog、use_skill 与全部子 scope 共用同源。
@@ -115,9 +121,8 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
       registry,
       skillCatalogContextRatio
     });
-    // 执行链路、transient 注记与只读 bash 边界共用同一份沙箱解析输入。
-    const sandboxResolutionOptions = sandboxModeOverride ? {modeOverride: sandboxModeOverride} : {};
-    const bashSandboxEffective = isReadonlyBashSandboxEffective(config.tools.sandbox, executionMode, sandboxResolutionOptions);
+    // 执行链路、transient 注记与只读 bash 边界共用 materials 里那一次沙箱解析，不再重复探测。
+    const bashSandboxEffective = materials.sandboxReadonlyEffective;
 
     return {
       agent,
@@ -162,6 +167,7 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
       // 收紧派生只发生在 default 工具策略的 plan 运行,因此该分层事实也只在同样的组合下成立。
       planBashSandboxed: toolPolicy === 'default' && interactionMode === 'plan' && bashSandboxEffective,
       sandboxNote: materials.sandboxNote ?? null,
+      sandboxOverrideNote: materials.sandboxOverrideNote ?? null,
     };
   }
 
@@ -222,10 +228,12 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
       state.interactionMode = interactionMode;
       state.observationScope = {...state.observationScope, interactionMode};
       const sandboxOptions = sandboxModeOverride ? {modeOverride: sandboxModeOverride} : {};
-      const bashReadonly = isReadonlyBashSandboxEffective(state.sandboxConfig, executionMode, sandboxOptions);
+      const sandboxFacts = resolveRunSandboxFacts(state.sandboxConfig, executionMode, sandboxOptions);
+      const bashReadonly = sandboxFacts.readonlyEffective;
       state.readonlyBashSandboxed = toolPolicy === 'readonly' && bashReadonly;
       state.planBashSandboxed = toolPolicy === 'default' && interactionMode === 'plan' && bashReadonly;
-      state.sandboxNote = createSandboxRuntimeNote(state.sandboxConfig, executionMode, sandboxOptions);
+      // sandboxConfig 与 executionMode 在 run 内冻结，基线注记不会变化，只需重算覆盖注记。
+      state.sandboxOverrideNote = sandboxFacts.overrideNote ?? null;
       callbacks.onUserMessage?.(record);
       recordRegion.push(record);
       return true;
@@ -239,7 +247,9 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
       callbacks.onSubagentRecords?.(records);
     }
 
-    // 只有主运行创建委派端口；端口在 provider schema 装配前自行固定目录快照。
+    // 端口在 provider schema 装配前自行固定目录快照。
+    // BTW 使用 schema-only 端口：tool definitions 必须与主会话逐字一致，否则 tools 在第 0 个 token 就分叉，
+    // prompt cache 前缀永远无法复用；执行能力仍只属于主运行。
     const subagentPort: SubagentToolPort | undefined = conversationKind === 'primary'
       ? createSubagentToolPort({
           callbacks,
@@ -263,7 +273,9 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
           toolPolicy,
           sessionId: session.sessionId
         })
-      : undefined;
+      : conversationKind === 'btw'
+        ? createSubagentSchemaPort({configSnapshot, cwd: runCwd})
+        : undefined;
 
     try {
       state = initializeRunState(runCwd, interactionMode, abortSignal, executionMode, compactionThresholdRatio, skillCatalogContextRatio, appSettings.agentInstructionFileName, toolPolicy, () => sandboxModeOverride, conversationKind, configSnapshot, session.modelProfileId, session.reasoningEffortOverride, subagentPort, session.sessionId, session.backgroundTaskManager);
@@ -407,6 +419,7 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
         cwd: runCwd,
         memoryPrompts: memoryPrompt.sections,
         sandboxNote: state.sandboxNote ?? undefined,
+        sandboxOverrideNote: state.sandboxOverrideNote ?? undefined,
         sessionJournalPath: session.sessionJournalPath,
         skillCatalog: state.skillCatalog,
         todoState: state.todoState

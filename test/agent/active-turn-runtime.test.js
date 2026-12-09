@@ -418,21 +418,24 @@ test('plan sandbox classification follows the applied mode using frozen sandbox 
   const input = port();
   const app = recorder();
   const original = setup.prepareAgent;
-  const originalReadonly = sandboxProvider.isReadonlyBashSandboxEffective;
-  const originalNote = sandboxProvider.createSandboxRuntimeNote;
-  sandboxProvider.isReadonlyBashSandboxEffective = (_config, _executionMode, options) => options.modeOverride === 'read-only';
-  sandboxProvider.createSandboxRuntimeNote = (_config, _executionMode, options) => options.modeOverride === 'read-only' ? 'workspace is read-only' : 'workspace writable';
+  const originalFacts = sandboxProvider.resolveRunSandboxFacts;
+  sandboxProvider.resolveRunSandboxFacts = (_config, _executionMode, options = {}) => options.modeOverride === 'read-only'
+    ? {note: 'workspace writable', overrideNote: 'workspace is read-only', readonlyEffective: true}
+    : {note: 'workspace writable', readonlyEffective: false};
   let requests = 0;
   let starts = 0;
   setup.prepareAgent = () => ({config, registry: createToolRegistry([handler('run_bash_command', async (_args, c) => { starts += 1; return result(c); })]),
     agent: {async runTurn(records) {
       if (++requests === 1) { input.ready('inspect', 'plan'); return done; }
-      assert.match(records[0].text, /workspace is read-only/);
+      // 前导保留配置档位基线；plan 的运行级收紧只通过 runtime context suffix 覆盖。
+      assert.match(records[0].text, /workspace writable/);
+      assert.doesNotMatch(records[0].text, /workspace is read-only/);
+      assert.match(records.at(-1).text, /workspace is read-only/);
       if (requests === 2) return {draft: '', toolCalls: [{callId: 'bash', toolName: 'run_bash_command', argumentsText: '{"command":"python -c \'print(1)\'"}'}]};
       return done;
     }}
   });
-  t.after(() => { setup.prepareAgent = original; sandboxProvider.isReadonlyBashSandboxEffective = originalReadonly; sandboxProvider.createSandboxRuntimeNote = originalNote; });
+  t.after(() => { setup.prepareAgent = original; sandboxProvider.resolveRunSandboxFacts = originalFacts; });
   const run = createAgentLoopRuntime('/tmp/echo_tui', {capture: () => snapshot});
   await run({records: app.records, steeringInput: input}, app.callbacks);
   assert.equal(starts, 1);

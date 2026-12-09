@@ -82,6 +82,7 @@ async function executeUserQuestionToolCall(call: ToolCall, options: ExecuteUserQ
 
 type ProviderRecordOptions = ProviderRequestPrefixOptions & {
   activeRecords: TranscriptRecord[]; // 进入本次 provider 请求的活跃记录区间。
+  sandboxOverrideNote?: string; // 运行级收紧后的真实边界；仅在它与前导基线不同时存在。
   todoState?: TodoState; // 待办状态;存在 open 项时追加 runtime context 后缀记录。
 };
 
@@ -89,32 +90,52 @@ type ProviderRecordOptions = ProviderRequestPrefixOptions & {
  * 构造 provider请求上下文；前导复用共享构造，函数只投影输入事实，不判断主/子运行身份或提交 callback。
  */
 function buildProviderRecords(options: ProviderRecordOptions): TranscriptRecord[] {
-  const {activeRecords, todoState, ...prefixOptions} = options;
+  const {activeRecords, sandboxOverrideNote, todoState, ...prefixOptions} = options;
 
   return [
     ...buildProviderRequestPrefix(prefixOptions),
     ...activeRecords.filter((record) => record.role !== 'subagent' && record.role !== 'reasoning_summary'),
-    ...createRuntimeContextSuffixRecords(todoState)
+    ...createRuntimeContextSuffixRecords(todoState, sandboxOverrideNote)
   ];
 }
 
-function createRuntimeContextSuffixRecords(todoState: TodoState | undefined): TranscriptRecord[] {
+/**
+ * 构造请求末尾的运行时上下文记录：沙箱覆盖说明与 open todo 合并为同一条自动生成记录。
+ * 覆盖说明只在前导基线与本次生效档位不同时存在，正常运行的请求结构与引入该机制前一致。
+ */
+function createRuntimeContextSuffixRecords(todoState: TodoState | undefined, sandboxOverrideNote: string | undefined): TranscriptRecord[] {
   const openTodos = (todoState?.items || []).filter((item) => item.status === 'open');
-  if (openTodos.length === 0) {
+  if (openTodos.length === 0 && !sandboxOverrideNote) {
     return [];
   }
 
-  return [{
-    role: 'user',
-    text: [
-      '# Echo Runtime Context',
+  const sections = [
+    '# Echo Runtime Context',
+    '',
+    RUNTIME_CONTEXT_NOTICE
+  ];
+
+  if (sandboxOverrideNote) {
+    sections.push(
       '',
-      RUNTIME_CONTEXT_NOTICE,
+      '## Bash sandbox override',
+      `The effective bash boundary for this run differs from the configured default: ${sandboxOverrideNote}.`,
+      'The runtime environment section describes the configured default, not this run.'
+    );
+  }
+
+  if (openTodos.length > 0) {
+    sections.push(
       '',
       '## Todos',
       'Open:',
       ...openTodos.map((item) => `- [${item.id}] ${item.text}`)
-    ].join('\n')
+    );
+  }
+
+  return [{
+    role: 'user',
+    text: sections.join('\n')
   }];
 }
 

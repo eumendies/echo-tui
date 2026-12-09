@@ -146,6 +146,8 @@ test('BTW freezes parent context and uses a visible user boundary without parent
   assert.equal(sessions.length, 1);
   assert.equal(sessions[0].toolPolicy, 'readonly');
   assert.equal(sessions[0].conversationKind, 'btw');
+  // BTW 永远自带运行级只读收紧；父快照没有该字段时也不能继承出别的值。
+  assert.equal(sessions[0].sandboxModeOverride, 'read-only');
   assert.equal(sessions[0].todoState, undefined);
   assert.equal(sessions[0].sessionJournalPath, undefined);
   assert.equal(sessions[0].records.some((record) => record.text === 'late main answer'), false);

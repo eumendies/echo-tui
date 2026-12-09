@@ -74,13 +74,13 @@ async function withPatchedAgentRegistry(agent, handlers, callback) {
 }
 
 async function withPatchedSandboxEffectiveness(effective, callback) {
-  const original = sandboxProviderModule.isReadonlyBashSandboxEffective;
-  sandboxProviderModule.isReadonlyBashSandboxEffective = () => effective;
+  const original = sandboxProviderModule.resolveRunSandboxFacts;
+  sandboxProviderModule.resolveRunSandboxFacts = () => ({readonlyEffective: effective});
 
   try {
     return await callback();
   } finally {
-    sandboxProviderModule.isReadonlyBashSandboxEffective = original;
+    sandboxProviderModule.resolveRunSandboxFacts = original;
   }
 }
 
@@ -194,7 +194,7 @@ test('buildProviderRecords includes skill catalog without skill body', () => {
   assert.deepEqual(records.slice(1), [{ role: 'user', text: 'review this' }]);
 });
 
-test('buildProviderRecords injects sandbox boundary note into the transient system prompt', () => {
+test('buildProviderRecords keeps the configured sandbox baseline in the system prompt', () => {
   const records = buildProviderRecords({
     activeRecords: [{ role: 'user', text: 'review this' }],
     cwd: TEST_CWD,
@@ -204,10 +204,45 @@ test('buildProviderRecords injects sandbox boundary note into the transient syst
   assert.equal(records[0].role, 'system');
   assert.match(records[0].text, /Bash sandbox: filesystem writes are limited to the workspace/);
   assert.match(records[0].text, /network access is denied/);
+  // 没有运行级收紧时不注入 suffix，请求结构与引入覆盖机制前一致。
   assert.deepEqual(records.slice(1), [{ role: 'user', text: 'review this' }]);
 });
 
-test('BTW readonly keeps system and ordinary tool schemas but omits delegation', async () => {
+test('buildProviderRecords reports only the run-level sandbox override in the suffix', () => {
+  const records = buildProviderRecords({
+    activeRecords: [{ role: 'user', text: 'inspect' }],
+    cwd: TEST_CWD,
+    sandboxNote: 'filesystem writes are limited to the workspace, temp directories; network access is allowed',
+    sandboxOverrideNote: 'filesystem writes are limited to temp directories, the workspace is read-only, and network access is denied'
+  });
+
+  // 前导保留配置档位基线，suffix 说明本次运行的真实边界覆盖了它。
+  assert.match(records[0].text, /network access is allowed/);
+  assert.doesNotMatch(records[0].text, /the workspace is read-only/);
+  const suffix = records.at(-1);
+  assert.equal(suffix.role, 'user');
+  assert.match(suffix.text, /# Echo Runtime Context/);
+  assert.match(suffix.text, /## Bash sandbox override/);
+  assert.match(suffix.text, /the workspace is read-only/);
+  assert.match(suffix.text, /configured default, not this run/);
+});
+
+test('buildProviderRecords merges the sandbox override and open todos into one suffix record', () => {
+  const records = buildProviderRecords({
+    activeRecords: [{ role: 'user', text: 'inspect' }],
+    cwd: TEST_CWD,
+    sandboxOverrideNote: 'the workspace is read-only',
+    todoState: {updatedAt: 'now', items: [{id: 'todo_1', text: 'check the call chain', status: 'open'}]}
+  });
+
+  const suffixes = records.filter((record) => record.text.startsWith('# Echo Runtime Context'));
+  assert.equal(suffixes.length, 1);
+  assert.match(suffixes[0].text, /## Bash sandbox override/);
+  assert.match(suffixes[0].text, /## Todos/);
+  assert.match(suffixes[0].text, /- \[todo_1\] check the call chain/);
+});
+
+test('BTW readonly keeps system and full tool schemas but delegation stays fail-closed', async () => {
   const primaryDebug = createDebugRecorder();
   const btwDebug = createDebugRecorder();
   const schemas = [];
@@ -229,10 +264,47 @@ test('BTW readonly keeps system and ordinary tool schemas but omits delegation',
   const btw = btwDebug.events.find((event) => event.event === 'provider_request_built').payload;
   assert.equal(btw.systemPromptHash, primary.systemPromptHash);
   assert.ok(primary.toolNames.includes('run_subagent'));
-  assert.equal(btw.toolNames.includes('run_subagent'), false);
-  assert.notEqual(btw.toolSchemaHash, primary.toolSchemaHash);
-  assert.deepEqual(btw.toolNames, primary.toolNames.filter((name) => name !== 'run_subagent'));
-  assert.deepEqual(schemas[1], schemas[0].filter(({name}) => name !== 'run_subagent'));
+  // tool definitions 必须与主会话逐字一致,否则 tools 在第 0 个 token 就分叉,prompt cache 前缀无法复用。
+  assert.equal(btw.toolNames.includes('run_subagent'), true);
+  assert.equal(btw.toolSchemaHash, primary.toolSchemaHash);
+  assert.deepEqual(btw.toolNames, primary.toolNames);
+  assert.deepEqual(schemas[1], schemas[0]);
+});
+
+test('BTW exposes the run_subagent schema but rejects delegation at the admission boundary', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-btw-delegation-'));
+  const results = [];
+  let turn = 0;
+  const agent = {
+    async runTurn() {
+      turn += 1;
+      return turn === 1
+        ? {draft: '', toolCalls: [{callId: 'delegate-1', toolName: 'run_subagent', argumentsText: JSON.stringify({agent: 'explorer', task: 'look around'})}]}
+        : {draft: 'done', toolCalls: []};
+    }
+  };
+
+  try {
+    await withPatchedAgentRuntime(agent, () => createAgentLoopRuntime(cwd)({
+      records: [{role: 'user', text: 'BTW question'}],
+      toolPolicy: 'readonly',
+      conversationKind: 'btw'
+    }, {
+      onToolResult(result) {
+        results.push(result);
+      }
+    }));
+
+    // schema 必须与主会话一致，但执行能力只属于主运行：调用在准入阶段被拒，不会启动子运行。
+    assert.equal(results.length, 1);
+    assert.equal(results[0].toolName, 'run_subagent');
+    assert.equal(results[0].ok, false);
+    // BTW 没有可执行端口：文案必须说"本次运行不允许委派"，而不是"只允许只读委派"，
+    // 否则模型会以为换成 explorer 就能成功。
+    assert.match(results[0].text, /does not allow delegating to subagents/);
+  } finally {
+    fs.rmSync(cwd, {recursive: true, force: true});
+  }
 });
 
 test('readonly runtime rejects write tools before approval and executor callbacks', async () => {
@@ -373,10 +445,10 @@ test('plan runtime hands bash to the kernel boundary when the derived read-only 
   let approvals = 0;
   const results = [];
   const boundaryOptions = [];
-  const originalEffectiveness = sandboxProviderModule.isReadonlyBashSandboxEffective;
-  sandboxProviderModule.isReadonlyBashSandboxEffective = (_config, _executionMode, options = {}) => {
+  const originalEffectiveness = sandboxProviderModule.resolveRunSandboxFacts;
+  sandboxProviderModule.resolveRunSandboxFacts = (_config, _executionMode, options = {}) => {
     boundaryOptions.push(options.modeOverride);
-    return true;
+    return {readonlyEffective: true};
   };
   const agent = {
     async runTurn() {
@@ -409,7 +481,7 @@ test('plan runtime hands bash to the kernel boundary when the derived read-only 
     assert.equal(results[0].ok, true);
     assert.equal(fs.readFileSync(path.join(cwd, 'plan-marker.txt'), 'utf8'), 'plan');
   } finally {
-    sandboxProviderModule.isReadonlyBashSandboxEffective = originalEffectiveness;
+    sandboxProviderModule.resolveRunSandboxFacts = originalEffectiveness;
     fs.rmSync(cwd, {recursive: true, force: true});
   }
 });

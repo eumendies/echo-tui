@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { READONLY_MCP_TOOL_REJECTION, READONLY_SUBAGENT_REJECTION, classifyReadonlyToolCall, classifySubagentToolCall, classifyToolCallRisk, parseBashCommand } = require('../../src/tools/tool-risk-classifier');
+const { READONLY_MCP_TOOL_REJECTION, READONLY_SUBAGENT_EMPTY_REJECTION, READONLY_SUBAGENT_REJECTION, READONLY_SUBAGENT_UNAVAILABLE_REJECTION, classifyReadonlyToolCall, classifySubagentToolCall, classifyToolCallRisk, parseBashCommand } = require('../../src/tools/tool-risk-classifier');
 
 test('readonly tool policy keeps explicit observations and rejects all other tools', () => {
   const call = (toolName, argumentsText = '{}') => ({callId: `call-${toolName}`, toolName, argumentsText});
@@ -62,13 +62,19 @@ test('readonly tool policy delegates only to injected readonly subagent names', 
 
   assert.deepEqual(classifyReadonlyToolCall(call('explorer'), new Set(['explorer'])), {risk: 'safe'});
 
-  // 名称集合缺省、为空或不命中目标时一律 fail-closed,并给出专用拒绝文案。
-  for (const names of [undefined, new Set(), new Set(['worker'])]) {
-    const result = classifyReadonlyToolCall(call('explorer'), names);
-    assert.equal(result.risk, 'rejected');
-    assert.equal(result.reason, 'readonly_policy');
-    assert.equal(result.message, READONLY_SUBAGENT_REJECTION);
-  }
+  // 三种拒绝情形必须给出不同文案：换目标是否有意义，是模型决定要不要重试的唯一依据。
+  const unavailable = classifyReadonlyToolCall(call('explorer'), undefined);
+  assert.equal(unavailable.risk, 'rejected');
+  assert.equal(unavailable.reason, 'readonly_policy');
+  assert.equal(unavailable.message, READONLY_SUBAGENT_UNAVAILABLE_REJECTION);
+
+  const empty = classifyReadonlyToolCall(call('explorer'), new Set());
+  assert.equal(empty.risk, 'rejected');
+  assert.equal(empty.message, READONLY_SUBAGENT_EMPTY_REJECTION);
+
+  const notInAllowlist = classifyReadonlyToolCall(call('explorer'), new Set(['worker']));
+  assert.equal(notInAllowlist.risk, 'rejected');
+  assert.equal(notInAllowlist.message, READONLY_SUBAGENT_REJECTION);
 
   assert.equal(classifyReadonlyToolCall(call('explorer', 'not-json'), new Set(['explorer'])).risk, 'rejected');
   assert.equal(classifyReadonlyToolCall(call('explorer', '{"task":"missing agent"}'), new Set(['explorer'])).risk, 'rejected');

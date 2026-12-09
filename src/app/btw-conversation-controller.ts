@@ -16,6 +16,7 @@ const BTW_BOUNDARY = [
   '',
   'This is a temporary side conversation. The preceding primary conversation is frozen reference context only.',
   'Do not continue the primary task, unfinished plans, todos, or intended tool calls.',
+  'Do not delegate to subagents; delegation is not available in this conversation.',
   'Answer only this BTW question. Only read-only tools may be used.',
   '',
   '[BTW QUESTION]',
@@ -41,7 +42,7 @@ type BtwConversationState = {
   streamingDraft: string; // 当前 provider segment 的完整 assistant 草稿。
   reasoningDraft: string; // 当前 side provider turn 的完整可读 reasoning 草稿。
   modelLabel?: string; // provider 解析后的 side model 标签。
-  agentOptions: Omit<AgentSessionInput, 'records' | 'baseRecordIndex' | 'recordsOwnership' | 'compaction' | 'todoState' | 'sessionJournalPath' | 'abortSignal' | 'interactionMode' | 'toolPolicy' | 'conversationKind' | 'userConfigSnapshot'>; // 打开时冻结的模型与压缩阈值选择。
+  agentOptions: Omit<AgentSessionInput, 'records' | 'baseRecordIndex' | 'recordsOwnership' | 'compaction' | 'todoState' | 'sessionJournalPath' | 'abortSignal' | 'interactionMode' | 'toolPolicy' | 'sandboxModeOverride' | 'conversationKind' | 'userConfigSnapshot'>; // 打开时冻结的模型与压缩阈值选择；沙箱边界由 BTW 自己决定，不从父级继承。
   interactionMode: 'normal' | 'plan'; // BTW 仅继承 normal/plan 回答语义，不继承 shell 提交模式。
 };
 
@@ -106,7 +107,7 @@ class BtwConversationController {
     if (this.state) return;
     const parent = this.dependencies.getParentSession();
     // 后台任务能力属于主会话进程,BTW 不能继承:缺省即表示该旁路运行拒绝 background 启动。
-    const {records, baseRecordIndex = 0, recordsOwnership: _recordsOwnership, compaction, todoState: _todoState, sessionJournalPath: _journalPath, abortSignal: _abortSignal, interactionMode, toolPolicy: _toolPolicy, conversationKind: _conversationKind, userConfigSnapshot: _userConfigSnapshot, backgroundTaskManager: _backgroundTaskManager, ...agentOptions} = parent;
+    const {records, baseRecordIndex = 0, recordsOwnership: _recordsOwnership, compaction, todoState: _todoState, sessionJournalPath: _journalPath, abortSignal: _abortSignal, interactionMode, toolPolicy: _toolPolicy, sandboxModeOverride: _sandboxModeOverride, conversationKind: _conversationKind, userConfigSnapshot: _userConfigSnapshot, backgroundTaskManager: _backgroundTaskManager, ...agentOptions} = parent;
     this.state = {
       conversationId: this.nextConversationId++,
       baseRecords: records,
@@ -382,6 +383,9 @@ class BtwConversationController {
         abortSignal: state.abortController.signal,
         interactionMode: state.interactionMode,
         toolPolicy: 'readonly',
+        // BTW 永远是只读运行,直接声明运行级收紧:配置非 off 且沙箱可用时 bash 交内核边界,
+        // 否则 resolver 会保持显式关闭并由严格只读白名单兜底。
+        sandboxModeOverride: 'read-only',
         conversationKind: 'btw'
       }, callbacks);
     } catch (error: unknown) {
