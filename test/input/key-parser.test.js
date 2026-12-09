@@ -56,11 +56,19 @@ test('parseKeyChunk parses common escape sequences', () => {
 });
 
 test('parseKeyChunk parses control editing shortcuts', () => {
-  assert.deepEqual(parseKeyChunk('\x01\x05\x15\x0b\x17'), [
+  assert.deepEqual(parseKeyChunk('\x01\x05\x15\x0b'), [
     { type: INPUT_EVENTS.MOVE_HOME },
     { type: INPUT_EVENTS.MOVE_END },
     { type: INPUT_EVENTS.DELETE_TO_LINE_START },
-    { type: INPUT_EVENTS.DELETE_TO_LINE_END },
+    { type: INPUT_EVENTS.DELETE_TO_LINE_END }
+  ]);
+});
+
+test('parseKeyChunk resolves Ctrl+W as tab close and routes delete word to the ESC prefix', () => {
+  // Ctrl+W 让位给「关闭当前标签」；删词只剩 Alt+Backspace（含把它报成 ESC+Ctrl+H 的终端）。
+  assert.deepEqual(parseKeyChunk('\x17\x1b\x7f\x1b\x08'), [
+    { type: INPUT_EVENTS.CLOSE_TAB },
+    { type: INPUT_EVENTS.DELETE_PREVIOUS_WORD },
     { type: INPUT_EVENTS.DELETE_PREVIOUS_WORD }
   ]);
 });
@@ -94,7 +102,7 @@ test('parseKeyChunk still resolves bare escape and single-byte control keys', ()
   // 裸 ESC 不再参与多字节序列匹配，必须由单字符路径按同一张表还原。
   assert.deepEqual(parseKeyChunk('\x1b'), [{ type: INPUT_EVENTS.ESCAPE }]);
   assert.deepEqual(parseKeyChunk('\x17\x0b\x1b[Z'), [
-    { type: INPUT_EVENTS.DELETE_PREVIOUS_WORD },
+    { type: INPUT_EVENTS.CLOSE_TAB },
     { type: INPUT_EVENTS.DELETE_TO_LINE_END },
     { type: INPUT_EVENTS.SHIFT_TAB }
   ]);

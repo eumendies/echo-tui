@@ -25,7 +25,7 @@ const KEY_SEQUENCES = new Map<string, ControlInputEventType>([
   ['\x1b[3~', INPUT_EVENTS.DELETE_FORWARD], // Delete
   ['\x15', INPUT_EVENTS.DELETE_TO_LINE_START], // Ctrl+U
   ['\x0b', INPUT_EVENTS.DELETE_TO_LINE_END], // Ctrl+K
-  ['\x17', INPUT_EVENTS.DELETE_PREVIOUS_WORD], // Ctrl+W
+  ['\x17', INPUT_EVENTS.CLOSE_TAB], // Ctrl+W 关闭当前标签；删词改走 ESC 前缀的 Alt+Backspace
   ['\x0f', INPUT_EVENTS.OPEN_SUBAGENT_VIEW], // Ctrl+O
   ['\x14', INPUT_EVENTS.NEW_TAB], // Ctrl+T
   ['\x10', INPUT_EVENTS.PREVIOUS_TAB], // Ctrl+P
@@ -53,6 +53,7 @@ const KEY_SEQUENCES = new Map<string, ControlInputEventType>([
   ['\x1bf', INPUT_EVENTS.MOVE_NEXT_WORD], // Option+Right / Alt+F
   ['\x1bd', INPUT_EVENTS.DELETE_NEXT_WORD], // Option+D
   ['\x1b\x7f', INPUT_EVENTS.DELETE_PREVIOUS_WORD], // Option+Backspace
+  ['\x1b\x08', INPUT_EVENTS.DELETE_PREVIOUS_WORD], // Option+Backspace（部分终端报成 ESC+Ctrl+H）
   ['\x01', INPUT_EVENTS.MOVE_HOME], // Ctrl+A
   ['\x1b[H', INPUT_EVENTS.MOVE_HOME], // Home
   ['\x1b[1~', INPUT_EVENTS.MOVE_HOME], // Home (alternate sequence)

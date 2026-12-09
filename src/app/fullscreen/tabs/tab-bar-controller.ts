@@ -1,10 +1,10 @@
 /**
  * 标签栏交互控制器：把鼠标命中与标签快捷键翻译成标签生命周期动作。
  *
- * 键盘职责有两条：标签快捷键（新建、上一个、下一个、直跳）与「关闭自己打开的浮层」
- * 这一条模态取消语义。快捷键不另建标签事务，而是复用同名鼠标动作，因此首尾环绕、
- * 单标签空转、越界与浮层交互都不需要第二套规则。浮层打开时吞掉 `Esc`，避免它落到
- * composer 触发中断；其余按键照常交给活动标签。
+ * 键盘职责分三块：标签快捷键（新建、上一个、下一个、直跳、关闭当前标签）、关闭确认
+ * 卡片的按键语义，以及「关闭自己打开的列表」这条取消语义。快捷键不另建标签事务，
+ * 而是复用同名鼠标动作，因此首尾环绕、单标签空转、越界与浮层交互都不需要第二套规则；
+ * 列表打开时除 `Esc` 与标签快捷键外的按键照常交给活动标签。
  */
 import { INPUT_EVENTS } from '../../../input/event-types';
 import { TAB_BAR_OWNER, parseTabHoverTarget } from '../../../input/tab-hover';
@@ -39,7 +39,7 @@ type TabBarControllerOptions = {
 };
 
 type TabBarController = Omit<UiController<TabOverlayRenderState>, 'handleEvent' | 'handlePointer' | 'handleWheel'> & {
-  handleEvent: (event: InputEvent) => boolean; // 消费标签快捷键与浮层打开时的 `Esc`。
+  handleEvent: (event: InputEvent) => boolean; // 消费标签快捷键、关闭确认的按键与列表打开时的 `Esc`。
   handlePointer: (target: PointerClickTarget, phase: 'hover' | 'activate') => void; // 点击与 hover。
   handleWheel: (target: PointerWheelTarget, direction: MouseWheelDirection) => void; // 列表内滚轮只移动焦点。
   shimmerStep: () => number; // 当前亮带步进，交给标签栏渲染。
@@ -174,6 +174,17 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
   function handleShortcut(event: InputEvent): boolean {
     if (event.type === INPUT_EVENTS.NEW_TAB) {
       createTab();
+      return true;
+    }
+
+    if (event.type === INPUT_EVENTS.CLOSE_TAB) {
+      // 与点击活动标签的关闭按钮同义：风险判定、确认卡片与关闭事务都走同一条路径。
+      const activeId = options.getActiveTabId();
+
+      if (activeId) {
+        requestClose(activeId);
+      }
+
       return true;
     }
 

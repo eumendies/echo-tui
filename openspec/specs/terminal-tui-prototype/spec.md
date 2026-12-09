@@ -867,7 +867,7 @@ slash suggestion 列表 SHALL 在 footer 高度预算内渲染。当候选数量
 - **THEN** 系统 SHALL NOT 走完整 app snapshot 的 clear + replay 路径
 
 ### Requirement: composer 字符级编辑
-系统 SHALL 支持 printable input 的字符级 composer 编辑，包括中文字符，并且不使用 `string.length` 作为光标模型。系统同时 SHALL 支持多行 composer 下的垂直移动，readline 风格的 `Ctrl+A`、`Ctrl+E`、`Ctrl+U`、`Ctrl+K`、`Ctrl+W` 快捷编辑，以及按词移动光标和按词删除。
+系统 SHALL 支持 printable input 的字符级 composer 编辑，包括中文字符，并且不使用 `string.length` 作为光标模型。系统同时 SHALL 支持多行 composer 下的垂直移动，readline 风格的 `Ctrl+A`、`Ctrl+E`、`Ctrl+U`、`Ctrl+K` 快捷编辑，以及按词移动光标和按词删除。按词删除 SHALL 只由 ESC 前缀键位（`Alt+Backspace`、`Alt+Delete` 及其 CSI 变体）触达；`Ctrl+W` SHALL NOT 再作为词级编辑键，它属于标签关闭，见 `session-tabs`。
 
 系统 SHALL 把词边界定义为「连续空白」与「连续非空白」之间的切换点。系统 SHALL NOT 在该规则之外推导语言相关的词边界；由空格分隔的语言与无空格分隔的语言 SHALL 遵循同一套切分规则。
 
@@ -912,9 +912,14 @@ slash suggestion 列表 SHALL 在 footer 高度预算内渲染。当候选数量
 - **WHEN** 用户按下 Ctrl+K
 - **THEN** composer SHALL 删除从光标位置到当前逻辑行结尾的内容
 
-#### Scenario: Ctrl+W 删除前一个词
-- **WHEN** 用户按下 Ctrl+W
+#### Scenario: Alt+Backspace 删除前一个词
+- **WHEN** 用户按下 Alt+Backspace
 - **THEN** composer SHALL 先跳过光标前的连续空白，再删除前一个连续非空白片段
+
+#### Scenario: Ctrl+W 不再是词级编辑键
+- **WHEN** 用户按下 `Ctrl+W`
+- **THEN** composer SHALL NOT 删除任何内容
+- **THEN** 系统 SHALL 按 `session-tabs` 的标签快捷键语义处理该按键
 
 #### Scenario: Ctrl+J 插入换行
 - **WHEN** 用户按下 Ctrl+J

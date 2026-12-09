@@ -23,6 +23,7 @@ export const INPUT_EVENTS = {
   PREVIOUS_TAB: 'previous_tab',
   NEXT_TAB: 'next_tab',
   SELECT_TAB: 'select_tab',
+  CLOSE_TAB: 'close_tab',
   TAB: 'tab',
   SHIFT_TAB: 'shift_tab',
   SUBMIT: 'submit',

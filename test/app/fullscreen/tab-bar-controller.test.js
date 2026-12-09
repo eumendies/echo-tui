@@ -261,6 +261,43 @@ test('标签快捷键：关闭确认打开时被卡片消费且不产生动作',
   assert.equal(controller.getView().kind, 'close-confirm');
 });
 
+test('标签快捷键：Ctrl+W 关闭当前标签，风险标签只弹确认卡片', () => {
+  const idle = createHarness();
+
+  assert.equal(idle.controller.handleEvent({ type: INPUT_EVENTS.CLOSE_TAB }), true);
+  assert.deepEqual(idle.calls, ['close:tab-1']);
+
+  // 有风险时与点击关闭按钮同义：只弹卡片，默认焦点在「取消」，直接 Enter 不会关闭。
+  const risky = createHarness({ risk: '有未发送草稿' });
+  assert.equal(risky.controller.handleEvent({ type: INPUT_EVENTS.CLOSE_TAB }), true);
+  assert.equal(risky.controller.getView().kind, 'close-confirm');
+  assert.equal(risky.controller.getView().focusedAction, 'cancel-close');
+  assert.deepEqual(risky.calls.filter((call) => call.startsWith('close:')), []);
+
+  assert.equal(risky.controller.handleEvent({ type: INPUT_EVENTS.SUBMIT }), true);
+  assert.equal(risky.controller.getView(), null);
+  assert.deepEqual(risky.calls.filter((call) => call.startsWith('close:')), []);
+
+  // 卡片打开期间再按 Ctrl+W 也只被卡片吞掉，不会反复请求关闭。
+  const guarded = createHarness({ risk: '有未发送草稿' });
+  guarded.controller.handleEvent({ type: INPUT_EVENTS.CLOSE_TAB });
+  assert.equal(guarded.controller.handleEvent({ type: INPUT_EVENTS.CLOSE_TAB }), true);
+  assert.equal(guarded.controller.getView().kind, 'close-confirm');
+  assert.deepEqual(guarded.calls.filter((call) => call.startsWith('close:')), []);
+});
+
+test('标签快捷键：列表打开时 Ctrl+W 关标签并收起列表', () => {
+  const { calls, controller } = createHarness();
+
+  click(controller, { action: 'list' });
+  assert.equal(controller.getView().kind, 'tab-list');
+
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.CLOSE_TAB }), true);
+  assert.equal(controller.getView(), null);
+  assert.deepEqual(calls, ['close:tab-1']);
+});
+
 test('关闭确认：默认焦点在取消，Tab 切换后 Enter 才执行关闭', () => {
   const { calls, controller } = createHarness({ risk: '有未发送草稿' });
 
