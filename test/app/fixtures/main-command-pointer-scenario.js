@@ -131,7 +131,7 @@ async function calibrate() {
   await waitFor(() => frames.at(-1)?.interactionId === 'command-session' && terminal.mouse.at(-1) === 'move', 'command pointer consumer did not activate');
   const requestsBeforeHover = terminal.cprRequests;
   app.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
-  app.handleEvent(mouse('move', 12, 4, 'other'));
+  app.handleEvent(mouse('move', 12, 4, 'none'));
   await waitFor(() => frames.at(-1)?.selectedIndex === 2, 'command pointer hover did not select the semantic target');
   const requestsBeforeResize = terminal.cprRequests;
 

@@ -104,3 +104,21 @@ test('setupTerminal switches between basic wheel and move tracking without stack
   terminal.setMouseTracking('off');
   assert.equal(output.writes.at(-1), ansi.disableMouseTracking());
 });
+
+test('setupTerminal cannot write mouse modes after cleanup reenters a tracking change', () => {
+  const input = createInput(true);
+  const output = createOutput(true);
+  let terminal;
+  const write = output.write;
+  output.write = function(chunk) {
+    write.call(this, chunk);
+    if (chunk === ansi.enableMouseTracking()) terminal.cleanup();
+  };
+  terminal = setupTerminal(input, output);
+
+  terminal.setMouseTracking('move');
+  const afterCleanup = output.writes.length;
+  terminal.setMouseTracking('off');
+  terminal.setMouseTracking('move');
+  assert.equal(output.writes.length, afterCleanup);
+});

@@ -27,10 +27,10 @@ TBD - created by archiving change generalize-pointer-regions. Update Purpose aft
 - **THEN** 系统 SHALL NOT 通过闭包把业务动作附着在区域上
 
 ### Requirement: 帧版本与区域生命周期
-系统 SHALL 把区域与产出它的渲染帧绑定：每帧 SHALL 携带单调递增版本号与当帧完整区域集合，新帧 SHALL 使上一帧的区域集合不再参与命中。鼠标报告不携带来源帧标识，系统无法识别一条报告产生于哪一帧，因此命中 SHALL 只使用当前帧的区域集合与匹配当前帧的屏幕定位；当前帧为空、定位与当前帧不匹配或 owner 未注册时，对应区域 SHALL NOT 可命中。所有产生新帧的重绘路径（含会话窗口滚动）SHALL 把新帧交给路由层，SHALL NOT 只更新屏幕而保留旧区域集合。区域 SHALL NOT 跨帧缓存或持久化。
+系统 SHALL 把区域与产出它的渲染帧绑定：每帧 SHALL 携带单调递增版本号与当帧完整区域集合，新帧 SHALL 使上一帧的区域集合不再参与命中。鼠标报告不携带来源帧标识，系统无法识别一条报告产生于哪一帧，因此命中 SHALL 只使用当前帧的区域集合与匹配当前帧的屏幕定位；当前帧为空、定位与当前帧不匹配或 owner 未注册时，对应区域 SHALL NOT 可命中。所有产生新帧的重绘路径（含会话窗口滚动）SHALL 把新帧交给路由层，SHALL NOT 只更新屏幕而保留旧区域集合。区域 SHALL NOT 跨帧缓存或持久化。有效的会话选区拖选捕获可按其生命周期跨普通帧更新继续处理后续报告，但 SHALL NOT 为此保留旧区域、旧命中结果或旧坐标定位。
 
 #### Scenario: 迟到事件不作用于旧帧
-- **WHEN** 终端在上一帧之后才送达鼠标事件，而当前帧已用新集合替换旧区域
+- **WHEN** 终端在上一帧之后才送达需要区域命中的鼠标事件，而当前帧已用新集合替换旧区域
 - **THEN** 系统 SHALL 只在当前帧的区域集合上命中该坐标
 - **THEN** 旧帧存在但当前帧已不包含的元素 SHALL NOT 被选中或触发
 
@@ -50,7 +50,7 @@ TBD - created by archiving change generalize-pointer-regions. Update Purpose aft
 - **THEN** fullscreen 会话窗口的滚轮与选区区域 SHALL 照常产出，终端鼠标报告 SHALL 保持启用
 
 ### Requirement: 命中与按 owner 派发
-系统 SHALL 先做坐标命中，再按区域的归属处理器身份派发：命中区域的 owner SHALL 能被注册表解析为处理器，解析 SHALL 先尝试精确 id、再按注册顺序尝试匹配规则（用于无法枚举的稳定身份，例如当前 command session）。系统 SHALL 把该区域的语义目标与 `hover` 或 `activate` 阶段交给该处理器。系统 SHALL NOT 在路由层解释选择、确认、审批、文件操作、折叠等业务语义。未命中的鼠标事件 SHALL 被消费且 SHALL NOT 派发，SHALL NOT 回落到键盘输入或应用级滚动。
+普通区域交互 SHALL 先做坐标命中，再按区域的归属处理器身份派发：命中区域的 owner SHALL 能被注册表解析为处理器，解析 SHALL 先尝试精确 id、再按注册顺序尝试匹配规则（用于无法枚举的稳定身份，例如当前 command session）。系统 SHALL 把该区域的语义目标与 `hover` 或 `activate` 阶段交给该处理器。系统 SHALL NOT 在路由层解释选择、确认、审批、文件操作、折叠等业务语义。未被会话选区拖选捕获且未命中的鼠标事件 SHALL 被消费且 SHALL NOT 派发，SHALL NOT 回落到键盘输入或应用级滚动。有效捕获中的左键移动和释放 SHALL 交给原处理器，即使指针已移出起始区域；新的按下仍按当前帧命中。
 
 #### Scenario: 命中已注册的 owner
 - **WHEN** 当前帧有效且鼠标位置落在某区域内
@@ -64,7 +64,7 @@ TBD - created by archiving change generalize-pointer-regions. Update Purpose aft
 - **THEN** 系统 SHALL NOT 退化为猜测式派发
 
 #### Scenario: 未命中任何区域
-- **WHEN** 鼠标位置不落在当前帧任何区域内
+- **WHEN** 鼠标位置不落在当前帧任何区域内，且事件不属于有效的会话选区拖选捕获
 - **THEN** 系统 SHALL 消费该事件并清除 hover 状态
 - **THEN** 系统 SHALL NOT 修改 composer、会话、选择或滚动位置
 
@@ -153,3 +153,31 @@ command 相关区域 SHALL 使用当前 command session 的稳定身份作为归
 - **THEN** 屏幕绝对区域 SHALL 仍可命中
 - **THEN** 用户 SHALL 仍能使用既有键盘操作
 
+### Requirement: 未完成拖选的捕获具有明确生命周期
+拖选捕获 SHALL 绑定发起手势的会话和 owner，直到正常释放、明确无按键恢复结束或明确取消。新的鼠标按下取代当前拖选时，系统 SHALL 先通知原 owner 取消未完成手势并停止其附属自动滚动，再按当前帧处理新的按下；取消 SHALL NOT 冒充正常释放或触发复制。活动会话切换或原 owner 失效时，系统 SHALL 取消旧手势，SHALL NOT 把旧捕获交给当前帧中的同名新 owner。普通重绘和不接管会话选区的瞬时通知 SHALL NOT 单独取消在途拖选。
+
+#### Scenario: 拖选中另一个按键按下
+- **WHEN** fullscreen 会话拖选正在边界自动滚动，终端报告另一个鼠标按键按下
+- **THEN** 系统 SHALL 取消旧拖选捕获并停止旧自动滚动
+- **THEN** 系统 SHALL NOT 因取消旧手势复制文本或触发其他区域的点击
+
+#### Scenario: 新的合法左键按下开始新手势
+- **WHEN** 旧会话拖选尚未结束，而新的左键按下命中当前帧的会话选区
+- **THEN** 系统 SHALL 先取消旧拖选及其自动滚动，SHALL NOT 为旧手势复制
+- **THEN** 系统 SHALL 按当前帧建立新的拖选，新的合法释放 SHALL 沿用既有复制语义
+
+#### Scenario: 活动标签切换不转交旧捕获
+- **WHEN** 一个标签仍有未完成的会话拖选，用户切换到另一标签
+- **THEN** 系统 SHALL 取消原标签的未完成拖选与自动滚动，SHALL NOT 为其复制
+- **THEN** 后续鼠标报告 SHALL NOT 被派发为新标签上旧手势的继续或释放
+- **THEN** 不存在未完成拖选的其他标签选区 SHALL NOT 被改变
+
+#### Scenario: 帧更新保留有效拖选
+- **WHEN** 正常会话拖选期间由于流式输出、视口滚动或瞬时通知而发布新帧
+- **AND** 发起手势的活动会话与 owner 仍然有效
+- **THEN** 系统 SHALL 保留该拖选捕获并继续按既有语义处理按住左键的移动和释放
+
+#### Scenario: 选区 owner 失效
+- **WHEN** 在途拖选的原 owner 已被替换或不再有效
+- **THEN** 系统 SHALL 取消该 owner 的未完成拖选及自动滚动
+- **THEN** 系统 SHALL NOT 将其释放或移动交给替代 owner，也 SHALL NOT 因取消复制

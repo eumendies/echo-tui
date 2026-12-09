@@ -144,7 +144,11 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
     });
     registry.register({
       id: 'transcript-selection',
-      handleSelection(phase, point) {
+      /**
+       * 按屏幕坐标和拖拽阶段更新选区；异常恢复沿用已记录范围，正常释放采用终点。
+       * 非空完成结果走复制与通知；取消只停止自动滚动并清理高亮。
+       */
+      handleSelection(...[phase, point]) {
         const selection = renderer.selection;
 
         if (phase === 'start') {
@@ -163,8 +167,17 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
         }
 
         selectionAutoscroll.stop();
-        const text = selection.endSelection(point.row, point.column);
-        // 释放后重绘一次：终点可能停在上次 move 之后，高亮必须与最终选区一致。
+        if (phase === 'cancel') {
+          selection.clearSelection();
+          render();
+          return;
+        }
+
+        // 异常恢复时坐标不代表释放位置，只能收尾上次已记录的范围。
+        const text = phase === 'end'
+          ? selection.endSelection(point.row, point.column)
+          : selection.finishSelection();
+        // 正常释放的终点可能停在上次 move 之后；恢复也须重绘最终高亮。
         render();
         if (!text) return;
 
@@ -269,7 +282,9 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
       // 固定顺序：状态栏列表浮层、context 用量卡、会话切换浮层；三者互斥，顺序只用于稳定优先级链。
       inputConsumers: [statusLinePopover, contextPopover, sessionPicker],
       registerPointerHandlers,
+      /** 先取消路由中捕获的拖选（包括零长度），否则清除已完成的非空选区；返回是否消费 Esc。 */
       clearSelection(): boolean {
+        if (ports.pointerRouter.cancelDrag()) return true;
         const selection = renderer.selection;
         if (!selection.hasSelection()) return false;
         selectionAutoscroll.stop();

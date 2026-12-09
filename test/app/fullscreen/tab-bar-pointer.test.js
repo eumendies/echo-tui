@@ -54,7 +54,7 @@ test('标签栏点击不经过任何标签的输入仲裁，审批或提问挂�
   router.update(createFrame());
 
   router.handleEvent({ type: INPUT_EVENTS.MOUSE, phase: 'down', row: 1, column: 10, button: 'left', shift: false, alt: false, ctrl: false });
-  router.handleEvent({ type: INPUT_EVENTS.MOUSE, phase: 'move', row: 1, column: 12, button: 'other', shift: false, alt: false, ctrl: false });
+  router.handleEvent({ type: INPUT_EVENTS.MOUSE, phase: 'move', row: 1, column: 12, button: 'none', shift: false, alt: false, ctrl: false });
 
   // 点击派发 activate；hover 只记录高亮身份（highlight 语义），不改变活动标签。
   assert.deepEqual(calls, ['activate:activate']);

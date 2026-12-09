@@ -4,6 +4,9 @@ const test = require('node:test');
 const {PointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
 const {PointerRouter} = require('../../src/app/pointer/pointer-router');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
+const {createKeyParser} = require('../../src/input/key-parser');
+const {setupTerminal} = require('../../src/terminal/tty');
+const ansi = require('../../src/terminal/ansi');
 
 function mouse(phase, row, column, button = 'left') {
   return {type: INPUT_EVENTS.MOUSE, phase, row, column, button, shift: false, alt: false, ctrl: false};
@@ -128,8 +131,8 @@ test('PointerRouter calibrates once, deduplicates hover, and routes a click to i
   assert.deepEqual(calls, ['cpr']);
 
   router.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
-  router.handleEvent(mouse('move', 10, 4, 'other'));
-  router.handleEvent(mouse('move', 10, 4, 'other'));
+  router.handleEvent(mouse('move', 10, 4, 'none'));
+  router.handleEvent(mouse('move', 10, 4, 'none'));
   router.handleEvent(mouse('down', 10, 4));
 
   assert.deepEqual(calls, ['cpr', 'hover:command:2', 'activate:command:2']);
@@ -256,18 +259,18 @@ test('PointerRouter treats highlight hover as visual-only and requests a repaint
     regions: [composerRegion({rowStart: 1, rowEnd: 1})]
   }));
 
-  router.handleEvent(mouse('move', 6, 12, 'other'));
+  router.handleEvent(mouse('move', 6, 12, 'none'));
   assert.equal(dispatched, 0);
   assert.equal(calls.includes('render'), true);
   assert.equal(router.hoveredRegionKey(), 'composer:composer:scroll_bottom');
 
   // 同一区域重复移动不重复请求重绘。
   const renders = calls.filter((call) => call === 'render').length;
-  router.handleEvent(mouse('move', 6, 12, 'other'));
+  router.handleEvent(mouse('move', 6, 12, 'none'));
   assert.equal(calls.filter((call) => call === 'render').length, renders);
 
   // 离开后再次请求重绘以取消高亮。
-  router.handleEvent(mouse('move', 1, 1, 'other'));
+  router.handleEvent(mouse('move', 1, 1, 'none'));
   assert.equal(router.hoveredRegionKey(), null);
   assert.equal(calls.filter((call) => call === 'render').length, renders + 1);
 });
@@ -286,8 +289,8 @@ test('PointerRouter repaints when hover leaves a highlight region for a select r
     ]
   }));
 
-  router.handleEvent(mouse('move', 5, 12, 'other'));
-  router.handleEvent(mouse('move', 6, 4, 'other'));
+  router.handleEvent(mouse('move', 5, 12, 'none'));
+  router.handleEvent(mouse('move', 6, 4, 'none'));
 
   assert.deepEqual(calls, ['render', 'select', 'render']);
   assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:2');
@@ -302,7 +305,7 @@ test('PointerRouter dispatches the scroll-bottom activation and leaves hover to 
     regions: [composerRegion({columnEnd: 19})]
   }));
 
-  router.handleEvent(mouse('move', 5, 12, 'other'));
+  router.handleEvent(mouse('move', 5, 12, 'none'));
   router.handleEvent(mouse('down', 5, 12));
 
   // hover 只请求重绘，激活才派发给 composer handler。
@@ -404,5 +407,290 @@ test('PointerRouter drops an in-flight drag when the frame stops being interacti
   router.update(frame({version: 2, regions: []}));
   router.handleEvent(mouse('up', 4, 5));
 
-  assert.deepEqual(calls, ['start']);
+  assert.deepEqual(calls, ['start', 'cancel']);
+});
+
+test('PointerRouter recovers a missing release from parsed buttonless motion exactly once', () => {
+  const {registry, router, terminal} = createHarness();
+  const calls = [];
+  registry.register({
+    id: 'transcript-selection',
+    handleSelection(...args) { calls.push(args); }
+  });
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+  const parser = createKeyParser();
+  const input = '\x1b[<0;3;2M\x1b[<32;5;4M\x1b[<35;20;3M\x1b[<35;30;4M\x1b[<0;30;4m';
+  for (const char of input) {
+    for (const event of parser.parse(char)) router.handleEvent(event);
+  }
+
+  // 恢复不携带坐标；无按键 hover 和迟到 release 都不再派发给旧手势。
+  assert.deepEqual(calls, [
+    ['start', {row: 2, column: 3}],
+    ['move', {row: 4, column: 5}],
+    ['recover']
+  ]);
+  assert.deepEqual(terminal.mouse, ['move', 'off', 'move']);
+  assert.equal(router.cancelDrag(), false);
+
+  // 新的完整手势不受旧捕获或鼠标模式重置影响。
+  for (const event of parser.parse('\x1b[<0;4;2M\x1b[<32;6;3M\x1b[<0;7;4m')) router.handleEvent(event);
+  assert.deepEqual(calls.slice(3), [
+    ['start', {row: 2, column: 4}],
+    ['move', {row: 3, column: 6}],
+    ['end', {row: 4, column: 7}]
+  ]);
+  assert.deepEqual(terminal.mouse, ['move', 'off', 'move']);
+});
+
+test('PointerRouter cancels the old selection before another mouse down and does not copy on late release', () => {
+  const {registry, router, terminal} = createHarness();
+  const calls = [];
+  registry.register({id: 'transcript-selection', handleSelection(...args) { calls.push(args); }});
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+
+  router.handleEvent(mouse('down', 2, 3));
+  router.handleEvent(mouse('move', 40, 5));
+  router.handleEvent(mouse('down', 40, 5, 'right'));
+  router.handleEvent(mouse('up', 40, 5, 'right'));
+  router.handleEvent(mouse('up', 40, 5));
+  assert.deepEqual(calls, [
+    ['start', {row: 2, column: 3}],
+    ['move', {row: 40, column: 5}],
+    ['cancel']
+  ]);
+  assert.deepEqual(terminal.mouse, ['move']);
+
+  router.handleEvent(mouse('down', 2, 4));
+  router.handleEvent(mouse('down', 3, 5));
+  router.handleEvent(mouse('up', 4, 6));
+  assert.deepEqual(calls.slice(3), [
+    ['start', {row: 2, column: 4}],
+    ['cancel'],
+    ['start', {row: 3, column: 5}],
+    ['end', {row: 4, column: 6}]
+  ]);
+});
+
+test('PointerRouter does not mistake unknown or other button movement for buttonless motion', () => {
+  const {registry, router, terminal} = createHarness();
+  const calls = [];
+  registry.register({id: 'transcript-selection', handleSelection(phase) { calls.push(phase); }});
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+
+  router.handleEvent(mouse('down', 2, 3));
+  router.handleEvent(mouse('move', 4, 5, 'other'));
+  router.handleEvent(mouse('up', 4, 5, 'right'));
+  router.handleEvent(mouse('move', 3, 4));
+  router.handleEvent(mouse('up', 3, 4));
+  assert.deepEqual(calls, ['start', 'move', 'end']);
+  assert.deepEqual(terminal.mouse, ['move']);
+});
+
+test('PointerRouter cancels the original handler when an owner is removed or replaced', () => {
+  const {registry, router} = createHarness();
+  const calls = [];
+  const oldHandler = {id: 'transcript-selection', handleSelection(phase) { calls.push(`old:${phase}`); }};
+  const newHandler = {id: 'transcript-selection', handleSelection(phase) { calls.push(`new:${phase}`); }};
+  const release = registry.register(oldHandler);
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+  router.handleEvent(mouse('down', 2, 3));
+
+  release();
+  registry.register(newHandler);
+  router.handleEvent(mouse('move', 4, 5));
+  router.handleEvent(mouse('up', 4, 5));
+  assert.deepEqual(calls, ['old:start', 'old:cancel']);
+  router.handleEvent(mouse('down', 3, 4));
+  router.handleEvent(mouse('up', 3, 4));
+  assert.deepEqual(calls, ['old:start', 'old:cancel', 'new:start', 'new:end']);
+});
+
+test('PointerRouter preserves capture across redraw but cancels when the selection region disappears', () => {
+  const {registry, router} = createHarness();
+  const calls = [];
+  registry.register({id: 'transcript-selection', handleSelection(phase) { calls.push(phase); }});
+  registry.register({id: 'viewport', handleWheel() {}});
+  router.update(frame({regions: [transcriptSelectRegion(), viewportWheelRegion()]}));
+  router.handleEvent(mouse('down', 2, 3));
+  router.update(frame({version: 2, regions: [transcriptSelectRegion(), viewportWheelRegion()]}));
+  router.handleEvent(mouse('move', 4, 5));
+  router.update(frame({version: 3, regions: [viewportWheelRegion()]}));
+  router.handleEvent(mouse('up', 4, 5));
+  assert.deepEqual(calls, ['start', 'move', 'cancel']);
+});
+
+test('PointerRouter does not restore tracking when shutdown happens during recovery', () => {
+  const calls = [];
+  const registry = new PointerHandlerRegistry();
+  let router;
+  let shutdown = false;
+  const terminal = {
+    setMouseTracking(mode) {
+      calls.push(mode);
+      if (mode === 'off' && !shutdown) {
+        shutdown = true;
+        router.dispose();
+      }
+    },
+    requestCursorPosition() { return false; }
+  };
+  router = new PointerRouter({registry, terminal});
+  registry.register({id: 'transcript-selection', handleSelection() {}});
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+  router.handleEvent(mouse('down', 2, 3));
+  router.handleEvent(mouse('move', 3, 4, 'none'));
+  assert.deepEqual(calls, ['move', 'off', 'off']);
+});
+
+test('PointerRouter resets the real terminal mouse mode once for a recovered drag', () => {
+  const input = {isTTY: true, isRaw: false, isPaused: () => false, setRawMode() {}, setEncoding() {}, resume() {}};
+  const output = {isTTY: true, writes: [], write(value) { this.writes.push(String(value)); }};
+  const terminal = setupTerminal(input, output);
+  const registry = new PointerHandlerRegistry();
+  const router = new PointerRouter({registry, terminal});
+  registry.register({id: 'transcript-selection', handleSelection() {}});
+
+  try {
+    router.update(frame({regions: [transcriptSelectRegion()]}));
+    assert.equal(output.writes.at(-1), ansi.enableMouseTracking());
+    router.handleEvent(mouse('down', 2, 3));
+    router.handleEvent({...mouse('move', 4, 5, 'none'), shift: true});
+    assert.deepEqual(output.writes.slice(-2), [ansi.disableMouseTracking(), ansi.enableMouseTracking()]);
+
+    const afterRecovery = output.writes.length;
+    router.handleEvent(mouse('move', 3, 5, 'none'));
+    router.update(frame({version: 2, regions: [transcriptSelectRegion()]}));
+    assert.equal(output.writes.length, afterRecovery);
+
+    router.dispose();
+    terminal.cleanup();
+    const afterCleanup = output.writes.length;
+    router.handleEvent(mouse('move', 3, 5, 'none'));
+    router.update(frame({version: 3, regions: [transcriptSelectRegion()]}));
+    assert.equal(output.writes.length, afterCleanup);
+  } finally {
+    router.dispose();
+    terminal.cleanup();
+  }
+});
+
+test('PointerRouter never emits a recovery sequence through a non-TTY terminal', () => {
+  const input = {isTTY: false, isRaw: false, isPaused: () => false, setEncoding() {}, resume() {}};
+  const output = {isTTY: false, writes: [], write(value) { this.writes.push(String(value)); }};
+  const terminal = setupTerminal(input, output);
+  const registry = new PointerHandlerRegistry();
+  const router = new PointerRouter({registry, terminal});
+  registry.register({id: 'transcript-selection', handleSelection() {}});
+
+  try {
+    router.update(frame({regions: [transcriptSelectRegion()]}));
+    router.handleEvent(mouse('down', 2, 3));
+    router.handleEvent(mouse('move', 4, 5, 'none'));
+    assert.deepEqual(output.writes, []);
+  } finally {
+    router.dispose();
+    terminal.cleanup();
+  }
+});
+
+test('PointerRouter restores the latest mouse mode if recovery changes the visible frame', () => {
+  const {registry, router, terminal} = createHarness();
+  registry.register({id: 'viewport', handleWheel() {}});
+  registry.register({
+    id: 'transcript-selection',
+    handleSelection(phase) {
+      if (phase === 'recover') router.update(frame({version: 2, regions: [viewportWheelRegion()]}));
+    }
+  });
+
+  router.update(frame({regions: [transcriptSelectRegion(), viewportWheelRegion()]}));
+  router.handleEvent(mouse('down', 2, 3));
+  router.handleEvent(mouse('move', 4, 5, 'none'));
+  assert.deepEqual(terminal.mouse, ['move', 'buttons', 'off', 'buttons']);
+});
+
+test('PointerRouter avoids resetting mouse tracking after a new drag starts during recovery', () => {
+  const {registry, router, terminal} = createHarness();
+  const calls = [];
+  registry.register({
+    id: 'transcript-selection',
+    handleSelection(phase) {
+      calls.push(phase);
+      if (phase === 'recover') router.handleEvent(mouse('down', 3, 4));
+    }
+  });
+  router.update(frame({regions: [transcriptSelectRegion()]}));
+  router.handleEvent(mouse('down', 2, 3));
+  router.handleEvent(mouse('move', 4, 5, 'none'));
+  router.handleEvent(mouse('up', 4, 5));
+  assert.deepEqual(calls, ['start', 'recover', 'start', 'end']);
+  assert.deepEqual(terminal.mouse, ['move']);
+});
+
+test('PointerRouter respects reentrant frame changes while the real terminal disables tracking', () => {
+  const input = {isTTY: true, isRaw: false, isPaused: () => false, setRawMode() {}, setEncoding() {}, resume() {}};
+  let router;
+  let changeFrame = false;
+  const output = {isTTY: true, writes: [], write(value) {
+    this.writes.push(String(value));
+    if (changeFrame && value === ansi.disableMouseTracking()) {
+      changeFrame = false;
+      router.update(frame({version: 2, regions: [viewportWheelRegion()]}));
+    }
+  }};
+  const terminal = setupTerminal(input, output);
+  const registry = new PointerHandlerRegistry();
+  router = new PointerRouter({registry, terminal});
+  registry.register({id: 'transcript-selection', handleSelection() {}});
+  registry.register({id: 'viewport', handleWheel() {}});
+
+  try {
+    router.update(frame({regions: [transcriptSelectRegion(), viewportWheelRegion()]}));
+    router.handleEvent(mouse('down', 2, 3));
+    changeFrame = true;
+    const writesBeforeRecovery = output.writes.length;
+    router.handleEvent(mouse('move', 4, 5, 'none'));
+    assert.deepEqual(output.writes.slice(writesBeforeRecovery), [ansi.disableMouseTracking(), ansi.enableWheelTracking()]);
+  } finally {
+    router.dispose();
+    terminal.cleanup();
+  }
+});
+
+test('PointerRouter cannot restart real terminal tracking when shutdown reenters the reset', () => {
+  const input = {isTTY: true, isRaw: false, isPaused: () => false, setRawMode() {}, setEncoding() {}, resume() {}};
+  let router;
+  let terminal;
+  let shutdown = false;
+  const output = {isTTY: true, writes: [], write(value) {
+    this.writes.push(String(value));
+    if (shutdown && value === ansi.disableMouseTracking()) {
+      shutdown = false;
+      router.dispose();
+      terminal.cleanup();
+    }
+  }};
+  terminal = setupTerminal(input, output);
+  const registry = new PointerHandlerRegistry();
+  router = new PointerRouter({registry, terminal});
+  registry.register({id: 'transcript-selection', handleSelection() {}});
+
+  try {
+    router.update(frame({regions: [transcriptSelectRegion()]}));
+    router.handleEvent(mouse('down', 2, 3));
+    shutdown = true;
+    const writesBeforeRecovery = output.writes.length;
+    router.handleEvent(mouse('move', 4, 5, 'none'));
+    const resetWrites = output.writes.slice(writesBeforeRecovery);
+    assert.equal(resetWrites[0], ansi.disableMouseTracking());
+    assert.equal(resetWrites.length, 2);
+    assert.ok(resetWrites[1].includes(ansi.disableBracketedPaste()));
+    const afterCleanup = output.writes.length;
+    router.update(frame({version: 2, regions: [transcriptSelectRegion()]}));
+    assert.equal(output.writes.length, afterCleanup);
+  } finally {
+    router.dispose();
+    terminal.cleanup();
+  }
 });

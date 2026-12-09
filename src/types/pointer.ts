@@ -58,14 +58,19 @@ export type PointerRect = {
 /** hover 语义：select 会派发处理器（沿用列表跟随），highlight 只改视觉。 */
 export type PointerRegionHover = 'select' | 'highlight';
 
-/** 拖拽阶段：按下、移动、松开；与 hover/点击共用坐标，但语义与目标区域不同。 */
-export type PointerDragPhase = 'start' | 'move' | 'end';
-
 /** 拖拽坐标：屏幕绝对 1-based 行列，由路由层原样透传，钳制交给目标自己。 */
 export type PointerDragPoint = {
   row: number; // 屏幕绝对行，1-based。
   column: number; // 屏幕绝对列，1-based。
 };
+
+/** 正常手势需要实际坐标；恢复或取消没有可用的新坐标。 */
+type PointerDragArguments =
+  | [phase: 'start' | 'move' | 'end', point: PointerDragPoint] // 正常拖选携带本次事件坐标。
+  | [phase: 'recover' | 'cancel']; // 恢复或取消只通知手势阶段。
+
+/** 拖拽阶段：正常手势使用 start/move/end；丢失释放时恢复或取消。 */
+export type PointerDragPhase = PointerDragArguments[0];
 
 /**
  * 一个可鼠标交互的矩形区域：只有「可点」与「可滚」两类。
@@ -116,7 +121,7 @@ export type PointerHandler = {
   matches?: (owner: string) => boolean; // 按规则匹配动态 owner；精确 id 匹配优先于它。
   handlePointer?: (target: PointerClickTarget, phase: 'hover' | 'activate') => PointerHandlerResult; // 点击与 hover 入口。
   handleWheel?: (target: PointerWheelTarget, direction: MouseWheelDirection) => PointerHandlerResult; // 滚轮入口；命中已由身份解析决定，返回值不改变路由。
-  handleSelection?: (phase: PointerDragPhase, point: PointerDragPoint) => void; // 拖拽入口；只在命中可拖拽区域后按阶段派发。
+  handleSelection?: (...args: PointerDragArguments) => void; // 拖拽入口；正常阶段带坐标，恢复和取消不带坐标。
 };
 
 /** 指针处理器注册入口：只暴露「注册并返回注销函数」，不泄漏注册表的存储细节。 */

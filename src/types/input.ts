@@ -30,7 +30,7 @@ export type SelectTabInputEvent = {
 export type MouseInputEvent = {
   type: typeof INPUT_EVENTS.MOUSE; // 标识该事件来自终端 SGR 鼠标报告。
   phase: 'move' | 'down' | 'up'; // 鼠标移动、按键按下或按键释放的报告阶段。
-  button: 'left' | 'middle' | 'right' | 'other'; // 报告对应的物理按键；未知按键归为 other。
+  button: 'left' | 'middle' | 'right' | 'none' | 'other'; // 仅无按键移动为 none；未知按键归为 other。
   column: number; // 终端屏幕 1-based 列坐标，解析器已拒绝非正数。
   row: number; // 终端屏幕 1-based 行坐标，解析器已拒绝非正数。
   shift: boolean; // 报告中是否包含 Shift 修饰键。

@@ -320,7 +320,9 @@ export type TranscriptSelectionEdge = 'up' | 'down' | null;
 export type TranscriptSelectionPort = {
   beginSelection: (row: number, column: number) => void; // 开始拖拽；落点不可选时清除既有选区。
   updateSelection: (row: number, column: number) => TranscriptSelectionEdge; // 更新终点并回报越界意图；越界坐标钳制到最近可选位置。
-  endSelection: (row: number, column: number) => string | null; // 结束拖拽并返回纯文本；空选区返回 null。
+  endSelection: (row: number, column: number) => string | null; // 先按释放坐标更新终点，再结束拖拽并返回纯文本；空选区返回 null。
+  /** 按已记录的终点结束拖拽，不用鼠标坐标重算；空选区返回 null。 */
+  finishSelection: () => string | null; // 丢失释放事件时保留当前选区并返回纯文本。
   clearSelection: () => void; // 清除选区；不改变视口与内容。
   hasSelection: () => boolean; // 是否存在可复制的非空选区。
 };

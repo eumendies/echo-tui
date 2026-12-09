@@ -332,8 +332,10 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     activeRuntime().render();
   }
 
-  /** 卸载标签已挂载的指针 owner；重复调用安全，切标签与关闭都走这里。 */
+  /** 先取消活动标签的在途拖选，再卸载其指针 owner；重复调用安全。 */
   function detachPointers(entry: TabEntry): void {
+    // 只取消正在解绑的活动标签：后台标签没有挂载 owner，关闭它不能打断当前拖选。
+    if (entry.releasePointerHandlers) pointerRouter.cancelDrag();
     entry.releasePointerHandlers?.();
     entry.releasePointerHandlers = null;
   }

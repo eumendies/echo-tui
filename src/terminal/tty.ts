@@ -105,16 +105,20 @@ export function setupTerminal(
   return {
     cleanup,
     getSize: () => getSize(output),
-    /** 仅在真实 TTY 中切换鼠标报告；模式相同时不额外写 ANSI 序列。 */
+    /**
+     * 仅在真实 TTY 中切换鼠标报告；同模式去重，清理后不再写入。
+     * 写入可能同步触发重绘或清理，先更新本地状态避免重入覆盖较新的终端状态。
+     */
     setMouseTracking(mode: MouseTrackingMode): void {
-      const supported = input.isTTY && output.isTTY && !cleaned;
+      if (cleaned) return;
+      const supported = input.isTTY && output.isTTY;
       const next: MouseTrackingMode = supported && (mode === 'move' || mode === 'buttons') ? mode : 'off';
       if (next === mouseTracking) return;
       // 先关闭旧模式再开启新模式，避免 1003 与 1000 叠加导致重复上报。
       const disable = mouseTracking === 'off' ? '' : disableMouseTracking();
       const enable = next === 'off' ? '' : next === 'move' ? enableMouseTracking() : enableWheelTracking();
-      output.write(disable + enable);
       mouseTracking = next;
+      output.write(disable + enable);
     },
     /** 请求 CPR 前确认终端仍可交互；调用方以 false 作为安全降级信号。 */
     requestCursorPosition(): boolean {

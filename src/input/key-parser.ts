@@ -303,7 +303,7 @@ function parseTerminalReportAt(text: string, index: number): {endIndex: number; 
   return null;
 }
 
-/** 将合法无修饰符垂直滚轮单独解析，防止轮事件进入点击/hover 路径。 */
+/** 区分普通按键、无按键移动与垂直滚轮，避免扩展按键误入普通鼠标路径。 */
 function createMouseEvent(match: RegExpExecArray): MouseInputEvent | MouseWheelInputEvent | null {
   const code = Number(match[1]);
   const column = Number(match[2]);
@@ -314,6 +314,11 @@ function createMouseEvent(match: RegExpExecArray): MouseInputEvent | MouseWheelI
     return null;
   }
 
+  // 扩展按键的低位可能与左键或滚轮相同，不能按普通按键解码。
+  if (code & 128) {
+    return null;
+  }
+
   if (code & 64) {
     return final === 'M' && (code === 64 || code === 65)
       ? {type: INPUT_EVENTS.MOUSE_WHEEL, direction: code === 64 ? 'up' : 'down', column, row}
@@ -321,7 +326,10 @@ function createMouseEvent(match: RegExpExecArray): MouseInputEvent | MouseWheelI
   }
 
   const buttonCode = code & 3;
-  const button = buttonCode === 0 ? 'left' : buttonCode === 1 ? 'middle' : buttonCode === 2 ? 'right' : 'other';
+  // 仅编码 35 可在附带 Shift、Alt、Ctrl 时表示无按键移动，释放报告仍按原语义处理。
+  const button = final === 'M' && (code & ~28) === 35
+    ? 'none'
+    : buttonCode === 0 ? 'left' : buttonCode === 1 ? 'middle' : buttonCode === 2 ? 'right' : 'other';
   return {
     type: INPUT_EVENTS.MOUSE,
     phase: final === 'm' ? 'up' : code & 32 ? 'move' : 'down',

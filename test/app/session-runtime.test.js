@@ -327,7 +327,7 @@ for (const mode of ['inline', 'fullscreen']) {
       userConfigContext.updateRoot((root) => { root.ui.mouseInteractionEnabled = false; });
       // 原区域仍命中同一 owner，但不得悬停选中或提交授权。
       assert.strictEqual(pointerRegistry.resolve('tool-approval'), handler);
-      pointerRouter.handleEvent({type: 'mouse', phase: 'move', row: 4, column: 1, button: 'other', shift: false, alt: false, ctrl: false});
+      pointerRouter.handleEvent({type: 'mouse', phase: 'move', row: 4, column: 1, button: 'none', shift: false, alt: false, ctrl: false});
       assert.equal(resolver.getSurface('main').focusedIndex, 0);
       pointerRouter.handleEvent({type: 'mouse', phase: 'down', row: 5, column: 1, button: 'left', shift: false, alt: false, ctrl: false});
       assert.equal(resolver.resolve().id, 'tool-approval');

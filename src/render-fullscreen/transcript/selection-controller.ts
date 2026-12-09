@@ -94,10 +94,15 @@ class TranscriptSelectionController implements TranscriptSelectionPort {
     return edge;
   }
 
-  /** 结束拖拽并返回选中文本；空选区不产生复制内容，仍然返回 null。 */
+  /** 按释放坐标更新终点，再结束拖拽并返回选中文本；空选区返回 null。 */
   endSelection(row: number, column: number): string | null {
     this.updateSelection(row, column);
-    // 释放后保留高亮，但不再跟随窗口：之后的滚动或追加只平移已有区间。
+    return this.finishSelection();
+  }
+
+  /** 不重算终点，按已记录的选区结束拖拽并返回纯文本；空选区返回 null。 */
+  finishSelection(): string | null {
+    // 结束后保留高亮，但不再跟随窗口：之后的滚动或追加只平移已有区间。
     this.dragPointer = null;
 
     if (!this.selection || isEmptySelection(this.selection)) {

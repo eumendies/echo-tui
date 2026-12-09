@@ -257,7 +257,7 @@ test('notice card captures clicks above transcript selection but leaves outside 
   const mouse = (phase, row, column, button = 'left') => router.handleEvent({type: INPUT_EVENTS.MOUSE, phase, button, row, column});
 
   // 包括留白在内的四角都命中通知；移动只改变内部身份，不派发 hover 或请求重绘。
-  mouse('move', card.rowStart, card.columnStart, 'other');
+  mouse('move', card.rowStart, card.columnStart, 'none');
   assert.deepEqual(calls, []);
   for (const [row, column] of [
     [card.rowStart, card.columnStart], [card.rowStart, card.columnEnd],
@@ -325,7 +325,7 @@ test('notice pointer identity changes with the instance even when its geometry i
   const frame = renderer.render(state);
   router.update(frame);
   const card = frame.regions.find((region) => region.owner === 'custom-notice');
-  const mouse = {type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'other', row: card.rowStart, column: card.columnStart};
+  const mouse = {type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'none', row: card.rowStart, column: card.columnStart};
   router.handleEvent(mouse);
   assert.equal(router.hoveredRegionKey(), 'custom-notice:notice:1');
 

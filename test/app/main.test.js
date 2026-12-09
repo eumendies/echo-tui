@@ -182,6 +182,63 @@ test('createApp keeps per-tab drafts and routes the tab bar by pointer', () => {
   }
 });
 
+test('fullscreen 跨标签取消真实拖选，普通重绘保留同标签拖选', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-selection-tabs-'));
+
+  try {
+    const fixturePath = path.join(__dirname, 'fixtures/main-selection-tab-switch-scenario.js');
+    const output = childProcess.execFileSync(process.execPath, [fixturePath], {
+      cwd: path.resolve(__dirname, '../../..'),
+      encoding: 'utf8',
+      env: {...process.env, HOME: home},
+      timeout: 15_000
+    });
+    const result = JSON.parse(output);
+
+    await t.test('同标签跨帧继续拖选并复制真实文本', () => {
+      assert.equal(result.uiCount, 2);
+      assert.equal(result.selectedBeforeRedraw, true);
+      assert.equal(result.selectedAfterRedraw, true);
+      assert.equal(result.selectedAfterNotice, true);
+      assert.deepEqual(result.sameTabCopy, ['ALPHA_DRAG_S']);
+      assert.equal(result.sameTabSelectionCleared, true);
+      assert.deepEqual(result.cleanup, {cleanups: 1, mouseMode: 'off', exitCode: 0});
+    });
+
+    await t.test('无按键移动按最后有效范围恢复，后续正常拖选仍可用', () => {
+      assert.deepEqual(result.recoveryCopies, ['ALPHA']);
+      assert.deepEqual(result.recoveryModes, ['off', 'move']);
+      assert.equal(result.recoverySelectionCleared, true);
+      assert.deepEqual(result.emptyRecoveryCopies, []);
+      assert.equal(result.emptyRecoverySelectionCleared, false);
+      assert.deepEqual(result.subsequentCopies, ['ALPHA']);
+      assert.deepEqual(result.subsequentModes, []);
+    });
+
+    const expectedSwitch = {
+      sourceSelectedBeforeSwitch: true,
+      sourceSelectedWhenDetached: false,
+      sourceSelectedAfterSwitch: false,
+      targetSelectedBeforeLateEvents: false,
+      targetSelectedAfterLateEvents: false,
+      lateTargetPhases: [],
+      lateCopies: [],
+      sourceStillHadSelection: false,
+      targetHadSelection: false
+    };
+
+    // 两个方向分别先送无按钮移动和先送迟到释放；切换前不人为释放鼠标。
+    await t.test('A → B 的旧拖选在注销前取消，不流入 B', () => {
+      assert.deepEqual(result.alphaToBeta, expectedSwitch);
+    });
+    await t.test('B → A 的旧拖选在注销前取消，不流入 A', () => {
+      assert.deepEqual(result.betaToAlpha, expectedSwitch);
+    });
+  } finally {
+    fs.rmSync(home, {recursive: true, force: true});
+  }
+});
+
 test('createApp assembles one coherent UI from the effective render mode', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-render-mode-'));
 

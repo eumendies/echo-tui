@@ -3,7 +3,7 @@ import {createPointerRegionKey} from '../../render/pointer-frame';
 
 import type {TerminalController} from '../../types/app';
 import type {InputEvent, MouseWheelDirection} from '../../types/input';
-import type {PointerDragPhase, PointerFrame, PointerHandlerResult, PointerRegion, PointerRegionHover, PointerSpace} from '../../types/pointer';
+import type {PointerFrame, PointerHandler, PointerHandlerResult, PointerRegion, PointerRegionHover, PointerSpace} from '../../types/pointer';
 import type {PointerHandlerRegistry} from './handler-registry';
 
 type PointerRouterOptions = {
@@ -17,13 +17,18 @@ type PointerCalibration = {
   footerTopRow: number; // footer 首行的屏幕绝对 1-based 行。
 };
 
+type PointerDragCapture = {
+  owner: string; // 发起拖拽的区域身份；用于检测 owner 替换或区域失效。
+  handler: PointerHandler; // 发起时的处理器实例；不能将旧手势交给同名新处理器。
+};
+
 const CURSOR_POSITION_TIMEOUT_MS = 300;
 
 /**
  * 指针路由层：把鼠标坐标命中到当前帧的区域，再按 owner 派发给注册表。
  *
- * 只做机械工作——坐标归一、版本校验、命中、hover 去重、鼠标报告模式决策；
- * 不解释任何业务语义，也不持有业务状态。
+ * 负责坐标归一、命中、hover、鼠标报告模式和会话选区拖拽的捕获与派发；
+ * 选区范围、文本复制和边缘滚动由目标处理器管理。
  */
 class PointerRouter {
   private readonly registry: PointerHandlerRegistry;
@@ -36,7 +41,8 @@ class PointerRouter {
   private calibrationTimeout: NodeJS.Timeout | null = null;
   private hoveredKey: string | null = null;
   private hoveredSemantics: PointerRegionHover | null = null;
-  private dragOwner: string | null = null;
+  private drag: PointerDragCapture | null = null;
+  private disposed = false;
 
   constructor(options: PointerRouterOptions) {
     this.registry = options.registry;
@@ -50,10 +56,19 @@ class PointerRouter {
   }
 
   /**
-   * 接收已成功写入终端的帧投影：先同步鼠标模式和坐标校准，再清理已消失区域的 hover。
-   * 清理高亮可同步重绘；只有仍是当前帧时，才为缺失的 footer 原点请求 CPR。
+   * 接收已成功写入终端的帧投影：取消失效拖选，同步鼠标模式与坐标校准，并清理消失区域的 hover。
+   * 取消或清理高亮可同步重绘；重入后不能以旧帧覆盖新帧，footer 原点只为当前帧请求 CPR。
    */
   update(frame: PointerFrame): void {
+    if (this.disposed) return;
+
+    const previousFrame = this.frame;
+    if (this.drag && (this.registry.resolve(this.drag.owner) !== this.drag.handler || !frameHasDragOwner(frame, this.drag.owner))) {
+      this.cancelDrag();
+      // 取消处理器可能同步绘制新帧；不能让旧的 update 覆盖那一帧。
+      if (this.frame !== previousFrame || this.disposed) return;
+    }
+
     const mode = this.resolveTrackingMode(frame);
     this.interactive = mode !== 'off';
     this.terminal.setMouseTracking(mode);
@@ -85,16 +100,28 @@ class PointerRouter {
     }
   }
 
-  /** 关闭鼠标模式并丢弃所有可能对应旧帧的定位与 hover 状态。 */
+  /** 取消在途拖选并关闭鼠标模式，丢弃旧帧的定位与 hover；退出后不再接受新帧。 */
   dispose(): void {
+    this.disposed = true;
+    this.cancelDrag();
     this.terminal.setMouseTracking('off');
     this.interactive = false;
     this.clearCurrentFrame();
     this.cancelPendingCalibration();
   }
 
+  /** 取消在途拖选并通知发起手势的处理器；清掉捕获后才派发，避免重绘重入。 */
+  cancelDrag(): boolean {
+    const drag = this.drag;
+    if (!drag) return false;
+
+    this.drag = null;
+    drag.handler.handleSelection?.('cancel');
+    return true;
+  }
+
   /**
-   * 消费 parser 产生的 CPR 与鼠标事件；返回 true 表示该终端控制事件不应继续污染普通输入路由。
+   * 消费 parser 的 CPR 与鼠标事件，维护拖选捕获并恢复缺失释放；true 表示不再进入普通输入路由。
    */
   handleEvent(event: InputEvent): boolean {
     if (event.type === INPUT_EVENTS.CURSOR_POSITION) {
@@ -122,32 +149,46 @@ class PointerRouter {
       return false;
     }
 
-    // ----------------------------
-    // 处理鼠标拖拽
-    // ----------------------------
-    const frame = this.frame;
+    // 注册表可能已摘除或替换同名 owner；旧手势必须交给原处理器取消。
+    if (this.drag && this.registry.resolve(this.drag.owner) !== this.drag.handler) {
+      this.cancelDrag();
+    }
+
+    let frame = this.frame;
     if (!frame) {
       return true;
     }
 
-    // 拖拽中忽略按钮判定、修饰键与命中：坐标可能已经离开窗口，
-    // 选区要继续跟随手指，不能因为一次越界就中断。
-    if (this.dragOwner !== null) {
-      if (event.phase !== 'down') {
-        this.routeSelection(this.dragOwner, event.phase === 'up' ? 'end' : 'move', event.row, event.column);
-        if (event.phase === 'up') {
-          this.dragOwner = null;
-        }
+    const drag = this.drag;
+    if (drag) {
+      if (event.phase === 'down') {
+        // 新按下取代旧手势，取消必须先停止原选区的边缘滚动。
+        this.cancelDrag();
+        frame = this.frame;
+        if (!frame) return true;
+      } else if (event.phase === 'move' && event.button === 'none') {
+        // 无按键坐标不代表释放位置；目标按自己的已记录范围收尾。
+        this.drag = null;
+        drag.handler.handleSelection?.('recover');
+        this.resetMouseTracking();
+        return true;
+      } else if (event.phase === 'up' && event.button === 'left') {
+        this.drag = null;
+        drag.handler.handleSelection?.('end', {row: event.row, column: event.column});
+        return true;
+      } else if (event.phase === 'move' && event.button === 'left') {
+        // 拖动时坐标可越界且修饰键可变化；目标负责窗口钳制。
+        drag.handler.handleSelection?.('move', {row: event.row, column: event.column});
+        return true;
+      } else {
+        // 其他按键的移动或释放不能结束左键手势，也不能触发普通 hover。
         return true;
       }
-
-      // 上一次释放被终端吞掉时，新的按下必须重新开始一次选区。
-      this.dragOwner = null;
     }
 
-    // SGR 无按键移动用 button=other 报告；仅允许无按键 hover、左键拖动与左键按下。
+    // 仅允许无按键 hover、左键移动与左键按下；未知按键不能伪装成 hover。
     const acceptedButton = event.phase === 'move'
-      ? event.button === 'other' || event.button === 'left'
+      ? event.button === 'none' || event.button === 'left'
       : event.button === 'left';
     if (!acceptedButton || event.shift || event.alt || event.ctrl) {
       return true;
@@ -174,8 +215,11 @@ class PointerRouter {
     if (event.phase === 'down') {
       if (region.target.kind === 'transcript' && region.target.action === 'select') {
         // 按下即建立锚点：拖选不派发 activate，避免窗口内控件语义被拖拽吞掉。
-        this.dragOwner = region.owner;
-        this.routeSelection(region.owner, 'start', event.row, event.column);
+        const handler = this.registry.resolve(region.owner);
+        if (!handler?.handleSelection) return true;
+        const point = {row: event.row, column: event.column};
+        this.drag = {owner: region.owner, handler};
+        handler.handleSelection('start', point);
         this.clearHover();
         return true;
       }
@@ -294,10 +338,14 @@ class PointerRouter {
     settleAsync(handler.handleWheel(region.target, direction));
   }
 
-  /** 派发拖拽阶段；坐标原样透传，钳制由目标自己按窗口边界处理。 */
-  private routeSelection(owner: string, phase: PointerDragPhase, row: number, column: number): void {
-    const handler = this.registry.resolve(owner);
-    handler?.handleSelection?.(phase, {row, column});
+  /** 显式关闭并恢复当前帧需要的鼠标模式；退出或模式失效时不重启终端追踪。 */
+  private resetMouseTracking(): void {
+    if (this.disposed || this.drag || !this.interactive || !this.frame || this.resolveTrackingMode(this.frame) === 'off') return;
+
+    this.terminal.setMouseTracking('off');
+    if (this.disposed || !this.interactive || !this.frame) return;
+    const mode = this.resolveTrackingMode(this.frame);
+    if (mode !== 'off') this.terminal.setMouseTracking(mode);
   }
 
   /**
@@ -371,7 +419,6 @@ class PointerRouter {
     this.calibration = null;
     this.hoveredKey = null;
     this.hoveredSemantics = null;
-    this.dragOwner = null;
   }
 
   /** 结束当前在途 CPR 并释放 timer；仅 shutdown 或回复/超时结算调用。 */
@@ -396,6 +443,12 @@ class PointerRouter {
 
 function frameHasRegionKey(frame: PointerFrame, key: string): boolean {
   return frame.regions.some((region) => createPointerRegionKey(region) === key);
+}
+
+/** 判断发起选区拖拽的 owner 是否仍由当前帧发布，而不是只看同名处理器是否注册。 */
+function frameHasDragOwner(frame: PointerFrame, owner: string): boolean {
+  return frame.regions.some((region) => region.kind === 'click' && region.owner === owner &&
+    region.target.kind === 'transcript' && region.target.action === 'select');
 }
 
 /** 指针结果不改变命中；异步拒绝在此收尾，避免影响后续终端事件。 */

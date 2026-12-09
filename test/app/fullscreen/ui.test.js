@@ -14,6 +14,8 @@ const {pageSurfaceBodyHeight} = require('../../../src/render-fullscreen/pages');
 const {MIN_TRANSCRIPT_ROWS, TAB_BAR_ROWS} = require('../../../src/render-fullscreen/frame-layout');
 const {STATUS_SURFACE_MAX_ROWS} = require('../../../src/render-fullscreen/footer/status-surface');
 const {createActiveInputRouting} = require('../../../src/app/active-input-resolver');
+const {InputEventController} = require('../../../src/app/input-event-controller');
+const {INPUT_EVENTS} = require('../../../src/input/event-types');
 const {createTranscriptCommandPort} = require('../../../src/app/command/transcript-command-ports');
 const {TranscriptContext} = require('../../../src/app/state/transcript-context');
 const {createTranscriptStore} = require('../../../src/persistence/transcript-store');
@@ -62,6 +64,32 @@ function createFullscreenHarness(options = {}) {
     }
   };
   const tabFrame = () => ({...TAB_FRAME, tabOverlay: state.tabOverlay});
+  let drag = null;
+  const pointerRouter = {
+    cancelDrag() {
+      if (!drag) return false;
+      const captured = drag;
+      // 与真实路由端口一致，先释放捕获再同步派发取消。
+      drag = null;
+      captured.handler.handleSelection('cancel');
+      return true;
+    }
+  };
+
+  /** 模拟路由对已注册处理器派发拖选阶段，结束前先释放捕获。 */
+  function routeSelection(handler, phase, point) {
+    if (phase === 'start') {
+      assert.equal(drag, null);
+      drag = {handler};
+    } else {
+      assert.ok(drag);
+      assert.equal(drag.handler, handler);
+      if (phase !== 'move') drag = null;
+    }
+    if (phase === 'recover' || phase === 'cancel') handler.handleSelection(phase);
+    else handler.handleSelection(phase, point);
+  }
+
   // 外壳注入进程级依赖，会话内部件由运行时提供：两半分开传入。
   const ports = {
     appContext: {
@@ -85,7 +113,7 @@ function createFullscreenHarness(options = {}) {
     isStopped: () => state.stopped,
     notify: (notice) => calls.notices.push(notice),
     observation: {},
-    pointerRouter: {},
+    pointerRouter,
     startNewSession: () => { calls.newSessions += 1; },
     subagentView: {isActive: () => state.subagentActive},
     switchSession: (sessionId) => calls.switched.push(sessionId),
@@ -116,7 +144,7 @@ function createFullscreenHarness(options = {}) {
 
   try {
     const ui = createFullscreenUiComponents({output, tabFrame, painter: options.painter, shouldPaint: () => state.shouldPaint}, ports);
-    return {calls, coordinatorOptions: received[0], state, ui, writes};
+    return {calls, coordinatorOptions: received[0], pointerRouter, routeSelection, state, ui, writes};
   } finally {
     coordinatorModule.createFullscreenRenderCoordinator = real;
   }
@@ -423,12 +451,272 @@ test('关闭可选鼠标交互后会话滚轮与选区仍能执行', async () =>
     handlers.get('viewport').handleWheel({pane: 'transcript'}, 'up');
     assert.deepEqual(h.calls.scrolls, [{direction: 'up', step: undefined}]);
     const selection = handlers.get('transcript-selection');
-    selection.handleSelection('start', {row: 2, column: 1});
-    selection.handleSelection('move', {row: 8, column: 79});
-    selection.handleSelection('end', {row: 8, column: 79});
+    h.routeSelection(selection, 'start', {row: 2, column: 1});
+    h.routeSelection(selection, 'move', {row: 8, column: 79});
+    h.routeSelection(selection, 'end', {row: 8, column: 79});
     assert.equal(copies.length, 1);
     assert.notEqual(copies[0], '');
     await Promise.resolve();
+  } finally {
+    clipboard.writeClipboardText = original;
+  }
+});
+
+test('释放缺失后的恢复保留已记录范围、停止自动滚动并按原流程复制', async (t) => {
+  t.mock.timers.enable({apis: ['setInterval']});
+  const original = clipboard.writeClipboardText;
+  const copies = [];
+  clipboard.writeClipboardText = async (text) => { copies.push(text); return {ok: true}; };
+  try {
+    const start = {row: 2, column: 1};
+    const edge = {row: 24, column: 79};
+    const baseline = createFullscreenHarness();
+    const baselineRegistry = createRegistry();
+    baseline.ui.interaction.registerPointerHandlers(baselineRegistry.registry);
+    paint(baseline);
+    const baselineHandler = baselineRegistry.handlers.get('transcript-selection');
+    baseline.routeSelection(baselineHandler, 'start', start);
+    baseline.routeSelection(baselineHandler, 'move', edge);
+    baseline.routeSelection(baselineHandler, 'end', edge);
+    assert.equal(copies.length, 1);
+    const expected = copies.pop();
+    assert.notEqual(expected, '');
+    await Promise.resolve();
+
+    const h = createFullscreenHarness();
+    const {handlers, registry} = createRegistry();
+    h.ui.interaction.registerPointerHandlers(registry);
+    paint(h);
+    const handler = handlers.get('transcript-selection');
+    h.routeSelection(handler, 'start', start);
+    h.routeSelection(handler, 'move', edge);
+    // 鼠标保持静止且没有新报告时，边缘滚动仍按节奏持续，不能用超时推断释放。
+    t.mock.timers.tick(50);
+    t.mock.timers.tick(50);
+    t.mock.timers.tick(50);
+    assert.deepEqual(h.calls.scrolls, Array(3).fill({direction: 'down', step: 1}));
+
+    const rendersBefore = h.calls.renders;
+    // 恢复不传坐标，沿用自动滚动前后已经记录的范围。
+    h.routeSelection(handler, 'recover');
+    assert.equal(h.calls.renders, rendersBefore + 1);
+    assert.deepEqual(copies, [expected]);
+    assert.equal(h.coordinatorOptions.renderer.selection.hasSelection(), true);
+    t.mock.timers.tick(200);
+    assert.equal(h.calls.scrolls.length, 3);
+    await Promise.resolve();
+    assert.deepEqual(h.calls.notices, [{level: 'success', text: '已复制选区', detail: `${expected.split('\n').length} 行已写入剪贴板。`}]);
+  } finally {
+    clipboard.writeClipboardText = original;
+  }
+});
+
+test('恢复空选区不需要坐标，也不会复制', async () => {
+  const original = clipboard.writeClipboardText;
+  const copies = [];
+  clipboard.writeClipboardText = async (text) => { copies.push(text); return {ok: true}; };
+  try {
+    const h = createFullscreenHarness();
+    const {handlers, registry} = createRegistry();
+    h.ui.interaction.registerPointerHandlers(registry);
+    paint(h);
+    const handler = handlers.get('transcript-selection');
+    const point = {row: 2, column: 1};
+    h.routeSelection(handler, 'start', point);
+    h.routeSelection(handler, 'recover');
+    assert.equal(h.coordinatorOptions.renderer.selection.hasSelection(), false);
+    assert.equal(h.ui.interaction.clearSelection(), false);
+    await Promise.resolve();
+    assert.deepEqual(copies, []);
+    assert.deepEqual(h.calls.notices, []);
+  } finally {
+    clipboard.writeClipboardText = original;
+  }
+});
+
+test('恢复复制失败仍走警告通知，切换会话后的迟到结果不投递', async () => {
+  const original = clipboard.writeClipboardText;
+  const pending = [];
+  clipboard.writeClipboardText = (text) => new Promise((resolve) => pending.push({text, resolve}));
+  try {
+    const h = createFullscreenHarness();
+    const {handlers, registry} = createRegistry();
+    h.ui.interaction.registerPointerHandlers(registry);
+    paint(h);
+    const handler = handlers.get('transcript-selection');
+    const recover = () => {
+      h.routeSelection(handler, 'start', {row: 2, column: 1});
+      h.routeSelection(handler, 'move', {row: 8, column: 20});
+      h.routeSelection(handler, 'recover');
+    };
+
+    recover();
+    assert.equal(pending.length, 1);
+    h.state.sessionGeneration += 1;
+    pending.shift().resolve({ok: true});
+    await Promise.resolve();
+    assert.deepEqual(h.calls.notices, []);
+
+    recover();
+    assert.equal(pending.length, 1);
+    pending.shift().resolve({ok: false, error: '不可用'});
+    await Promise.resolve();
+    assert.deepEqual(h.calls.notices, [{level: 'warning', text: '剪贴板不可用', detail: '复制选区失败：不可用'}]);
+  } finally {
+    clipboard.writeClipboardText = original;
+  }
+});
+
+test('路由取消和清除活动拖选都停止自动滚动且不复制', async (t) => {
+  t.mock.timers.enable({apis: ['setInterval']});
+  const original = clipboard.writeClipboardText;
+  const copies = [];
+  clipboard.writeClipboardText = async (text) => { copies.push(text); return {ok: true}; };
+  try {
+    const h = createFullscreenHarness();
+    const {handlers, registry} = createRegistry();
+    h.ui.interaction.registerPointerHandlers(registry);
+    paint(h);
+    const handler = handlers.get('transcript-selection');
+    const start = {row: 2, column: 1};
+    const edge = {row: 24, column: 79};
+    const begin = () => {
+      h.routeSelection(handler, 'start', start);
+      h.routeSelection(handler, 'move', edge);
+      assert.equal(h.coordinatorOptions.renderer.selection.hasSelection(), true);
+      t.mock.timers.tick(50);
+    };
+
+    begin();
+    assert.equal(h.calls.scrolls.length, 1);
+    const rendersBefore = h.calls.renders;
+    assert.equal(h.pointerRouter.cancelDrag(), true);
+    assert.equal(h.calls.renders, rendersBefore + 1);
+    assert.equal(h.coordinatorOptions.renderer.selection.hasSelection(), false);
+    assert.equal(h.pointerRouter.cancelDrag(), false);
+    t.mock.timers.tick(200);
+    assert.equal(h.calls.scrolls.length, 1);
+
+    begin();
+    assert.equal(h.calls.scrolls.length, 2);
+    assert.equal(h.ui.interaction.clearSelection(), true);
+    assert.equal(h.pointerRouter.cancelDrag(), false);
+    assert.equal(h.coordinatorOptions.renderer.selection.hasSelection(), false);
+    assert.equal(h.ui.interaction.clearSelection(), false);
+    t.mock.timers.tick(200);
+    assert.equal(h.calls.scrolls.length, 2);
+    await Promise.resolve();
+    assert.deepEqual(copies, []);
+    assert.deepEqual(h.calls.notices, []);
+  } finally {
+    clipboard.writeClipboardText = original;
+  }
+});
+
+test('清除已完成选区不再复制，空状态返回 false', async () => {
+  const original = clipboard.writeClipboardText;
+  const copies = [];
+  clipboard.writeClipboardText = async (text) => { copies.push(text); return {ok: true}; };
+  try {
+    const h = createFullscreenHarness();
+    const {handlers, registry} = createRegistry();
+    h.ui.interaction.registerPointerHandlers(registry);
+    paint(h);
+    const handler = handlers.get('transcript-selection');
+    assert.equal(h.ui.interaction.clearSelection(), false);
+    h.routeSelection(handler, 'start', {row: 2, column: 1});
+    h.routeSelection(handler, 'end', {row: 8, column: 20});
+    assert.equal(copies.length, 1);
+    assert.equal(h.coordinatorOptions.renderer.selection.hasSelection(), true);
+
+    assert.equal(h.ui.interaction.clearSelection(), true);
+    assert.equal(h.coordinatorOptions.renderer.selection.hasSelection(), false);
+    assert.equal(h.ui.interaction.clearSelection(), false);
+    await Promise.resolve();
+    assert.equal(copies.length, 1);
+    assert.equal(h.calls.notices.length, 1);
+  } finally {
+    clipboard.writeClipboardText = original;
+  }
+});
+
+test('Esc 保持既有优先级并优先取消零长度拖选，不复制或中断', async () => {
+  const original = clipboard.writeClipboardText;
+  const copies = [];
+  clipboard.writeClipboardText = async (text) => { copies.push(text); return {ok: true}; };
+  try {
+    const h = createFullscreenHarness();
+    const {handlers, registry} = createRegistry();
+    h.ui.interaction.registerPointerHandlers(registry);
+    paint(h);
+    const handler = handlers.get('transcript-selection');
+    const point = {row: 2, column: 1};
+    h.routeSelection(handler, 'start', point);
+    assert.equal(h.coordinatorOptions.renderer.selection.hasSelection(), false);
+    assert.equal(h.ui.interaction.clearSelection(), true);
+    assert.equal(h.pointerRouter.cancelDrag(), false);
+    assert.equal(h.ui.interaction.clearSelection(), false);
+    h.routeSelection(handler, 'start', point);
+
+    const calls = [];
+    let overlayActive = true;
+    let modalActive = true;
+    let pendingMessage = true;
+    let pendingReference = true;
+    const controller = new InputEventController({
+      exit() {},
+      overlay: () => {
+        if (!overlayActive) return false;
+        calls.push('overlay');
+        overlayActive = false;
+        return true;
+      },
+      ports: () => ({
+        appContext: {
+          composerContext: {composer: createComposer('')},
+          pendingMessageContext: {
+            getPending: () => pendingMessage,
+            clear() { calls.push('message'); pendingMessage = false; }
+          },
+          conversationReferenceContext: {
+            getPending: () => pendingReference,
+            clearPending() { calls.push('reference'); pendingReference = false; }
+          }
+        },
+        resolver: {resolve: () => modalActive ? {
+          handleEvent() { calls.push('modal'); modalActive = false; }
+        } : null},
+        clearTranscriptSelection: h.ui.interaction.clearSelection,
+        interruptActiveShellCommand() { calls.push('shell'); return false; },
+        interruptActiveTurn() { calls.push('turn'); return true; },
+        render() { calls.push('render'); }
+      })
+    });
+    const escape = () => controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
+    escape();
+    h.routeSelection(handler, 'move', point);
+    escape();
+    h.routeSelection(handler, 'move', point);
+    escape();
+    h.routeSelection(handler, 'move', point);
+    escape();
+    h.routeSelection(handler, 'move', point);
+    escape();
+    assert.equal(h.pointerRouter.cancelDrag(), false);
+    assert.equal(h.ui.interaction.clearSelection(), false);
+    assert.deepEqual(calls, ['overlay', 'modal', 'message', 'render', 'reference', 'render', 'render']);
+    await Promise.resolve();
+    assert.deepEqual(copies, []);
+    assert.deepEqual(h.calls.notices, []);
+
+    h.routeSelection(handler, 'start', point);
+    h.routeSelection(handler, 'move', {row: 8, column: 20});
+    escape();
+    assert.equal(h.pointerRouter.cancelDrag(), false);
+    assert.deepEqual(copies, []);
+    assert.deepEqual(calls, ['overlay', 'modal', 'message', 'render', 'reference', 'render', 'render', 'render']);
+    escape();
+    assert.deepEqual(calls, ['overlay', 'modal', 'message', 'render', 'reference', 'render', 'render', 'render', 'shell', 'turn']);
   } finally {
     clipboard.writeClipboardText = original;
   }
@@ -445,8 +733,8 @@ test('选区复制的异步结果只投递到发起时仍存在的会话', async
     paint(h);
     const selection = handlers.get('transcript-selection');
     const copy = () => {
-      selection.handleSelection('start', {row: 2, column: 1});
-      selection.handleSelection('end', {row: 8, column: 79});
+      h.routeSelection(selection, 'start', {row: 2, column: 1});
+      h.routeSelection(selection, 'end', {row: 8, column: 79});
     };
 
     copy();

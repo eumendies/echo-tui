@@ -285,13 +285,118 @@ test('createKeyParser parses split SGR mouse reports without leaking bytes into 
   assert.deepEqual(parser.parse('\x1b[<35;12;8M'), [{
     type: INPUT_EVENTS.MOUSE,
     phase: 'move',
-    button: 'other',
+    button: 'none',
     column: 12,
     row: 8,
     shift: false,
     alt: false,
     ctrl: false
   }]);
+});
+
+test('parseKeyChunk distinguishes buttonless motion from held buttons and releases with all modifiers', () => {
+  const cases = [
+    [35, false, false, false],
+    [39, true, false, false],
+    [43, false, true, false],
+    [47, true, true, false],
+    [51, false, false, true],
+    [55, true, false, true],
+    [59, false, true, true],
+    [63, true, true, true]
+  ];
+
+  for (const [code, shift, alt, ctrl] of cases) {
+    const mouse = {type: INPUT_EVENTS.MOUSE, column: 12, row: 8, shift, alt, ctrl};
+    assert.deepEqual(parseKeyChunk(`\x1b[<${code};12;8M`), [{...mouse, phase: 'move', button: 'none'}]);
+    assert.deepEqual(parseKeyChunk(`\x1b[<${code};12;8m`), [{...mouse, phase: 'up', button: 'other'}]);
+    assert.deepEqual(parseKeyChunk(`\x1b[<${code - 3};12;8M`), [{...mouse, phase: 'move', button: 'left'}]);
+    assert.deepEqual(parseKeyChunk(`\x1b[<${code - 32};12;8M`), [{...mouse, phase: 'down', button: 'other'}]);
+    assert.deepEqual(parseKeyChunk(`\x1b[<${code - 32};12;8m`), [{...mouse, phase: 'up', button: 'other'}]);
+  }
+});
+
+test('parseKeyChunk only emits none for valid buttonless motion codes', () => {
+  const buttonlessCodes = new Set([35, 39, 43, 47, 51, 55, 59, 63]);
+
+  for (let code = 0; code <= 255; code += 1) {
+    for (const final of ['M', 'm']) {
+      const events = parseKeyChunk(`\x1b[<${code};5;6${final}`);
+      assert.equal(
+        events.some((event) => event.type === INPUT_EVENTS.MOUSE && event.button === 'none'),
+        final === 'M' && buttonlessCodes.has(code),
+        `code ${code}${final}`
+      );
+    }
+  }
+  assert.deepEqual(parseKeyChunk('\x1b[<291;5;6M'), []);
+});
+
+test('parseKeyChunk preserves basic button presses, releases, coordinates and modifiers', () => {
+  assert.deepEqual(parseKeyChunk('\x1b[<0;1;10000M\x1b[<0;1;10000m\x1b[<1;5;6M\x1b[<1;5;6m\x1b[<2;5;6M\x1b[<2;5;6m\x1b[<30;5;6M'), [
+    {type: INPUT_EVENTS.MOUSE, phase: 'down', button: 'left', column: 1, row: 10000, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.MOUSE, phase: 'up', button: 'left', column: 1, row: 10000, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.MOUSE, phase: 'down', button: 'middle', column: 5, row: 6, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.MOUSE, phase: 'up', button: 'middle', column: 5, row: 6, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.MOUSE, phase: 'down', button: 'right', column: 5, row: 6, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.MOUSE, phase: 'up', button: 'right', column: 5, row: 6, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.MOUSE, phase: 'down', button: 'right', column: 5, row: 6, shift: true, alt: true, ctrl: true}
+  ]);
+  assert.deepEqual(parseKeyChunk('\x1b[<35;0;6M\x1b[<35;5;0M\x1b[<35;10001;6M\x1b[<35;5;10001M'), []);
+});
+
+test('parseKeyChunk ignores all extended mouse codes without clicks, wheels or text leaks', () => {
+  for (let code = 128; code <= 255; code += 1) {
+    for (const final of ['M', 'm']) {
+      assert.deepEqual(parseKeyChunk(`\x1b[<${code};5;6${final}`), [], `code ${code}${final}`);
+    }
+  }
+
+  assert.deepEqual(parseKeyChunk('a\x1b[<160;5;6M\x1b[<163;5;6M\x1b[<192;5;6M\x1b[<193;5;6M\x1b[<0;5;6M\x1b[<65;5;6M\r'), [
+    {type: INPUT_EVENTS.TEXT, value: 'a'},
+    {type: INPUT_EVENTS.MOUSE, phase: 'down', button: 'left', column: 5, row: 6, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'down', column: 5, row: 6},
+    {type: INPUT_EVENTS.SUBMIT}
+  ]);
+});
+
+test('createKeyParser preserves buttonless and extended reports across every split boundary', () => {
+  const cases = [
+    [35, [{type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'none', column: 12, row: 8, shift: false, alt: false, ctrl: false}]],
+    [39, [{type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'none', column: 12, row: 8, shift: true, alt: false, ctrl: false}]],
+    [43, [{type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'none', column: 12, row: 8, shift: false, alt: true, ctrl: false}]],
+    [51, [{type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'none', column: 12, row: 8, shift: false, alt: false, ctrl: true}]],
+    [63, [{type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'none', column: 12, row: 8, shift: true, alt: true, ctrl: true}]],
+    [32, [{type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'left', column: 12, row: 8, shift: false, alt: false, ctrl: false}]],
+    [160, []],
+    [163, []],
+    [192, []]
+  ];
+
+  for (const [code, expected] of cases) {
+    const report = `\x1b[<${code};12;8M`;
+    for (let split = 1; split < report.length; split += 1) {
+      const parser = createKeyParser();
+      assert.deepEqual(parser.parse(report.slice(0, split)), [], `code ${code}, split ${split}`);
+      assert.deepEqual(parser.parse(`${report.slice(split)}\r`), [...expected, {type: INPUT_EVENTS.SUBMIT}], `code ${code}, split ${split}`);
+    }
+  }
+});
+
+test('createKeyParser handles mixed mouse reports and control keys one byte per chunk', () => {
+  const parser = createKeyParser();
+  const input = 'a\x1b[<35;12;8M\x1b[<163;12;8M\x1b[<32;12;8M\x1b[<64;12;8M\x1b[<35;12;8m\n\r';
+  const events = [...input].flatMap((byte) => parser.parse(byte));
+
+  assert.deepEqual(events, [
+    {type: INPUT_EVENTS.TEXT, value: 'a'},
+    {type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'none', column: 12, row: 8, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'left', column: 12, row: 8, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.MOUSE_WHEEL, direction: 'up', column: 12, row: 8},
+    {type: INPUT_EVENTS.MOUSE, phase: 'up', button: 'other', column: 12, row: 8, shift: false, alt: false, ctrl: false},
+    {type: INPUT_EVENTS.INSERT_NEWLINE},
+    {type: INPUT_EVENTS.SUBMIT}
+  ]);
 });
 
 test('createKeyParser buffers split vertical wheel reports and preserves consecutive directions and nearby text', () => {
