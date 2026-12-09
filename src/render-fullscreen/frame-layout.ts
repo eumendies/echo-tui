@@ -97,7 +97,8 @@ export function renderFullscreenFrameLayout(state: FullscreenRenderState, option
       state,
       rows: contentRows,
       windowRows: contentRows,
-      anchorColumn: tabBar.listColumn
+      anchorColumn: tabBar.listColumn,
+      closeAnchorColumn: tabBar.closeColumn
     });
     // 极矮终端先保标签栏：页面行不得把整帧首行挤掉。
     const pageLines = takeover.lines.slice(0, contentRows);
@@ -150,6 +151,7 @@ export function renderFullscreenFrameLayout(state: FullscreenRenderState, option
     rows: contentRows,
     windowRows,
     anchorColumn: tabBar.listColumn,
+    closeAnchorColumn: tabBar.closeColumn,
     popover: {
       anchorRow: composerAnchorRow,
       allowed: footerSurface.allowOverlay,
@@ -208,13 +210,17 @@ export function resolveContentRows(rows: number | undefined): number {
  * 外壳每帧给出标签快照；没有快照时仍保留空行，使帧形状、页面预算与指针行号
  * 在只有单标签或测试直接调用布局时保持一致。
  */
-function resolveTabBar(state: FullscreenRenderState): {lines: string[]; regions: PointerRegion[]; listColumn: number} {
+function resolveTabBar(state: FullscreenRenderState): {lines: string[]; regions: PointerRegion[]; listColumn: number; closeColumn: number} {
   if (!state.tabBar) {
-    return {lines: new Array<string>(TAB_BAR_ROWS).fill(''), regions: [], listColumn: 0};
+    return {lines: new Array<string>(TAB_BAR_ROWS).fill(''), regions: [], listColumn: 0, closeColumn: 0};
   }
 
   const strip = renderTabStrip(state.tabBar, state.width || 80, state.theme);
-  return {lines: [strip.line], regions: strip.regions, listColumn: strip.listColumn};
+  // 关闭确认贴在目标标签的关闭按钮右沿：帧层直接读标签栏已发布的区域，渲染层不反查标签集合。
+  const close = strip.regions.find((region) =>
+    region.kind === 'click' && region.target.kind === 'tab' && region.target.action === 'close');
+
+  return {lines: [strip.line], regions: strip.regions, listColumn: strip.listColumn, closeColumn: close?.columnEnd ?? 0};
 }
 
 /**

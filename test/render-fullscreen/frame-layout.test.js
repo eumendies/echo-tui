@@ -5,7 +5,7 @@ const { createTuiTheme } = require('../../src/config/theme-config');
 const { createComposer } = require('../../src/input/composer');
 const { DEFAULT_RENDER_PREFERENCES } = require('../../src/config/app-settings-config');
 const { calculateCommandSurfaceMaxLines, calculateFooterMaxLines, renderFooterLayout } = require('../../src/render/footer');
-const { stripAnsi } = require('../../src/render/layout');
+const { displayWidth, stripAnsi } = require('../../src/render/layout');
 const { renderFullscreenComposerSurface } = require('../../src/render-fullscreen/footer/composer-surface');
 const { MIN_TRANSCRIPT_ROWS, TAB_BAR_ROWS, composeFullscreenFrame, renderFullscreenFrameLayout } = require('../../src/render-fullscreen/frame-layout');
 const { createFullscreenAppRenderer } = require('../../src/render-fullscreen/app-renderer');
@@ -231,19 +231,30 @@ test('标签浮层优先于会话浮层，且标签栏在整屏页面上仍然�
     owner: 'status-line-popover',
     snapshot: {kind: 'list-picker', title: '选择模型', items: [{label: 'gpt-4o'}], selectedIndex: 0}
   };
+  // 卡片要右对齐到「第 3 个标签」的关闭按钮：槽位靠右时对齐才不会被屏幕左缘夹住。
+  const tabs = [1, 2, 3].map((index) => ({
+    id: `tab-${index}`, title: `会话 ${index}`, active: index === 3, running: false, unread: false, waiting: false
+  }));
   const confirmState = createState({
     rows: 12,
-    tabBar: {items: [TAB_ITEM], shimmerStep: 0},
-    tabOverlay: {kind: 'close-confirm', title: '重构状态面板', reason: '有未发送草稿'}
+    tabBar: {items: tabs, shimmerStep: 0},
+    tabOverlay: {kind: 'close-confirm', reasons: ['有未发送草稿'], focusedAction: 'cancel-close'}
   });
   const confirmLayout = renderFullscreenFrameLayout(confirmState, {popover});
 
-  // 标签关闭确认是通栏确认条：从第 1 列起整行覆盖，接管焦点但不压暗会话。
-  assert.equal(confirmLayout.overlay.columnStart, 1);
+  // 关闭确认贴住目标标签关闭按钮的右沿，接管焦点但不压暗会话，也不再是通栏。
+  const close = confirmLayout.tabBarRegions.find((region) => region.target.action === 'close');
+  assert.equal(confirmLayout.overlay.topRow, 0);
+  // 卡片宽度贴合内容：单条原因时由按钮行决定（16 + 4 + 两侧各 2）。
+  assert.equal(displayWidth(confirmLayout.overlay.lines[0]), 24);
+  assert.equal(
+    confirmLayout.overlay.columnStart + displayWidth(confirmLayout.overlay.lines[0]) - 1,
+    close.columnEnd
+  );
   assert.equal(confirmLayout.overlay.takesFocus, true);
   assert.equal(confirmLayout.overlay.dimsTranscript, false);
   assert.equal(confirmLayout.transcriptDim, undefined);
-  assert.match(stripAnsi(confirmLayout.overlay.lines.join('\n')), /关闭「重构状态面板」？/u);
+  assert.match(stripAnsi(confirmLayout.overlay.lines.join('\n')), /有未发送草稿/u);
   // 标签浮层接管时不再投影会话浮层。
   assert.equal(confirmLayout.overlayRegions.some((region) => region.target.kind === 'popover'), false);
 
@@ -357,8 +368,8 @@ test('frame paint state always matches the terminal row count', () => {
 
 test('整屏页面同样合成标签浮层，标签栏不会变成看不见的点击区', () => {
   const items = [
-    {id: 'tab-1', title: '会话 1', active: true, running: false, unread: false, waiting: false},
-    {id: 'tab-2', title: '会话 2', active: false, running: false, unread: false, waiting: false}
+    {id: 'tab-1', title: '会话 1', active: false, running: false, unread: false, waiting: false},
+    {id: 'tab-2', title: '会话 2', active: true, running: false, unread: false, waiting: false}
   ];
   const state = createState({
     commandSurface: {kind: 'confirm', title: '确认', bodyLines: ['正文'], confirmLabel: '确定', cancelLabel: '取消'},
@@ -372,8 +383,14 @@ test('整屏页面同样合成标签浮层，标签栏不会变成看不见的�
   assert.ok(list.overlayRegions.length > 1);
   assert.equal(list.overlayRegions[0].target.action, 'dismiss');
 
-  const confirm = renderFullscreenFrameLayout({...state, tabOverlay: {kind: 'close-confirm', title: '会话 2', reason: '有未发送草稿'}}, {});
-  assert.equal(confirm.overlay?.columnStart, 1);
+  const confirm = renderFullscreenFrameLayout({
+    ...state,
+    tabOverlay: {kind: 'close-confirm', reasons: ['有未发送草稿'], focusedAction: 'cancel-close'}
+  }, {});
+  assert.equal(confirm.overlay?.topRow, 0);
+  // 页面上同样只覆盖自己的列区间：卡片右侧对齐活动标签的关闭按钮。
+  const pageClose = confirm.tabBarRegions.find((region) => region.target.action === 'close');
+  assert.equal(confirm.overlay.columnStart + displayWidth(confirm.overlay.lines[0]) - 1, pageClose.columnEnd);
   assert.deepEqual(confirm.overlayRegions.map((region) => region.target.action), ['dismiss', 'cancel-close', 'confirm-close']);
 });
 

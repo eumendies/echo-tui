@@ -67,31 +67,86 @@ test('溢出列表按窗口高度收敛可见行，焦点行始终在窗口内',
   assert.match(lines.at(-1), /›/u);
 });
 
-test('关闭确认：标题、原因与两个可点按钮贴住窗口底部', () => {
+test('关闭确认：卡片贴住目标标签的关闭按钮，逐条列出风险并提供两个按钮', () => {
   const render = renderTabOverlay(
-    { kind: 'close-confirm', title: '重构状态面板', reason: '有未发送草稿', hoveredAction: 'confirm-close' },
-    { columns: 40, rows: 10, windowRows: 6, theme, anchorColumn: 30 }
+    {
+      kind: 'close-confirm',
+      reasons: ['有未发送草稿', '会停止当前生成'],
+      focusedAction: 'cancel-close',
+      hoveredAction: 'confirm-close'
+    },
+    { columns: 80, rows: 20, windowRows: 12, theme, anchorColumn: 60, closeAnchorColumn: 40 }
   );
   const lines = render.overlay.lines.map(stripAnsi);
-  const text = lines.join('\n');
+  const cardWidth = displayWidth(render.overlay.lines[0]);
 
-  // 通栏确认条：贴着会话窗口底部，从第 1 列起整行覆盖，不压暗也不收窄。
-  assert.equal(render.overlay.columnStart, 1);
+  // 卡片从标签栏下方首行展开，右边缘对齐关闭按钮右沿，只覆盖自身列区间。
+  assert.equal(render.overlay.topRow, 0);
   assert.equal(render.overlay.takesFocus, true);
   assert.equal(render.overlay.dimsTranscript, false);
-  assert.equal(render.overlay.topRow, 3);
-  assert.ok(lines.every((line) => displayWidth(line) === 39));
-  assert.match(text, /关闭「重构状态面板」？/u);
-  assert.match(text, /有未发送草稿/u);
-  assert.deepEqual(
-    render.regions
-      .filter((region) => region.target.action !== 'dismiss')
-      .map((region) => ({ action: region.target.action, row: region.rowStart, start: region.columnStart, end: region.columnEnd })),
-    [
-      { action: 'cancel-close', row: 6, start: 2, end: 7 },
-      { action: 'confirm-close', row: 6, start: 8, end: 13 }
-    ]
+  // 宽度贴合内容：两个按钮（16 列）+ 间距（4）+ 两侧留白（各 2）。
+  assert.equal(cardWidth, 24);
+  assert.equal(render.overlay.columnStart + cardWidth - 1, 40);
+  assert.ok(lines.every((line) => displayWidth(line) === cardWidth));
+  assert.match(lines.join('\n'), /有未发送草稿/u);
+  assert.match(lines.join('\n'), /会停止当前生成/u);
+
+  // 焦点标记只在取消按钮上：悬停只加底色，不改变 Enter 的含义。
+  const buttonRow = lines.findIndex((line) => line.includes('取消'));
+  assert.match(lines[buttonRow], /› 取消/u);
+  assert.match(lines[buttonRow], /关闭/u);
+  assert.equal(lines[buttonRow].includes('› 关闭'), false);
+
+  const mask = render.regions[0];
+  assert.deepEqual({action: mask.target.action, start: mask.rowStart, end: mask.rowEnd}, {
+    action: 'dismiss', start: 1, end: 20
+  });
+  const buttons = render.regions.filter((region) => region.target.action !== 'dismiss');
+  assert.deepEqual(buttons.map((region) => region.target.action), ['cancel-close', 'confirm-close']);
+  assert.ok(buttons.every((region) => region.rowStart === buttonRow + 1 && region.rowEnd === buttonRow + 1));
+  // 两个按钮等宽（` › ` 标记 + 标签 + 尾随空格），彼此间隔 4 列。
+  assert.equal(buttons[0].columnEnd - buttons[0].columnStart + 1, 8);
+  assert.equal(buttons[1].columnEnd - buttons[1].columnStart + 1, 8);
+  assert.equal(buttons[1].columnStart - buttons[0].columnEnd - 1, 4);
+});
+
+test('关闭确认：风险原因超过三条时只列三行，末条补省略标记', () => {
+  const reasons = ['有未发送草稿', '会停止当前生成', '会停止该会话的后台任务', '有等待中的确认', '会中断旁支对话'];
+  const render = renderTabOverlay(
+    {kind: 'close-confirm', reasons, focusedAction: 'cancel-close'},
+    {columns: 80, rows: 20, windowRows: 16, theme, anchorColumn: 0, closeAnchorColumn: 0}
   );
+  const lines = render.overlay.lines.map(stripAnsi);
+
+  // 卡片不因原因变多而增高：留白 + 3 条原因 + 空白 + 按钮行 + 留白。
+  assert.equal(lines.length, 7);
+  assert.match(lines[3], /会停止该会话的后台任务…/u);
+  assert.equal(lines.some((line) => line.includes('有等待中的确认')), false);
+  assert.equal(lines[1].includes('…'), false);
+});
+
+test('关闭确认：行数不足时先丢留白再丢原因，按钮行始终保留', () => {
+  const reasons = ['有未发送草稿', '会停止当前生成', '会停止该会话的后台任务'];
+  const render = (windowRows) => renderTabOverlay(
+    {kind: 'close-confirm', reasons, focusedAction: 'cancel-close'},
+    {columns: 80, rows: 20, windowRows, theme, anchorColumn: 0, closeAnchorColumn: 0}
+  );
+
+  // 行数够时：顶部留白 + 3 条原因 + 空白 + 按钮行 + 底部留白。
+  assert.equal(render(20).overlay.lines.length, 7);
+  // 每少一行先失去底部留白，再失去顶部留白，最后失去原因与按钮之间的空白行。
+  assert.equal(render(6).overlay.lines.length, 6);
+  assert.equal(render(5).overlay.lines.length, 5);
+  assert.equal(render(4).overlay.lines.length, 4);
+  // 再少就逐条丢原因，按钮行与两个可点区域仍在。
+  assert.equal(render(3).overlay.lines.length, 3);
+  assert.equal(render(2).overlay.lines.length, 2);
+
+  // 只剩一行时也要留住按钮：确认语义比说明更重要。
+  const tight = render(1);
+  assert.equal(tight.overlay.lines.length, 1);
+  assert.match(stripAnsi(tight.overlay.lines[0]), /取消/u);
+  assert.equal(tight.regions.filter((region) => region.target.action !== 'dismiss').length, 2);
 });
 
 test('会话窗口没有高度时浮层无处安放', () => {
@@ -118,22 +173,29 @@ test('列表溢出时发布滚轮区域，放得下时不发布', () => {
   assert.equal(fitting.regions.filter((region) => region.kind === 'wheel').length, 0);
 });
 
-test('极窄终端的关闭确认行不会越过安全宽度', () => {
-  for (const columns of [40, 14, 12, 10]) {
+test('极窄终端的关闭确认不会越过安全宽度，装不下按钮时只留遮罩', () => {
+  for (const columns of [40, 22, 14, 12, 10]) {
     const render = renderTabOverlay(
-      {kind: 'close-confirm', title: '会话', reason: '有未发送草稿', hoveredAction: 'confirm-close'},
-      {columns, rows: 12, windowRows: 6, theme, anchorColumn: 0}
+      {kind: 'close-confirm', reasons: ['有未发送草稿'], focusedAction: 'confirm-close'},
+      {columns, rows: 12, windowRows: 6, theme, anchorColumn: 0, closeAnchorColumn: 0}
     );
 
     for (const line of render.overlay.lines) {
       assert.ok(displayWidth(stripAnsi(line)) <= columns - 1, `${columns} 列终端出现超宽行`);
     }
+
+    // 画面与命中区一致：没有卡片正文时不再发布按钮区域。
+    assert.equal(
+      render.regions.some((region) => region.target.action !== 'dismiss'),
+      render.overlay.lines.length > 0,
+      `${columns} 列终端的按钮区域与卡片不一致`
+    );
   }
 
-  // 放不下时不再发布按钮区域：画面与命中区必须一致。
+  // 卡片装不下按钮行时只保留遮罩：Esc 与点击卡片外仍然可以取消。
   const narrow = renderTabOverlay(
-    {kind: 'close-confirm', title: '会话', reason: '有未发送草稿'},
-    {columns: 10, rows: 12, windowRows: 6, theme, anchorColumn: 0}
+    {kind: 'close-confirm', reasons: ['有未发送草稿'], focusedAction: 'cancel-close'},
+    {columns: 16, rows: 12, windowRows: 6, theme, anchorColumn: 0, closeAnchorColumn: 0}
   );
   assert.deepEqual(narrow.regions.map((region) => region.target.action), ['dismiss']);
 });

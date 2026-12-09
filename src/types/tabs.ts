@@ -32,10 +32,10 @@ export type TabOverlayRenderState =
     hoveredId?: string; // 指针当前悬停的行所对应的标签 id；有值时覆盖 selectedIndex 的高亮。
   }
   | {
-    kind: 'close-confirm'; // 关闭确认：说明会中断什么，只提供两个可点按钮。
-    title: string; // 目标标签标题。
-    reason: string; // 为什么需要确认；空闲标签不会走到这里。
-    hoveredAction?: 'cancel-close' | 'confirm-close'; // 指针当前悬停的按钮；两个按钮都只做前景强调。
+    kind: 'close-confirm'; // 关闭确认：贴住关闭按钮的卡片，逐条说明会中断什么。
+    reasons: string[]; // 关闭风险条目；渲染层逐条展示，最多 3 行。
+    focusedAction: 'cancel-close' | 'confirm-close'; // 键盘焦点所在按钮；默认落在安全的一侧。
+    hoveredAction?: 'cancel-close' | 'confirm-close'; // 指针悬停的按钮；强调弱于键盘焦点，且不改变 Enter 含义。
   };
 
 /** 一帧的标签栏投影：条带与浮层一起交给整帧布局，缺省表示后端没有标签栏。 */

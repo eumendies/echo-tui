@@ -17,7 +17,7 @@ function createHarness(options = {}) {
   let hovered = null;
   const controller = createTabBarController({
     getActiveTabId: () => items.find((item) => item.active)?.id || null,
-    getCloseRisk: () => (risk ? { reason: risk } : null),
+    getCloseRisk: () => (risk ? { reasons: Array.isArray(risk) ? risk : [risk] } : null),
     getItems: () => items,
     getHoveredRegionId: () => hovered,
     onActivate: (id) => calls.push(`activate:${id}`),
@@ -88,8 +88,8 @@ test('关闭：空闲标签直接关闭，有风险时先确认，外部点击�
   assert.deepEqual(risky.calls, ['frame']);
   assert.deepEqual(risky.controller.getView(), {
     kind: 'close-confirm',
-    title: 'tab-1',
-    reason: '有未发送草稿'
+    reasons: ['有未发送草稿'],
+    focusedAction: 'cancel-close'
   });
 
   // 确认框打开时点击标签本体不切换标签。
@@ -122,8 +122,8 @@ test('Esc 只吞掉自己打开的浮层，其余按键照常交给 composer', (
   assert.equal(controller.getView(), null);
 });
 
-test('标签列表与关闭确认只拦截 Esc，其他按键仍交给被遮住的会话菜单', () => {
-  const {controller: tab, items} = createHarness({risk: '有未发送草稿'});
+test('标签列表继续透传按键，关闭确认改为模态吞掉按键', () => {
+  const {controller: tab} = createHarness({risk: '有未发送草稿'});
   const received = [];
   let menuOpen = true;
   const resolver = new ActiveInputResolver([{
@@ -137,17 +137,22 @@ test('标签列表与关闭确认只拦截 Esc，其他按键仍交给被遮住�
     ports: () => ({resolver})
   });
 
-  for (const action of ['list', 'close']) {
-    click(tab, {action});
-    assert.ok(tab.getView());
-    input.handleEvent({type: INPUT_EVENTS.TEXT, value: 'x'});
-    input.handleEvent({type: INPUT_EVENTS.SUBMIT});
-    assert.ok(tab.getView());
-    input.handleEvent({type: INPUT_EVENTS.ESCAPE});
-    assert.equal(tab.getView(), null);
-    assert.equal(menuOpen, true);
-  }
-  assert.deepEqual(received, [INPUT_EVENTS.TEXT, INPUT_EVENTS.SUBMIT, INPUT_EVENTS.TEXT, INPUT_EVENTS.SUBMIT]);
+  // 列表是只读浏览器：除 Esc 外按键继续进入会话输入链。
+  click(tab, {action: 'list'});
+  assert.ok(tab.getView());
+  input.handleEvent({type: INPUT_EVENTS.TEXT, value: 'x'});
+  input.handleEvent({type: INPUT_EVENTS.SUBMIT});
+  assert.deepEqual(received, [INPUT_EVENTS.TEXT, INPUT_EVENTS.SUBMIT]);
+  input.handleEvent({type: INPUT_EVENTS.ESCAPE});
+  assert.equal(tab.getView(), null);
+  assert.equal(menuOpen, true);
+
+  // 关闭确认持有键盘焦点：同样的按键被卡片消费，会话菜单一个都收不到。
+  received.length = 0;
+  click(tab, {action: 'close'});
+  input.handleEvent({type: INPUT_EVENTS.TEXT, value: 'x'});
+  assert.deepEqual(received, []);
+  assert.equal(tab.getView().kind, 'close-confirm');
 });
 
 test('亮带只在有运行中标签时推进', () => {
@@ -242,17 +247,91 @@ test('标签快捷键：列表打开时按点击语义执行并收起列表', ()
   assert.equal(controller.getView(), null);
 });
 
-test('标签快捷键：关闭确认打开时不生效并继续下传', () => {
+test('标签快捷键：关闭确认打开时被卡片消费且不产生动作', () => {
   const { calls, controller } = createHarness({ risk: '有未发送草稿' });
 
   click(controller, { action: 'close' });
   assert.equal(controller.getView().kind, 'close-confirm');
 
   calls.length = 0;
-  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEW_TAB }), false);
-  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEXT_TAB }), false);
-  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.SELECT_TAB, index: 1 }), false);
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEW_TAB }), true);
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.NEXT_TAB }), true);
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.SELECT_TAB, index: 1 }), true);
   assert.deepEqual(calls, []);
+  assert.equal(controller.getView().kind, 'close-confirm');
+});
+
+test('关闭确认：默认焦点在取消，Tab 切换后 Enter 才执行关闭', () => {
+  const { calls, controller } = createHarness({ risk: '有未发送草稿' });
+
+  click(controller, { action: 'close' });
+  assert.equal(controller.getView().focusedAction, 'cancel-close');
+
+  // 默认焦点下回车等于取消：标签保持原样，也不执行关闭事务。
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.SUBMIT }), true);
+  assert.deepEqual(calls, ['frame']);
+  assert.equal(controller.getView(), null);
+
+  // 先切到确认再回车才关闭。
+  click(controller, { action: 'close' });
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.TAB }), true);
+  assert.equal(controller.getView().focusedAction, 'confirm-close');
+  assert.deepEqual(calls, ['frame']);
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.SUBMIT }), true);
+  assert.deepEqual(calls, ['frame', 'close:tab-1']);
+  assert.equal(controller.getView(), null);
+
+  // Esc 直接取消，不需要先移动焦点。
+  click(controller, { action: 'close' });
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.ESCAPE }), true);
+  assert.equal(controller.getView(), null);
+});
+
+test('关闭确认：四种切换键都只翻转到另一个按钮，悬停不改变焦点', () => {
+  const { calls, controller, setHover } = createHarness({ risk: '有未发送草稿' });
+
+  for (const type of [INPUT_EVENTS.TAB, INPUT_EVENTS.SHIFT_TAB, INPUT_EVENTS.MOVE_LEFT, INPUT_EVENTS.MOVE_RIGHT]) {
+    click(controller, { action: 'close' });
+    assert.equal(controller.getView().focusedAction, 'cancel-close');
+    assert.equal(controller.handleEvent({ type }), true);
+    assert.equal(controller.getView().focusedAction, 'confirm-close');
+    assert.equal(controller.handleEvent({ type }), true);
+    assert.equal(controller.getView().focusedAction, 'cancel-close');
+    click(controller, { action: 'cancel-close' });
+  }
+
+  // 指针悬停不改变键盘焦点：此时回车仍然是取消。
+  click(controller, { action: 'close' });
+  setHover('tab-bar:tab:confirm-close:');
+  assert.equal(controller.getView().hoveredAction, 'confirm-close');
+  assert.equal(controller.getView().focusedAction, 'cancel-close');
+  calls.length = 0;
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.SUBMIT }), true);
+  assert.deepEqual(calls.filter((call) => call.startsWith('close:')), []);
+});
+
+test('关闭确认：其余按键被吞掉但不产生动作，进程退出键不被拦截', () => {
+  const { calls, controller } = createHarness({ risk: '有未发送草稿' });
+
+  click(controller, { action: 'close' });
+  calls.length = 0;
+
+  for (const event of [
+    { type: INPUT_EVENTS.TEXT, value: 'x' },
+    { type: INPUT_EVENTS.INSERT_NEWLINE },
+    { type: INPUT_EVENTS.BACKSPACE },
+    { type: INPUT_EVENTS.MOVE_UP },
+    { type: INPUT_EVENTS.UNKNOWN }
+  ]) {
+    assert.equal(controller.handleEvent(event), true);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(controller.getView().kind, 'close-confirm');
+
+  // 退出属于进程语义而不是会话输入链：交给既有退出路径。
+  assert.equal(controller.handleEvent({ type: INPUT_EVENTS.EXIT }), false);
   assert.equal(controller.getView().kind, 'close-confirm');
 });
 

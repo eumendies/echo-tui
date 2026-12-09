@@ -37,6 +37,7 @@ export type FrameOverlayGeometry = {
   rows: number; // 标签栏以下的内容行数；浮层遮罩铺满这一段。
   windowRows: number; // 浮层可用的垂直预算；0 表示无处安放。
   anchorColumn: number; // 标签溢出入口起始列（1-based）；0 表示没有入口。
+  closeAnchorColumn: number; // 目标标签关闭按钮右沿列（1-based）；关闭确认右对齐到这里，0 表示该帧没有关闭位。
   popover?: FramePopoverSlot; // 会话浮层槽位；缺省表示本帧不叠加会话浮层。
 };
 
@@ -67,7 +68,8 @@ export function renderFrameOverlay(sources: FrameOverlaySources, geometry: Frame
       rows: geometry.rows,
       windowRows: geometry.windowRows,
       theme: geometry.state.theme,
-      anchorColumn: geometry.anchorColumn
+      anchorColumn: geometry.anchorColumn,
+      closeAnchorColumn: geometry.closeAnchorColumn
     });
   }
 

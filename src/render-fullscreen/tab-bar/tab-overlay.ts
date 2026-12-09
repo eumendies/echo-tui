@@ -3,8 +3,8 @@
  *
  * 两个浮层都不压暗会话，也都不碰标签栏首行，因此打开时首行仍然可见可点：
  * 溢出列表是贴着 `⋯` 入口右对齐的下拉菜单（只覆盖右侧列区间，左侧会话原样保留），
- * 关闭确认是会话窗口底部的通栏三行（标题、原因、按钮）。
- * 它们只发布鼠标区域：v1 没有标签专用键位。
+ * 关闭确认是贴着目标标签 `×` 右沿、从首行向下展开的卡片（逐条风险原因 + 两个按钮）。
+ * 两者都发布鼠标区域；关闭确认另有键盘焦点，焦点与悬停是两份彼此独立的强调来源。
  */
 import * as ansi from '../../terminal/ansi';
 import { sanitizeTerminalText } from '../../terminal/control-chars';
@@ -26,9 +26,19 @@ const MIN_LIST_WIDTH = 12;
 const MAX_LIST_ROWS = 8;
 /** 会话窗口高于这个行数时，列表上下各留一行空白，读起来像卡片而不是贴边表格。 */
 const LIST_PADDING_MIN_ROWS = 11;
-/** 关闭确认的按钮文本：前后各一列留白，两个按钮相邻排列。 */
-const CANCEL_LABEL = ' 取消 ';
-const CONFIRM_LABEL = ' 关闭 ';
+/** 关闭确认卡片的宽度上限：与溢出列表一样收敛到固定一档，标签槽位变化不会让卡片忽宽忽窄。 */
+const MAX_CONFIRM_WIDTH = 36;
+/** 关闭确认最多列出的风险条目数；更多条目只在末条补省略标记，不增加行数。 */
+const MAX_CONFIRM_REASONS = 3;
+/** 风险原因的左侧缩进（显示列）：与卡片内其它内容形成一条统一的文字基线。 */
+const CONFIRM_REASON_INSET = 3;
+/** 两个按钮之间的最大间距；卡片更窄时先压缩这里，再压缩两侧留白。 */
+const MAX_BUTTON_GAP = 4;
+/** 卡片内容块的左右留白：按钮行与风险文本共用，比 demo 的居中留白更收。 */
+const CARD_PAD = 2;
+/** 按钮文案；标记与尾部空格由渲染时补齐，因此焦点切换不会让按钮宽度跳动。 */
+const CANCEL_LABEL = '取消';
+const CONFIRM_LABEL = '关闭';
 
 export type TabOverlayRender = {
   overlay: FullscreenOverlay; // 浮层矩形；行号相对标签栏以下的内容区。
@@ -41,7 +51,16 @@ type TabOverlayOptions = {
   windowRows: number; // 会话窗口行数；浮层不越出它。
   theme: TuiTheme | undefined; // 当前主题；缺省用默认主题。
   anchorColumn: number; // 溢出入口起始列（1-based）；下拉列表右对齐到这里，0 表示没有入口。
+  closeAnchorColumn: number; // 目标标签关闭按钮右沿列（1-based）；关闭确认右对齐到这里，0 表示该帧没有关闭位。
   hoveredId?: string; // 指针悬停的下拉行对应的标签 id；只有 tab-list 使用。
+};
+
+/** 关闭确认的单个按钮；宽度含焦点标记与尾部空格，与是否聚焦无关。 */
+type CloseConfirmButton = {
+  action: 'cancel-close' | 'confirm-close'; // 按钮对应的浮层动作。
+  label: string; // 按钮文案。
+  tone: 'text' | 'danger'; // 基础前景语义；危险项被强调时转白。
+  width: number; // 显示列数，焦点切换不会让按钮行横向位移。
 };
 
 /**
@@ -163,76 +182,121 @@ function renderTabList(items: TabBarItem[], selectedIndex: number, hoveredId: st
   };
 }
 
-/** 关闭确认：会话窗口底部的通栏三行，按钮行贴在窗口末尾。 */
+/**
+ * 关闭确认：贴住目标标签关闭按钮右沿的卡片。
+ *
+ * 卡片从标签栏下方首行向下展开、只覆盖自身列区间，因此左右两侧的会话片段照常可见，
+ * 也不压暗会话。风险原因逐条一行，按钮行始终保留：窗口变矮时先丢留白与分隔行，
+ * 再丢靠后的原因，因为确认语义比说明更重要。
+ */
 function renderCloseConfirm(
   state: Extract<TabOverlayRenderState, { kind: 'close-confirm' }>,
   options: TabOverlayOptions
 ): TabOverlayRender {
   const theme = resolveFooterTheme(options.theme);
-  const width = safeRenderWidth(options.columns);
+  const safe = safeRenderWidth(options.columns);
   const background = theme.colors.codeBackground;
-  const fill = (content: string, tone?: Parameters<typeof tokenText>[1]) => colorBackground(
-    background,
-    padVisibleText(tone ? tokenText(theme, tone, content) : content, width)
-  );
-  const title = clampPlainText(`关闭「${collapseToSingleLine(sanitizeTerminalText(state.title))}」？`, width - 1);
-  const reason = clampPlainText(collapseToSingleLine(sanitizeTerminalText(state.reason)), width - 1);
-  // 两个按钮都只做前景强调（与状态栏控件一致），不铺底色，避免看起来像标签 chip。
-  const cancelTone = state.hoveredAction === 'cancel-close' ? 'white' : 'text';
-  const confirmTone = state.hoveredAction === 'confirm-close' ? 'danger' : 'muted';
-  const cancel = colorBackground(background, tokenText(theme, cancelTone, CANCEL_LABEL));
-  const confirm = colorBackground(background, tokenText(theme, confirmTone, CONFIRM_LABEL));
-  // 按钮行放不下时退回单行紧凑提示：宁可在极窄终端丢掉两个可点区域，
-  // 也不能画出一行越过安全宽度的文本（padVisibleText 只补不截）。
-  const buttonsFit = 1 + displayWidth(CANCEL_LABEL) + displayWidth(CONFIRM_LABEL) <= width;
-  const buttonText = buttonsFit
-    ? ` ${cancel}${confirm}`
-    : tokenText(theme, 'muted', clampPlainText('取消 / 关闭', width));
-  const lines = [
-    fill(' ' + ansi.bold(tokenText(theme, 'text', title))),
-    fill(' ' + tokenText(theme, 'warning', reason)),
-    fill(buttonText)
+  const mask = maskRegion(options.rows, options.columns);
+  // 按钮宽度只由文案决定（` › ` 标记 + 标签 + 尾随空格），两种状态切换不会让按钮行位移。
+  const buttons: CloseConfirmButton[] = [
+    { action: 'cancel-close', label: CANCEL_LABEL, tone: 'text', width: displayWidth(CANCEL_LABEL) + 4 },
+    { action: 'confirm-close', label: CONFIRM_LABEL, tone: 'danger', width: displayWidth(CONFIRM_LABEL) + 4 }
   ];
-  // 窗口太矮时保留按钮行：确认语义比原因说明更重要。
-  const visible = lines.length > options.windowRows ? lines.slice(lines.length - options.windowRows) : lines;
-  const topRow = Math.max(0, options.windowRows - visible.length);
-  const buttonRow = topRow + visible.length;
-  const cancelStart = 2;
-  const confirmStart = cancelStart + displayWidth(CANCEL_LABEL);
-  const regions: PointerRegion[] = [maskRegion(options.rows, options.columns)];
+  const buttonWidth = buttons.reduce((sum, button) => sum + button.width, 0);
+  const reasons = state.reasons.map((reason) => collapseToSingleLine(sanitizeTerminalText(reason)));
+  // 降级顺序是「留白先让位、原因后让位」：按钮行永远保留，至少留一条原因。
+  const reasonCount = Math.min(MAX_CONFIRM_REASONS, reasons.length, Math.max(0, options.windowRows - 1));
+  const shownReasons = reasons.slice(0, reasonCount);
+  const truncated = shownReasons.length < reasons.length;
+  const reasonTexts = shownReasons.map((reason, index) => index === shownReasons.length - 1 && truncated ? `${reason}…` : reason);
+  // 卡片宽度贴合内容：按钮行是下限，最长的一条风险文本是上限，两侧只留 CARD_PAD。
+  const contentWidth = Math.max(
+    buttonWidth + MAX_BUTTON_GAP + 2 * CARD_PAD,
+    ...reasonTexts.map((text) => CONFIRM_REASON_INSET + displayWidth(text) + CARD_PAD)
+  );
+  const cardWidth = Math.min(safe - 2, MAX_CONFIRM_WIDTH, contentWidth);
+  const gap = Math.min(MAX_BUTTON_GAP, cardWidth - buttonWidth);
 
-  if (buttonsFit) {
-    regions.push(
-      {
-        kind: 'click',
-        space: 'screen',
-        owner: TAB_BAR_OWNER,
-        target: { kind: 'tab', action: 'cancel-close' },
-        rowStart: buttonRow,
-        rowEnd: buttonRow,
-        columnStart: cancelStart,
-        columnEnd: cancelStart + displayWidth(CANCEL_LABEL) - 1,
-        hover: 'highlight'
-      },
-      {
-        kind: 'click',
-        space: 'screen',
-        owner: TAB_BAR_OWNER,
-        target: { kind: 'tab', action: 'confirm-close' },
-        rowStart: buttonRow,
-        rowEnd: buttonRow,
-        columnStart: confirmStart,
-        columnEnd: confirmStart + displayWidth(CONFIRM_LABEL) - 1,
-        hover: 'highlight'
-      }
-    );
+  // 卡片装不下按钮行时只保留遮罩：画面与命中区仍然一致，Esc 与点击卡片外都能取消。
+  if (gap < 1) {
+    return {
+      overlay: { topRow: 0, columnStart: 1, lines: [], takesFocus: true, dimsTranscript: false },
+      regions: [mask]
+    };
   }
 
-  // 确认条补齐到安全渲染宽度并贴住窗口底部，接管焦点但不压暗会话。
+  // 右边缘对齐目标标签的关闭按钮，向左展开；该帧没有关闭位时退回右侧安全边界。
+  const anchorEnd = options.closeAnchorColumn > 0 ? options.closeAnchorColumn : safe;
+  const columnStart = Math.max(1, Math.min(anchorEnd - cardWidth + 1, safe - cardWidth + 1));
+  const blank = (count: number) => colorBackground(background, ' '.repeat(Math.max(0, count)));
+  // 留白与分隔行按 demo 的阈值出现：底部留白最晚加入，窗口变矮时最先失去它。
+  const hasSeparator = reasonCount > 0 && options.windowRows >= reasonCount + 2;
+  const hasTop = options.windowRows >= reasonCount + 2 + Number(hasSeparator);
+  const hasBottom = options.windowRows >= reasonCount + 3 + Number(hasSeparator);
+  const lines = hasTop ? [blank(cardWidth)] : [];
+
+  // 被额度或行数裁掉时只在末条补省略标记，绝不增加第 4 行原因。
+  for (const reason of reasonTexts) {
+    // 卡片本身不贴终端右边界，因此把 clampPlainText 为末列保留的那一列还回来，
+    // 否则最长的一条原因会白白丢掉最后一个字。
+    const text = clampPlainText(reason, cardWidth - CONFIRM_REASON_INSET - CARD_PAD + 1);
+    lines.push(colorBackground(background, padVisibleText(
+      `${' '.repeat(CONFIRM_REASON_INSET)}${tokenText(theme, 'warning', text)}`,
+      cardWidth
+    )));
+  }
+
+  if (hasSeparator) {
+    lines.push(blank(cardWidth));
+  }
+
+  // 按钮行整行居中：两侧留白先摊平分不到 1 列的余量。
+  const inset = Math.max(0, Math.floor((cardWidth - buttonWidth - gap) / 2));
+  const buttonRow = lines.length + 1;
+  const regions: PointerRegion[] = [mask];
+  let cursor = columnStart + inset;
+
+  lines.push(`${blank(inset)}${buttons.map((button) => paintButton(button)).join(blank(gap))}${blank(cardWidth - inset - buttonWidth - gap)}`);
+
+  for (const button of buttons) {
+    regions.push({
+      kind: 'click',
+      space: 'screen',
+      owner: TAB_BAR_OWNER,
+      target: { kind: 'tab', action: button.action },
+      rowStart: buttonRow,
+      rowEnd: buttonRow,
+      columnStart: cursor,
+      columnEnd: cursor + button.width - 1,
+      hover: 'highlight'
+    });
+    cursor += button.width + gap;
+  }
+
+  if (hasBottom) {
+    lines.push(blank(cardWidth));
+  }
+
+  // 卡片贴住标签栏下方首行，接管焦点但不压暗会话。
   return {
-    overlay: { topRow, columnStart: 1, lines: visible, takesFocus: true, dimsTranscript: false },
+    overlay: { topRow: 0, columnStart, lines, takesFocus: true, dimsTranscript: false },
     regions
   };
+
+  /** 按钮三态：键盘焦点 > 指针悬停 > 基础前景色；危险项被强调时文字转白。 */
+  function paintButton(button: CloseConfirmButton): string {
+    const focused = state.focusedAction === button.action;
+    const hovered = state.hoveredAction === button.action;
+    const labelTone = button.tone === 'danger'
+      ? (focused || hovered ? 'white' : 'danger')
+      : focused ? 'accentStrong' : 'text';
+    // 危险项的标记始终用危险色，焦点只强化标签文字本身。
+    const markerTone = button.tone === 'danger' ? 'danger' : labelTone;
+    const fill = focused ? theme.colors.selectionBackground : hovered ? theme.colors.rail : background;
+    const content = `${tokenText(theme, markerTone, focused ? ' › ' : '   ')}${tokenText(theme, labelTone, `${button.label} `)}`;
+
+    return colorBackground(fill, focused ? ansi.bold(content) : content);
+  }
 }
 
 /** 遮罩：覆盖标签栏以下的整个内容区，点击即取消；标签栏自身的区域不受影响。 */

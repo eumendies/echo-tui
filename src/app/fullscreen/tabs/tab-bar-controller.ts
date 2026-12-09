@@ -14,8 +14,18 @@ import type { PointerClickTarget, PointerWheelTarget, TabPointerAction } from '.
 import type { TabBarItem, TabOverlayRenderState } from '../../../types/tabs';
 import type { UiController } from '../../ui-controller/ui-controller';
 
-/** 关闭标签前需要确认的原因；null 表示可以直接关闭。 */
-type TabCloseRisk = { reason: string };
+/** 关闭标签前需要确认的风险条目；null 表示可以直接关闭。 */
+type TabCloseRisk = { reasons: string[] };
+
+/** 关闭确认的按钮动作；键盘焦点与指针点击共用同一组语义。 */
+type CloseConfirmAction = 'cancel-close' | 'confirm-close';
+
+/** 一份待确认的关闭：目标标签、风险条目与当前键盘焦点。 */
+type TabCloseConfirm = {
+  id: string; // 目标标签身份；确认后直接交给关闭事务。
+  reasons: string[]; // 风险条目；浮层逐条展示。
+  focus: CloseConfirmAction; // 键盘焦点；指针悬停不改变它。
+};
 
 type TabBarControllerOptions = {
   getActiveTabId: () => string | null; // 活动标签身份；关闭按钮缺省作用于它。
@@ -45,7 +55,7 @@ type TabBarController = Omit<UiController<TabOverlayRenderState>, 'handleEvent' 
 function createTabBarController(options: TabBarControllerOptions): TabBarController {
   let listOpen = false;
   let listIndex = 0;
-  let confirm: { id: string; reason: string } | null = null;
+  let confirm: TabCloseConfirm | null = null;
   let step = 0;
 
   function openList(): void {
@@ -76,8 +86,59 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
       return;
     }
 
-    confirm = { id, reason: risk.reason };
+    // 默认焦点落在「取消」：Enter 最容易被误触，而误触确认会中断正在跑的回合。
+    confirm = { id, reasons: risk.reasons, focus: 'cancel-close' };
     options.onFrame();
+  }
+
+  /** 执行确认卡片上的一个按钮动作；确认后浮层立即消失。 */
+  function runConfirm(action: CloseConfirmAction): void {
+    if (confirm === null) {
+      return;
+    }
+
+    const id = confirm.id;
+
+    if (action === 'confirm-close') {
+      confirm = null;
+      options.onClose(id);
+      return;
+    }
+
+    dismissOverlay();
+  }
+
+  /**
+   * 关闭确认的键盘边界。
+   *
+   * 卡片持有键盘焦点，`Enter` 因此有了确认语义：除进程退出键以外的按键都由它消费，
+   * 否则同一个 `Enter` 会同时可能是「提交 composer」。退出键返回 false，让既有退出路径执行。
+   */
+  function handleConfirmEvent(event: InputEvent, pending: TabCloseConfirm): boolean {
+    if (event.type === INPUT_EVENTS.EXIT) {
+      return false;
+    }
+
+    if (event.type === INPUT_EVENTS.ESCAPE) {
+      dismissOverlay();
+      return true;
+    }
+
+    if (event.type === INPUT_EVENTS.SUBMIT) {
+      runConfirm(pending.focus);
+      return true;
+    }
+
+    // 两个按钮之间只有「另一端」，因此 Tab、Shift+Tab 与左右方向键都归结为一次切换。
+    if (event.type === INPUT_EVENTS.TAB || event.type === INPUT_EVENTS.SHIFT_TAB ||
+        event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT) {
+      pending.focus = pending.focus === 'cancel-close' ? 'confirm-close' : 'cancel-close';
+      options.onFrame();
+      return true;
+    }
+
+    // 其余按键吞掉但不产生动作：composer、模式循环、中断与标签快捷键都不该在模态期间生效。
+    return true;
   }
 
   function moveList(delta: number, length: number): void {
@@ -159,13 +220,12 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
       const hover = parseTabHoverTarget(options.getHoveredRegionId() ?? undefined);
 
       if (confirm !== null) {
-        const target = items.find((item) => item.id === confirm?.id);
         const hoveredAction = hover?.action === 'confirm-close' || hover?.action === 'cancel-close' ? hover.action : undefined;
 
         return {
           kind: 'close-confirm',
-          title: target?.title ?? '该标签',
-          reason: confirm.reason,
+          reasons: confirm.reasons,
+          focusedAction: confirm.focus,
           ...(hoveredAction ? { hoveredAction } : {})
         };
       }
@@ -182,13 +242,16 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
     },
 
     handleEvent(event: InputEvent): boolean {
-      // 标签快捷键与浮层同属外壳级边界；关闭确认打开时它不生效，事件继续下传，
-      // 与鼠标在该状态下点击其它标签无效保持一致。
+      // 标签快捷键与浮层同属外壳级边界；关闭确认打开时它不生效，按键改由卡片消费。
       if (confirm === null && handleShortcut(event)) {
         return true;
       }
 
-      if (confirm === null && !listOpen) {
+      if (confirm !== null) {
+        return handleConfirmEvent(event, confirm);
+      }
+
+      if (!listOpen) {
         return false;
       }
 
@@ -204,20 +267,15 @@ function createTabBarController(options: TabBarControllerOptions): TabBarControl
     handlePointer(target, phase): void {
       if (target.kind !== 'tab') return;
       if (confirm !== null) {
-        // 悬停只改视觉：按钮强调由浮层快照里的 hoveredAction 决定，控制器不持有它。
+        // 悬停只改视觉：按钮强调由浮层快照里的 hoveredAction 决定，控制器不另存悬停状态。
         if (phase !== 'activate') {
           return;
         }
 
-        if (target.action === 'confirm-close') {
-          const id = confirm.id;
-          confirm = null;
-          options.onClose(id);
-          return;
-        }
-
-        // 取消按钮与卡片外的遮罩同义：保持标签、草稿与请求原样。
-        if (target.action === 'cancel-close' || target.action === 'dismiss') {
+        if (target.action === 'confirm-close' || target.action === 'cancel-close') {
+          runConfirm(target.action);
+        } else if (target.action === 'dismiss') {
+          // 卡片外的遮罩与取消同义：保持标签、草稿、请求与任务原样。
           dismissOverlay();
         }
 

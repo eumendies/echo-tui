@@ -383,8 +383,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     };
   }
 
-  /** 关闭前的事实检查：风险清单由会话运行时给出，外壳只负责拼确认文案。 */
-  function closeRisk(id: string): { reason: string } | null {
+  /** 关闭前的事实检查：风险条目由会话运行时给出，外壳只负责转交，不参与排版。 */
+  function closeRisk(id: string): { reasons: string[] } | null {
     const entry = tabEntries.get(id);
 
     if (!entry) {
@@ -393,7 +393,7 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
 
     const reasons = entry.runtime.closeRisks();
 
-    return reasons.length > 0 ? { reason: reasons.join('，') } : null;
+    return reasons.length > 0 ? { reasons } : null;
   }
 
   /** 已打开的 session 不再加载第二份：只把焦点切到持有它的标签，归属按运行时现值判定。 */

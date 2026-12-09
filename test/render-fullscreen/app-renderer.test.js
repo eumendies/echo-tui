@@ -342,7 +342,10 @@ test('notice pointer identity changes with the instance even when its geometry i
 test('exclusive tab overlay still masks the transcript and footer above a pending notice', () => {
   const popover = {owner: 'custom-notice', instance: 13, snapshot: {kind: 'notice', level: 'info', text: '隐藏通知'}};
   const renderer = createFullscreenAppRenderer(createOutput(), {getActivePopover: () => popover});
-  const state = createState({rows: 20, tabOverlay: {kind: 'close-confirm', title: '测试', reason: '未保存'}});
+  const state = createState({
+    rows: 20,
+    tabOverlay: {kind: 'close-confirm', reasons: ['未保存'], focusedAction: 'cancel-close'}
+  });
   const frame = renderer.render(state);
   const registry = new PointerHandlerRegistry();
   const calls = [];

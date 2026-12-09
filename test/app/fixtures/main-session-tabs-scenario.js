@@ -35,7 +35,7 @@ const { createApp } = requireDist('src/app/main');
 const { disabledObservation } = requireDist('src/observation/observation');
 const { UserConfigContext } = requireDist('src/config/user-config-context');
 const { INPUT_EVENTS } = requireDist('src/input/event-types');
-const { stripAnsi } = requireDist('src/render/layout');
+const { displayWidth, stripAnsi } = requireDist('src/render/layout');
 
 // 捕获真实运行时供关闭后的迟到通知验证，运行时本身及其装配不替换。
 const sessionModule = requireDist('src/app/session-runtime');
@@ -151,23 +151,29 @@ function readJournals(dir) {
   const betaRestored = screenText().includes('beta');
   const alphaHiddenOnSecond = !screenText().includes('alpha');
 
-  // 活动标签的关闭按钮在槽位末尾：有草稿时先确认。
-  click(1, 50);
+  // 活动标签的关闭按钮在槽位末尾：按当前标签栏换算出它的列，有草稿时先确认。
+  const clickClose = () => {
+    const bar = tabBar();
+    click(1, displayWidth(bar.slice(0, bar.indexOf('×'))) + 1);
+  };
+  clickClose();
   await delay(30);
-  const confirmVisible = screenText().includes('关闭「新会话 2」？') && screenText().includes('有未发送草稿');
+  const confirmVisible = screenText().includes('有未发送草稿') && screenText().includes('取消');
 
   // Esc 只取消确认，不落到 composer 触发中断。
   app.handleEvent({ type: INPUT_EVENTS.ESCAPE });
   await delay(30);
-  const confirmDismissed = !screenText().includes('关闭「');
+  const confirmDismissed = !screenText().includes('有未发送草稿');
   const stillOnSecond = screenText().includes('beta');
 
   // 关闭两个标签后仍应有一个空标签：应用不退出，焦点由新建的标签接管。
   const closeActive = async () => {
-    click(1, 50);
+    clickClose();
     await delay(30);
-    const buttonsRow = [...screenRows().entries()].find(([, text]) => text.includes('取消') && text.includes('关闭'))?.[0];
-    click(buttonsRow, 10);
+    // 卡片贴在关闭按钮下方向左展开，按钮位置随卡片宽度变化：按显示列换算「关闭」所在列再点。
+    const [buttonsRow, buttonsText] = [...screenRows().entries()]
+      .find(([, text]) => text.includes('取消') && text.includes('关闭')) ?? [];
+    click(buttonsRow, displayWidth(buttonsText.slice(0, buttonsText.indexOf('关闭'))) + 1);
     await delay(30);
   };
   await closeActive();

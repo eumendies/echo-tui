@@ -302,7 +302,7 @@ test('标签浮层和尺寸不足时不扣时，恢复后继续剩余时长', ()
   paint(h);
   h.ui.notices.tick(1000);
 
-  h.state.tabOverlay = {kind: 'close-confirm', title: '标签', reason: '运行中'};
+  h.state.tabOverlay = {kind: 'close-confirm', reasons: ['运行中'], focusedAction: 'cancel-close'};
   // 即使浮层刚打开尚未发出新帧，也不能继续消费旧通知帧的驻留时间。
   h.ui.notices.tick(10000);
   assert.equal(h.calls.renders, 1);
@@ -378,7 +378,7 @@ test('通知旧区域必须校验鼠标设置、优先级、尺寸、通知代�
   click();
   assert.equal(currentText(), '第一条');
   h.state.activeConsumer = null;
-  h.state.tabOverlay = {kind: 'close-confirm', title: '标签', reason: '运行中'};
+  h.state.tabOverlay = {kind: 'close-confirm', reasons: ['运行中'], focusedAction: 'cancel-close'};
   click();
   assert.equal(currentText(), '第一条');
   h.state.tabOverlay = null;
@@ -618,7 +618,7 @@ test('会话浮层必须实际绘制且未被标签遮挡，旧区域才能派�
   assert.strictEqual(routing.resolve(), context);
   paint(harness);
 
-  state.tabOverlay = {kind: 'close-confirm', title: '标签', reason: '运行中'};
+  state.tabOverlay = {kind: 'close-confirm', reasons: ['运行中'], focusedAction: 'cancel-close'};
   click(); // 标签浮层刚打开，旧帧也不能执行。
   assert.strictEqual(routing.resolve(), context);
   paint(harness);
