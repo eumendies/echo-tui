@@ -12,7 +12,7 @@ import { clampPlainText, padVisibleText } from '../../render/footer/text';
 import { collapseToSingleLine, displayWidth, safeRenderWidth } from '../../render/layout';
 import { colorBackground, resolveFooterTheme, tokenText } from '../../render/colors';
 
-import type { TuiTheme } from '../../render/colors';
+import type { FooterTheme, TuiTheme } from '../../render/colors';
 import type { PointerRegion } from '../../types/pointer';
 import type { TabBarItem, TabOverlayRenderState } from '../../types/tabs';
 import type { FullscreenOverlay } from '../frame-layout';
@@ -40,6 +40,11 @@ const CARD_PAD = 2;
 const CANCEL_LABEL = '取消';
 const CONFIRM_LABEL = '关闭';
 
+/** 焦点条口径：与状态栏菜单、通知卡片共用同一份主题 token，未配置时退回项目既有的 `▌`。 */
+function resolveFocusBar(theme: FooterTheme): string {
+  return displayWidth(theme.focusBar) > 0 ? theme.focusBar : '▌';
+}
+
 export type TabOverlayRender = {
   overlay: FullscreenOverlay; // 浮层矩形；行号相对标签栏以下的内容区。
   regions: PointerRegion[]; // 遮罩与可点目标；行号同样是内容区坐标，由帧层统一平移。
@@ -55,7 +60,7 @@ type TabOverlayOptions = {
   hoveredId?: string; // 指针悬停的下拉行对应的标签 id；只有 tab-list 使用。
 };
 
-/** 关闭确认的单个按钮；宽度含焦点标记与尾部空格，与是否聚焦无关。 */
+/** 关闭确认的单个按钮；宽度含前置空列、焦点标记与尾部空格，与是否聚焦无关。 */
 type CloseConfirmButton = {
   action: 'cancel-close' | 'confirm-close'; // 按钮对应的浮层动作。
   label: string; // 按钮文案。
@@ -106,6 +111,10 @@ function renderTabList(items: TabBarItem[], selectedIndex: number, hoveredId: st
   const background = theme.colors.codeBackground;
   const inset = ' '.repeat(BOX_GUTTER);
   const innerWidth = Math.max(1, boxWidth - 2 * BOX_GUTTER);
+  // 非焦点行留出与焦点条同样宽的空位，焦点移动不会推动行内文本。
+  const bar = resolveFocusBar(theme);
+  const markerWidth = displayWidth(bar) + 1;
+  const blankMarker = ' '.repeat(markerWidth);
   const lines: string[] = [];
   const rows: Array<{ item: TabBarItem; row: number }> = [];
   const paintRow = (content: string, fill = background) => `${colorBackground(background, inset)}${colorBackground(fill, padVisibleText(content, innerWidth))}${colorBackground(background, inset)}`;
@@ -124,7 +133,7 @@ function renderTabList(items: TabBarItem[], selectedIndex: number, hoveredId: st
   for (const item of visibleItems) {
     const itemIndex = start + rows.length;
     const focused = itemIndex === current;
-    const marker = focused ? '› ' : '  ';
+    const marker = focused ? `${bar} ` : blankMarker;
     const badge = item.active ? ' ✓' : item.waiting ? ' ●' : '';
     const labelWidth = Math.max(1, innerWidth - displayWidth(marker) - displayWidth(badge));
     const label = padVisibleText(clampPlainText(item.title, labelWidth), labelWidth);
@@ -197,10 +206,14 @@ function renderCloseConfirm(
   const safe = safeRenderWidth(options.columns);
   const background = theme.colors.codeBackground;
   const mask = maskRegion(options.rows, options.columns);
-  // 按钮宽度只由文案决定（` › ` 标记 + 标签 + 尾随空格），两种状态切换不会让按钮行位移。
+  // 按钮宽度只由文案决定（前置空列 + 标记位 + 标签 + 尾随空格），
+  // 两种状态切换不会让按钮行位移。
+  const bar = resolveFocusBar(theme);
+  const markerWidth = displayWidth(bar) + 1;
+  const blankMarker = ' '.repeat(markerWidth);
   const buttons: CloseConfirmButton[] = [
-    { action: 'cancel-close', label: CANCEL_LABEL, tone: 'text', width: displayWidth(CANCEL_LABEL) + 4 },
-    { action: 'confirm-close', label: CONFIRM_LABEL, tone: 'danger', width: displayWidth(CONFIRM_LABEL) + 4 }
+    { action: 'cancel-close', label: CANCEL_LABEL, tone: 'text', width: displayWidth(CANCEL_LABEL) + markerWidth + 2 },
+    { action: 'confirm-close', label: CONFIRM_LABEL, tone: 'danger', width: displayWidth(CONFIRM_LABEL) + markerWidth + 2 }
   ];
   const buttonWidth = buttons.reduce((sum, button) => sum + button.width, 0);
   const reasons = state.reasons.map((reason) => collapseToSingleLine(sanitizeTerminalText(reason)));
@@ -293,9 +306,11 @@ function renderCloseConfirm(
     // 危险项的标记始终用危险色，焦点只强化标签文字本身。
     const markerTone = button.tone === 'danger' ? 'danger' : labelTone;
     const fill = focused ? theme.colors.selectionBackground : hovered ? theme.colors.rail : background;
-    const content = `${tokenText(theme, markerTone, focused ? ' › ' : '   ')}${tokenText(theme, labelTone, `${button.label} `)}`;
+    const marker = focused ? `${tokenText(theme, markerTone, bar)} ` : blankMarker;
+    const content = `${marker}${tokenText(theme, labelTone, `${button.label} `)}`;
 
-    return colorBackground(fill, focused ? ansi.bold(content) : content);
+    // 前置空列留在卡片底色上：色块从焦点条本身开始，不会越过前缀向左多出一格。
+    return `${blank(1)}${colorBackground(fill, focused ? ansi.bold(content) : content)}`;
   }
 }
 

@@ -292,7 +292,7 @@ function readJournals(dir) {
   turns[0].callbacks.onProviderRetry({message: '失效的迟到通知'});
   await delay(30);
   const lateRetryIgnored = !screenText().includes('失效的迟到通知') && screenText().includes('已完成');
-  const stillOnFirstTab = tabBar().includes('gamma') && !screenText().includes('› gamma');
+  const stillOnFirstTab = tabBar().includes('gamma') && !screenText().includes('▌ gamma');
   const transcriptContainsCrossTabNotice = /等待你的确认|已完成 · 「gamma」|后台任务已完成|前台原通知|后台重试通知|后台动作失败|旁路后台重试|失效的迟到通知/u.test(readJournals(os.homedir()));
   const sourceJournal = fs.readFileSync(sourceRuntime.appContext.transcriptContext.getCurrentSessionJournalPath(), 'utf8');
   const targetRuntime = runtimes.find((runtime) => runtime !== sourceRuntime && runtime.appContext.transcriptContext.getCurrentSessionJournalPath());

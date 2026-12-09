@@ -1,6 +1,36 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+/**
+ * 把一行 ANSI 文本切成「背景色 + 可见文本」的连续段。
+ *
+ * 只关心背景色：色块边界是这一组卡片用例的断言对象，前景色与粗体不参与。
+ */
+function backgroundRuns(line) {
+  const runs = [];
+  let bg = '';
+  let index = 0;
+
+  while (index < line.length) {
+    const sgr = /^\x1b\[([0-9;]*)m/.exec(line.slice(index));
+
+    if (sgr) {
+      const code = sgr[1];
+      if (code === '' || code === '0') bg = '';
+      else if (code.startsWith('48;')) bg = code;
+      index += sgr[0].length;
+      continue;
+    }
+
+    const last = runs[runs.length - 1];
+    if (last && last.bg === bg) last.text += line[index];
+    else runs.push({ bg, text: line[index] });
+    index += 1;
+  }
+
+  return runs;
+}
+
 const { createTuiTheme } = require('../../src/config/theme-config');
 const { displayWidth, stripAnsi } = require('../../src/render/layout');
 const { renderTabOverlay } = require('../../src/render-fullscreen/tab-bar/tab-overlay');
@@ -35,7 +65,7 @@ test('溢出列表：列出全部标签、标出当前项，遮罩从标签栏�
   assert.match(text, /会话标签/u);
   assert.match(lines[0], /4\/5/u);
   // 焦点行有前缀，活动标签有右对齐徽标，两者互不覆盖。
-  assert.match(lines[4], /› .*会话 4/u);
+  assert.match(lines[4], /▌ .*会话 4/u);
   assert.match(lines[2], /会话 2\s+✓/u);
   // 不提供分屏动作或提示。
   assert.equal(/分屏/u.test(text), false);
@@ -64,7 +94,7 @@ test('溢出列表按窗口高度收敛可见行，焦点行始终在窗口内',
   assert.equal(lines.length, 4);
   assert.match(lines[0], /会话标签/u);
   assert.match(lines.at(-1), /会话 8/u);
-  assert.match(lines.at(-1), /›/u);
+  assert.match(lines.at(-1), /▌/u);
 });
 
 test('关闭确认：卡片贴住目标标签的关闭按钮，逐条列出风险并提供两个按钮', () => {
@@ -93,9 +123,9 @@ test('关闭确认：卡片贴住目标标签的关闭按钮，逐条列出风�
 
   // 焦点标记只在取消按钮上：悬停只加底色，不改变 Enter 的含义。
   const buttonRow = lines.findIndex((line) => line.includes('取消'));
-  assert.match(lines[buttonRow], /› 取消/u);
+  assert.match(lines[buttonRow], /▌ 取消/u);
   assert.match(lines[buttonRow], /关闭/u);
-  assert.equal(lines[buttonRow].includes('› 关闭'), false);
+  assert.equal(lines[buttonRow].includes('▌ 关闭'), false);
 
   const mask = render.regions[0];
   assert.deepEqual({action: mask.target.action, start: mask.rowStart, end: mask.rowEnd}, {
@@ -104,10 +134,16 @@ test('关闭确认：卡片贴住目标标签的关闭按钮，逐条列出风�
   const buttons = render.regions.filter((region) => region.target.action !== 'dismiss');
   assert.deepEqual(buttons.map((region) => region.target.action), ['cancel-close', 'confirm-close']);
   assert.ok(buttons.every((region) => region.rowStart === buttonRow + 1 && region.rowEnd === buttonRow + 1));
-  // 两个按钮等宽（` › ` 标记 + 标签 + 尾随空格），彼此间隔 4 列。
+  // 两个按钮等宽（` ▌ ` 标记 + 标签 + 尾随空格），彼此间隔 4 列。
   assert.equal(buttons[0].columnEnd - buttons[0].columnStart + 1, 8);
   assert.equal(buttons[1].columnEnd - buttons[1].columnStart + 1, 8);
   assert.equal(buttons[1].columnStart - buttons[0].columnEnd - 1, 4);
+
+  // 焦点色块从焦点条本身起算：竖条左侧那一格留着卡片底色，色块不越过前缀。
+  const runs = backgroundRuns(render.overlay.lines[buttonRow]);
+  const filled = runs.find((run) => run.text.includes('▌'));
+  assert.equal(filled.text, '▌ 取消 ');
+  assert.notEqual(runs[runs.indexOf(filled) - 1].bg, filled.bg);
 });
 
 test('关闭确认：风险原因超过三条时只列三行，末条补省略标记', () => {
