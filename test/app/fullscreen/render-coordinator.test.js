@@ -97,20 +97,25 @@ test('fullscreen 协调器发布视口滚动产生的帧并校准终端尺寸', 
   assert.equal(harness.appContext.renderContext.previousRows, 20);
   assert.deepEqual(recoveredSizes, [{columns: 80, rows: 20}]);
 
-  // 静态 modal 接管 footer 时不做计时重绘。
+  // 模态接管 footer 时仍按计时活动重绘：标签栏亮带与外壳 tick 共用这条帧路径，
+  // 因此阻塞式提示不再整体冻结活动标签的周期重绘。
   harness.setModalActive(true);
   const beforeModal = frames.length;
+  const paintedBeforeModal = pointerFrames.length;
   coordinator.renderTimedActivity();
-  assert.equal(frames.length, beforeModal);
+  assert.equal(frames.length, beforeModal + 1);
+  // 模态期间的重绘同样是完整帧：命中区域与帧版本不能落后于屏幕。
+  assert.equal(pointerFrames.length, paintedBeforeModal + 1);
 
   // 退出后任何迟到回调都不得再写终端，也不得发布帧。
   harness.setModalActive(false);
+  const paintedBeforeStop = pointerFrames.length;
   harness.stop();
   coordinator.render();
   coordinator.renderResizeRecovery();
   coordinator.scrollTranscript('down');
   coordinator.scrollTranscriptToBottom();
-  assert.equal(pointerFrames.length, atBoundary + 1);
+  assert.equal(pointerFrames.length, paintedBeforeStop);
 });
 
 test('fullscreen 协调器发布回到跟随态产生的帧', () => {

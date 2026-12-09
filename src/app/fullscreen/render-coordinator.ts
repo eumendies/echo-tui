@@ -91,11 +91,10 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
     ));
   }
 
-  /** 只在当前 owner 的计时状态可见且没有静态 modal 接管 footer 时周期重绘。 */
+  /** 当前 owner 仍有计时活动时周期重绘。标签栏亮带不属于这条路径，由外壳的 activity tick 单独推进。 */
   function renderTimedActivity(): void {
     if (options.isStopped()) return;
     if (!hasTimedActivity(options, resolveRenderOwner(options))) return;
-    if (options.getActiveInputResolver().getActiveModalSurface()) return;
     render();
   }
 

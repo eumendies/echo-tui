@@ -566,12 +566,12 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     runtime.renderTimedActivity();
     // 非活动标签第一次进入等待确认时提醒一次；重复 tick 不重复通知。
     syncWaitingTabs();
-    // 运行中标签的亮带由共享 tick 推进，不新建每标签定时器；输入被接管时冻结，
-    // 与 footer 的计时重绘保持同一条约定：模态打开期间不打扰用户。
+    // 运行中标签的亮带由共享 tick 推进，不新建每标签定时器。标签栏是模态面板/整屏页面
+    // 唯一不覆盖的区域，因此它的推进不受阻塞式提示影响：等待确认期间，其他标签的运行
+    // 状态仍然可见。代价是模态打开期间也按同一节奏重绘一帧。
     const running = [...tabEntries.values()].some((entry) => entry.runtime.appContext.turnContext.responding);
-    const blocked = runtime.input.resolver.getActiveModalSurface() !== null;
 
-    if (!blocked && tabBarController.tick(running)) runtime.render();
+    if (tabBarController.tick(running)) runtime.render();
   }
 
   /**
