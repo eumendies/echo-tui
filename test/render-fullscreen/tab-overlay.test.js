@@ -50,10 +50,10 @@ test('溢出列表：列出全部标签、标出当前项，遮罩从标签栏�
   const lines = render.overlay.lines.map(stripAnsi);
   const text = lines.join('\n');
 
-  // 下拉菜单只覆盖右侧列区间，接管焦点但不压暗会话。
+  // 下拉菜单只覆盖右侧列区间，接管焦点并压暗会话前景。
   assert.ok(render.overlay.columnStart > 1);
   assert.equal(render.overlay.takesFocus, true);
-  assert.equal(render.overlay.dimsTranscript, false);
+  assert.equal(render.overlay.dimsTranscript, true);
   assert.equal(render.overlay.topRow, 0);
   // 右边缘对齐溢出入口末端（57 + 3 - 1 = 59），宽度收敛在上限内。
   assert.equal(render.overlay.columnStart + displayWidth(render.overlay.lines[0]) - 1, 59);
@@ -113,7 +113,7 @@ test('关闭确认：卡片贴住目标标签的关闭按钮，逐条列出风�
   // 卡片从标签栏下方首行展开，右边缘对齐关闭按钮右沿，只覆盖自身列区间。
   assert.equal(render.overlay.topRow, 0);
   assert.equal(render.overlay.takesFocus, true);
-  assert.equal(render.overlay.dimsTranscript, false);
+  assert.equal(render.overlay.dimsTranscript, true);
   // 宽度贴合内容：两个按钮（16 列）+ 间距（4）+ 两侧留白（各 2）。
   assert.equal(cardWidth, 24);
   assert.equal(render.overlay.columnStart + cardWidth - 1, 40);

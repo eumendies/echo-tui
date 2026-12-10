@@ -184,9 +184,10 @@ function renderTabList(items: TabBarItem[], selectedIndex: number, hoveredId: st
     });
   }
 
-  // 下拉菜单是接管焦点的浮层：卡片只占自身列区间，左侧会话文字照常保留。
+  // 下拉菜单是接管焦点的浮层：卡片只占自身列区间，两侧会话文字照常保留，
+  // 但整段会话前景压暗，让菜单从背景里浮出来。
   return {
-    overlay: { topRow: 0, columnStart, lines, takesFocus: true, dimsTranscript: false },
+    overlay: { topRow: 0, columnStart, lines, takesFocus: true, dimsTranscript: true },
     regions
   };
 }
@@ -195,8 +196,8 @@ function renderTabList(items: TabBarItem[], selectedIndex: number, hoveredId: st
  * 关闭确认：贴住目标标签关闭按钮右沿的卡片。
  *
  * 卡片从标签栏下方首行向下展开、只覆盖自身列区间，因此左右两侧的会话片段照常可见，
- * 也不压暗会话。风险原因逐条一行，按钮行始终保留：窗口变矮时先丢留白与分隔行，
- * 再丢靠后的原因，因为确认语义比说明更重要。
+ * 会话前景则整体压暗，把注意力收到确认卡片上。风险原因逐条一行，按钮行始终保留：
+ * 窗口变矮时先丢留白与分隔行，再丢靠后的原因，因为确认语义比说明更重要。
  */
 function renderCloseConfirm(
   state: Extract<TabOverlayRenderState, { kind: 'close-confirm' }>,
@@ -233,7 +234,7 @@ function renderCloseConfirm(
   // 卡片装不下按钮行时只保留遮罩：画面与命中区仍然一致，Esc 与点击卡片外都能取消。
   if (gap < 1) {
     return {
-      overlay: { topRow: 0, columnStart: 1, lines: [], takesFocus: true, dimsTranscript: false },
+      overlay: { topRow: 0, columnStart: 1, lines: [], takesFocus: true, dimsTranscript: true },
       regions: [mask]
     };
   }
@@ -290,9 +291,9 @@ function renderCloseConfirm(
     lines.push(blank(cardWidth));
   }
 
-  // 卡片贴住标签栏下方首行，接管焦点但不压暗会话。
+  // 卡片贴住标签栏下方首行，接管焦点并压暗会话前景。
   return {
-    overlay: { topRow: 0, columnStart, lines, takesFocus: true, dimsTranscript: false },
+    overlay: { topRow: 0, columnStart, lines, takesFocus: true, dimsTranscript: true },
     regions
   };
 

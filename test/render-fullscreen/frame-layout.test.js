@@ -242,7 +242,7 @@ test('标签浮层优先于会话浮层，且标签栏在整屏页面上仍然�
   });
   const confirmLayout = renderFullscreenFrameLayout(confirmState, {popover});
 
-  // 关闭确认贴住目标标签关闭按钮的右沿，接管焦点但不压暗会话，也不再是通栏。
+  // 关闭确认贴住目标标签关闭按钮的右沿，接管焦点并压暗会话，也不再是通栏。
   const close = confirmLayout.tabBarRegions.find((region) => region.target.action === 'close');
   assert.equal(confirmLayout.overlay.topRow, 0);
   // 卡片宽度贴合内容：单条原因时由按钮行决定（16 + 4 + 两侧各 2）。
@@ -252,8 +252,8 @@ test('标签浮层优先于会话浮层，且标签栏在整屏页面上仍然�
     close.columnEnd
   );
   assert.equal(confirmLayout.overlay.takesFocus, true);
-  assert.equal(confirmLayout.overlay.dimsTranscript, false);
-  assert.equal(confirmLayout.transcriptDim, undefined);
+  assert.equal(confirmLayout.overlay.dimsTranscript, true);
+  assert.ok(confirmLayout.transcriptDim);
   assert.match(stripAnsi(confirmLayout.overlay.lines.join('\n')), /有未发送草稿/u);
   // 标签浮层接管时不再投影会话浮层。
   assert.equal(confirmLayout.overlayRegions.some((region) => region.target.kind === 'popover'), false);
@@ -287,11 +287,11 @@ test('标签下拉只覆盖自己的列区间：左右会话片段都保留，�
   const coveredRows = layout.overlay.lines.length;
   const leftOfCard = layout.overlay.columnStart - 1;
 
-  // 下拉菜单只占自身列区间：接管焦点但不压暗，卡片左侧原样保留，不是整行清空。
+  // 下拉菜单只占自身列区间：接管焦点并压暗会话前景，卡片左侧的文本原样保留，不是整行清空。
   assert.ok(layout.overlay.columnStart > 1);
   assert.equal(layout.overlay.takesFocus, true);
-  assert.equal(layout.overlay.dimsTranscript, false);
-  assert.equal(layout.transcriptDim, undefined);
+  assert.equal(layout.overlay.dimsTranscript, true);
+  assert.ok(layout.transcriptDim);
   for (let index = 0; index < coveredRows; index += 1) {
     const line = frame[offset + index];
     assert.match(stripAnsi(line).slice(0, leftOfCard), /^LEFT-EDGE·*$/u);
@@ -299,7 +299,7 @@ test('标签下拉只覆盖自己的列区间：左右会话片段都保留，�
     // 卡片右侧的会话片段也必须接回来：只保留左侧会让右边整段消失。
     assert.match(stripAnsi(line), /RIGHT-EDGE$/u);
   }
-  // 卡片以外的行完全不动。
+  // 卡片以外的行文本完全不动，只是前景色被整体压暗。
   assert.match(stripAnsi(frame[offset + coveredRows]), /^LEFT-EDGE··+RIGHT-EDGE$/u);
 });
 

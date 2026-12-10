@@ -31,8 +31,8 @@ const DEFAULT_TERMINAL_ROWS = 24;
  *
  * 浮层是一个矩形加两个独立语义位，不再按形态分支：
  * `takesFocus` 决定是否接管焦点（隐藏光标与选区、屏蔽底层滚轮与拖选），
- * `dimsTranscript` 决定是否压暗会话前景。状态栏菜单、用量卡、标签下拉与关闭确认
- * 都接管焦点，其中只有前两者压暗会话；瞬时通知两者都不。
+ * `dimsTranscript` 决定是否压暗会话前景。所有浮层都接管焦点，其中状态栏菜单、用量卡、
+ * 标签下拉与关闭确认压暗会话，只有瞬时通知两者都不。
  *
  * 覆盖范围不由类型表达，而由卡片自身宽度决定：合成统一走列区间拼接，左侧会话片段
  * 按显示列截断后保留、右侧从卡片之后原样接回。因此「整行覆盖」等价于
@@ -45,7 +45,7 @@ export type FullscreenOverlay = {
   columnStart: number; // 1-based 起始列；1 表示从第 1 列起。
   lines: string[]; // 已带样式的卡片行，逐行按自身显示宽度嵌入原行。
   takesFocus: boolean; // 是否接管焦点：隐藏光标与选区、屏蔽底层滚轮与拖选。
-  dimsTranscript: boolean; // 是否压暗会话前景；只有整行覆盖的选择面板与用量卡为真。
+  dimsTranscript: boolean; // 是否压暗会话前景；瞬时通知为假，其余浮层为真。
 };
 
 export type FullscreenFrameLayout = {
