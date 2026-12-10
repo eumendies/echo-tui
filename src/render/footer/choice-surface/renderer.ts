@@ -3,6 +3,7 @@ import { displayWidth, safeRenderWidth, wrapText } from '../../layout';
 import { sanitizeTerminalText } from '../../../terminal/control-chars';
 import { activeBackground, codeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme } from '../../colors';
 import { clampPlainText, padVisibleText } from '../text';
+import { isRowHovered, paintHoverSegment, type HoverContext } from '../hover';
 import { formatChoiceSurfaceTitle, sanitizeChoiceSurface } from './text';
 import { clampCursorRow, clampIndex, normalizeLineLimit } from '../window';
 import { surfaceHint } from '../surface-hints';
@@ -40,7 +41,7 @@ type ChoiceOptionRenderUnit = {
 /**
  * 渲染统一 choice card；调用方只提供标题、正文 section、选项 section 和当前选择快照。
  */
-export function renderChoiceSurface(commandSurface: ChoiceCommandSurface, width: number, maxLines = Number.POSITIVE_INFINITY, theme: FooterTheme = resolveFooterTheme(undefined)): FooterLayout {
+export function renderChoiceSurface(commandSurface: ChoiceCommandSurface, width: number, maxLines = Number.POSITIVE_INFINITY, theme: FooterTheme = resolveFooterTheme(undefined), hover?: HoverContext): FooterLayout {
   // 选项文本来自模型参数等外部来源;进入布局前剥离控制字符,避免 CR 覆盖与 ANSI 注入破坏卡片。
   const surface = sanitizeChoiceSurface(commandSurface);
   // 提示可能并入动态校验文案,同样需要在进入布局前净化。
@@ -51,7 +52,7 @@ export function renderChoiceSurface(commandSurface: ChoiceCommandSurface, width:
   const focusedIndex = surface.focusedIndex;
   const selectionMode = surface.selectionMode || 'single';
   const topLine = renderChoiceCardBorderTop(formatChoiceSurfaceTitle(surface), innerWidth, theme);
-  const tabLines = renderChoiceCardTabs(surface.tabs, surface.activeTabIndex, innerWidth, theme);
+  const tabLines = renderChoiceCardTabs(surface.tabs, surface.activeTabIndex, innerWidth, theme, hover);
   const messageLines = surface.message
     ? renderChoiceCardMessageSection(surface.message, surface.messageTitle || '消息', surface.messageStyle || 'text', innerWidth, theme)
     : [];
@@ -350,8 +351,11 @@ function renderChoiceCardOptionUnit(option: NonNullable<ChoiceCommandSurface['op
 
 /**
  * 渲染可选 tab 导航条；tab 数量有限，受限高度时由 card 布局优先保留该行。
+ *
+ * 非激活 tab 被悬停时只在文本片段上铺一档底色：外层还有卡片边框与整行留白，
+ * 整行铺底会让"指针在哪"看起来像"哪一题被选中"。
  */
-function renderChoiceCardTabs(tabs: ChoiceCommandSurfaceTab[] | undefined, activeTabIndex: number | undefined, innerWidth: number, theme: FooterTheme): string[] {
+function renderChoiceCardTabs(tabs: ChoiceCommandSurfaceTab[] | undefined, activeTabIndex: number | undefined, innerWidth: number, theme: FooterTheme, hover?: HoverContext): string[] {
   if (!tabs || tabs.length === 0) {
     return [];
   }
@@ -363,9 +367,14 @@ function renderChoiceCardTabs(tabs: ChoiceCommandSurfaceTab[] | undefined, activ
   const parts = tabs.map((tab, index) => {
     const marker = getChoiceTabMarker(tab.status);
     const plain = `[${marker ? `${marker} ` : ''}${clampPlainText(tab.label, labelWidth)}]`;
-    return index === activeIndex
-      ? activeBackground(theme, tokenText(theme, 'accentStrong', ansi.bold(plain)))
-      : tokenText(theme, tab.status === 'missing' || tab.status === 'blocked' ? 'warning' : 'muted', plain);
+
+    // 当前 tab 的强调色优先，不叠加悬停底色。
+    if (index === activeIndex) {
+      return activeBackground(theme, tokenText(theme, 'accentStrong', ansi.bold(plain)));
+    }
+
+    const styled = tokenText(theme, tab.status === 'missing' || tab.status === 'blocked' ? 'warning' : 'muted', plain);
+    return isRowHovered(hover, {kind: 'choice_tab', index}) ? paintHoverSegment(theme, styled) : styled;
   });
   const rendered = parts.join(' ');
 
@@ -398,7 +407,9 @@ function attachChoiceTabHitRegions(layout: FooterLayout, tabs: ChoiceCommandSurf
       rowStart: row,
       rowEnd: row,
       columnStart,
-      columnEnd: columnStart + Math.max(0, displayWidth(plain) - 1)
+      columnEnd: columnStart + Math.max(0, displayWidth(plain) - 1),
+      // 切题会连带换掉正文、选项与草稿，因此只有点击才生效；悬停只高亮。
+      hover: 'highlight' as const
     };
   });
 

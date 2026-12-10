@@ -5,8 +5,10 @@
  * 焦点行改用 selectionBackground；内容超出内区时先剥样式再截断，避免半截 ANSI 串进下一行。
  */
 import {colorBackground, type FooterTheme} from '../../../render/colors';
+import type {ThemeColor} from '../../../config/theme-config';
 import {clampPlainText, padVisibleText} from '../../../render/footer/text';
 import {displayWidth, stripAnsi} from '../../../render/layout';
+import * as ansi from '../../../terminal/ansi';
 
 export type SurfaceRow = {
   content: string; // 已着色的 surface 内容，行首不含 gutter。
@@ -28,10 +30,25 @@ export function paintSurfaceRow(
   const clipped = displayWidth(row.content) > innerWidth ? clampPlainText(stripAnsi(row.content), innerWidth) : row.content;
   const gutterCell = colorBackground(theme.colors.codeBackground, ' '.repeat(gutter));
   const background = row.selected ? theme.colors.selectionBackground : theme.colors.codeBackground;
-  const inner = colorBackground(background, padVisibleText(clipped, innerWidth));
+  const inner = paintBackgroundSegments(background, padVisibleText(clipped, innerWidth));
   const line = `${gutterCell}${inner}${gutterCell}`;
 
   return safeWidth === undefined || displayWidth(line) <= safeWidth
     ? line
     : clampPlainText(stripAnsi(line), safeWidth);
 }
+
+/**
+ * 按样式复位点切段重压行底色。
+ *
+ * 行内片段会自己结束配色（整段复位 `\x1b[0m`，或只复位背景的 `\x1b[49m`），
+ * 整段包一层会让片段之后的列失去行底色，因此每个复位点之后都要重新压一次。
+ */
+function paintBackgroundSegments(background: ThemeColor, text: string): string {
+  return text
+    .split(RESET_BACKGROUND_PATTERN)
+    .map((segment) => segment === '' ? '' : colorBackground(background, segment))
+    .join(ansi.reset());
+}
+
+const RESET_BACKGROUND_PATTERN = /\x1b\[(?:0|49)m/;

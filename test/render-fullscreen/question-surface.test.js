@@ -5,7 +5,8 @@ const {createComposer} = require('../../src/input/composer');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {createTuiTheme} = require('../../src/config/theme-config');
 const {DEFAULT_RENDER_PREFERENCES} = require('../../src/config/app-settings-config');
-const {colorBackground} = require('../../src/render/colors');
+const {colorBackground, hoverSurfaceBackground} = require('../../src/render/colors');
+const {createPointerRegionKey} = require('../../src/render/pointer-frame');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
 const {renderChoiceSurface} = require('../../src/render/footer/choice-surface/renderer');
 const {PointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
@@ -242,4 +243,64 @@ test('inline keeps the card renderer and fullscreen default choice uses the wide
   assert.match(text, /Esc 稍后提醒/u);
   // 默认 choice 是阻塞 modal：不占用 footer 首行「回到底部」槽位。
   assert.equal(stripAnsi(plain.footer.lines[0]).trim(), '');
+});
+
+test('question tabs highlight on hover and only a click switches the active tab', () => {
+  const surface = createSurface();
+  const owner = 'user-question';
+  const keyFor = (index) => createPointerRegionKey({owner, kind: 'click', target: {kind: 'command', target: {kind: 'choice_tab', index}}});
+  const base = renderFullscreenFrameLayout(createState(surface, {footerInteractionId: owner}));
+  const hovered = renderFullscreenFrameLayout(createState(surface, {
+    footerInteractionId: owner,
+    hoveredRegionId: keyFor(1)
+  }));
+
+  const tabRow = (layout) => layout.footer.lines.find((line) => stripAnsi(line).includes('Q1'));
+  // 悬停不换题：两种帧的 footer 行数、当前题与可见文本完全一致。
+  assert.deepEqual(
+    hovered.footer.lines.map((line) => stripAnsi(line)),
+    base.footer.lines.map((line) => stripAnsi(line))
+  );
+  assert.match(stripAnsi(tabRow(hovered)), /Q1 ✓  Q2  提交/u);
+
+  // 只有被悬停的 tab 文本片段多一层底色，行内其余列仍走 surface 底色。
+  const hoverPaint = colorBackground(hoverSurfaceBackground(theme.footer), 'x');
+  const hoverBackground = hoverPaint.slice(0, hoverPaint.indexOf('x'));
+  const row = tabRow(hovered);
+  assert.equal(tabRow(base).includes(hoverBackground), false);
+  assert.ok(row.includes(hoverBackground));
+
+  // tab 区域声明 highlight，选项仍是 select。
+  const tabs = hovered.footer.regions.filter((region) => region.target.kind === 'command' && region.target.target.kind === 'choice_tab');
+  const options = hovered.footer.regions.filter((region) => region.target.kind === 'command' && region.target.target.kind === 'choice_option');
+  assert.deepEqual(tabs.map((region) => region.hover), ['highlight', 'highlight', 'highlight']);
+  assert.equal(options.every((region) => region.hover === 'select'), true);
+
+  // 悬停当前 tab 不叠加底色。
+  const onActive = renderFullscreenFrameLayout(createState(surface, {footerInteractionId: owner, hoveredRegionId: keyFor(0)}));
+  assert.equal(tabRow(onActive).includes(hoverBackground), false);
+});
+
+test('the router never dispatches a question switch for a tab hover', () => {
+  const owner = 'user-question';
+  const layout = renderFullscreenFrameLayout(createState(createSurface(), {footerInteractionId: owner}));
+  const tab = layout.footer.regions.find((region) => region.target.kind === 'command' && region.target.target.kind === 'choice_tab' && region.target.target.index === 1);
+  assert.ok(tab);
+
+  const registry = new PointerHandlerRegistry();
+  const dispatched = [];
+  registry.register({id: owner, handlePointer(target, phase) { dispatched.push(`${phase}:${target.target.index}`); }});
+  const router = new PointerRouter({registry, terminal: {setMouseTracking() {}}});
+  const footerTopRow = 1;
+  router.update({version: 1, footerTopRow, footerCursorRow: 0, footerCursorColumn: 0, regions: layout.footer.regions});
+
+  // 指针落在非激活 tab 上：只记录高亮身份，不派发 hover，也不请求切题。
+  router.handleEvent({type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'none', row: footerTopRow + tab.rowStart, column: tab.columnStart});
+  assert.deepEqual(dispatched, []);
+  assert.equal(router.hoveredRegionKey(), `${owner}:command:choice_tab:1`);
+
+  // 点击才派发，语义仍然是"切到该题"。
+  router.handleEvent({type: INPUT_EVENTS.MOUSE, phase: 'down', button: 'left', row: footerTopRow + tab.rowStart, column: tab.columnStart});
+  assert.deepEqual(dispatched, ['activate:1']);
+  router.dispose();
 });

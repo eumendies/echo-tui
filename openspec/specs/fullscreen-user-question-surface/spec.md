@@ -37,7 +37,7 @@ question surface 高度 SHALL 由内容决定，并 SHALL 受终端行数和 `MI
 - **THEN** 系统 SHALL NOT 输出越界 surface 或使得光标落到屏幕外
 
 ### Requirement: surface 视觉细节
-fullscreen question surface SHALL 使用与 demo 一致的内区排版：左右保留内区 padding，焦点项的 selectionBackground 只覆盖内区内容，不覆盖左右 padding；tab SHALL 使用无方括号的主文本，已完成状态使用后缀 `✓`，SHALL NOT 使用前缀感叹号标记未完成。选项列表 SHALL 只显示 label 与 Other，不把 description 拼进列表行；焦点 option 的 description SHALL 在列表下方按内区宽度折行显示为多行预览，surface SHALL 使用选项之后的剩余高度预算，预算不足时 SHALL 保留前若干行并以省略号标记截断，SHALL NOT 提供独立说明详情入口。默认 choice card 的边框、description 下一行和 marker 规则 SHALL 保持不变。
+fullscreen question surface SHALL 使用与 demo 一致的内区排版：左右保留内区 padding，焦点项的 selectionBackground 只覆盖内区内容，不覆盖左右 padding；tab SHALL 使用无方括号的主文本，已完成状态使用后缀 `✓`，SHALL NOT 使用前缀感叹号标记未完成。tab strip 中非激活且被指针悬停的 tab SHALL 使用与页面列表行同源的浅背景，该背景 SHALL 只覆盖 tab 文本片段，SHALL NOT 覆盖 surface 的全宽底色或相邻 tab；当前激活 tab SHALL 只使用强调色，SHALL NOT 叠加该背景。选项列表 SHALL 只显示 label 与 Other，不把 description 拼进列表行；焦点 option 的 description SHALL 在列表下方按内区宽度折行显示为多行预览，surface SHALL 使用选项之后的剩余高度预算，预算不足时 SHALL 保留前若干行并以省略号标记截断，SHALL NOT 提供独立说明详情入口。默认 choice card 的边框、description 下一行和 marker 规则 SHALL 保持不变。
 
 #### Scenario: 焦点项高亮范围
 - **WHEN** question surface 的当前焦点 option 被渲染
@@ -49,6 +49,12 @@ fullscreen question surface SHALL 使用与 demo 一致的内区排版：左右�
 - **THEN** 当前 tab SHALL 使用强调色且不使用方括号
 - **THEN** 已完成 tab SHALL 使用后缀 `✓`
 - **THEN** 未完成或提交 tab SHALL NOT 使用前缀感叹号
+
+#### Scenario: 悬停 tab 的底色范围
+- **WHEN** 指针停在一个非激活的可见 tab 上
+- **THEN** 该 tab 的文本片段 SHALL 带一档浅背景
+- **THEN** 该行其余列 SHALL 保持 surface 底色，相邻 tab SHALL 不受影响
+- **THEN** 指针移开后该背景 SHALL 消失
 
 #### Scenario: description 多行预览
 - **WHEN** question surface 渲染带 description 的焦点 option
@@ -99,3 +105,4 @@ question surface SHALL 保持现有 `ask_user_questions` 的选择语义：选�
 - **WHEN** question surface 活跃且用户按 Esc
 - **THEN** 系统 SHALL 继续按现有用户问题取消语义生成 cancelled tool result
 - **THEN** surface SHALL NOT 因视觉 variant 改变关闭或中断行为
+

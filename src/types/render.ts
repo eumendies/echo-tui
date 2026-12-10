@@ -255,6 +255,7 @@ export type FooterClickCandidate = {
   rowEnd: number; // 相对 footer 的 0-based 结束可见行，含端点。
   columnStart: number; // 相对终端行的 1-based 起始列，含端点。
   columnEnd: number; // 相对终端行的 1-based 结束列，含端点。
+  hover?: PointerRegionHover; // 该候选自己的 hover 语义；缺省继承所在布局的声明。
 };
 
 export type FooterWheelPane = 'list' | 'secondary';

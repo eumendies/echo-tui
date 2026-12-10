@@ -10,6 +10,7 @@ import * as ansi from '../../../terminal/ansi';
 import {renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme, type TuiTheme} from '../../../render/colors';
 import {clampPlainText} from '../../../render/footer/text';
 import {displayWidth, safeRenderWidth, wrapTextToWidth} from '../../../render/layout';
+import {isRowHovered, paintHoverSegment, type HoverContext} from '../../../render/footer/hover';
 import {paintSurfaceRow, type SurfaceRow} from './row';
 
 import type {ChoiceCommandSurface, ChoiceCommandSurfaceOption, ChoiceCommandSurfaceTab} from '../../../types/command';
@@ -102,12 +103,16 @@ export function renderChoiceHintRow(hint: string, innerWidth: number, theme: Foo
 
 /**
  * tab 行同时返回精确列区间，保持与既有 choice tab 点击语义一致。
+ *
+ * 非激活 tab 被悬停时只在文本片段上铺一档底色；region 声明 `highlight`，
+ * 因此路由不会把悬停派发成"切题"。
  */
 export function renderChoiceTabs(
   surface: ChoiceCommandSurface,
   width: number,
   theme: FooterTheme,
-  gutter: number
+  gutter: number,
+  hover?: HoverContext
 ): {regions: FooterClickCandidate[]; rows: SurfaceRow[]} {
   if (!surface.tabs || surface.tabs.length === 0) {
     return {regions: [], rows: []};
@@ -116,9 +121,14 @@ export function renderChoiceTabs(
   const active = Number.isInteger(surface.activeTabIndex) ? Number(surface.activeTabIndex) : 0;
   const parts = surface.tabs.map((tab, index) => {
     const label = choiceTabLabel(tab);
-    return index === active
-      ? tokenText(theme, 'accentStrong', label)
-      : tokenText(theme, tab.status === 'blocked' ? 'warning' : 'muted', label);
+
+    // 当前 tab 的强调色优先，不叠加悬停底色。
+    if (index === active) {
+      return tokenText(theme, 'accentStrong', label);
+    }
+
+    const styled = tokenText(theme, tab.status === 'blocked' ? 'warning' : 'muted', label);
+    return isRowHovered(hover, {kind: 'choice_tab', index}) ? paintHoverSegment(theme, styled) : styled;
   });
   const plain = surface.tabs.map(choiceTabLabel).join('  ');
 
@@ -137,7 +147,9 @@ export function renderChoiceTabs(
       rowStart: 0,
       rowEnd: 0,
       columnStart,
-      columnEnd: columnStart + Math.max(0, displayWidth(plainLabel) - 1)
+      columnEnd: columnStart + Math.max(0, displayWidth(plainLabel) - 1),
+      // 切题会连带换掉正文、选项与草稿，因此只有点击才生效；悬停只高亮。
+      hover: 'highlight' as const
     });
     offset += displayWidth(label) + 2;
   });

@@ -32,9 +32,24 @@ export function isRowHovered(context: HoverContext | undefined, target: FooterMo
  */
 export function paintHoverRow(theme: FooterTheme, row: string, width: number): string {
   const padded = padVisibleText(row, Math.max(0, width));
+
+  return applyHoverBackground(theme, padded);
+}
+
+/**
+ * 行内片段的悬停底色：只包住传入片段，不补齐行宽。
+ *
+ * 用于 tab 这类嵌在边框或整行底色里的片段——整行铺底会连边框一起染色。
+ */
+export function paintHoverSegment(theme: FooterTheme, segment: string): string {
+  return applyHoverBackground(theme, segment);
+}
+
+/** 逐段重压悬停底色：片段内可能带 reset，整段包一层会让后半段失去背景。 */
+function applyHoverBackground(theme: FooterTheme, text: string): string {
   const background = hoverSurfaceBackground(theme);
-  // 行内可能带 reset（裁剪与补齐会插入），逐段重压底色，避免尾部空列失去背景。
-  return padded
+
+  return text
     .split(ansi.reset())
     .map((segment) => segment === '' ? '' : colorBackground(background, segment))
     .join(ansi.reset());

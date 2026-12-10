@@ -121,7 +121,7 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
     // 阅读卡片就是一个 footer 面板：只需要预算、主题与阅读位置，不需要后端组合层的额外几何。
     return isPermissionReaderSurface(commandSurface)
       ? renderPermissionReaderCard(commandSurface, width, options.maxLines ?? Number.POSITIVE_INFINITY, options.theme, view.scroll)
-      : renderChoiceSurface(commandSurface, width, options.maxLines, theme);
+      : renderChoiceSurface(commandSurface, width, options.maxLines, theme, hover);
   }
 
   if (commandSurface.kind === 'confirm') {
