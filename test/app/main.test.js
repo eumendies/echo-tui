@@ -659,3 +659,38 @@ for (const outcome of ['resolve', 'reject']) {
     }
   });
 }
+
+test('fullscreen 按落盘布局恢复标签并懒加载会话', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-tab-restore-'));
+
+  try {
+    const fixturePath = path.join(__dirname, 'fixtures/main-fullscreen-tab-restore-scenario.js');
+    const output = childProcess.execFileSync(process.execPath, [fixturePath], {
+      cwd: path.resolve(__dirname, '../../..'),
+      encoding: 'utf8',
+      env: {...process.env, HOME: home},
+      timeout: 20_000
+    });
+    const result = JSON.parse(output);
+
+    // 顺序、活动标签与逐条工作目录都来自布局；未载入的标签显示快照标题而不是「新会话」。
+    assert.equal(result.startActive, 0);
+    assert.deepEqual(result.startTitles, ['会话 A 正文', '快照标题 B']);
+    // 启动只重放活动标签：懒加载的意义就在这里。
+    assert.deepEqual(result.loadedOnStart, [result.sessions.first]);
+    // 恢复出的历史进首帧，且装配期没有先画一帧。
+    assert.equal(result.firstFrameKind, 'destructive');
+    assert.equal(result.firstFrameRecords, 1);
+    // 待加载标签持有该会话：删除被拒，journal 保持原样。
+    assert.ok(result.deleteRefusal.some((line) => line.includes('正在另一个标签中使用')));
+    assert.equal(result.journalKept, true);
+    // 恢复入口命中它时只切焦点，并在那个标签完成唯一一次载入。
+    assert.equal(result.activeAfterClaim, 1);
+    assert.deepEqual(result.claimLoads, [result.sessions.second]);
+    // 载入后标题改用会话标题，标签栏不需要额外操作刷新。
+    assert.deepEqual(result.titlesAfterClaim, ['会话 A 正文', '会话 B 正文']);
+    assert.equal(result.claimFrameRecords, 1);
+  } finally {
+    fs.rmSync(home, {recursive: true, force: true});
+  }
+});

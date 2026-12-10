@@ -172,3 +172,24 @@ test('fullscreen 正文恢复只读取一次窗口快照，并从同一快照取
   assert.equal(options.pending.runId, 'one');
   assert.equal(options.pending.draft, 'draft-one');
 });
+
+test('fullscreen 整屏快照不记 resize 事实，resize 恢复会记', () => {
+  const harness = createCoordinatorHarness();
+  const {coordinator} = createCoordinator(harness);
+
+  // 启动首帧只有一个形态：banner 与 footer。
+  coordinator.renderInitial();
+  assert.equal(harness.frames.at(-1).kind, 'initial');
+
+  // 恢复出的历史由外壳显式要求整屏重建；此刻没有尺寸变化，不得记成 resize 恢复。
+  coordinator.renderFullSnapshot();
+  assert.equal(harness.frames.at(-1).kind, 'destructive');
+  assert.deepEqual(harness.frames.at(-1).options.records, harness.projection.appContext.transcriptContext.getResidentRecords());
+  assert.deepEqual(harness.recoveredSizes, []);
+
+  // 真正变化尺寸时两条都发生：既重建，也记一条 resize 事实。
+  harness.size.rows = 18;
+  coordinator.handleResize();
+  assert.equal(harness.frames.at(-1).kind, 'destructive');
+  assert.deepEqual(harness.recoveredSizes, [{columns: 80, rows: 18}]);
+});

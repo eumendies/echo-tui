@@ -69,7 +69,7 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
     appContext.renderContext.previousRows = terminalSize.rows;
   }
 
-  /** 首帧写入 banner 与 footer，并建立 resize 与鼠标校准的初始尺寸。 */
+  /** 启动首帧写入 banner 与 footer，并建立 resize 与鼠标校准的初始尺寸。 */
   function renderInitial(): void {
     if (options.isStopped()) return;
     finishFrame(renderer.renderInitial({
@@ -137,10 +137,14 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
     if (snapshot) finishFrame(snapshot);
   }
 
-  /** 清屏后按当前 owner 重建投影；主会话仅使用驻留后缀，不读取 journal，并重新校准 footer。 */
-  function renderResizeRecovery(): void {
+  /**
+   * 整屏重建：banner + 当前 owner 的历史 + footer，本帧强制重写每一行。
+   *
+   * 只负责重建，不附带观测事实：尺寸变化与「首帧就要带恢复出的历史」都走这里，
+   * 但只有前者是一次真正的 resize 恢复，因此由调用点决定要不要记那条事实。
+   */
+  function renderFullSnapshot(): void {
     if (options.isStopped()) return;
-    observation.resizeRecovered({recordCount: appContext.transcriptContext.getRecordCount(), terminalSize: terminal.getSize()});
     const {owner, state} = createSessionRenderState(options);
     // 窗口投影当前 run 的稳定记录，流式 draft 由 footer pending 呈现；只有 BTW 覆盖 banner 形态。
     finishFrame(renderer.renderDestructive({
@@ -152,6 +156,13 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
       ...state,
       ...fullscreenExtras()
     }));
+  }
+
+  /** 尺寸变化后的整屏恢复：重建之外再记一条 resize 事实。 */
+  function renderResizeRecovery(): void {
+    if (options.isStopped()) return;
+    observation.resizeRecovered({recordCount: appContext.transcriptContext.getRecordCount(), terminalSize: terminal.getSize()});
+    renderFullSnapshot();
   }
 
   /** 列宽或行数变化都会使当前 footer 坐标失效，需清屏恢复；未变化时不重复绘制。 */
@@ -184,6 +195,7 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
     currentOwner: () => resolveRenderOwner(options),
     handleResize,
     render,
+    renderFullSnapshot,
     renderInitial,
     renderRecords,
     renderResizeRecovery,

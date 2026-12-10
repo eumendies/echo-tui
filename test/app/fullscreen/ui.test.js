@@ -130,6 +130,7 @@ function createFullscreenHarness(options = {}) {
       currentOwner: () => 'main',
       handleResize() {},
       render() { calls.renders += 1; },
+      renderFullSnapshot() {},
       renderInitial() {},
       renderRecords() {},
       renderResizeRecovery() {},

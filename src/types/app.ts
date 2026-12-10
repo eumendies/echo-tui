@@ -34,9 +34,10 @@ export type RenderCoordinator = {
   currentOwner: () => RenderOwner; // 当前接管可见投影的 owner。
   handleResize: () => void; // 尺寸变化时按需做破坏性恢复；未变化时不重复绘制。
   render: (finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>, owner?: 'main' | 'btw') => void; // 提交流式稳定前缀；非可见 owner 的流式结果只重绘 footer。
-  renderInitial: () => void; // 首帧：banner 与 footer，并建立鼠标校准尺寸。
+  renderFullSnapshot: () => void; // 整屏重建当前 owner 的投影；不记 resize 事实，由调用点决定要不要记。
+  renderInitial: () => void; // 启动首帧：banner 与 footer，并建立鼠标校准尺寸。
   renderRecords: (records: TranscriptRecord[], owner: 'main' | 'btw') => void; // 增量投影已落入会话状态的记录。
-  renderResizeRecovery: () => void; // 清屏后按当前 owner 重建投影。
+  renderResizeRecovery: () => void; // 尺寸变化后清屏重建，并记一条 resize 恢复事实。
   renderTimedActivity: () => void; // 仅当可见 owner 仍有计时活动时周期重绘。
 };
 
