@@ -12,6 +12,7 @@ import { displayWidth } from '../render/layout';
 import type { FooterLayout, FullscreenRenderState } from '../types/render';
 import type { PointerRegion } from '../types/pointer';
 import type { ActiveFullscreenPopover } from '../types/fullscreen-popover';
+import type { TabPreviewSnapshot } from '../types/tabs';
 
 /** 会话窗口在任意终端高度下至少保留的行数；footer 与面板预算都用它推导。 */
 export const MIN_TRANSCRIPT_ROWS = 3;
@@ -31,8 +32,8 @@ const DEFAULT_TERMINAL_ROWS = 24;
  *
  * 浮层是一个矩形加两个独立语义位，不再按形态分支：
  * `takesFocus` 决定是否接管焦点（隐藏光标与选区、屏蔽底层滚轮与拖选），
- * `dimsTranscript` 决定是否压暗会话前景。所有浮层都接管焦点，其中状态栏菜单、用量卡、
- * 标签下拉与关闭确认压暗会话，只有瞬时通知两者都不。
+ * `dimsTranscript` 决定是否压暗会话前景。状态栏菜单、用量卡、标签下拉与关闭确认
+ * 与标签悬停预览都压暗会话，其中只有前四者接管焦点；瞬时通知两者都不。
  *
  * 覆盖范围不由类型表达，而由卡片自身宽度决定：合成统一走列区间拼接，左侧会话片段
  * 按显示列截断后保留、右侧从卡片之后原样接回。因此「整行覆盖」等价于
@@ -57,7 +58,7 @@ export type FullscreenFrameLayout = {
   windowRows: number; // 会话窗口可用行数 = rows - 标签栏行数 - footer 行数。
   overlay?: FullscreenOverlay; // 浮层矩形；无浮层时不提供。
   paintedPopover: ActiveFullscreenPopover | null; // 本帧实际合成的会话浮层；标签浮层、页面或未绘制时为 null。
-  transcriptDim?: TranscriptDimPalette; // 仅选择面板打开时投影会话前景色，不修改行缓冲。
+  transcriptDim?: TranscriptDimPalette; // 浮层声明压暗时投影会话前景色，不修改行缓冲。
   overlayRegions: PointerRegion[]; // 浮层区域（遮罩、通知、菜单项、可选滚轮区域）；无浮层时为空。
 };
 
@@ -80,7 +81,7 @@ export function renderFullscreenFrameLayout(state: FullscreenRenderState, option
   // 页面渲染器与视图端口只看到标签栏以下的可用行数，不再自己从终端行数里扣一次。
   const contentRows = Math.max(0, rows - tabBarLines.length);
   // 整屏接管：所有页面（含审批阅读页这个 choice 变体）都由同一个入口渲染。
-  // 页面没有会话窗口、没有 footer 首行槽位，也不投影会话浮层。
+  // 页面没有会话窗口、没有 footer 首行槽位，也不投影会话浮层与悬停预览。
   const takeover = state.commandSurface
     ? renderPageSurface(state.commandSurface, {
       width: state.width || 80,
@@ -100,6 +101,7 @@ export function renderFullscreenFrameLayout(state: FullscreenRenderState, option
       rows: contentRows,
       windowRows: contentRows,
       anchorColumn: tabBar.listColumn,
+      // 页面没有会话窗口，也不传 tabPreview：预览只描述「另一个标签的会话」。
       closeAnchorColumn: tabBar.closeColumn
     });
     // 极矮终端先保标签栏：页面行不得把整帧首行挤掉。
@@ -128,7 +130,7 @@ export function renderFullscreenFrameLayout(state: FullscreenRenderState, option
   // 与 view-command-port 共用同一份预算推导，避免面板滚动上界与实际可见高度差一行。
   const footerBudget = calculateFooterMaxLines(contentRows, MIN_TRANSCRIPT_ROWS);
   // 一帧的浮层来源只在这里定一次：渲染与 footer 退焦都读它，不各判一遍。
-  const overlaySources = {tab: state.tabOverlay, popover: options.popover};
+  const overlaySources = {tab: state.tabOverlay, popover: options.popover, tabPreview: state.tabPreview};
   const footerSurface = renderFullscreenFooterSurface(state, {
     footerBudget,
     scrollBack: options.scrollBack === true,
@@ -154,6 +156,7 @@ export function renderFullscreenFrameLayout(state: FullscreenRenderState, option
     windowRows,
     anchorColumn: tabBar.listColumn,
     closeAnchorColumn: tabBar.closeColumn,
+    previewAnchorColumn: resolvePreviewAnchor(tabBar.regions, state.tabPreview),
     popover: {
       anchorRow: composerAnchorRow,
       allowed: footerSurface.allowOverlay,
@@ -223,6 +226,24 @@ function resolveTabBar(state: FullscreenRenderState): {lines: string[]; regions:
     region.kind === 'click' && region.target.kind === 'tab' && region.target.action === 'close');
 
   return {lines: [strip.line], regions: strip.regions, listColumn: strip.listColumn, closeColumn: close?.columnEnd ?? 0};
+}
+
+/**
+ * 悬停预览的锚点列：被悬停标签激活区域的起始列。
+ *
+ * 与关闭确认、标签下拉同样读 `renderTabStrip` 已发布的区域：渲染层不反查标签集合，
+ * 也不缓存槽位几何。目标标签不在本帧可见窗口内时返回 0，预览随之不画。
+ */
+function resolvePreviewAnchor(regions: PointerRegion[], preview: TabPreviewSnapshot | undefined): number {
+  if (preview === undefined) {
+    return 0;
+  }
+
+  const region = regions.find((candidate) =>
+    candidate.kind === 'click' && candidate.target.kind === 'tab' &&
+    candidate.target.action === 'activate' && candidate.target.id === preview.id);
+
+  return region?.columnStart ?? 0;
 }
 
 /**

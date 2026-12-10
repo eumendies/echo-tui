@@ -1,7 +1,7 @@
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
 import * as ansi from '../../terminal/ansi';
 import {markdownStyle} from '../colors';
-import { charWidth, displayWidth, safeRenderWidth, splitGraphemes, stripAnsi } from '../layout';
+import { displayWidth, safeRenderWidth, splitGraphemes, stripAnsi, tabCell } from '../layout';
 import { mergeAdjacentSpans, parseInlineSpans, type StyledSpan, type TextStyle } from './markdown-inline';
 
 export type TableAlignment = 'left' | 'right' | 'center';
@@ -375,13 +375,16 @@ function wrapCell(spans: StyledSpan[], width: number): CellLine[] {
 
   for (const span of spans) {
     for (const char of splitGraphemes(span.text)) {
-      const widthOfChar = charWidth(char);
-      if (currentWidth + widthOfChar > width && currentWidth > 0) {
+      // 单元格里的 TAB 同样展开成空格：表格按 `displayWidth` 的制表位口径算列宽。
+      let cell = tabCell(char, currentWidth);
+
+      if (currentWidth + cell.width > width && currentWidth > 0) {
         flush();
+        cell = tabCell(char, currentWidth);
       }
 
-      currentSpans.push({ text: char, style: span.style, link: span.link });
-      currentWidth += widthOfChar;
+      currentSpans.push({ text: cell.text, style: span.style, link: span.link });
+      currentWidth += cell.width;
     }
   }
 
@@ -410,26 +413,29 @@ function renderDivider(widths: number[], prefix: string, theme: TuiTheme): strin
 function renderFallbackRows(sourceLines: string[], width: number, prefix: string, theme: TuiTheme): string[] {
   const safeWidth = safeRenderWidth(width);
   const lines: string[] = [];
+  const baseWidth = displayWidth(prefix);
 
   for (const sourceLine of sourceLines) {
     let current = styleRolePrefix(prefix, theme);
-    let currentWidth = displayWidth(prefix);
+    let currentWidth = baseWidth;
 
     for (const char of splitGraphemes(sourceLine)) {
-      const widthOfChar = charWidth(char);
-      if (currentWidth + widthOfChar > safeWidth && currentWidth > displayWidth(prefix)) {
+      let cell = tabCell(char, currentWidth);
+
+      if (currentWidth + cell.width > safeWidth && currentWidth > baseWidth) {
         lines.push(current);
-        prefix = ' '.repeat(displayWidth(prefix));
+        prefix = ' '.repeat(baseWidth);
         current = prefix;
-        currentWidth = displayWidth(prefix);
+        currentWidth = baseWidth;
+        cell = tabCell(char, currentWidth);
       }
 
-      current += char;
-      currentWidth += widthOfChar;
+      current += cell.text;
+      currentWidth += cell.width;
     }
 
     lines.push(current);
-    prefix = ' '.repeat(displayWidth(prefix));
+    prefix = ' '.repeat(baseWidth);
   }
 
   return lines.length > 0 ? lines : [prefix];

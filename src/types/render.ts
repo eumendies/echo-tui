@@ -11,7 +11,7 @@ import type { PointerFrame } from './pointer';
 
 /** 当前接管可见投影的 owner；子 Agent 窗口优先于 BTW，都不活跃时为主会话。 */
 export type RenderOwner = 'view' | 'btw' | 'main';
-import type { TabBarRenderState, TabOverlayRenderState } from './tabs';
+import type { TabBarRenderState, TabOverlayRenderState, TabPreviewSnapshot } from './tabs';
 
 export type TerminalSize = {
   columns: number;
@@ -199,6 +199,7 @@ export type FullscreenRenderState = RenderState & {
   mouseInteractionEnabled?: boolean; // 是否允许暴露可鼠标交互区域；视口滚轮与状态栏 hover 据此决定是否产出区域。
   tabBar?: TabBarRenderState; // 标签栏首行快照；由外壳每帧现取，缺省时首行留空。
   tabOverlay?: TabOverlayRenderState; // 当前打开的标签浮层；优先于会话浮层，缺省表示没有。
+  tabPreview?: TabPreviewSnapshot; // 悬停预览的快照；优先级最低，缺省表示本帧没有预览。
 };
 
 export type FooterMouseTarget =

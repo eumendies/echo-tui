@@ -1,28 +1,30 @@
 /**
- * 整帧浮层的组合入口：标签栏浮层与会话浮层在这里收敛成「一个矩形 + 一组命中区域」。
+ * 整帧浮层的组合入口：标签栏浮层、会话浮层与标签悬停预览在这里收敛成「一个矩形 + 一组命中区域」。
  *
  * 帧布局只消费结果，不再判断来源或种类——与 `renderPageSurface`、
  * `renderFullscreenFooterSurface` 同一套分工：变体收敛在组合入口，调用方只看产物。
  *
- * 选择规则只有两条：标签栏浮层优先于会话浮层（它属于外壳，与活动标签显示什么无关），
- * 一帧至多一个浮层。几何与两个语义位由各渲染器自己给出。
+ * 选择规则只有一条：优先级固定为标签栏浮层 > 会话浮层 > 标签预览，一帧至多一个浮层。
+ * 前两者都参与输入或接管焦点，预览只是视觉，因此它排最后。几何与两个语义位由各渲染器自己给出。
  */
 import { renderContextPopover } from './context-popover';
 import { renderNoticePopover } from './notice-popover';
 import { renderStatusLinePopover } from './status-line-popover';
+import { renderTabPreview } from './tab-preview';
 import { renderTabOverlay } from '../tab-bar/tab-overlay';
 import { displayWidth } from '../../render/layout';
 
 import type { ActiveFullscreenPopover } from '../../types/fullscreen-popover';
 import type { PointerRegion } from '../../types/pointer';
 import type { FullscreenRenderState } from '../../types/render';
-import type { TabOverlayRenderState } from '../../types/tabs';
+import type { TabOverlayRenderState, TabPreviewSnapshot } from '../../types/tabs';
 import type { FullscreenOverlay } from '../frame-layout';
 
-/** 一帧的浮层来源：标签栏自己的浮层与输入仲裁选中的会话浮层。 */
+/** 一帧的浮层来源：标签栏自己的浮层、输入仲裁选中的会话浮层与标签悬停预览。 */
 export type FrameOverlaySources = {
   tab?: TabOverlayRenderState; // 标签下拉列表或关闭确认；缺省表示标签栏没有浮层。
   popover?: ActiveFullscreenPopover | null; // 会话级浮层；缺省表示本帧不叠加。
+  tabPreview?: TabPreviewSnapshot; // 标签悬停预览快照；缺省表示本帧没有悬停预览。
 };
 
 /** 会话浮层的叠加条件；整屏页面不提供，因此页面上永远不会叠加会话浮层。 */
@@ -38,6 +40,7 @@ export type FrameOverlayGeometry = {
   windowRows: number; // 浮层可用的垂直预算；0 表示无处安放。
   anchorColumn: number; // 标签溢出入口起始列（1-based）；0 表示没有入口。
   closeAnchorColumn: number; // 目标标签关闭按钮右沿列（1-based）；关闭确认右对齐到这里，0 表示该帧没有关闭位。
+  previewAnchorColumn?: number; // 被悬停标签激活区域的起始列（1-based）；缺省表示该帧没有可锚定的槽位。
   popover?: FramePopoverSlot; // 会话浮层槽位；缺省表示本帧不叠加会话浮层。
 };
 
@@ -73,22 +76,42 @@ export function renderFrameOverlay(sources: FrameOverlaySources, geometry: Frame
     });
   }
 
-  const slot = geometry.popover;
   const popover = sources.popover;
+  const slot = geometry.popover;
 
   // 会话浮层贴着 composer 展开：内容区只剩一行时没有落脚点，宁可不画。
-  if (geometry.rows <= 1 || slot === undefined || !slot.allowed) {
+  if (popover && geometry.rows > 1 && slot?.allowed) {
+    const drawn = renderPopover(popover, geometry, slot);
+
+    if (drawn !== null) {
+      // 会话浮层仍占焦点，但开关关闭后不发布可选点击或滚轮区域；标签浮层是独立的基础交互。
+      return {...drawn, regions: geometry.state.mouseInteractionEnabled ? drawn.regions : [], popover};
+    }
+  }
+
+  // 没有更高优先级的浮层时才轮到预览：它是纯视觉叠加，不接管焦点也不发布命中区域。
+  return renderPreview(sources.tabPreview, geometry);
+}
+
+/**
+ * 悬停预览：外壳给出的尾部行快照，帧层只负责摆放。
+ *
+ * 排版宽度已由外壳在生成快照时固定（列宽是它缓存键的一部分），因此这里不做宽高换算；
+ * 预览不发布任何区域，因此预览覆盖的会话行仍属于会话选区与视口滚轮。
+ */
+function renderPreview(preview: TabPreviewSnapshot | undefined, geometry: FrameOverlayGeometry): FrameOverlayRender | null {
+  if (preview === undefined) {
     return null;
   }
 
-  if (popover === null || popover === undefined) {
-    return null;
-  }
+  const overlay = renderTabPreview({
+    state: geometry.state,
+    lines: preview.lines,
+    windowRows: geometry.windowRows,
+    anchorColumn: geometry.previewAnchorColumn ?? 0
+  });
 
-  const result = renderPopover(popover, geometry, slot);
-  if (result === null) return null;
-  // 会话浮层仍占焦点，但开关关闭后不发布可选点击或滚轮区域；标签浮层是独立的基础交互。
-  return {...result, regions: geometry.state.mouseInteractionEnabled ? result.regions : [], popover};
+  return overlay === undefined ? null : {overlay, regions: []};
 }
 
 /**
@@ -96,6 +119,7 @@ export function renderFrameOverlay(sources: FrameOverlaySources, geometry: Frame
  *
  * 只有菜单与用量卡贴着 composer 上沿展开；通知只覆盖会话窗口。标签栏浮层贴在标签栏
  * 展开、从不压到 footer，且优先级更高：它存在时会话浮层并不显示，也不该让 composer 变暗。
+ * 悬停预览不接管焦点，也不影响 composer。
  * 这里不看几何与 footer 门控——footer 被独占时本来就没有 composer 可退焦。
  */
 export function sessionPopoverTakesFocus(sources: FrameOverlaySources): boolean {

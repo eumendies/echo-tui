@@ -43,6 +43,29 @@ test('renderMarkdownLines projects headings, paragraphs, lists, quotes, and rule
   }
 });
 
+test('renderMarkdownLines 展开行内制表符，渲染行不留裸 TAB', () => {
+  // 终端只在输出时展开 TAB；渲染行必须自己按 8 列制表位展开，
+  // 否则 displayWidth 与屏幕列数不一致——覆盖该行的浮层会按错误的列号拼接。
+  const lines = renderMarkdownLines('- 制表符宽度：`|\ta\t|\tb\t|`', 80, '◆ ');
+  const plain = lines.map(stripAnsi);
+
+  assert.equal(plain.some((line) => line.includes('\t')), false);
+  // 前缀 16 列 + 首个竖线后 7 列制表位、`a`、7 列、竖线、7 列、`b`、7 列、竖线。
+  assert.equal(displayWidth(plain[0]), 49);
+  assert.match(plain[0], /^◆ • 制表符宽度：\| {7}a {7}\| {7}b {7}\|$/u);
+});
+
+test('renderMarkdownLines 表格单元格内的制表符同样展开成空格', () => {
+  // 表格按 displayWidth 的制表位口径算列宽；单元格里留裸 TAB 会让实际宽度大于排版结果。
+  const lines = renderMarkdownLines(['| a\tb | c |', '| --- | --- |', '| d | e\tf |'].join('\n'), 60, '');
+  const plain = lines.map((line) => stripAnsi(line));
+  const widths = new Set(plain.map((line) => displayWidth(line)));
+
+  assert.equal(plain.some((line) => line.includes('\t')), false);
+  // 三行仍然等宽：表头、分隔线与内容行共用同一组列宽。
+  assert.equal(widths.size, 1);
+});
+
 test('renderMarkdownLines keeps quote gutter styled across wrapped quote lines', () => {
   const lines = renderMarkdownLines('> quoted text that is long enough to wrap onto another terminal line', 28, '◆ ');
   const quoteColor = fgCode(MARKDOWN.quote);

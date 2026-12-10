@@ -347,6 +347,37 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
   }
 });
 
+test('标签悬停预览只对非活动标签生效，并在指针移开后立即恢复原会话', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-tab-preview-'));
+
+  try {
+    const fixturePath = path.join(__dirname, 'fixtures/main-tab-hover-preview-scenario.js');
+    const output = childProcess.execFileSync(process.execPath, [fixturePath], {
+      cwd: path.resolve(__dirname, '../../..'),
+      encoding: 'utf8',
+      env: {...process.env, HOME: home},
+      timeout: 15_000
+    });
+    const result = JSON.parse(output);
+
+    // 悬停前：屏幕主体是活动标签，另一个标签的回复不在画面上。
+    assert.equal(result.betaOnScreen, true);
+    assert.equal(result.alphaOffScreen, true);
+    // 悬停非活动标签：预览出现在标签栏下方，活动标签不变。
+    assert.equal(result.previewVisible, true);
+    assert.equal(result.previewBelowTabBar, true);
+    assert.equal(result.tabBarKeepsActive, true);
+    // 移开立即恢复；活动标签自己不预览；再次悬停重新取快照。
+    assert.equal(result.clearedOnLeave, true);
+    assert.equal(result.activeTabHasNoPreview, true);
+    assert.equal(result.previewRestored, true);
+    assert.equal(result.mouseMode, 'move');
+    assert.ok(result.cleanups > 0);
+  } finally {
+    fs.rmSync(home, {recursive: true, force: true});
+  }
+});
+
 test('createApp gates UI mouse interaction by the saved setting and applies changes immediately', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-ui-mouse-'));
 

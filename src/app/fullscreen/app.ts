@@ -29,6 +29,7 @@ import { PointerRouter } from '../pointer/pointer-router';
 import { createSessionRuntime } from '../session-runtime';
 import { createWindowTitleSync } from '../window-title';
 import { createTabBarController } from './tabs/tab-bar-controller';
+import { createTabPreviewSource } from './tabs/tab-preview';
 import { TabRegistry } from './tabs/tab-registry';
 import { createRestorePlan, createTabRestoreRegistry, describeRestoreFailure } from './tabs/tab-restore';
 import { createFullscreenUiComponents } from './ui';
@@ -171,6 +172,23 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     ports: () => activeRuntime().input
   });
 
+  /**
+   * 标签悬停预览的快照来源。
+   *
+   * 只在 hover 身份、活动标签、列宽或主题变化时重新投影：同一段悬停期间目标标签继续
+   * 产生记录也不会改动预览行。主题按运行时现值读取——外壳启动期的那份快照不会跟着
+   * 配置中心切换。
+   */
+  const tabPreview = createTabPreviewSource({
+    getActiveTabId: () => tabRegistry.activeId(),
+    getColumns: () => terminal.getSize().columns,
+    getHoveredRegionId: () => pointerRouter.hoveredRegionKey(),
+    getRecords: (id) => tabEntries.get(id)?.runtime.appContext.transcriptContext.getResidentRecords() ?? null,
+    getRows: () => terminal.getSize().rows,
+    getShowReasoningSummary: () => userConfigContext.capture().getAppSettings().showReasoningSummary,
+    getTheme: () => activeRuntime().appContext.renderContext.theme,
+  });
+
   // 装配期只建标签、只挂指针 owner 与焦点，首帧留给 start() 的 renderInitial。
   restoreTabs();
 
@@ -269,7 +287,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
           // 那些帧必须让位给 start() 的启动首帧，否则首帧之前就写了一次终端。
           shouldPaint: () => lifecycle === 'running' && tabRegistry.activeId() === id,
           // 标签快照属于本外壳：视图与它的协调器每帧现取，会话状态里不留副本。
-          tabFrame: createTabFrame
+          // 带上本标签身份：预览只由活动标签的那一帧计算，后台帧的排版没人会画出来。
+          tabFrame: () => createTabFrame(id)
         }, ports);
         const localSink = ui.notices.sink;
 
@@ -504,11 +523,13 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     tabLayoutStore.write({ cwd: process.cwd(), activeIndex, entries });
   }
 
-  /** 本帧的标签栏与标签浮层投影；条带内容与浮层候选来自同一份标签投影。 */
-  function createTabFrame(): TabFrameRender {
+  /** 本帧的标签栏、标签浮层与悬停预览投影；条带内容与浮层候选来自同一份标签投影。 */
+  function createTabFrame(sourceTabId: string): TabFrameRender {
     const items = projectTabItems();
     const hoveredRegionId = pointerRouter.hoveredRegionKey();
     const overlayState = tabBarController.getView();
+    // 只有活动标签的帧会被写出；后台帧顺手跳过预览排版。
+    const preview = sourceTabId === tabRegistry.activeId() ? tabPreview() : undefined;
 
     return {
       tabBar: {
@@ -518,7 +539,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
         listOpen: overlayState?.kind === 'tab-list',
         ...(hoveredRegionId ? { hoveredRegionId } : {})
       },
-      tabOverlay: overlayState
+      tabOverlay: overlayState,
+      ...(preview ? { preview } : {})
     };
   }
 

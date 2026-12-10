@@ -303,6 +303,76 @@ test('标签下拉只覆盖自己的列区间：左右会话片段都保留，�
   assert.match(stripAnsi(frame[offset + coveredRows]), /^LEFT-EDGE··+RIGHT-EDGE$/u);
 });
 
+test('标签悬停预览：锚定被悬停槽位、压暗会话，且不改变帧几何与命中区域', () => {
+  const items = [1, 2, 3].map((index) => ({
+    id: `tab-${index}`, title: `会话 ${index}`, active: index === 1, running: false, unread: false, waiting: false
+  }));
+  const state = createState({ rows: 24, width: 200, tabBar: { items, shimmerStep: 0 } });
+  const base = renderFullscreenFrameLayout(state);
+  const hovered = renderFullscreenFrameLayout({
+    ...state,
+    tabPreview: { id: 'tab-3', lines: ['alpha-answer', 'alpha-followup'] }
+  });
+  const anchor = hovered.tabBarRegions.find((region) =>
+    region.target.action === 'activate' && region.target.id === 'tab-3');
+
+  // 卡片贴住标签栏下方首行，左边缘对齐被悬停槽位。
+  assert.equal(hovered.overlay.topRow, 0);
+  // 卡片按「终端宽减 6」= 194 列，锚点 53 放不下整卡，左移到第 6 列、右边缘贴住安全宽度 199。
+  assert.equal(displayWidth(hovered.overlay.lines[0]), 194);
+  assert.equal(hovered.overlay.columnStart, 6);
+  assert.equal(hovered.overlay.columnStart + 194 - 1, 199);
+  assert.ok(anchor.columnStart > hovered.overlay.columnStart);
+  // 预览是纯视觉叠加：不接管焦点、不发布区域，也不压掉会话选区与滚轮。
+  assert.equal(hovered.overlay.takesFocus, false);
+  assert.equal(hovered.overlay.dimsTranscript, true);
+  assert.deepEqual(hovered.overlayRegions, []);
+  assert.ok(hovered.transcriptDim);
+  assert.equal(hovered.paintedPopover, null);
+  // 帧几何与悬停前完全一致。
+  assert.equal(hovered.windowRows, base.windowRows);
+  assert.deepEqual(hovered.footer, base.footer);
+  assert.match(stripAnsi(hovered.overlay.lines.join('\n')), /alpha-answer/u);
+
+  // 压暗只降低会话前景对比度，不改变可见文本；footer 与标签栏也不参与压暗。
+  const windowLines = Array.from({ length: hovered.windowRows }, () => 'LEFT-EDGE' + '·'.repeat(180) + 'RIGHT-EDGE');
+  const painted = composeFullscreenFrame(windowLines, hovered);
+  const undimmed = composeFullscreenFrame(windowLines, {...hovered, transcriptDim: undefined});
+  assert.notEqual(painted[2], undimmed[2]);
+  assert.equal(stripAnsi(painted.join('\n')), stripAnsi(undimmed.join('\n')));
+  assert.deepEqual(painted.slice(-hovered.footer.lines.length), undimmed.slice(-hovered.footer.lines.length));
+});
+
+test('标签悬停预览：槽位不在窗口或更高优先级浮层存在时都不画', () => {
+  const items = [1, 2, 3].map((index) => ({
+    id: `tab-${index}`, title: `会话 ${index}`, active: index === 1, running: false, unread: false, waiting: false
+  }));
+  const state = createState({ rows: 24, width: 200, tabBar: { items, shimmerStep: 0 } });
+
+  const hidden = renderFullscreenFrameLayout({...state, tabPreview: { id: 'tab-9', lines: ['alpha'] }});
+  assert.equal(hidden.overlay, undefined);
+
+  const overlay = renderFullscreenFrameLayout({
+    ...state,
+    tabPreview: { id: 'tab-3', lines: ['alpha'] },
+    tabOverlay: {kind: 'close-confirm', reasons: ['有未发送草稿'], focusedAction: 'cancel-close'}
+  });
+  assert.equal(overlay.overlay.takesFocus, true);
+  assert.equal(stripAnsi(overlay.overlay.lines.join('\n')).includes('alpha'), false);
+
+  const page = renderFullscreenFrameLayout({
+    ...createState({
+      rows: 24,
+      width: 200,
+      tabBar: { items, shimmerStep: 0 },
+      commandSurface: {kind: 'confirm', title: '确认', bodyLines: ['正文'], confirmLabel: '确定', cancelLabel: '取消'}
+    }),
+    tabPreview: { id: 'tab-3', lines: ['alpha'] }
+  });
+  assert.equal(page.windowRows, 0);
+  assert.equal(page.overlay, undefined);
+});
+
 test('fullscreen composer publishes local status controls in the main and BTW views', () => {
   const statusLine = {...STATUS_LINE, model: {...STATUS_LINE.model, effort: 'high'}};
   for (const mode of ['idle', 'btw']) {
