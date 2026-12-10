@@ -12,6 +12,7 @@ const terminal = {
     this.cprRequests += 1;
     return true;
   },
+  writeSequence() { return false; },
   setMouseTracking() {}
 };
 require(path.join(root, 'dist/src/terminal/tty')).setupTerminal = () => terminal;

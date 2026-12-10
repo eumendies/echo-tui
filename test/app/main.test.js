@@ -9,6 +9,28 @@ const {FOOTER_TOP_PADDING_LINES, calculateCommandSurfaceMaxLines} = require('../
 const {pageSurfaceBodyHeight} = require('../../src/render-fullscreen/pages');
 const {MIN_TRANSCRIPT_ROWS, TAB_BAR_ROWS} = require('../../src/render-fullscreen/frame-layout');
 
+test('createApp projects the active session title onto the terminal window', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-window-title-'));
+
+  try {
+    const fixturePath = path.join(__dirname, 'fixtures/main-window-title-scenario.js');
+    const output = childProcess.execFileSync(process.execPath, [fixturePath], {
+      cwd: path.resolve(__dirname, '../../..'),
+      encoding: 'utf8',
+      env: {...process.env, HOME: home},
+      timeout: 15_000
+    });
+    const {afterStart, afterExit} = JSON.parse(output);
+
+    // 新会话还没有真标题：回退应用名，而不是占位文案。
+    assert.deepEqual(afterStart, ['\x1b]2;echo-tui\x1b\\']);
+    // 退出时把标题还给 shell：最后一条必须是空标题。
+    assert.deepEqual(afterExit.at(-1), '\x1b]2;\x1b\\');
+  } finally {
+    fs.rmSync(home, {recursive: true, force: true});
+  }
+});
+
 test('createApp routes response-time commands and pending messages without replacing command surfaces', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-controller-'));
 

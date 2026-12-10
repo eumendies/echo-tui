@@ -6,7 +6,8 @@ terminalModule.setupTerminal = () => ({
   cleanup() {},
   getSize() { return {columns: 80, rows: 24}; },
   setMouseTracking() {},
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 });
 
 let streamingCommits = 0;

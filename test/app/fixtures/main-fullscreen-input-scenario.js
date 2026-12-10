@@ -18,6 +18,7 @@ const terminal = {
   cleanup() {},
   getSize() { return {columns: 80, rows: 24}; },
   requestCursorPosition() { return false; },
+  writeSequence() { return false; },
   setMouseTracking() {}
 };
 requireDist('src/terminal/tty').setupTerminal = () => terminal;

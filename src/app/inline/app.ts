@@ -24,6 +24,7 @@ import { PointerHandlerRegistry } from '../pointer/handler-registry';
 import { PointerRouter } from '../pointer/pointer-router';
 import { createSessionRuntime } from '../session-runtime';
 import { createInlineUiComponents } from './ui';
+import { createWindowTitleSync } from '../window-title';
 
 import type { RunAgent } from '../../types/agent';
 import type { AppController, UpdateAppDependencies } from '../../types/app';
@@ -49,6 +50,8 @@ function createInlineApp(runAgent: RunAgent, mcpManager: McpManager, hooks: Life
   const input = process.stdin;
   const output = process.stdout;
   const terminal = setupTerminal(input, output, { fullscreen: false });
+  // 终端标题只跟随当前会话：inline 没有标签切换，标题变化来自会话标题本身。
+  const windowTitle = createWindowTitleSync({ writeSequence: terminal.writeSequence });
   const transcriptStore = createTranscriptStore();
   const sessionApprovalsStore = createSessionApprovalsStore(transcriptStore);
   const theme = readTuiTheme();
@@ -174,6 +177,8 @@ function createInlineApp(runAgent: RunAgent, mcpManager: McpManager, hooks: Life
     } finally {
       // 终端清理只有一次：footer 占位与恢复都由外壳统一收尾。
       session.clearFooter();
+      // 标题要在交还终端前清掉，让下一次 shell 提示符重新设置它。
+      windowTitle.clear();
       terminal.cleanup();
       // inline 的 footer 写在宿主 scrollback 里，退出后需要补一个换行把光标移出末行。
       output.write('\n');
@@ -197,6 +202,18 @@ function createInlineApp(runAgent: RunAgent, mcpManager: McpManager, hooks: Life
     runtime.drainNotices();
     autoUpdate.tick();
     runtime.renderTimedActivity();
+    syncWindowTitle();
+  }
+
+  /**
+   * 把当前会话标题同步给宿主终端。
+   *
+   * 标题落地会触发重绘，但不一定经过本函数，因此由 activity tick 兜底轮询；
+   * 去重与防抖都在 windowTitle 内部完成，这里只管投递最新值。
+   */
+  function syncWindowTitle(): void {
+    if (lifecycle === 'stopped') return;
+    windowTitle.update(runtime.appContext.transcriptContext.getSessionTitle());
   }
 
   /** 空闲门控：接管 footer、消费输入或正在工作时都不适合呈现更新提示。 */
@@ -261,6 +278,7 @@ function createInlineApp(runAgent: RunAgent, mcpManager: McpManager, hooks: Life
     });
     session.renderInitial();
     initialRenderComplete = true;
+    syncWindowTitle();
     activityTimer = setInterval(tickActivity, ACTIVITY_REDRAW_INTERVAL_MS);
     autoUpdate.start();
 

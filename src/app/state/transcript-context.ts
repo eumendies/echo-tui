@@ -10,7 +10,7 @@ import {
 } from '../../persistence/transcript-journal';
 import {createCompactionNoticeRecord} from '../../agent/context/context-compaction';
 import {cloneChangeHistory, createUndoContinuation} from './change-history-context';
-import {createSessionTitle} from '../../persistence/transcript-store';
+import {DEFAULT_SESSION_TITLE, createSessionTitle} from '../../persistence/transcript-store';
 
 import type {ChangeCheckpoint, ChangeHistoryDelta} from '../../types/change-history';
 import type {
@@ -36,7 +36,7 @@ class TranscriptContext {
   getCurrentCwd: () => string;
   private records: TranscriptRecord[]; // 完整有效历史的连续驻留后缀；完整历史只在显式历史操作中按需回读。
   baseRecordIndex = 0;
-  private sessionTitle = '未命名对话';
+  private sessionTitle = DEFAULT_SESSION_TITLE;
   private sessionTitleSource: 'derived' | 'generated' = 'derived'; // 标题来源；generated 不随 records 变化重算。
   private sessionTitlePending = false; // 首次生成结果到达前对外仍报未命名，避免派生标题跳变。
   private firstUserRecordIndex: number | null = null; // 普通 Undo 按此完整位置判断缓存标题是否仍有效，无需回读旧原文。
@@ -110,7 +110,7 @@ class TranscriptContext {
    */
   getSessionTitle(): string {
     if (this.sessionTitlePending) {
-      return '未命名对话';
+      return DEFAULT_SESSION_TITLE;
     }
 
     return this.sessionTitle;
@@ -303,7 +303,7 @@ class TranscriptContext {
   clearRecords(): void {
     this.records.length = 0;
     this.baseRecordIndex = 0;
-    this.sessionTitle = '未命名对话';
+    this.sessionTitle = DEFAULT_SESSION_TITLE;
     this.sessionTitleSource = 'derived';
     this.sessionTitlePending = false;
     this.firstUserRecordIndex = null;
@@ -348,7 +348,7 @@ class TranscriptContext {
     const nextTitle = this.sessionTitleSource === 'generated'
       ? this.sessionTitle
       : nextFirstUserIndex === null
-        ? '未命名对话'
+        ? DEFAULT_SESSION_TITLE
         : needsHistory
           ? createSessionTitle(sourceRecords)
           : this.sessionTitle;

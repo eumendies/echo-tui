@@ -23,7 +23,8 @@ const terminal = {
   cleanup() { this.cleanups += 1; },
   getSize() { return { columns: COLUMNS, rows: ROWS }; },
   setMouseTracking(mode) { this.mouseMode = mode; },
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 };
 requireDist('src/terminal/tty').setupTerminal = () => terminal;
 

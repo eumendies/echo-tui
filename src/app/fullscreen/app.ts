@@ -27,6 +27,7 @@ import { AutoUpdateController } from '../ui-controller/auto-update-controller';
 import { PointerHandlerRegistry } from '../pointer/handler-registry';
 import { PointerRouter } from '../pointer/pointer-router';
 import { createSessionRuntime } from '../session-runtime';
+import { createWindowTitleSync } from '../window-title';
 import { createTabBarController } from './tabs/tab-bar-controller';
 import { TabRegistry } from './tabs/tab-registry';
 import { createRestorePlan, createTabRestoreRegistry, describeRestoreFailure } from './tabs/tab-restore';
@@ -67,6 +68,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
   const input = process.stdin;
   const output = process.stdout;
   const terminal = setupTerminal(input, output, { fullscreen: true });
+  // 终端标题跟随活动标签的会话标题；切换与标题落地都投递到这里。
+  const windowTitle = createWindowTitleSync({ writeSequence: terminal.writeSequence });
   const transcriptStore = createTranscriptStore();
   const sessionApprovalsStore = createSessionApprovalsStore(transcriptStore);
   const tabLayoutStore = createTabLayoutStore(transcriptStore);
@@ -211,6 +214,21 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     }
 
     return entry.runtime;
+  }
+
+  /**
+   * 把活动标签的会话标题同步给宿主终端。
+   *
+   * 装配期标签可能尚未建立，因此只在运行态读取；去重与防抖由 windowTitle 内部负责。
+   */
+  function syncWindowTitle(): void {
+    if (lifecycle === 'stopped') return;
+    const activeId = tabRegistry.activeId();
+    const entry = activeId ? tabEntries.get(activeId) : null;
+
+    if (entry) {
+      windowTitle.update(entry.runtime.appContext.transcriptContext.getSessionTitle());
+    }
   }
 
   /** 新标签继承活动标签的工作目录：没有活动标签时（首次启动）以进程启动目录为准。 */
@@ -664,6 +682,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     } finally {
       // 终端清理只有一次：绘制器状态与 alternate screen 都由外壳统一收尾。
       runtime.clearFooter();
+      // 标题要在交还终端前清掉，让下一次 shell 提示符重新设置它。
+      windowTitle.clear();
       terminal.cleanup();
       // alternate screen 已经交还宿主画面，再补空行会把用户 shell 里的内容推下去。
       observation.close();
@@ -690,6 +710,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     for (const entry of tabEntries.values()) entry.runtime.drainNotices();
     autoUpdate.tick();
     runtime.renderTimedActivity();
+    // 标题可能在后台标签里由模型生成，轮询活动标签的当前值即可覆盖这类变化。
+    syncWindowTitle();
     // 非活动标签第一次进入等待确认时提醒一次；重复 tick 不重复通知。
     syncWaitingTabs();
     // 运行中标签的亮带由共享 tick 推进，不新建每标签定时器。标签栏是模态面板/整屏页面
@@ -784,6 +806,7 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     if (startupRestoredHistory) activeRuntime().renderFullSnapshot();
     else activeRuntime().renderInitial();
     initialRenderComplete = true;
+    syncWindowTitle();
     // 恢复失败（journal 在计划之后消失）到此刻才说得出口：首帧已经落屏，提示才有地方显示。
     if (startupRestoreFailure !== null) {
       activeRuntime().notifyNotice({ level: 'warning', text: startupRestoreFailure });

@@ -727,6 +727,9 @@ function normalizePreviewText(text: unknown): string {
 /**
  * 从第一条用户消息派生稳定标题；列表只需要可辨识摘要，不引入额外模型调用。
  */
+// 会话尚无标题时的占位值：会话列表、状态栏与终端标题都据此判断「还没有真标题」。
+const DEFAULT_SESSION_TITLE = '未命名对话';
+
 function createSessionTitle(records: TranscriptRecord[]): string {
   const firstUser = records.find((record) => record.role === 'user');
   const text = firstUser && firstUser.role === 'user'
@@ -735,7 +738,7 @@ function createSessionTitle(records: TranscriptRecord[]): string {
   const normalized = normalizePreviewText(text);
 
   if (normalized === '') {
-    return '未命名对话';
+    return DEFAULT_SESSION_TITLE;
   }
 
   const characters = splitGraphemes(normalized);
@@ -746,6 +749,7 @@ function createSessionTitle(records: TranscriptRecord[]): string {
 }
 
 export {
+  DEFAULT_SESSION_TITLE,
   STORE_SCHEMA_VERSION,
   SESSION_TITLE_MAX_CHARS,
   SESSION_PREVIEW_TEXT_LIMIT,

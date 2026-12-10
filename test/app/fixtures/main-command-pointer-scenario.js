@@ -15,6 +15,7 @@ const terminal = {
     this.cprRequests += 1;
     return true;
   },
+  writeSequence() { return false; },
   setMouseTracking(enabled) {
     this.mouse.push(enabled);
   }

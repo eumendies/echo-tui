@@ -23,7 +23,8 @@ const terminal = {
     if (this.mouseMode !== mode) this.modeChanges.push(mode);
     this.mouseMode = mode;
   },
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 };
 requireDist('src/terminal/tty').setupTerminal = () => terminal;
 

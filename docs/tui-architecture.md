@@ -482,6 +482,8 @@ Markdown link 的可见投影仍保留 `label (url)` 或裸 URL 原文，但 `St
 
 OSC 8 是零宽控制序列：`stripAnsi()` 同时移除 CSI 与 OSC，`displayWidth()` 不把其参数字节计入列宽。fullscreen 行缓冲保存带 OSC 8 的渲染行，拖选复制会剥离控制序列；浮层截断在仍有 open hyperlink 时补 close，选区高亮原样透传 OSC token，避免覆盖层或 padding 继承链接。BEL 与 ST 都是合法 OSC 终止符，token 切分和 open/close 识别使用同一套规则。
 
+终端窗口标题只表达「这个终端窗口当前在做哪个会话」：两个外壳在渲染路径上把活动会话标题投递给 `src/app/window-title.ts`，它负责占位标题回退（`未命名对话` → `echo-tui`）、单行净化（剥离 C0/C1、压缩空白）、按 40 显示列截断（不切半个字形簇），再编码成 `OSC 2` 经 `TerminalController.writeSequence` 写出。写入器按「标题值变化才重排定时器」做 250ms 合并，因此 activity tick 反复投递同一值不会把合并窗口无限推迟；非 TTY 由终端层直接拒绝。退出时先写空标题再交还终端，让下一次 shell 提示符重新设置它；不读回、不恢复进入前的原标题（终端没有可靠的读标题能力）。标题不携带标签数量、运行状态或项目名——状态归 OSC 7501，标签列表归应用内标签栏。
+
 heading 复用同一套 inline span 解析，link 同时保留 heading 强调样式与 link 颜色。Markdown link 目标使用平衡圆括号扫描，`Foo_(bar)` 不会被第一个 `)` 截断；目标无法闭合时不生成截断链接。裸 `http://` / `https://` URL 只在普通 inline 文本中识别，不进入 inline code、fenced code block、已有 Markdown link 目标或 table 结构；中文标点与全角右括号立即结束 URL，ASCII 句末标点和未配对右括号在尾部保守剥离。link 与裸 URL 候选在一次 inline 投影开始时统一收集，解析游标只向前推进，避免每个 span 重扫剩余文本。
 
 交互式 transcript 先执行 `sanitizeTerminalText`，再进入 Markdown 解析和 URL 校验；因此校验和点击目标都是用户实际看到的净化后地址，直接传入原始控制字符的 renderer 调用仍会拒绝链接。极窄 table 的 raw source fallback 是既有安全降级，不解析 inline link，因此该极端宽度下链接保持普通文本。

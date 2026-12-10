@@ -33,7 +33,8 @@ const terminal = {
   cleanup() { this.cleanups += 1; },
   getSize() { return {columns: 100, rows: 24}; },
   setMouseTracking() {},
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 };
 let setupOptions = null;
 requireDist('src/terminal/tty').setupTerminal = (_input, _output, options) => {

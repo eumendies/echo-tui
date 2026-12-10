@@ -8,7 +8,8 @@ terminalModule.setupTerminal = () => ({
   cleanup() { terminalCleanups += 1; },
   getSize() { return {columns: 80, rows: 24}; },
   setMouseTracking() {},
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 });
 
 const {createEmptyFooterFrame} = require('./inline-empty-frame');
