@@ -91,10 +91,13 @@ function createInlineRenderCoordinator(options: InlineRenderCoordinatorOptions):
     finishFrame(renderer.renderRecords({records, ...state}));
   }
 
-  /** 清屏后按当前 owner 重建投影；主会话仅使用驻留后缀，不读取 journal，并重新校准 footer。 */
-  function renderResizeRecovery(): void {
+  /**
+   * 整屏重建：banner + 当前 owner 的历史 + footer，本帧强制重写每一行。
+   *
+   * 只负责重建，不附带观测事实：inline 的 resize 恢复走这里，但那条事实由恢复入口自己记。
+   */
+  function renderFullSnapshot(): void {
     if (options.isStopped()) return;
-    observation.resizeRecovered({recordCount: appContext.transcriptContext.getRecordCount(), terminalSize: terminal.getSize()});
     const {owner, state} = createSessionRenderState(options);
     // 窗口投影当前 run 的稳定记录，流式 draft 由 footer pending 呈现；只有 BTW 覆盖 banner 形态。
     finishFrame(renderer.renderDestructive({
@@ -105,6 +108,13 @@ function createInlineRenderCoordinator(options: InlineRenderCoordinatorOptions):
       skipParallelSubagentFilter: owner === 'view',
       ...state
     }));
+  }
+
+  /** 尺寸变化后的整屏恢复：重建之外再记一条 resize 事实。 */
+  function renderResizeRecovery(): void {
+    if (options.isStopped()) return;
+    observation.resizeRecovered({recordCount: appContext.transcriptContext.getRecordCount(), terminalSize: terminal.getSize()});
+    renderFullSnapshot();
   }
 
   /** 列宽或行数变化都会使当前 footer 坐标失效，需清屏恢复；未变化时不重复绘制。 */
@@ -121,6 +131,7 @@ function createInlineRenderCoordinator(options: InlineRenderCoordinatorOptions):
     currentOwner: () => resolveRenderOwner(options),
     handleResize,
     render,
+    renderFullSnapshot,
     renderInitial,
     renderRecords,
     renderResizeRecovery,

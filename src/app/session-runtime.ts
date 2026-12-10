@@ -159,9 +159,11 @@ type SessionRuntime = {
   notifyBackgroundTaskRuntimeError(message: string, sessionId: string): void; // 后台任务故障；非本会话直接丢弃。
   notifyBackgroundTaskSettled(view: BackgroundTaskView): void; // 后台任务终态；只投影本次会话的瞬时通知。
   render(): void; // 按当前 owner 重绘活动投影。
+  renderFullSnapshot(): void; // 整屏重建当前 owner 的投影；不记 resize 事实。
   renderInitial(): void; // 首帧：banner 与 footer，并建立鼠标校准尺寸。
   renderResizeRecovery(): void; // 清屏后按当前 owner 重建投影。
   renderTimedActivity(): void; // 仅当可见 owner 仍有计时活动时周期重绘。
+  restoreSession(sessionId: string): boolean; // 从标签布局恢复会话：只载入状态，不绘制；失败时不改变当前会话。
   setMcpBootstrapPending(): void; // bootstrap 开始：状态置 initializing 并显示 working。
   setMcpBootstrapReady(): void; // bootstrap 落地：停 spinner 并允许模式切换与更新提示。
   showBootstrapFailure(message: string): void; // bootstrap 失败：直接接管本地 info surface。
@@ -726,9 +728,20 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
       notices.record(message, 'error');
     },
     render: renderer.render,
+    renderFullSnapshot: renderer.renderFullSnapshot,
     renderInitial: renderer.renderInitial,
     renderResizeRecovery: renderer.renderResizeRecovery,
     renderTimedActivity: renderer.renderTimedActivity,
+    // 恢复标签的会话：复用 AppContext 的同一份恢复事务（journal、change history、
+    // 会话模型设置与授权 sidecar），但不经 `/resume` 的 transcript 端口——启动装配期
+    // 没有离开会话要停，也不允许在首帧之前写终端。
+    restoreSession(sessionId) {
+      if (stopped) return false;
+      if (!appContext.loadTranscriptSession(sessionId)) return false;
+
+      appContext.clearContextUsage();
+      return true;
+    },
     // bootstrap 期间的会话状态：状态为 initializing，footer 显示 working。
     setMcpBootstrapPending() {
       appContext.setMcpBootstrapStatus('initializing');

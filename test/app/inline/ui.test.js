@@ -47,6 +47,7 @@ function createHarness() {
       currentOwner: () => 'main',
       handleResize() {},
       render() { calls.renders += 1; },
+      renderFullSnapshot() {},
       renderInitial() {},
       renderRecords() { calls.records += 1; },
       renderResizeRecovery() { calls.resizeRecoveries += 1; },

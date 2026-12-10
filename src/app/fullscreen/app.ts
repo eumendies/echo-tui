@@ -10,6 +10,7 @@
  * 输入接线。会话领域逻辑留在共享的会话运行时里，不在此复制。
  */
 import { createSessionApprovalsStore } from '../../persistence/session-approvals-store';
+import { createTabLayoutStore } from '../../persistence/tab-layout-store';
 import { createTranscriptStore } from '../../persistence/transcript-store';
 import { readTuiTheme } from '../../config/theme-config';
 import { readPackageVersion } from '../../config/package-version';
@@ -28,6 +29,7 @@ import { PointerRouter } from '../pointer/pointer-router';
 import { createSessionRuntime } from '../session-runtime';
 import { createTabBarController } from './tabs/tab-bar-controller';
 import { TabRegistry } from './tabs/tab-registry';
+import { createRestorePlan, createTabRestoreRegistry, describeRestoreFailure } from './tabs/tab-restore';
 import { createFullscreenUiComponents } from './ui';
 
 import type { RunAgent } from '../../types/agent';
@@ -35,8 +37,10 @@ import type { AppController, UpdateAppDependencies } from '../../types/app';
 import type { LifecycleHookDispatcher } from '../../types/hooks';
 import type { Observation } from '../../observation/observation';
 import type { UsageStore } from '../../types/usage';
+import type { TabLayoutEntry } from '../../types/tab-layout';
 import type { TabBarItem, TabFrameRender } from '../../types/tabs';
 import type { SessionRuntime } from '../session-runtime';
+import type { PendingTabRestore } from './tabs/tab-restore';
 
 const ACTIVITY_REDRAW_INTERVAL_MS = 100;
 // 自动弹出的提示要求最近没有输入，避免与"刚按下 Enter / 正在打字"的用户竞争。
@@ -65,6 +69,9 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
   const terminal = setupTerminal(input, output, { fullscreen: true });
   const transcriptStore = createTranscriptStore();
   const sessionApprovalsStore = createSessionApprovalsStore(transcriptStore);
+  const tabLayoutStore = createTabLayoutStore(transcriptStore);
+  // 待加载会话只登记身份与快照，不影响标签自身：TabEntry 仍只表达「身份 + 运行时」。
+  const tabRestore = createTabRestoreRegistry();
   const theme = readTuiTheme();
   let lifecycle: 'created' | 'running' | 'stopped' = 'created';
   let shutdownPromise: Promise<void> | null = null;
@@ -72,6 +79,10 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
   let activityTimer: NodeJS.Timeout | null = null;
   let unsubscribeConfig: (() => void) | null = null;
   let mcpBootstrapTask: Promise<void> | null = null;
+  // 装配期恢复失败时首帧还没画：文案先记下，由 start() 在首帧之后补发一次。
+  let startupRestoreFailure: string | null = null;
+  // 装配期是否真的恢复出历史：首帧形态由这份事实决定，不靠渲染层再从记录数推断。
+  let startupRestoredHistory = false;
   // bootstrap 是进程级事实，但每个标签各存一份状态：新标签必须补齐，否则它永远停在 `idle`。
   // 阶段只表达「是否已结束」，成败由 `bootstrapFailure` 单独表达——失败是独立的终态，
   // 不能退回 `initializing`，否则新标签会卡在初始化中，提交与模式切换全被拦住。
@@ -157,8 +168,33 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     ports: () => activeRuntime().input
   });
 
-  // 装配期只建第一个标签：此时只挂指针 owner 与焦点，首帧留给 start() 的 renderInitial。
-  activateTab(openTab());
+  // 装配期只建标签、只挂指针 owner 与焦点，首帧留给 start() 的 renderInitial。
+  restoreTabs();
+
+  /**
+   * 按落盘布局创建标签，最后只激活其中的活动标签。
+   *
+   * 装配期不写盘也不绘制；布局缺失、整份作废或没有任何可恢复条目时退回单标签，
+   * 与全新启动完全一致，不向用户报告错误。
+   */
+  function restoreTabs(): void {
+    const plan = createRestorePlan(tabLayoutStore.read(process.cwd()), {
+      cwd: process.cwd(),
+      isSessionAvailable: (cwd, sessionId) => tabLayoutStore.sessionExists(cwd, sessionId)
+    });
+
+    if (plan === null) {
+      activateTab(openTab());
+      return;
+    }
+
+    const ids = plan.entries.map((entry) => openTab(
+      entry.cwd,
+      entry.sessionId === null ? null : { sessionId: entry.sessionId, cwd: entry.cwd, title: entry.title }
+    ));
+
+    activateTab(ids[plan.activeIndex]);
+  }
 
   /**
    * 当前活动标签的运行时。
@@ -184,8 +220,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     return entry ? entry.runtime.appContext.getCurrentCwd() : process.cwd();
   }
 
-  /** 创建标签运行时并登记；调用方决定是否激活。 */
-  function openTab(cwd: string = inheritedCwd()): string {
+  /** 创建标签运行时并登记；调用方决定是否激活，恢复入口另外交来待载入会话。 */
+  function openTab(cwd: string = inheritedCwd(), pendingRestore: PendingTabRestore | null = null): string {
     const id = tabRegistry.add();
     const runtime = createSessionRuntime({
       autoUpdate,
@@ -211,7 +247,9 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
         const ui = createFullscreenUiComponents({
           output,
           painter,
-          shouldPaint: () => tabRegistry.activeId() === id,
+          // 装配期一律不画：恢复会话会触发授权 sidecar 等副作用回调重绘，
+          // 那些帧必须让位给 start() 的启动首帧，否则首帧之前就写了一次终端。
+          shouldPaint: () => lifecycle === 'running' && tabRegistry.activeId() === id,
           // 标签快照属于本外壳：视图与它的协调器每帧现取，会话状态里不留副本。
           tabFrame: createTabFrame
         }, ports);
@@ -248,6 +286,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     });
 
     applyBootstrapFacts(runtime);
+    if (pendingRestore !== null) tabRestore.register(id, pendingRestore);
+
     tabEntries.set(id, { id, releasePointerHandlers: null, runtime });
     return id;
   }
@@ -287,14 +327,48 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     tabRegistry.activate(id);
     entry.releasePointerHandlers = entry.runtime.attachPointerHandlers();
 
-    // 装配期只接线不绘制：首帧统一由 start() 的 renderInitial 负责。
+    // 待加载标签在激活这一刻才重放 journal；装配期同样执行，首帧才有历史可画。
+    const restored = ensureTabRestored(entry);
+
+    // 装配期只接线不绘制：首帧形态由 start() 按「是否恢复出历史」分派。
     if (lifecycle === 'created') {
+      if (restored) startupRestoredHistory = true;
+      return;
+    }
+
+    persistTabLayout();
+
+    // 刚载入的标签还没有任何已绘制的行缓冲：增量重绘只会画出一帧空白。
+    if (restored) {
+      entry.runtime.renderFullSnapshot();
       return;
     }
 
     // 后台期间终端宽度可能已经变化：激活后的第一帧必须按新宽度重建。
     entry.runtime.handleResize();
     entry.runtime.render();
+  }
+
+  /**
+   * 载入标签的待恢复会话；返回是否真的载入了会话。
+   *
+   * 载入失败时该标签降级为空白标签并给一条一次性提示：装配期首帧还没画，文案先记下，
+   * 由 `start()` 在首帧之后补发，避免提示落在上一帧的终端状态里。
+   */
+  function ensureTabRestored(entry: TabEntry): boolean {
+    const pending = tabRestore.take(entry.id);
+
+    if (pending === null) return false;
+
+    if (entry.runtime.restoreSession(pending.sessionId)) return true;
+
+    // 待加载内容已经作废：空白标签继续存在，提示按时机投递给本标签或留给首帧之后。
+    const text = describeRestoreFailure(pending, entry.runtime.appContext.transcriptContext.getSessionTitle());
+
+    if (lifecycle === 'created') startupRestoreFailure = text;
+    else entry.runtime.notifyNotice({ level: 'warning', text });
+
+    return false;
   }
 
   /** 关闭标签：先做会话侧收尾，再移除记录并处理焦点，最后一个标签换成空标签。 */
@@ -313,6 +387,7 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     entry.runtime.beginShutdown();
     entry.runtime.stopBackgroundTasks();
     tabEntries.delete(id);
+    tabRestore.forget(id);
     waitingTabs.delete(id);
     const removedIndex = tabRegistry.remove(id) ?? 0;
 
@@ -329,6 +404,7 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
       return;
     }
 
+    persistTabLayout();
     activeRuntime().render();
   }
 
@@ -348,23 +424,66 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
    */
   function projectTabItems(): TabBarItem[] {
     const entries = [...tabEntries.values()];
-    const emptyTotal = entries.filter((entry) => entry.runtime.appContext.transcriptContext.getRecordCount() === 0).length;
+    // 每帧对每个标签只读一次状态：标题占位与「是否空白」来自同一份投影。
+    const emptyFlags = entries.map(isEmptyTab);
+    const emptyTotal = emptyFlags.filter(Boolean).length;
 
     return entries.map((entry, index) => {
       const context = entry.runtime.appContext;
-      const empty = context.transcriptContext.getRecordCount() === 0;
+      const pending = tabRestore.get(entry.id);
 
       return {
         id: entry.id,
-        title: empty
-          ? (emptyTotal > 1 ? `新会话 ${index + 1}` : '新会话')
-          : context.transcriptContext.getSessionTitle(),
+        // 待加载标签用布局里的标题快照：没重放 journal 就没有会话标题，但标签栏不能因此说谎。
+        title: pending !== null
+          ? pending.title || context.transcriptContext.getSessionTitle()
+          : emptyFlags[index]
+            ? (emptyTotal > 1 ? `新会话 ${index + 1}` : '新会话')
+            : context.transcriptContext.getSessionTitle(),
         active: entry.id === tabRegistry.activeId(),
         running: context.turnContext.responding,
         unread: tabRegistry.get(entry.id)?.unread ?? false,
         waiting: entry.runtime.isWaitingForUser()
       };
     });
+  }
+
+  /** 空白标签：没有待载入会话，也没有任何记录；「新会话」占位只属于这一类。 */
+  function isEmptyTab(entry: TabEntry): boolean {
+    return tabRestore.get(entry.id) === null && entry.runtime.appContext.transcriptContext.getRecordCount() === 0;
+  }
+
+  /**
+   * 把当前标签集合落盘成布局。
+   *
+   * 结构变化（新建、关闭、切换）与退出收尾时各写一次：前者让异常终止最多丢最后一次调整，
+   * 后者收齐只有运行期才知道的事实——`/cd` 之后的目录、首次提交才产生的会话身份与已生成的标题。
+   * 装配期与恢复过程不写：那时标签集合还没定型，写出去只会得到半份布局。
+   */
+  function persistTabLayout(): void {
+    if (lifecycle === 'created') {
+      return;
+    }
+
+    const activeId = tabRegistry.activeId();
+    const entries: TabLayoutEntry[] = [];
+    let activeIndex = 0;
+
+    for (const entry of tabEntries.values()) {
+      if (entry.id === activeId) {
+        activeIndex = entries.length;
+      }
+
+      const context = entry.runtime.appContext;
+
+      entries.push(tabRestore.captureEntry(entry.id, {
+        cwd: context.getCurrentCwd(),
+        sessionId: context.transcriptContext.getCurrentSessionId(),
+        title: context.transcriptContext.getSessionTitle()
+      }));
+    }
+
+    tabLayoutStore.write({ cwd: process.cwd(), activeIndex, entries });
   }
 
   /** 本帧的标签栏与标签浮层投影；条带内容与浮层候选来自同一份标签投影。 */
@@ -416,6 +535,11 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
   /** 按会话身份找持有它的标签；后台任务终态与跨标签提示都靠它定位归属。 */
   function findTabBySession(sessionId: string): TabEntry | null {
     for (const entry of tabEntries.values()) {
+      // 待加载标签同样持有该会话：恢复入口据此只切焦点，删除入口据此拒绝删除。
+      if (tabRestore.get(entry.id)?.sessionId === sessionId) {
+        return entry;
+      }
+
       if (entry.runtime.appContext.transcriptContext.getCurrentSessionId() === sessionId) {
         return entry;
       }
@@ -517,6 +641,8 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
     lifecycle = 'stopped';
     const runtime = activeRuntime();
     observation.appExiting({ cwd: runtime.appContext.getCurrentCwd(), interactionMode: runtime.appContext.getInteractionMode() });
+    // 退出前的权威快照：此时每个标签的目录、会话身份与标题都是最终值。
+    persistTabLayout();
     // 标签侧收尾先执行：中断每个标签的本轮工作、停止模式专属持续动作。
     for (const entry of tabEntries.values()) {
       detachPointers(entry);
@@ -654,8 +780,15 @@ function createFullscreenApp(runAgent: RunAgent, mcpManager: McpManager, hooks: 
       scope: { cwd: activeRuntime().appContext.getCurrentCwd(), nodeVersion: activeRuntime().appContext.getNodeVersion(), pid: process.pid },
       terminalSize: terminal.getSize()
     });
-    activeRuntime().renderInitial();
+    // 首帧形态取自装配期的那次恢复：有历史就整屏重建，否则只画 banner。
+    if (startupRestoredHistory) activeRuntime().renderFullSnapshot();
+    else activeRuntime().renderInitial();
     initialRenderComplete = true;
+    // 恢复失败（journal 在计划之后消失）到此刻才说得出口：首帧已经落屏，提示才有地方显示。
+    if (startupRestoreFailure !== null) {
+      activeRuntime().notifyNotice({ level: 'warning', text: startupRestoreFailure });
+      startupRestoreFailure = null;
+    }
     activityTimer = setInterval(tickActivity, ACTIVITY_REDRAW_INTERVAL_MS);
     autoUpdate.start();
 

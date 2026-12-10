@@ -377,6 +377,7 @@ test('最小会话视图：适配器缺省的绘制入口不再由运行时兜�
           currentOwner: () => 'main',
           handleResize() {},
           render() { renders.push('render'); },
+          renderFullSnapshot() {},
           renderInitial() {},
           renderRecords() {},
           renderResizeRecovery() {},
