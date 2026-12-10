@@ -12,6 +12,7 @@ const TERMINAL = {
   cleanup() {},
   getSize: () => ({columns: 80, rows: 24}),
   requestCursorPosition: () => false,
+  writeSequence: () => false,
   setMouseTracking() {}
 };
 

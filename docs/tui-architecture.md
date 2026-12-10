@@ -264,7 +264,7 @@ direct skill invocation 的模型策略通过独立 typed 字段沿 `CommandStar
 | --- | --- |
 | `session` | 打开、更新、关闭当前 command session，并提供 active session 读取 |
 | `transcript` | 清空当前 transcript、加载或分叉 session、追加本地 record、列出可复制 records 和可恢复 session metadata |
-| `clipboard` | 把格式化后的命令结果写入系统剪贴板，并返回结构化成功或失败结果 |
+| `clipboard` | 把格式化后的命令结果写入剪贴板：先按平台 spawn `pbcopy` / `clip` / `wl-copy` / `xclip` / `xsel`，全部失败后改发 OSC 52 序列由宿主终端代写，因此经 SSH 或容器运行时仍可复制；结果仍是成功/失败两态 |
 | `model` | 为 `/model` 读取模型命令信息并持久化当前 session profile（同时清除旧 effort override）；为 `/effort` 保存当前 session effort，不改写用户级 LLM 配置 |
 | `config` | 为 `/config` 的常规、模型、工具 Tab 与常规内沙箱分组分别读取/保存草稿，基于 provider 草稿列出远端模型；工具页只保存主 Agent 禁用名单，下一轮生效；设置保存后按变化类型执行 footer redraw 或 destructive replay |
 | `skills` | 为 `/skills` 和 direct skill invocation 提供 skill 列表、enabled descriptors、启停/model override 状态保存和注入文本创建 |

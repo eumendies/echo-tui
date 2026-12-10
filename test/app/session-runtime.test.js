@@ -63,6 +63,7 @@ function createHarness(rootDir, overrides = {}) {
     cleanup() {},
     getSize: () => ({columns: 80, rows: 24}),
     requestCursorPosition: () => false,
+    writeSequence: () => false,
     setMouseTracking() {}
   };
   const transcriptStore = createTranscriptStore({rootDir: path.join(rootDir, 'sessions')});

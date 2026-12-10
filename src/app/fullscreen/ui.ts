@@ -184,7 +184,9 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
 
         // 复制结果是"刚才那一下"的反馈，不进入 transcript；成功与否都走瞬时通知。
         const sessionGeneration = appContext.transcriptContext.getSessionGeneration();
-        void writeClipboardText(text).then((result) => {
+        void writeClipboardText(text, {
+          writeSequence: ports.terminal.writeSequence
+        }).then((result) => {
           if (ports.isStopped() || appContext.transcriptContext.getSessionGeneration() !== sessionGeneration) return;
           ports.notify(result.ok
             ? {level: 'success', text: '已复制选区', detail: `${text.split('\n').length} 行已写入剪贴板。`}

@@ -16,6 +16,7 @@ import {createConfigCommandPorts} from './config-command-port';
 import {createCopyableRecords, createTranscriptCommandPort} from './transcript-command-ports';
 import {createWorkspaceCommandPort} from './workspace-command-port';
 import type {CommandHostApp} from '../../types/command';
+import type {TerminalController} from '../../types/app';
 import type {TransientNotice} from '../../types/notice';
 import type {UserConfigContext} from '../../config/user-config-context';
 import type {LifecycleHookDispatcher} from '../../types/hooks';
@@ -38,6 +39,7 @@ type CommandHostOptions = {
   render: () => void;
   renderResizeRecovery: () => void;
   usageStore: UsageStore;
+  terminal: TerminalController; // 终端输出通道；OSC 52 序列经它写出，非 TTY 时自然降级。
   userConfigContext: UserConfigContext;
   view: CommandViewPort; // 视图端口；与渲染读取的是同一份视图态。
   submitUserMessage: CommandHostApp['assistant']['submitUserMessage']; // 由组合根绑定到真实提交控制器。
@@ -81,7 +83,12 @@ function createCommandHost(options: CommandHostOptions): CommandHostApp {
     workspace: createWorkspaceCommandPort({appContext, repaint: renderResizeRecovery}),
     background: createBackgroundCommandPort(appContext),
     reference: createConversationReferenceCommandPort({appContext, render, usageStore, userConfigContext}),
-    clipboard: {writeText: writeClipboardText},
+    clipboard: {
+      // 写入口由终端层持有：命令不可用时改发 OSC 52，非 TTY 时终端层直接拒绝。
+      writeText: (text) => writeClipboardText(text, {
+        writeSequence: options.terminal.writeSequence
+      })
+    },
     model: modelPorts.model,
     config: configPorts,
     skills: createSkillsCommandPort({cwd, clearContextUsage: () => appContext.clearContextUsage()}),

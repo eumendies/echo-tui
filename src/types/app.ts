@@ -7,6 +7,7 @@ export type TerminalController = {
   getSize: () => {columns: number; rows: number};
   setMouseTracking: (mode: MouseTrackingMode) => void;
   requestCursorPosition: () => boolean;
+  writeSequence: (sequence: string) => boolean; // 写一条零宽序列（如 OSC 52）；非 TTY 或已清理时返回 false。
   cleanup: () => void;
 };
 

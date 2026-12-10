@@ -311,6 +311,7 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
     render: renderer.render,
     renderResizeRecovery: renderer.renderResizeRecovery,
     submitUserMessage: (input) => submissionController.submitCommandMessage(input),
+    terminal,
     usageStore: options.usageStore,
     userConfigContext,
     view: viewPort,

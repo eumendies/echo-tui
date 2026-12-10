@@ -125,6 +125,17 @@ export function setupTerminal(
       if (!input.isTTY || !output.isTTY || cleaned) return false;
       output.write(requestCursorPosition());
       return true;
+    },
+    /**
+     * 写一条零宽终端序列（OSC 52 等），返回是否真的写出。
+     *
+     * 只接受不改变光标与屏幕内容、不参与行宽计算的序列；非 TTY 输出（重定向、headless）
+     * 直接返回 false，避免把控制字节写进日志或管道。
+     */
+    writeSequence(sequence: string): boolean {
+      if (!output.isTTY || cleaned) return false;
+      output.write(sequence);
+      return true;
     }
   };
 }

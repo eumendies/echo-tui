@@ -7,7 +7,7 @@ const requireDist = (name) => require(path.join(process.cwd(), 'dist', name));
 Object.defineProperty(process.stdin, 'isTTY', {value: true, configurable: true});
 Object.defineProperty(process.stdout, 'isTTY', {value: true, configurable: true});
 requireDist('src/terminal/tty').setupTerminal = () => ({
-  cleanup() {}, getSize: () => ({columns: 60, rows: 12}), setMouseTracking() {}, requestCursorPosition: () => false
+  cleanup() {}, getSize: () => ({columns: 60, rows: 12}), setMouseTracking() {}, requestCursorPosition: () => false, writeSequence: () => false
 });
 
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
