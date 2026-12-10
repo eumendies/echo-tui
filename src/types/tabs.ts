@@ -42,4 +42,17 @@ export type TabOverlayRenderState =
 export type TabFrameRender = {
   tabBar: TabBarRenderState; // 首行条带内容。
   tabOverlay: TabOverlayRenderState | null; // 当前打开的标签浮层；没有时为 null。
+  preview?: TabPreviewSnapshot; // 悬停预览的已排版快照；只在悬停非活动标签时提供。
+};
+
+/**
+ * 标签悬停预览的快照。
+ *
+ * 行是**已渲染**的会话尾部（含主题 ANSI），与主窗口共用同一套投影；因此它与排版宽度绑定，
+ * 列宽变化后必须重排而不是缩放（排版宽度是外壳缓存键的一部分）。外壳只在悬停发生时算一次，
+ * 帧层只负责摆放。
+ */
+export type TabPreviewSnapshot = {
+  id: string; // 目标标签身份；帧层据此从标签栏区域里取锚点。
+  lines: string[]; // 会话尾部行，按屏幕顺序，不含流式尾部与 banner。
 };

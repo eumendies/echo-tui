@@ -166,7 +166,8 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
   /**
    * fullscreen 专属渲染态：鼠标开关、hover 身份与标签快照。
    *
-   * 三者都只有整帧后端读取：hover 由指针路由回填供自绘控件高亮，标签快照由外壳每帧现取，
+   * 三者都只有整帧后端读取：hover 由指针路由回填供自绘控件高亮，标签快照由外壳每帧现取
+   * （含悬停预览快照），
    * 因此它们既不属于共享投影，也不需要出现在 inline 的渲染状态里。
    */
   function fullscreenExtras(): Omit<FullscreenRenderState, keyof RenderState> {
@@ -177,7 +178,8 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
       mouseInteractionEnabled: appContext.isMouseInteractionEnabled(),
       ...(hoveredRegionId ? {hoveredRegionId} : {}),
       tabBar: tabFrame.tabBar,
-      ...(tabFrame.tabOverlay ? {tabOverlay: tabFrame.tabOverlay} : {})
+      ...(tabFrame.tabOverlay ? {tabOverlay: tabFrame.tabOverlay} : {}),
+      ...(tabFrame.preview ? {tabPreview: tabFrame.preview} : {})
     };
   }
 
