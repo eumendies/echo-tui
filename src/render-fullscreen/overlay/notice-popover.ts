@@ -22,6 +22,8 @@ export type NoticePopoverRender = {
 const MAX_CARD_WIDTH = 44;
 // 卡片至少要放得下竖条和几个正文字符，否则只能整块省略。
 const MIN_CARD_WIDTH = 8;
+// 正文右侧保留一列底色：卡片贴住终端右沿时，文字不直接顶到卡片边缘。
+const BODY_RIGHT_PADDING = 1;
 const MAX_TITLE_ROWS = 2;
 const MAX_DETAIL_ROWS = 3;
 
@@ -35,7 +37,7 @@ const LEVEL_COLOR: Record<NoticeLevel, keyof FooterTheme['colors']> = {
 /**
  * 生成通知卡片；没有可用会话窗口行或宽度不足时返回 null。
  * `columnStart` 由安全渲染宽度反推，保证卡片右边界与其它整行渲染对齐。
- * 标题与说明都从等级色竖条后的同一列开始，正文共享剩余宽度。
+ * 标题与说明都从等级色竖条后的同一列开始，共享扣掉右侧留白后的剩余宽度。
  */
 export function renderNoticePopover(options: {
   state: Pick<FullscreenRenderState, 'theme' | 'width'>; // 只读主题与终端宽度。
@@ -55,7 +57,7 @@ export function renderNoticePopover(options: {
   const color = LEVEL_COLOR[options.snapshot.level];
   const background = theme.colors.codeBackground;
   const bar = displayWidth(theme.focusBar) > 0 ? theme.focusBar : '▌';
-  const bodyWidth = cardWidth - displayWidth(bar) - 1;
+  const bodyWidth = cardWidth - displayWidth(bar) - 1 - BODY_RIGHT_PADDING;
 
   // 主题竖条异常宽时正文列会被挤成 0；此时宁可整块省略也不输出错行。
   if (bodyWidth < 1) {

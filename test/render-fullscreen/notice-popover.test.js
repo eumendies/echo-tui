@@ -170,33 +170,38 @@ test('narrow terminals shrink the card to the safe render width and wrap the tex
   assert.match(text, /复制选区失败/);
 });
 
-test('wrapped titles and details use the space after the rail without an icon column', () => {
+test('wrapped titles and details share the space after the rail and keep a blank column on the right', () => {
   const {overlay} = renderNoticePopover({
     state: createState({width: 11}),
     snapshot: {kind: 'notice', level: 'info', text: 'ABCDEFGH12345678', detail: 'abcdefgh12345678'},
     windowRows: 4
   });
 
+  // 正文列宽 = 10 - 竖条 1 - 空格 1 - 右侧留白 1；每行末列恒为底色，文字不贴卡片边缘。
   assert.deepEqual(overlay.lines.map(stripAnsi), [
-    '▌ ABCDEFGH',
-    '▌ 12345678',
-    '▌ abcdefgh',
-    '▌ 12345678'
+    '▌ ABCDEFG ',
+    '▌ H12345… ',
+    '▌ abcdefg ',
+    '▌ h12345… '
   ]);
   assert.equal(overlay.columnStart, 1);
-  for (const line of overlay.lines) assert.equal(displayWidth(line), safeRenderWidth(11));
+  for (const line of overlay.lines) {
+    assert.equal(displayWidth(line), safeRenderWidth(11));
+    assert.equal(stripAnsi(line).at(-1), ' ');
+  }
 });
 
 test('a wide custom rail reserves its display width before the title and detail', () => {
   const customTheme = createTuiTheme({footer: {focusBar: '界'}});
   const {overlay} = renderNoticePopover({
-    state: createState({width: 11, theme: customTheme}),
+    state: createState({width: 12, theme: customTheme}),
     snapshot: {kind: 'notice', level: 'warning', text: 'ABCDEFG', detail: '1234567'},
     windowRows: 2
   });
 
-  assert.deepEqual(overlay.lines.map(stripAnsi), ['界 ABCDEFG', '界 1234567']);
-  for (const line of overlay.lines) assert.equal(displayWidth(line), safeRenderWidth(11));
+  // 双列竖条与右侧留白都先于正文占用列宽：11 列卡片里正文只有 7 列。
+  assert.deepEqual(overlay.lines.map(stripAnsi), ['界 ABCDEFG ', '界 1234567 ']);
+  for (const line of overlay.lines) assert.equal(displayWidth(line), safeRenderWidth(12));
 });
 
 test('long text is truncated with an ellipsis instead of pushing the card wider', () => {
