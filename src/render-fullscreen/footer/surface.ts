@@ -16,6 +16,7 @@ import {renderPermissionSurface} from './choice-surface/permission';
 import {renderQuestionSurface} from './choice-surface/question';
 import {renderScrollBottomSlot, SCROLL_BOTTOM_REGION_KEY} from './scroll-bottom-slot';
 import {clampStatusSurfaceLines, renderFullscreenStatusSurface} from './status-surface';
+import type {HoverContext} from '../../render/footer/hover';
 
 import type {FooterLayout, FullscreenRenderState} from '../../types/render';
 
@@ -40,6 +41,12 @@ export function renderFullscreenFooterSurface(
   state: FullscreenRenderState,
   options: FullscreenFooterSurfaceOptions
 ): FullscreenFooterSurface {
+  // choice 的 tab 与面板列表行都按同一份 hover 身份判定高亮；归属身份与指针路由盖章时用的是同一个。
+  const hover: HoverContext = {
+    owner: state.footerInteractionId || null,
+    ...(state.hoveredRegionId ? {hoveredRegionId: state.hoveredRegionId} : {})
+  };
+
   if (state.commandSurface?.kind === 'choice' && state.commandSurface.variant === 'question-surface') {
     // 问题 surface 自己拥有完整 footer 预算和行坐标，因此不插入「回到底部」首行。
     return {
@@ -47,7 +54,8 @@ export function renderFullscreenFooterSurface(
         state.commandSurface,
         state.width || 80,
         options.footerBudget,
-        state.theme
+        state.theme,
+        hover
       ),
       droppedHeadRows: 0,
       allowOverlay: false
@@ -76,7 +84,8 @@ export function renderFullscreenFooterSurface(
         state.commandSurface,
         state.width || 80,
         options.footerBudget,
-        state.theme
+        state.theme,
+        hover
       ),
       droppedHeadRows: 0,
       allowOverlay: false
@@ -130,7 +139,9 @@ export function renderFullscreenFooterSurface(
     ? renderCommandSurface(state.commandSurface, state.width || 80, {
         maxLines: Math.max(1, inputRows),
         theme: state.theme,
-        view: state.commandView
+        view: state.commandView,
+        owner: hover.owner,
+        ...(hover.hoveredRegionId ? {hoveredRegionId: hover.hoveredRegionId} : {})
       })
     : renderFullscreenComposerSurface(state, inputRows, options.deemphasizeComposer);
   const headSlot = renderScrollBottomSlot(state.width, {

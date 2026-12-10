@@ -28,6 +28,7 @@ import {formatInlineInputViewport} from './inline-input';
 
 import type {SurfaceRow} from './row';
 import type {ChoiceCommandSurface} from '../../../types/command';
+import type {HoverContext} from '../../../render/footer/hover';
 import type {FooterClickCandidate, FooterLayout} from '../../../types/render';
 
 /**
@@ -37,7 +38,8 @@ export function renderQuestionSurface(
   commandSurface: ChoiceCommandSurface,
   width: number,
   maxRows: number,
-  tuiTheme: TuiTheme
+  tuiTheme: TuiTheme,
+  hover?: HoverContext
 ): FooterLayout {
   const frame = createChoiceSurfaceFrame(width, tuiTheme, maxRows);
   const {theme, safeWidth} = frame;
@@ -49,7 +51,7 @@ export function renderQuestionSurface(
   const surface = sanitizeChoiceSurface(commandSurface);
   // 顶部只留一行空白 padding；当前题由 tab strip 表达。
   const header: SurfaceRow[] = [{content: ''}];
-  const tabs = renderChoiceTabs(surface, frame.innerWidth, theme, frame.gutter);
+  const tabs = renderChoiceTabs(surface, frame.innerWidth, theme, frame.gutter, hover);
 
   const prompt = renderPrompt(surface, frame.innerWidth, theme);
   const allUnits = renderOptionUnits(surface, frame.innerWidth, theme, frame.gutter);

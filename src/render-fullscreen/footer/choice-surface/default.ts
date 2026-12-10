@@ -34,6 +34,7 @@ import {formatInlineInputViewport} from './inline-input';
 
 import type {SurfaceRow} from './row';
 import type {ChoiceCommandSurface, ChoiceCommandSurfaceOption} from '../../../types/command';
+import type {HoverContext} from '../../../render/footer/hover';
 import type {FooterClickCandidate, FooterLayout} from '../../../types/render';
 
 const DESCRIPTION_INDENT = '    ';
@@ -46,7 +47,8 @@ export function renderDefaultChoiceSurface(
   commandSurface: ChoiceCommandSurface,
   width: number,
   maxRows: number,
-  tuiTheme: TuiTheme
+  tuiTheme: TuiTheme,
+  hover?: HoverContext
 ): FooterLayout {
   const frame = createChoiceSurfaceFrame(width, tuiTheme, maxRows);
   const {theme, safeWidth, innerWidth} = frame;
@@ -57,7 +59,7 @@ export function renderDefaultChoiceSurface(
   }
 
   const surface = sanitizeChoiceSurface(commandSurface);
-  const tabs = renderChoiceTabs(surface, innerWidth, theme, frame.gutter);
+  const tabs = renderChoiceTabs(surface, innerWidth, theme, frame.gutter, hover);
   const bodyBudget = Math.max(1, frame.budget - 1);
   const units = surface.options.map((option, index) => createOptionUnit(surface, option, index, frame));
   const focusedUnitIndex = Math.max(0, units.findIndex((unit) => unit.optionIndex === surface.focusedIndex));

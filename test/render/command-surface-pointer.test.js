@@ -6,6 +6,7 @@ const {renderCopySurface} = require('../../src/render/footer/copy-surface/render
 const {renderDiffSurface} = require('../../src/render/footer/diff-surface/renderer');
 const {renderResumeSurface} = require('../../src/render/footer/resume-surface/renderer');
 const {displayWidth, stripAnsi} = require('../../src/render/layout');
+const {colorBackground, hoverSurfaceBackground, resolveFooterTheme} = require('../../src/render/colors');
 const {createPointerRegionKey} = require('../../src/render/pointer-frame');
 
 function createSessions(count) {
@@ -224,4 +225,45 @@ test('two-column empty and narrow detail-only panels have no executable list reg
   assert.deepEqual(resume.clickCandidates, []);
   assert.deepEqual(copy.clickCandidates, []);
   assert.deepEqual(diff.clickCandidates, []);
+});
+
+test('choice tabs declare highlight hover and tint only the hovered tab text', () => {
+  const surface = {
+    kind: 'choice',
+    title: 'Question 1/2',
+    message: '这次先交付什么范围？',
+    messageTitle: 'question',
+    optionsTitle: '答案',
+    options: [{label: 'A'}, {label: 'B'}],
+    focusedIndex: 0,
+    tabs: [{label: 'Q1', status: 'complete'}, {label: 'Q2'}, {label: '提交'}],
+    activeTabIndex: 0,
+    keymap: 'submit'
+  };
+  const owner = 'user-question';
+  const key = (index) => createPointerRegionKey({owner, kind: 'click', target: {kind: 'command', target: {kind: 'choice_tab', index}}});
+  const plain = renderCommandSurface(surface, 70, {maxLines: 20});
+  const hovered = renderCommandSurface(surface, 70, {
+    maxLines: 20,
+    owner,
+    hoveredRegionId: key(1)
+  });
+
+  // tab 只做视觉，选项沿用 select：两者的语义在同一张卡片里分开。
+  const tabHover = (layout) => (layout.clickCandidates || []).filter((region) => region.target.kind === 'choice_tab').map((region) => region.hover);
+  const optionHover = (layout) => (layout.clickCandidates || []).filter((region) => region.target.kind === 'choice_option').map((region) => region.hover);
+  assert.deepEqual(tabHover(plain), ['highlight', 'highlight', 'highlight']);
+  assert.equal(optionHover(plain).every((value) => value === undefined), true);
+
+  // 悬停不改变可见文本，只给被悬停的 tab 片段加底色。
+  const tabRow = (layout) => layout.lines.find((line) => stripAnsi(line).includes('Q1'));
+  assert.equal(stripAnsi(tabRow(hovered)), stripAnsi(tabRow(plain)));
+  const hoverPaint = colorBackground(hoverSurfaceBackground(resolveFooterTheme(undefined)), 'x');
+  const hoverBackground = hoverPaint.slice(0, hoverPaint.indexOf('x'));
+  assert.equal(tabRow(plain).includes(hoverBackground), false);
+  assert.equal(tabRow(hovered).split(hoverBackground).length - 1, 1);
+
+  // 悬停当前 tab 不叠加底色：强调色仍是唯一的活动标识。
+  const onActive = renderCommandSurface(surface, 70, {maxLines: 20, owner, hoveredRegionId: key(0)});
+  assert.equal(tabRow(onActive).includes(hoverBackground), false);
 });
