@@ -81,18 +81,27 @@ function selectDiffFile(session: CommandSession<DiffCommandData>, id: string, ho
     return;
   }
 
-  const focusChanged = host.view.focusPane('list');
-  const scrollChanged = host.view.resetContentScroll(session.surface);
+  host.view.focusPane('list');
+  host.view.resetContentScroll(session.surface);
+  updateDiffSession(session, host, {selectedId: id});
+}
 
-  if (data.selectedId !== id) {
-    updateDiffSession(session, host, {selectedId: id});
-    return;
+/**
+ * 列表逐项移动：键盘上下键与列表滚轮共用，选中即把详情回到顶部。
+ * 返回是否真的换了当前文件；边界上不重置详情偏移、不写 session。
+ */
+function moveListSelection(session: CommandSession<DiffCommandData>, direction: number, host: CommandHost): boolean {
+  const data = normalizeDiffData(session.data);
+  const currentIndex = resolveSelectionIndex(data.files, (file) => file.path, data.selectedId);
+  const nextIndex = Math.min(Math.max(0, currentIndex + direction), Math.max(0, data.files.length - 1));
+
+  if (nextIndex === currentIndex) {
+    return false;
   }
 
-  // 悬停当前文件只改视图态，必须显式重绘。
-  if (focusChanged || scrollChanged) {
-    host.ui.render();
-  }
+  host.view.resetContentScroll(session.surface);
+  updateDiffSession(session, host, {selectedId: data.files[nextIndex]?.path ?? data.selectedId});
+  return true;
 }
 
 class DiffCommandHandler implements CommandHandler<DiffCommandData> {
@@ -135,8 +144,6 @@ class DiffCommandHandler implements CommandHandler<DiffCommandData> {
       return;
     }
 
-    const data = normalizeDiffData(session.data);
-
     if (event.type === INPUT_EVENTS.TEXT && event.value === 'v') {
       if (host.view.toggleDiffView(session.surface)) {
         // 切换后继续按方向键就是滚动详情；与 demo 一致把焦点交给详情。
@@ -167,10 +174,7 @@ class DiffCommandHandler implements CommandHandler<DiffCommandData> {
     const direction = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
 
     if (host.view.focusedPane() === 'list') {
-      const currentIndex = resolveSelectionIndex(data.files, (file) => file.path, data.selectedId);
-      const nextIndex = Math.min(Math.max(0, currentIndex + direction), Math.max(0, data.files.length - 1));
-      host.view.resetContentScroll(session.surface);
-      updateDiffSession(session, host, {selectedId: data.files[nextIndex]?.path ?? data.selectedId});
+      moveListSelection(session, direction, host);
       return;
     }
 
@@ -179,18 +183,48 @@ class DiffCommandHandler implements CommandHandler<DiffCommandData> {
     }
   }
 
-  handlePointer(session: CommandSession<DiffCommandData>, target: FooterMouseTarget, _activate: boolean, host: CommandHost): void {
-    if (target.kind === 'command_diff_file' && session.surface.kind === 'diff') {
-      selectDiffFile(session, target.id, host);
+  /**
+   * 两级点击：未选中的文件行只切当前文件；已选中的文件行把焦点交给详情栏。
+   * 页面没有可"提交"的文件动作（Enter 是关闭），因此第二级落在焦点转移上。
+   */
+  handlePointer(session: CommandSession<DiffCommandData>, target: FooterMouseTarget, activate: boolean, host: CommandHost): void {
+    // hover 只做视觉（区域声明 highlight），这里只接收点击。
+    if (!activate || target.kind !== 'command_diff_file' || session.surface.kind !== 'diff') {
+      return;
     }
+
+    const data = normalizeDiffData(session.data);
+
+    if (!data.files.some((file) => file.path === target.id)) {
+      return;
+    }
+
+    // 命中当前文件：只转移焦点，不重选文件、也不把详情滚回顶部。
+    if (data.selectedId === target.id) {
+      if (host.view.focusPane('content')) {
+        host.ui.render();
+      }
+      return;
+    }
+
+    selectDiffFile(session, target.id, host);
   }
 
-  /** 仅右栏滚动当前文件详情；缩屏后的过期偏移和可见边界不抢焦点。 */
-  handleWheel(session: CommandSession<DiffCommandData>, _pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
+  /** 左侧列表列逐项移动当前文件；右栏只滚动详情且不抢选中项。 */
+  handleWheel(session: CommandSession<DiffCommandData>, pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
     if (session.surface.kind !== 'diff' || !session.data || session.data.files.length === 0) {
       return;
     }
     const step = direction === 'up' ? -1 : 1;
+
+    if (pane === 'list') {
+      // 边界上不切焦点、不重置详情偏移。
+      if (moveListSelection(session, step, host)) {
+        host.view.focusPane('list');
+      }
+      return;
+    }
+
     if (host.view.scrollContent(session.surface, step)) {
       host.view.focusPane('content');
       host.ui.render();

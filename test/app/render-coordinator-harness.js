@@ -60,6 +60,7 @@ function createCoordinatorHarness() {
       getPointerConsumer: () => ({id: 'pointer'}),
       getActiveModalSurface: () => modalActive ? {kind: 'info'} : null
     }),
+    getHoveredRegionId: () => hoveredRegionKey,
     getToolApproval: () => null,
     isStopped: () => stopped,
     observation: {

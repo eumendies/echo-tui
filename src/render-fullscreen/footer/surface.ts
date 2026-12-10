@@ -145,6 +145,7 @@ export function renderFullscreenFooterSurface(
     cursorRow: 1 + surface.cursorRow,
     cursorColumn: surface.cursorColumn,
     showCursor: surface.showCursor,
+    ...(surface.hover ? {hover: surface.hover} : {}),
     clickCandidates: offsetCandidates(surface.clickCandidates, 1),
     wheelCandidates: offsetCandidates(surface.wheelCandidates, 1),
     regions: [...(headSlot?.region ? [headSlot.region] : []), ...(offsetCandidates(surface.regions, 1) ?? [])]

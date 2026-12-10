@@ -272,19 +272,64 @@ test('FilePickerController mouse entry handling focuses entries, enters director
   assert.equal(picker.handlePointer({kind: 'composer', control: 'model'}, 'activate'), false);
   assert.equal(picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: ''}}, 'activate'), false);
   assert.equal(picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'missing'}}, 'activate'), false);
-  assert.equal(picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'README.md'}}, 'hover'), true);
-  assert.equal(picker.getView().entries.find((entry) => entry.path === picker.getView().selectedId).name, 'README.md');
+  // hover 只做视觉：路由不会为这些行派发 hover。
+  assert.equal(picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'README.md'}}, 'hover'), false);
   assert.equal(composerOps.getText(composer), '@');
 
+  // 第一次点击只切当前项。
+  picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'README.md'}}, 'activate');
+  assert.equal(picker.getView().entries.find((entry) => entry.path === picker.getView().selectedId).name, 'README.md');
+  assert.deepEqual(picker.getView().selectedPaths, []);
+  // 第二次点击才勾选。
   picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'README.md'}}, 'activate');
   assert.deepEqual(picker.getView().selectedPaths, ['README.md']);
   assert.equal(composerOps.getText(composer), '@');
   assert.deepEqual(composer.fileMentions, []);
 
+  // 目录同样两级：先选中，再进入。
+  picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'app'}}, 'activate');
+  assert.equal(picker.getView().currentDir, cwd);
   picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'app'}}, 'activate');
   assert.equal(picker.getView().currentDir, path.join(cwd, 'app'));
   assert.equal(composerOps.getText(composer), '@');
   assert.deepEqual(composer.fileMentions, []);
+});
+
+test('FilePickerController list wheel is inert at the list boundary', (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-file-picker-boundary-'));
+  t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
+  fs.writeFileSync(path.join(cwd, 'only.txt'), Array.from({length: 40}, (_, index) => `line ${index}`).join('\n'));
+  const composer = composerOps.createComposer('@');
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  picker.open(0);
+  assert.equal(picker.handleWheel({pane: 'secondary'}, 'down'), true);
+  const scroll = viewStore.scrollOf('content');
+  assert.ok(scroll > 0);
+
+  assert.equal(picker.handleWheel({pane: 'list'}, 'down'), false);
+  assert.equal(viewStore.focusedPane(), 'content', '边界不切焦点');
+  assert.equal(viewStore.scrollOf('content'), scroll, '边界不重置预览');
+  assert.equal(picker.getView().selectedId, 'only.txt');
+});
+
+test('FilePickerController list wheel moves the current entry without touching the selection set', (t) => {
+  const cwd = createProject();
+  t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
+  const composer = composerOps.createComposer('@');
+  const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
+  picker.open(0);
+
+  const first = picker.getView().entries[0].path;
+  picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: first}}, 'hover');
+  assert.equal(picker.getView().selectedId, first);
+
+  assert.equal(picker.handleWheel({pane: 'list'}, 'down'), true);
+  const moved = picker.getView().selectedId;
+  assert.notEqual(moved, first, '列表滚轮必须移动当前条目');
+  assert.deepEqual(picker.getView().selectedPaths, [], '滚轮不得改变已选路径');
+  assert.equal(viewStore.focusedPane(), 'list');
+  assert.equal(viewStore.scrollOf('content'), 0, '换条目后预览回到首行');
+  assert.equal(composerOps.getText(composer), '@');
 });
 
 test('FilePickerController confirms quoted Unicode paths and preserves existing references outside the query', (t) => {
@@ -340,7 +385,12 @@ test('FilePickerController confirms mouse-selected directory and quoted file as 
   const composer = composerOps.createComposer('@');
   const {picker, viewStore} = createPicker(composer, {columns: () => 80, cwd: () => cwd, onChange: () => {}});
   picker.open(0);
+  // 目录沿用 Space 勾选（当前项就是 app）。
   picker.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '});
+  assert.deepEqual(picker.getView().selectedPaths, ['app']);
+  // 文件走鼠标两级：第一次点击只选中，第二次才勾选。
+  picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'my note.md'}}, 'activate');
+  assert.deepEqual(picker.getView().selectedPaths, ['app']);
   picker.handlePointer({kind: 'command', target: {kind: 'file_picker_entry', id: 'my note.md'}}, 'activate');
   assert.deepEqual(picker.getView().selectedPaths, ['app', 'my note.md']);
   assert.deepEqual(composer.fileMentions, []);

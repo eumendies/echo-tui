@@ -86,7 +86,9 @@ export function renderFullscreenFrameLayout(state: FullscreenRenderState, option
       width: state.width || 80,
       rows: contentRows,
       theme: state.theme,
-      view: state.commandView
+      view: state.commandView,
+      owner: state.footerInteractionId || null,
+      ...(state.hoveredRegionId ? {hoveredRegionId: state.hoveredRegionId} : {})
     })
     : null;
 

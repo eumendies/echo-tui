@@ -77,13 +77,127 @@ export function resumePreviewRoleToken(role: string): 'accent' | 'success' | 'da
  * `single-line` 的 `width` 是整行宽度（含角色前缀），与面板右栏列宽一致；
  * `wrapped` 的 `width` 是正文可用宽度，页面渲染器需自行扣掉悬挂缩进。
  */
+/**
+ * 折行结果的单槽缓存：同一份内容与列宽在连续帧之间复用。
+ *
+ * 列表悬停、滚轮与键盘移动都会重绘整帧；没有缓存时每帧都要重折整篇预览
+ * （几百条记录可达数十毫秒），鼠标移动就会明显落后于指针。
+ * surface 每帧都是 `structuredClone`，数组引用不稳定，因此键必须是内容指纹：
+ * 模式、列宽、记录数、总字符数与逐字符哈希共同命中才算同一份内容，
+ * 长度相同但正文被改写的记录不会命中旧结果。
+ *
+ * 返回的数组可能被多帧共享，调用方只能读取与切片，不得原地修改。
+ */
+let cachedProjection: { key: string; rows: ResumePreviewRow[] } | null = null;
+
 export function projectResumePreviewRows(
   records: ResumeCommandSurfacePreviewRecord[],
   options: {width: number; mode: ResumePreviewMode}
 ): ResumePreviewRow[] {
-  return options.mode === 'wrapped'
-    ? projectWrappedRows(records, Math.max(1, options.width))
-    : projectSingleLineRows(records, Math.max(1, options.width));
+  const width = Math.max(1, options.width);
+  const key = createProjectionKey(records, options.mode, width);
+
+  if (cachedProjection?.key === key) {
+    return cachedProjection.rows;
+  }
+
+  const rows = projectRows(records, options.mode, width, Number.POSITIVE_INFINITY);
+  cachedProjection = {key, rows};
+  return rows;
+}
+
+/** 预览窗口：只折到可见范围末尾，并回报两侧是否还有未显示内容。 */
+export type ResumePreviewWindow = {
+  rows: ResumePreviewRow[]; // 已切到 [start, start + height) 的可见行；不足一屏表示已到底。
+  start: number; // 收敛后的窗口起点；过期偏移会退回到最后一屏。
+  hasPrevious: boolean; // 上方还有未显示行。
+  hasMore: boolean; // 下方还有未显示行。
+};
+
+/**
+ * 折出预览的可见窗口：只折到 `start + height + 1` 行就停。
+ *
+ * 多折的那一行专门用来判断「下面还有」：正好折满上限说明还有未显示行，折不满说明到底，
+ * 因此不需要知道总行数也能给出准确的溢出提示，并据此收敛过期偏移。
+ * 若全量投影已在缓存里（滚动上界先算过一遍），直接切片即可；否则才早停折行——
+ * 早停只省得掉尾部，靠近末尾的偏移仍要从头折到该处。
+ */
+export function projectResumePreviewWindow(
+  records: ResumeCommandSurfacePreviewRecord[],
+  options: {width: number; mode: ResumePreviewMode; start: number; height: number}
+): ResumePreviewWindow {
+  const width = Math.max(1, options.width);
+  const height = Math.max(1, Math.floor(options.height) || 1);
+  const requested = Math.max(0, Math.floor(options.start) || 0);
+
+  if (cachedProjection?.key === createProjectionKey(records, options.mode, width)) {
+    return sliceWindow(cachedProjection.rows, requested, height);
+  }
+
+  const limit = requested + height + 1;
+  const projection = projectRows(records, options.mode, width, limit);
+  // 折不满上限说明已经到底：这时投影长度就是真实总行数。
+  const exhausted = projection.length < limit;
+  const start = exhausted ? Math.min(requested, Math.max(0, projection.length - height)) : requested;
+
+  return {
+    rows: projection.slice(start, start + height),
+    start,
+    hasPrevious: start > 0,
+    hasMore: start + height < projection.length
+  };
+}
+
+/** 从已知总行数的全量投影里取一屏；过期偏移退回到最后一屏。 */
+function sliceWindow(rows: ResumePreviewRow[], requested: number, height: number): ResumePreviewWindow {
+  const start = Math.min(requested, Math.max(0, rows.length - height));
+
+  return {
+    rows: rows.slice(start, start + height),
+    start,
+    hasPrevious: start > 0,
+    hasMore: start + height < rows.length
+  };
+}
+
+/** 按模式折行；`limit` 用于早停，超出部分调用方不会显示。 */
+function projectRows(
+  records: ResumeCommandSurfacePreviewRecord[],
+  mode: ResumePreviewMode,
+  width: number,
+  limit: number
+): ResumePreviewRow[] {
+  return mode === 'wrapped'
+    ? projectWrappedRows(records, width, limit)
+    : projectSingleLineRows(records, width, limit);
+}
+
+/** 内容指纹：FNV-1a 覆盖 role 与正文，再拼上模式、列宽与条数。 */
+function createProjectionKey(records: ResumeCommandSurfacePreviewRecord[], mode: ResumePreviewMode, width: number): string {
+  let hash = 2166136261;
+  let chars = 0;
+
+  for (const record of records) {
+    const text = record.text || '';
+    chars += text.length;
+    hash = mixHash(hash, record.role);
+    hash = mixHash(hash, text);
+  }
+
+  return `${mode}|${width}|${records.length}|${chars}|${(hash >>> 0).toString(36)}`;
+}
+
+/** 逐字符混合；每条记录之间再混一次分隔值，避免相邻记录边界被拼成同一串。 */
+function mixHash(hash: number, value: string): number {
+  let next = hash;
+
+  for (let index = 0; index < value.length; index += 1) {
+    next ^= value.charCodeAt(index);
+    next = Math.imul(next, 16777619);
+  }
+
+  next ^= 0x1f;
+  return Math.imul(next, 16777619);
 }
 
 /** 预览可滚动到的最大偏移：行数减去一屏行数，不做额外估算。 */
@@ -108,10 +222,14 @@ export function resumePageBodyHeight(rows: number, hasNotice = false): number {
 }
 
 /** 面板口径：每条记录压成单行并跳过空正文，与既有右栏输出逐字节一致。 */
-function projectSingleLineRows(records: ResumeCommandSurfacePreviewRecord[], width: number): ResumePreviewRow[] {
+function projectSingleLineRows(records: ResumeCommandSurfacePreviewRecord[], width: number, limit: number): ResumePreviewRow[] {
   const rows: ResumePreviewRow[] = [];
 
   for (const record of records) {
+    if (rows.length >= limit) {
+      break;
+    }
+
     const role = formatResumePreviewRole(record.role);
     const label = clampPlainText(role, Math.max(1, width - 2));
     const prefixWidth = displayWidth(`${label} `);
@@ -128,10 +246,14 @@ function projectSingleLineRows(records: ResumeCommandSurfacePreviewRecord[], wid
 }
 
 /** 页面口径：角色行 + 折行正文，记录之间插入一个空行。 */
-function projectWrappedRows(records: ResumeCommandSurfacePreviewRecord[], width: number): ResumePreviewRow[] {
+function projectWrappedRows(records: ResumeCommandSurfacePreviewRecord[], width: number, limit: number): ResumePreviewRow[] {
   const rows: ResumePreviewRow[] = [];
 
   for (const record of records) {
+    if (rows.length >= limit) {
+      break;
+    }
+
     const lines = wrapTextToWidth(stripAnsi(record.text || ''), width).filter((line) => line !== '');
 
     if (lines.length === 0) {
@@ -142,10 +264,19 @@ function projectWrappedRows(records: ResumeCommandSurfacePreviewRecord[], width:
       rows.push({kind: 'blank'});
     }
 
+    if (rows.length >= limit) {
+      break;
+    }
+
     const role = formatResumePreviewRole(record.role);
     const label = clampPlainText(role, width);
     rows.push({kind: 'role', role, label});
+
     for (const line of lines) {
+      if (rows.length >= limit) {
+        break;
+      }
+
       rows.push({kind: 'text', role, label, text: line});
     }
   }

@@ -296,6 +296,125 @@ test('PointerRouter repaints when hover leaves a highlight region for a select r
   assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:2');
 });
 
+test('PointerRouter re-hits the pointer after the list moves under it', () => {
+  const {registry, router} = createHarness();
+  const dispatched = [];
+  registry.register({id: 'session-1', handlePointer(target, phase) { dispatched.push(`${phase}:${target.target.index}`); }});
+
+  // 两行列表：屏幕第 6 行（footer 第 1 行）是选项 5。
+  router.update(frame({
+    footerTopRow: 5,
+    regions: [
+      commandRegion('session-1', 4, {rowStart: 0, rowEnd: 0, hover: 'highlight'}),
+      commandRegion('session-1', 5, {rowStart: 1, rowEnd: 1, hover: 'highlight'})
+    ]
+  }));
+  router.handleEvent(mouse('move', 6, 4, 'none'));
+  assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:5');
+
+  // 列表整体上移：指针没动，但指针下的行换成了选项 6。
+  router.update(frame({
+    version: 2,
+    footerTopRow: 5,
+    regions: [
+      commandRegion('session-1', 5, {rowStart: 0, rowEnd: 0, hover: 'highlight'}),
+      commandRegion('session-1', 6, {rowStart: 1, rowEnd: 1, hover: 'highlight'})
+    ]
+  }));
+
+  assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:6', '高亮必须跟随坐标而不是旧实体');
+  assert.deepEqual(dispatched, [], '帧更新时的重定位不派发处理器');
+});
+
+test('a select region that appears under a still pointer still dispatches on the next real move', () => {
+  const {registry, router} = createHarness();
+  const phases = [];
+  registry.register({id: 'session-1', handlePointer(target, phase) { phases.push(phase); }});
+  registry.register({id: 'viewport', handleWheel() {}});
+
+  // 指针停在空白处：这一帧只有轮询区域，没有可 hover 的控件。
+  router.update(frame({footerTopRow: 5, regions: [viewportWheelRegion({rowStart: 1, rowEnd: 3})]}));
+  router.handleEvent(mouse('move', 10, 4, 'none'));
+  assert.deepEqual(phases, []);
+  assert.equal(router.hoveredRegionKey(), null);
+
+  // 用户在键盘上打开面板：同一坐标下出现了 select 区域，但指针没有再动。
+  router.update(frame({
+    version: 2,
+    footerTopRow: 5,
+    regions: [viewportWheelRegion({rowStart: 1, rowEnd: 3}), commandRegion('session-1', 2, {rowStart: 5, rowEnd: 5})]
+  }));
+  assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:2');
+  assert.deepEqual(phases, [], '帧更新只重定位，不替用户做选择');
+
+  // 指针在该行内移动仍然要补派发：预置的身份不能被去重吞掉。
+  router.handleEvent(mouse('move', 10, 6, 'none'));
+  assert.deepEqual(phases, ['hover']);
+});
+
+test('PointerRouter restores highlight after an inline recalibration', () => {
+  const {registry, router} = createHarness();
+  const dispatched = [];
+  registry.register({id: 'session-1', handlePointer(target, phase) { dispatched.push(phase); }});
+  const regions = [commandRegion('session-1', 2, {rowStart: 2, rowEnd: 2, hover: 'highlight'})];
+
+  router.update(frame({regions}));
+  router.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 11, column: 1});
+  router.handleEvent(mouse('move', 10, 4, 'none'));
+  assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:2');
+
+  // footer 高度变化：校准失效，这一帧的命中按空集合处理。
+  router.update(frame({version: 2, regions}));
+  assert.equal(router.hoveredRegionKey(), null);
+
+  // 重新校准成功后要按同一坐标恢复高亮，而不是等下一次鼠标移动。
+  router.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 11, column: 1});
+  assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:2');
+  assert.deepEqual(dispatched, []);
+});
+
+test('wheel keeps the hover band without a clear-and-restore repaint', () => {
+  const {calls, registry, router} = createHarness();
+  registry.register({
+    id: 'session-1',
+    handlePointer() {},
+    handleWheel(target, direction) { calls.push(`wheel:${direction}`); }
+  });
+  const highlight = commandRegion('session-1', 2, {rowStart: 1, rowEnd: 1, columnStart: 1, columnEnd: 40, hover: 'highlight'});
+  const wheelRegion = footerWheelRegion('session-1', {rowStart: 1, rowEnd: 3});
+
+  router.update(frame({footerTopRow: 5, regions: [highlight, wheelRegion]}));
+  router.handleEvent(mouse('move', 6, 20, 'none'));
+  calls.length = 0;
+
+  router.handleEvent(wheel('down', 6, 20));
+
+  // 指针没动，视觉身份也没变：不应先清高亮再恢复。
+  assert.deepEqual(calls, ['wheel:down']);
+  assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:2');
+});
+
+test('reopening tracking does not reuse the pointer from before it was closed', () => {
+  const {registry, router} = createHarness();
+  registry.register({id: 'session-1', handlePointer() {}});
+  const regions = [commandRegion('session-1', 2, {rowStart: 1, rowEnd: 1, hover: 'highlight'})];
+
+  router.update(frame({footerTopRow: 5, regions}));
+  router.handleEvent(mouse('move', 6, 4, 'none'));
+  assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:2');
+
+  // 交互区域全部消失：追踪关闭，期间鼠标可能已经移开。
+  router.update(frame({version: 2, footerTopRow: 5, regions: []}));
+  assert.equal(router.hoveredRegionKey(), null);
+
+  // 重新打开时不能凭旧坐标凭空点亮一行。
+  router.update(frame({version: 3, footerTopRow: 5, regions}));
+  assert.equal(router.hoveredRegionKey(), null);
+
+  router.handleEvent(mouse('move', 6, 4, 'none'));
+  assert.equal(router.hoveredRegionKey(), 'session-1:command:choice_option:2');
+});
+
 test('PointerRouter dispatches the scroll-bottom activation and leaves hover to a repaint', () => {
   const {calls, registry, router} = createHarness();
   registry.register({id: 'composer', handlePointer(target, phase) { calls.push(`${phase}:${target.control}`); }});

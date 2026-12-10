@@ -23,6 +23,7 @@ import { clampPlainText, formatSelectOptionText, padVisibleText } from './text';
 import { constrainLayoutTail, createSelectedWindowRows } from './window';
 import { surfaceScrollDomain } from './surface-metrics';
 import { surfaceHint } from './surface-hints';
+import type { HoverContext } from './hover';
 import type {
   CommandSurface,
   ConfirmCommandSurface,
@@ -37,6 +38,8 @@ type CommandSurfaceRenderOptions = {
   maxLines?: number;
   theme?: TuiTheme;
   view?: SurfaceViewSnapshot; // 当前 command session 的视图态；缺省为初始态。
+  owner?: string | null; // command 区域的归属身份；可选中列表行据此判定 hover。
+  hoveredRegionId?: string; // 当前帧被悬停的区域身份；列表行据此加高亮。
 };
 
 /**
@@ -50,6 +53,11 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
     scroll: Math.max(0, Math.floor(Number(options.view?.scroll[domain]) || 0)),
     diffView: options.view?.diffView
   };
+  // 可选中列表行的 hover 判定与底色在面板渲染器里完成；其余 surface 不读取该上下文。
+  const hover: HoverContext = {
+    owner: options.owner ?? null,
+    ...(options.hoveredRegionId ? {hoveredRegionId: options.hoveredRegionId} : {})
+  };
 
   if (commandSurface.kind === 'info') {
     return renderInfoSurface(commandSurface, width, options.maxLines, theme);
@@ -60,7 +68,7 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
   }
 
   if (commandSurface.kind === 'resume') {
-    return constrainLayoutTail(renderResumeSurface(commandSurface, width, options.maxLines, theme, view), options.maxLines);
+    return constrainLayoutTail(renderResumeSurface(commandSurface, width, options.maxLines, theme, view, hover), options.maxLines);
   }
 
   if (commandSurface.kind === 'skills') {
@@ -137,15 +145,15 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
   }
 
   if (commandSurface.kind === 'copy') {
-    return renderCopySurface(commandSurface, width, options.maxLines, options.theme, view);
+    return renderCopySurface(commandSurface, width, options.maxLines, options.theme, view, hover);
   }
 
   if (commandSurface.kind === 'file_picker') {
-    return renderFilePickerSurface(commandSurface, width, options.maxLines, options.theme, view);
+    return renderFilePickerSurface(commandSurface, width, options.maxLines, options.theme, view, hover);
   }
 
   if (commandSurface.kind === 'diff') {
-    return renderDiffSurface(commandSurface, width, options.maxLines, theme, view);
+    return renderDiffSurface(commandSurface, width, options.maxLines, theme, view, hover);
   }
 
   if (commandSurface.kind === 'btw') {

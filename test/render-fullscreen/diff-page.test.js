@@ -244,7 +244,8 @@ test('narrow terminals keep the focused pane only', () => {
   assert.match(listText, /文件/);
   assert.equal(listText.includes('│'), false);
   assert.doesNotMatch(listText, /@@ moveViewport/);
-  assert.deepEqual(list.wheelCandidates, []);
+  // 单栏只看列表：只有列表列可滚，宽屏的详情区域不发布。
+  assert.deepEqual(list.wheelCandidates.map(({pane}) => pane), ['list']);
 
   const detail = render(createSurface(), {width: 70, rows: 18, view: {focusedPane: 'content', scroll: {}, diffView: 'unified'}});
   const detailText = detail.lines.map(stripAnsi).join('\n');
@@ -252,7 +253,7 @@ test('narrow terminals keep the focused pane only', () => {
   assert.match(detailText, /差异/);
   assert.match(detailText, /@@ moveViewport/);
   assert.doesNotMatch(detailText, /M viewport\.ts/);
-  assert.equal(detail.wheelCandidates.length, 1);
+  assert.deepEqual(detail.wheelCandidates.map(({pane}) => pane), ['secondary']);
   assert.doesNotMatch(detailText, /v 视图/);
 });
 
@@ -265,7 +266,7 @@ test('notice takes one row above the bottom rule and shrinks both panes', () => 
   assert.match(stripAnsi(layout.lines[noticeRow]), /非 Git 工作区/);
   assert.match(stripAnsi(layout.lines[rowRuleBottom(26)]), /^ {3}─+$/);
   assert.equal(layout.clickCandidates.every((region) => region.rowEnd < noticeRow), true);
-  assert.equal(layout.wheelCandidates[0].rowEnd, rowBodyBottom(26) - 1);
+  assert.equal(layout.wheelCandidates.find(({pane}) => pane === 'secondary').rowEnd, rowBodyBottom(26) - 1);
 });
 
 test('renamed files show the old path in the detail meta row', () => {

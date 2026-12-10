@@ -15,6 +15,7 @@ import { clampPlainText, padVisibleText } from '../../render/footer/text';
 import { createSelectedWindowRows } from '../../render/footer/window';
 import { displayWidth, safeRenderWidth } from '../../render/layout';
 import { resolveSelectionIndex } from '../../types/command';
+import { isRowHovered, paintHoverRow } from '../../render/footer/hover';
 import {
   createPageLayout,
   pageAlignRow,
@@ -33,7 +34,7 @@ import {
 } from './page';
 
 import type { CopyCommandSurface, CopySurfaceMessage, SurfacePane } from '../../types/command';
-import type { FooterClickCandidate, FooterLayout } from '../../types/render';
+import type { FooterClickCandidate, FooterLayout, FooterWheelCandidate } from '../../types/render';
 import type { PageSurfaceRenderOptions } from './page';
 
 const ROW_SUMMARY = 2; // 汇总行：已选择数量与可复制消息总数。
@@ -79,7 +80,7 @@ export function renderCopyPage(surface: CopyCommandSurface, options: PageSurface
   const listColumnWidth = split ? leftWidth : contentWidth;
   const previewColumnWidth = split ? rightWidth : contentWidth;
   const list = split || focus === 'list'
-    ? renderListPane(messages, selectedIndex, checked, {width: listColumnWidth, height: listHeight, focused: focus === 'list'}, theme)
+    ? renderListPane(messages, selectedIndex, checked, {width: listColumnWidth, height: listHeight, focused: focus === 'list'}, theme, options)
     : null;
   const preview = split || focus === 'content'
     ? renderPreviewPane(messages[selectedIndex], selectedIndex, checked, {
@@ -133,6 +134,29 @@ export function renderCopyPage(surface: CopyCommandSurface, options: PageSurface
     });
   }
 
+  const wheelCandidates: FooterWheelCandidate[] = [];
+
+  // 列表列整体可滚：滚轮逐项移动当前消息，与键盘上下键同一条路径。
+  if (list && messages.length > 0) {
+    wheelCandidates.push({
+      pane: 'list',
+      rowStart: ROW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: margin + 1,
+      columnEnd: margin + listColumnWidth
+    });
+  }
+
+  if (preview) {
+    wheelCandidates.push({
+      pane: 'secondary',
+      rowStart: ROW_PREVIEW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: split ? margin + leftWidth + 4 : margin + 1,
+      columnEnd: margin + (split ? leftWidth + 3 + rightWidth : contentWidth)
+    });
+  }
+
   return createPageLayout(lines, {
     // 只发布可见消息行；溢出提示与空态说明不对应任何消息。
     clickCandidates: list ? list.rows.flatMap((_row, offset): FooterClickCandidate[] => {
@@ -140,6 +164,7 @@ export function renderCopyPage(surface: CopyCommandSurface, options: PageSurface
 
       return entry
         ? [{
+          // 未选中的消息行点击只切换当前消息；勾选仍要求点在同一行上第二次。
           target: {kind: 'command_copy_message', id: entry.id},
           rowStart: ROW_BODY + offset,
           rowEnd: ROW_BODY + offset,
@@ -148,14 +173,7 @@ export function renderCopyPage(surface: CopyCommandSurface, options: PageSurface
         }]
         : [];
     }) : [],
-    // 单栏列表态没有可见预览，不发布滚轮区域。
-    wheelCandidates: preview ? [{
-      pane: 'secondary',
-      rowStart: ROW_PREVIEW_BODY,
-      rowEnd: bodyBottom,
-      columnStart: split ? margin + leftWidth + 4 : margin + 1,
-      columnEnd: margin + (split ? leftWidth + 3 + rightWidth : contentWidth)
-    }] : []
+    wheelCandidates
   });
 }
 
@@ -192,7 +210,8 @@ function renderListPane(
   selectedIndex: number,
   checked: Set<string>,
   options: {width: number; height: number; focused: boolean},
-  theme: FooterTheme
+  theme: FooterTheme,
+  page: PageSurfaceRenderOptions
 ): ListPane {
   if (messages.length === 0) {
     return {rows: [tokenText(theme, 'muted', clampPlainText('暂无可复制消息', options.width))], entries: [null]};
@@ -201,7 +220,11 @@ function renderListPane(
   const window = createSelectedWindowRows(messages, selectedIndex, options.height);
   const rows = window.map((row) => row.kind === 'more'
     ? ansi.dim(clampPlainText(`${row.direction === 'up' ? '↑' : '↓'} ${row.count} 更多`, options.width))
-    : renderListRow(row.item, row.index, selectedIndex, checked, options, theme));
+    : renderListRow(row.item, row.index, selectedIndex, checked, {
+      width: options.width,
+      focused: options.focused,
+      hovered: isRowHovered(page, {kind: 'command_copy_message', id: row.item.id})
+    }, theme));
   const entries = window.map((row) => row.kind === 'more' ? null : row.item);
 
   return {rows, entries};
@@ -217,7 +240,7 @@ function renderListRow(
   index: number,
   selectedIndex: number,
   checked: Set<string>,
-  options: {width: number; focused: boolean},
+  options: {width: number; focused: boolean; hovered: boolean},
   theme: FooterTheme
 ): string {
   const current = index === selectedIndex;
@@ -229,7 +252,9 @@ function renderListRow(
     + tokenText(theme, current ? 'accentStrong' : 'text', current ? ansi.bold(label) : label);
 
   if (!current) {
-    return `  ${content}`;
+    const row = `  ${content}`;
+    // 悬停只铺一档底色；当前消息行的焦点配色优先。
+    return options.hovered ? paintHoverRow(theme, row, options.width) : row;
   }
 
   const bar = renderFocusBar(theme);

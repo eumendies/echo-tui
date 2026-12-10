@@ -62,6 +62,7 @@ function renderView(controller, base) {
     },
     btwConversation: {isActive: () => false},
     getActiveInputResolver: () => ({getSurface: () => base.commandSurface}),
+    getHoveredRegionId: () => null,
     getToolApproval: () => null,
     renderer: {syncMainTranscript() {}},
     subagentView: controller,

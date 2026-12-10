@@ -207,25 +207,88 @@ test('changing the date refreshes the models and resets the model window', () =>
   assert.deepEqual(harness.calls.modelUsageQueries.at(-1), {fromDay: '2026-06-19', toDay: '2026-06-19'});
 });
 
-test('clicking a visible date row selects it and moves the active pane', () => {
+test('clicking a visible date row selects it without drilling', () => {
   const dailyUsage = Array.from({length: 20}, (_value, index) => createDay(index + 1));
   const harness = createHarness({dailyUsage, modelUsage: [createModel(0)]});
   harness.start();
   const session = harness.session();
 
-  harness.handler.handlePointer(session, {kind: 'command_usage_day', id: '2026-06-05'}, false, harness.host);
+  // hover 只做视觉：点击未选中日期只切选中与模型栏。
+  harness.handler.handlePointer(session, {kind: 'command_usage_day', id: '2026-06-05'}, true, harness.host);
   assert.equal(harness.session().surface.selectedIndex, 4);
   assert.equal(harness.session().surface.view, 'daily');
 
-  harness.handler.handlePointer(harness.session(), {kind: 'command_usage_day', id: '2026-06-06'}, true, harness.host);
-  assert.equal(harness.session().surface.selectedIndex, 5);
+  // 再点同一行才下钻。
+  harness.handler.handlePointer(harness.session(), {kind: 'command_usage_day', id: '2026-06-05'}, true, harness.host);
+  assert.equal(harness.session().surface.selectedIndex, 4);
   assert.equal(harness.session().surface.view, 'dayModels');
 
   // 失效命中（账本已无该日）不改动选择，也不重绘。
   const updates = harness.calls.updates;
-  harness.handler.handlePointer(harness.session(), {kind: 'command_usage_day', id: '2026-05-01'}, false, harness.host);
-  assert.equal(harness.session().surface.selectedIndex, 5);
+  harness.handler.handlePointer(harness.session(), {kind: 'command_usage_day', id: '2026-05-01'}, true, harness.host);
+  assert.equal(harness.session().surface.selectedIndex, 4);
   assert.equal(harness.calls.updates, updates);
+});
+
+test('page clicks select the date first and drill only on the same row', () => {
+  const dailyUsage = Array.from({length: 20}, (_value, index) => createDay(index + 1));
+  const harness = createHarness({dailyUsage, modelUsage: [createModel(0)]});
+  harness.start();
+  const session = harness.session();
+  assert.equal(session.surface.selectedIndex, 19);
+
+  // 一级点击：选中另一天并刷新模型栏，视图留在日期列表。
+  harness.handler.handlePointer(session, {kind: 'command_usage_day', id: '2026-06-05'}, true, harness.host);
+  assert.equal(harness.session().surface.selectedIndex, 4);
+  assert.equal(harness.session().surface.view, 'daily');
+
+  // 二级点击：同一行再点，下钻到当日模型。
+  harness.handler.handlePointer(harness.session(), {kind: 'command_usage_day', id: '2026-06-05'}, true, harness.host);
+  assert.equal(harness.session().surface.view, 'dayModels');
+  assert.equal(harness.session().surface.selectedIndex, 4);
+
+  // 再次点击同一行：收起回日期视图。
+  harness.handler.handlePointer(harness.session(), {kind: 'command_usage_day', id: '2026-06-05'}, true, harness.host);
+  assert.equal(harness.session().surface.view, 'daily');
+  assert.equal(harness.session().surface.selectedIndex, 4);
+});
+
+test('the date column wheel moves the selected day and refreshes its models', () => {
+  const dailyUsage = Array.from({length: 20}, (_value, index) => createDay(index + 1));
+  const harness = createHarness({dailyUsage, modelUsage: [createModel(0)]});
+  harness.start();
+
+  // 先进入模型栏，确认列表滚轮会把活动栏带回日期视图而不下钻。
+  harness.press({type: INPUT_EVENTS.SUBMIT});
+  assert.equal(harness.session().surface.view, 'dayModels');
+
+  harness.handler.handleWheel(harness.session(), 'list', 'up', harness.host);
+  const session = harness.session();
+  assert.equal(session.surface.selectedIndex, 18);
+  assert.equal(session.surface.view, 'daily');
+  assert.equal(session.surface.modelOffset, 0);
+  assert.deepEqual(harness.calls.modelUsageQueries.at(-1), {fromDay: '2026-06-19', toDay: '2026-06-19'});
+});
+
+test('the date column wheel is inert at the ledger boundary', () => {
+  const dailyUsage = Array.from({length: 3}, (_value, index) => createDay(index + 1));
+  const harness = createHarness({dailyUsage, modelUsage: [createModel(0)]});
+  harness.start();
+
+  // 向上滚到最早一天（每次移动都回到日期视图）。
+  harness.handler.handleWheel(harness.session(), 'list', 'up', harness.host);
+  harness.handler.handleWheel(harness.session(), 'list', 'up', harness.host);
+  assert.equal(harness.session().surface.selectedIndex, 0);
+  assert.equal(harness.session().surface.view, 'daily');
+
+  // 下钻后再越过边界：不得切回日期视图，也不得写 session。
+  harness.press({type: INPUT_EVENTS.SUBMIT});
+  assert.equal(harness.session().surface.view, 'dayModels');
+  const atBoundary = harness.session().data;
+
+  harness.handler.handleWheel(harness.session(), 'list', 'up', harness.host);
+  assert.equal(harness.session().surface.view, 'dayModels', '边界不切视图');
+  assert.strictEqual(harness.session().data, atBoundary, '边界不写 session');
 });
 
 test('the wheel scrolls the model pane and takes the active pane with it', () => {

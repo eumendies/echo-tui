@@ -170,7 +170,10 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
       canHandlePointer: () => options.command.hasPointerHandler(),
       handlePointer: (target, phase) => target.kind === 'command' ? options.command.handlePointer(target.target, phase === 'activate') : undefined,
       canHandleWheel: () => options.command.hasWheelHandler(),
-      handleWheel: (target, direction) => target.pane === 'secondary' ? options.command.handleWheel(target.pane, direction) : undefined
+      // 只有两侧的列表栏位属于 command 语义；会话窗口与浮层由各自后端处理。
+      handleWheel: (target, direction) => target.pane === 'secondary' || target.pane === 'list'
+        ? options.command.handleWheel(target.pane, direction)
+        : undefined
     },
     {
       id: 'reference-preparation',

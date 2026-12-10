@@ -41,6 +41,9 @@ class PointerRouter {
   private calibrationTimeout: NodeJS.Timeout | null = null;
   private hoveredKey: string | null = null;
   private hoveredSemantics: PointerRegionHover | null = null;
+  // 当前 hover 身份是否已真正派发过；跨帧重定位记下的身份不算，需等指针移动补派发。
+  private hoveredDispatched = false;
+  private lastPointer: {row: number; column: number} | null = null;
   private drag: PointerDragCapture | null = null;
   private disposed = false;
 
@@ -91,9 +94,8 @@ class PointerRouter {
       this.calibration = null;
     }
 
-    if (this.hoveredKey !== null && !frameHasRegionKey(frame, this.hoveredKey)) {
-      this.clearHover();
-    }
+    // 列表行会随选中项平移：只认元素身份会让高亮跟着实体走，因此按最后一次坐标重新命中。
+    this.refreshHoverFromPointer();
 
     if (!this.calibration) {
       this.requestCalibration();
@@ -130,6 +132,7 @@ class PointerRouter {
     }
 
     if (event.type === INPUT_EVENTS.MOUSE_WHEEL) {
+      this.lastPointer = {row: event.row, column: event.column};
       // 鼠标报告不带来源帧：只要当前帧存在就按当前帧区域命中，footer 坐标另需匹配校准。
       const frame = this.frame;
       if (!frame) {
@@ -194,6 +197,8 @@ class PointerRouter {
       return true;
     }
 
+    this.lastPointer = {row: event.row, column: event.column};
+
     // 屏幕绝对区域直接使用终端坐标；footer 区域需要与当前帧匹配的校准。
     const region = this.findRegion(frame.regions, 'click', 'screen', event.row, event.column)
       || this.findRegion(frame.regions, 'click', 'footer', this.footerRowOf(frame, event.row), event.column);
@@ -205,7 +210,8 @@ class PointerRouter {
 
     const key = createPointerRegionKey(region);
     if (event.phase === 'move') {
-      if (key === this.hoveredKey) {
+      // 只有上一次真实派发过同一区域才算重复；帧更新预先记下的身份仍需补派发一次。
+      if (key === this.hoveredKey && this.hoveredDispatched) {
         return true;
       }
       this.setHover(region, key, true);
@@ -255,6 +261,8 @@ class PointerRouter {
     }
 
     this.calibration = {version: frame.version, footerTopRow};
+    // 校准恢复后按同一坐标重新命中：footer 高度变化曾让命中失效，鼠标不动时高亮不能一直缺席。
+    this.refreshHoverFromPointer();
   }
 
   /** 串行请求一次有界 CPR；已有在途查询时等待其回复或超时，防止旧回复错配新帧。 */
@@ -295,6 +303,8 @@ class PointerRouter {
     const changed = key !== this.hoveredKey;
     this.hoveredKey = key;
     this.hoveredSemantics = semantics;
+    // 只有真正派发过 hover 的身份才允许被后续移动去重；跨帧重定位只记住位置。
+    this.hoveredDispatched = dispatch && semantics === 'select';
 
     if (dispatch && semantics === 'select') {
       this.routePointer(region, 'hover');
@@ -312,9 +322,38 @@ class PointerRouter {
     const wasHighlight = this.hoveredSemantics === 'highlight';
     this.hoveredKey = null;
     this.hoveredSemantics = null;
+    this.hoveredDispatched = false;
     if (wasHighlight) {
       this.requestRender?.();
     }
+  }
+
+  /**
+   * 按最后一次鼠标坐标在新帧上重新命中，只更新高亮身份、不派发处理器。
+   *
+   * 元素身份跨帧稳定但位置会变（列表随选中项平移），因此高亮必须跟随坐标而不是实体；
+   * 滚轮清掉 hover 后也能在下一帧按指针位置恢复。
+   * 这里记下的身份不带「已派发」标记：select 区域真正的 hover 仍要等指针移动时补派发，
+   * 否则新帧里凭空出现的控件会被当成已经选中过。
+   */
+  private refreshHoverFromPointer(): void {
+    const frame = this.frame;
+    const pointer = this.lastPointer;
+
+    if (!frame || !pointer) {
+      this.clearHover();
+      return;
+    }
+
+    const region = this.findRegion(frame.regions, 'click', 'screen', pointer.row, pointer.column)
+      || this.findRegion(frame.regions, 'click', 'footer', this.footerRowOf(frame, pointer.row), pointer.column);
+
+    if (!region) {
+      this.clearHover();
+      return;
+    }
+
+    this.setHover(region, createPointerRegionKey(region), false);
   }
 
   /** 派发点击或 hover；异步结果不阻塞终端协议输入，失败也不影响后续事件。 */
@@ -327,14 +366,13 @@ class PointerRouter {
     settleAsync(handler.handlePointer(region.target, phase));
   }
 
-  /** 派发滚轮；离开列表后重置 hover，返回原 surface 时仍可重新聚焦。 */
+  /** 派发滚轮；不清 hover——指针没动，视觉高亮应由新帧按同一坐标重新命中决定。 */
   private routeWheel(region: Extract<PointerRegion, {kind: 'wheel'}>, direction: MouseWheelDirection): void {
     const handler = this.registry.resolve(region.owner);
     if (!handler?.handleWheel) {
       return;
     }
 
-    this.clearHover();
     settleAsync(handler.handleWheel(region.target, direction));
   }
 
@@ -413,12 +451,16 @@ class PointerRouter {
     return hasWheel ? 'buttons' : 'off';
   }
 
-  /** 清空当前帧、校准与 hover 状态；调用方在关闭交互时同时取消在途 CPR。 */
+  /**
+   * 清空当前帧、校准、hover 与指针坐标；关闭交互期间指针可能已经移开，
+   * 保留旧坐标会让重新开启后的第一帧命中到用户实际并不在的位置。
+   */
   private clearCurrentFrame(): void {
     this.frame = null;
     this.calibration = null;
     this.hoveredKey = null;
     this.hoveredSemantics = null;
+    this.lastPointer = null;
   }
 
   /** 结束当前在途 CPR 并释放 timer；仅 shutdown 或回复/超时结算调用。 */
@@ -439,10 +481,6 @@ class PointerRouter {
       this.calibrationTimeout = null;
     }
   }
-}
-
-function frameHasRegionKey(frame: PointerFrame, key: string): boolean {
-  return frame.regions.some((region) => createPointerRegionKey(region) === key);
 }
 
 /** 判断发起选区拖拽的 owner 是否仍由当前帧发布，而不是只看同名处理器是否注册。 */

@@ -7,6 +7,7 @@ import {createSelectedWindowRows, normalizeLineLimit} from './window';
 import {renderStyledLine} from '../markdown/styled-line';
 import {highlightCodeBlock} from '../markdown/syntax-highlight';
 import {surfaceHint} from './surface-hints';
+import {isRowHovered, paintHoverRow, type HoverContext} from './hover';
 import {calculatePageColumns} from './page-columns';
 import {resolveSelectionIndex} from '../../types/command';
 
@@ -32,7 +33,8 @@ function renderFilePickerSurface(
   width: number,
   maxLines = Number.POSITIVE_INFINITY,
   tuiTheme: TuiTheme = DEFAULT_TUI_THEME,
-  view: SurfaceContentView = {focusedPane: 'list', scroll: 0}
+  view: SurfaceContentView = {focusedPane: 'list', scroll: 0},
+  hover?: HoverContext
 ): FooterLayout {
   const theme = resolveFooterTheme(tuiTheme);
   const safeWidth = Math.max(1, safeRenderWidth(width));
@@ -61,17 +63,25 @@ function renderFilePickerSurface(
     renderLine(renderPathLine(surface, innerWidth, theme), boxWidth, theme),
     ...(surface.query ? [renderLine(renderQueryLine(surface, innerWidth, theme), boxWidth, theme)] : []),
     renderDivider(leftWidth, rightWidth, theme),
-    ...bodyRows.slice(0, bodyHeight).map((row, visualIndex) => renderBodyLine(surface, row.entry, row.more, previewRows[visualIndex] || '', leftWidth, rightWidth, visualIndex === previewFocusIndex, theme, view.focusedPane)),
+    ...bodyRows.slice(0, bodyHeight).map((row, visualIndex) => renderBodyLine(
+      surface,
+      row.entry,
+      row.more,
+      previewRows[visualIndex] || '',
+      leftWidth,
+      rightWidth,
+      visualIndex === previewFocusIndex,
+      row.entry !== null && isRowHovered(hover, {kind: 'file_picker_entry', id: row.entry.path}),
+      theme,
+      view.focusedPane
+    )),
     renderDivider(leftWidth, rightWidth, theme),
     renderLine(ansi.dim(clampPlainText(surface.notice || surfaceHint(surface), innerWidth)), boxWidth, theme),
     renderBottom(boxWidth, theme)
   ];
   const bodyStart = 3 + queryLineCount;
   const clickCandidates: FooterClickCandidate[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
-    target: {
-      kind: 'file_picker_entry' as const,
-      id: row.entry.path
-    },
+    target: {kind: 'file_picker_entry' as const, id: row.entry.path},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
     // body 行左栏从外框和内侧空格后的第 3 列开始；preview 和中间分隔线不能命中 entry。
@@ -85,10 +95,12 @@ function renderFilePickerSurface(
     cursorColumn: 0,
     showCursor: false,
     clickCandidates,
-    // 仅右侧预览主体可滚动；左侧条目继续只响应 hover/点击与键盘导航。
+    // 左栏逐项移动当前条目，右栏只滚预览主体。
     wheelCandidates: [
+      ...(surface.entries.length > 0 ? [{ pane: 'list' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: 3, columnEnd: 2 + leftWidth}] : []),
       { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: 6 + leftWidth, columnEnd: 5 + leftWidth + rightWidth}
-    ].filter((region) => region.columnEnd <= safeWidth)
+    ].filter((region) => region.columnEnd <= safeWidth),
+    hover: 'highlight'
   };
 }
 
@@ -281,12 +293,13 @@ function getPreviewFocusIndex(previewLines: string[], height: number): number {
   return Math.min(previewLines.length > 2 ? 3 : 0, Math.max(0, height - 1));
 }
 
-function renderBodyLine(surface: FilePickerCommandSurface, entry: FilePickerSurfaceEntry | null, more: string, preview: string, leftWidth: number, rightWidth: number, previewActive: boolean, theme: FooterTheme, focusedPane: SurfacePane): string {
+function renderBodyLine(surface: FilePickerCommandSurface, entry: FilePickerSurfaceEntry | null, more: string, preview: string, leftWidth: number, rightWidth: number, previewActive: boolean, hovered: boolean, theme: FooterTheme, focusedPane: SurfacePane): string {
   const active = entry !== null && entry.path === surface.selectedId;
   const left = more ? ansi.dim(more) : entry ? renderEntry(entry, active, theme) : '';
+  const plainLeft = fitCell(`  ${left}`, leftWidth);
   const focusedLeft = active && focusedPane === 'list'
     ? `${renderFocusBar(theme)}${activeBackground(theme, fitCell(` ${left}`, leftWidth - 1))}`
-    : fitCell(`  ${left}`, leftWidth);
+    : hovered && !active ? paintHoverRow(theme, plainLeft, leftWidth) : plainLeft;
   const right = focusedPane !== 'list' && previewActive
     ? activeBackground(theme, fitCell(preview, rightWidth))
     : fitCell(preview, rightWidth);

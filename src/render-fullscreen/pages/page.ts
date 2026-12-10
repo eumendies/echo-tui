@@ -21,6 +21,8 @@ export type PageSurfaceRenderOptions = {
   rows: number; // 终端行数，页面恒占满。
   theme: TuiTheme; // 完整主题，渲染器自行解析 footer 部分。
   view: SurfaceContentView; // 当前焦点区域与内容偏移。
+  owner?: string | null; // 页面指针区域的归属身份；缺省表示本帧不产出可交互区域，也就不会有 hover。
+  hoveredRegionId?: string; // 当前帧被悬停的区域身份；列表行据此加高亮。
 };
 
 export const ROW_TITLE = 0; // 页面标题行；页面首行即标题。
@@ -93,6 +95,8 @@ export function createPageLayout(lines: string[], extra: Omit<FooterLayout, 'lin
     cursorRow: Math.max(0, lines.length - 1),
     cursorColumn: 0,
     showCursor: false,
+    // 页面列表行的 hover 只做视觉：选中项与预览由点击改变。
+    hover: 'highlight',
     ...extra
   };
 }

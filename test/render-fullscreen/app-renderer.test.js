@@ -331,7 +331,8 @@ test('notice pointer identity changes with the instance even when its geometry i
 
   instance = 2;
   router.update(renderer.render(state));
-  assert.equal(router.hoveredRegionKey(), null);
+  // 高亮按最后一次坐标重新命中：同一位置的新实例直接接管身份。
+  assert.equal(router.hoveredRegionKey(), 'custom-notice:notice:2');
   router.handleEvent(mouse);
   assert.equal(router.hoveredRegionKey(), 'custom-notice:notice:2');
   router.handleEvent({...mouse, phase: 'down', button: 'left'});

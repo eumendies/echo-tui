@@ -142,7 +142,8 @@ test('narrow terminals keep the focused pane only', () => {
   assert.match(listText, /会话消息/);
   assert.equal(listText.includes('│'), false);
   assert.equal(listText.includes('原文预览'), false);
-  assert.deepEqual(list.wheelCandidates, []);
+  // 单栏只看列表：只有列表列可滚，宽屏的右栏区域不发布。
+  assert.deepEqual(list.wheelCandidates.map(({pane}) => pane), ['list']);
 
   const preview = render(createSurface(), {width: 56, rows: 18, view: {focusedPane: 'content', scroll: {}}});
   const previewText = preview.lines.map(stripAnsi).join('\n');
@@ -151,7 +152,7 @@ test('narrow terminals keep the focused pane only', () => {
   assert.match(previewText, /## 全屏复制面板/);
   assert.equal(previewText.includes('会话消息'), false);
   assert.match(previewText, /←\/Tab 列表/);
-  assert.equal(preview.wheelCandidates.length, 1);
+  assert.deepEqual(preview.wheelCandidates.map(({pane}) => pane), ['secondary']);
 });
 
 test('the body height, the slice and the scroll bound come from the same derivation', () => {
@@ -197,12 +198,17 @@ test('one visible message row publishes one click target inside the list column'
     assert.match(stripAnsi(layout.lines[region.rowStart]), /(User|Assistant)/);
   }
 
-  const [wheel] = layout.wheelCandidates;
+  // 两栏各有一条滚轮区域：左栏逐项移动消息，右栏只滚动原文。
+  assert.deepEqual(layout.wheelCandidates.map(({pane}) => pane), ['list', 'secondary']);
+  const wheel = layout.wheelCandidates.find(({pane}) => pane === 'secondary');
+  const listWheel = layout.wheelCandidates.find(({pane}) => pane === 'list');
   assert.equal(wheel.pane, 'secondary');
   assert.equal(wheel.rowStart, ROW_PREVIEW_BODY);
   assert.equal(wheel.rowEnd, rowBodyBottom(26));
   assert.ok(wheel.columnStart > columns.margin + columns.leftWidth);
   assert.ok(wheel.columnEnd <= safeRenderWidth(100));
+  assert.equal(listWheel.rowStart, ROW_BODY);
+  assert.ok(listWheel.columnEnd < wheel.columnStart);
 
   const empty = render(createSurface({messages: [], selectedId: '', selectedIds: []}));
   assert.deepEqual(empty.clickCandidates, []);
@@ -218,7 +224,7 @@ test('notice takes one row above the bottom rule and shrinks both panes', () => 
   assert.match(stripAnsi(layout.lines[noticeRow]), /请先选择至少一条消息/);
   assert.match(stripAnsi(layout.lines[rowRuleBottom(26)]), /^ {3}─+$/);
   assert.equal(layout.clickCandidates.every((region) => region.rowEnd < noticeRow), true);
-  assert.equal(layout.wheelCandidates[0].rowEnd, rowBodyBottom(26) - 1);
+  assert.equal(layout.wheelCandidates.find(({pane}) => pane === 'secondary').rowEnd, rowBodyBottom(26) - 1);
 });
 
 test('tiny terminals degrade to a single resize hint', () => {

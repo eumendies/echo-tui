@@ -11,6 +11,7 @@ import {activeBackground, renderFocusBar, tokenText, type FooterTheme} from '../
 import {clampPlainText, padVisibleText} from '../text';
 import {createSelectedWindowRows} from '../window';
 import {surfaceHint} from '../surface-hints';
+import {isRowHovered, paintHoverRow, type HoverContext} from '../hover';
 import {calculateDiffPanelDetailMaxScroll, createDiffPanelMetrics} from './projection';
 
 import type {DiffCommandSurface, DiffViewMode, SurfaceContentView} from '../../../types/command';
@@ -27,10 +28,10 @@ type FileListRow =
 /**
  * 渲染 `/diff` 查看面板；左侧文件列表，右侧当前文件 diff 详情。
  */
-function renderDiffSurface(surface: DiffCommandSurface, width: number, maxLines = Number.POSITIVE_INFINITY, theme: FooterTheme = DEFAULT_TUI_THEME.footer, view: SurfaceContentView = {focusedPane: 'list', scroll: 0}): FooterLayout {
+function renderDiffSurface(surface: DiffCommandSurface, width: number, maxLines = Number.POSITIVE_INFINITY, theme: FooterTheme = DEFAULT_TUI_THEME.footer, view: SurfaceContentView = {focusedPane: 'list', scroll: 0}, hover?: HoverContext): FooterLayout {
   const metrics = createDiffPanelMetrics(surface, width, maxLines, theme, view.diffView);
   const detailWindow = createDetailWindow(metrics.detailRows, view.scroll, metrics.bodyHeight, metrics.detailWidth);
-  const listRows = metrics.listWidth > 0 ? createFileListRows(surface, metrics.selectedIndex, metrics.listWidth, metrics.bodyHeight, theme, view.focusedPane === 'list') : [];
+  const listRows = metrics.listWidth > 0 ? createFileListRows(surface, metrics.selectedIndex, metrics.listWidth, metrics.bodyHeight, theme, view.focusedPane === 'list', hover) : [];
   const leftPrefix = `${frame('│', theme)} `;
   const hintWidth = Math.max(1, metrics.boxWidth - 4 - 1);
   const hint = surfaceHint(surface, {diffViewSwitch: metrics.canSwitch, width: hintWidth});
@@ -49,6 +50,7 @@ function renderDiffSurface(surface: DiffCommandSurface, width: number, maxLines 
   lines.push(renderBottom(metrics.boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
   const clickCandidates: FooterClickCandidate[] = listRows.flatMap((row, visualIndex) => row.kind === 'file' ? [{
+    // 未选中的文件行点击只切换当前文件；焦点转移仍要求点在同一行上第二次。
     target: {kind: 'command_diff_file' as const, id: row.file.path},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
@@ -62,10 +64,12 @@ function renderDiffSurface(surface: DiffCommandSurface, width: number, maxLines 
     cursorColumn: 0,
     showCursor: false,
     clickCandidates,
-    // 窄屏无左栏时，详情从主体首列开始；左侧列表始终不接收滚轮。
+    // 左栏逐项移动当前文件；窄屏无左栏时详情从主体首列开始。
     wheelCandidates: [
+      ...(metrics.listWidth > 0 && surface.files.length > 0 ? [{pane: 'list' as const, rowStart: bodyStart, rowEnd: bodyStart + metrics.bodyHeight - 1, columnStart: leftColumnStart, columnEnd: leftColumnStart + metrics.listWidth - 1}] : []),
       { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + metrics.bodyHeight - 1, columnStart: leftColumnStart + (metrics.listWidth > 0 ? metrics.listWidth + 3 : 0), columnEnd: leftColumnStart + (metrics.listWidth > 0 ? metrics.listWidth + 3 : 0) + metrics.detailWidth - 1}
-    ].filter((region) => region.columnEnd <= safeRenderWidth(width))
+    ].filter((region) => region.columnEnd <= safeRenderWidth(width)),
+    hover: 'highlight'
   };
 }
 
@@ -102,7 +106,7 @@ function renderSummary(surface: DiffCommandSurface, selectedIndex: number, width
   return `${left}${' '.repeat(gap)}${right}`;
 }
 
-function createFileListRows(surface: DiffCommandSurface, selectedIndex: number, width: number, height: number, theme: FooterTheme, listFocused: boolean): FileListRow[] {
+function createFileListRows(surface: DiffCommandSurface, selectedIndex: number, width: number, height: number, theme: FooterTheme, listFocused: boolean, hover?: HoverContext): FileListRow[] {
   const rows = createSelectedWindowRows(surface.files, selectedIndex, height);
 
   return rows.map((row) => {
@@ -114,12 +118,12 @@ function createFileListRows(surface: DiffCommandSurface, selectedIndex: number, 
       kind: 'file',
       file: row.item,
       index: row.index,
-      line: renderFileRow(row.item, row.index === selectedIndex, listFocused, width, theme)
+      line: renderFileRow(row.item, row.index === selectedIndex, listFocused, width, theme, isRowHovered(hover, {kind: 'command_diff_file', id: row.item.path}))
     };
   });
 }
 
-function renderFileRow(file: DiffFile, selected: boolean, focused: boolean, width: number, theme: FooterTheme): string {
+function renderFileRow(file: DiffFile, selected: boolean, focused: boolean, width: number, theme: FooterTheme, hovered: boolean): string {
   const stats = `${tokenText(theme, 'success', `+${file.added}`)} ${tokenText(theme, 'danger', `-${file.removed}`)}`;
   const statsWidth = displayWidth(`+${file.added} -${file.removed}`);
   const nameWidth = Math.max(1, width - statsWidth - 3);
@@ -130,7 +134,9 @@ function renderFileRow(file: DiffFile, selected: boolean, focused: boolean, widt
     return `${renderFocusBar(theme)}${activeBackground(theme, fitCell(` ${row}`, width - 1))}`;
   }
 
-  return fitCell(`  ${row}`, width);
+  const line = fitCell(`  ${row}`, width);
+  // 悬停只铺一档底色；当前文件行（无论焦点在哪一栏）都保留选中样式。
+  return hovered && !selected ? paintHoverRow(theme, line, width) : line;
 }
 
 function createDetailWindow(rows: DetailRow[], scroll: number | undefined, height: number, width: number): string[] {

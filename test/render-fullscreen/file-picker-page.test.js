@@ -194,12 +194,12 @@ test('an empty directory explains itself in the list and skips the notice row', 
   assert.equal(pageSurfaceBodyHeight(surface, 20), 20 - 13);
 });
 
-test('narrow terminals keep a single column and drop the preview wheel region', () => {
+test('narrow terminals keep a single column and publish only its own wheel region', () => {
   const list = render(createSurface(), {width: 56, rows: 18});
   const listText = list.lines.map(stripAnsi).join('\n');
   assert.match(listText, /文件/);
   assert.equal(listText.includes('│'), false);
-  assert.deepEqual(list.wheelCandidates, []);
+  assert.deepEqual(list.wheelCandidates.map(({pane}) => pane), ['list']);
   assert.ok(list.clickCandidates.length > 0);
 
   const preview = render(createSurface(), {width: 56, rows: 18, view: {focusedPane: 'content', scroll: {}}});
@@ -207,7 +207,7 @@ test('narrow terminals keep a single column and drop the preview wheel region', 
   assert.match(previewText, /预览/);
   assert.match(previewText, /1 export function render0/);
   assert.equal(previewText.includes('○ footer/'), false);
-  assert.equal(preview.wheelCandidates.length, 1);
+  assert.deepEqual(preview.wheelCandidates.map(({pane}) => pane), ['secondary']);
 });
 
 test('tiny terminals degrade to a single resize hint', () => {
@@ -242,11 +242,14 @@ test('one visible entry publishes one click target inside the list column', () =
     assert.ok(stripAnsi(layout.lines[candidate.rowStart]).includes(nameOf.get(candidate.target.id)));
   }
 
-  const [wheel] = layout.wheelCandidates;
+  const wheel = layout.wheelCandidates.find(({pane}) => pane === 'secondary');
+  const listWheel = layout.wheelCandidates.find(({pane}) => pane === 'list');
   assert.equal(wheel.pane, 'secondary');
   assert.equal(wheel.rowStart, 10);
   assert.ok(wheel.columnStart > margin + leftWidth);
   assert.ok(wheel.columnEnd <= safeRenderWidth(100));
+  assert.equal(listWheel.rowStart, 7);
+  assert.ok(listWheel.columnEnd < wheel.columnStart);
 });
 
 test('the body height and the slice come from the same derivation', () => {

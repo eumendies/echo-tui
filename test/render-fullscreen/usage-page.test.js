@@ -229,16 +229,19 @@ test('one visible day row publishes one click target inside the list column', ()
     assert.ok(stripAnsi(layout.lines[candidate.rowStart]).includes(label));
   }
 
-  const [wheel] = layout.wheelCandidates;
+  // 日期栏逐天移动选中，模型栏只移动窗口。
+  assert.deepEqual(layout.wheelCandidates.map(({pane}) => pane), ['list', 'secondary']);
+  const wheel = layout.wheelCandidates.find(({pane}) => pane === 'secondary');
   assert.equal(wheel.pane, 'secondary');
   assert.equal(wheel.rowStart, ROW_BODY);
   assert.ok(wheel.columnStart > margin + leftWidth);
   assert.ok(wheel.columnEnd <= safeRenderWidth(100));
+  assert.equal(layout.wheelCandidates.find(({pane}) => pane === 'list').rowStart, ROW_BODY);
 });
 
-test('the list-only narrow layout publishes no wheel region', () => {
-  assert.deepEqual(render(createSurface(), {width: 56, rows: 20}).wheelCandidates, []);
-  assert.equal(render(createSurface({view: 'dayModels'}), {width: 56, rows: 20}).wheelCandidates.length, 1);
+test('the list-only narrow layout publishes only the visible pane wheel region', () => {
+  assert.deepEqual(render(createSurface(), {width: 56, rows: 20}).wheelCandidates.map(({pane}) => pane), ['list']);
+  assert.deepEqual(render(createSurface({view: 'dayModels'}), {width: 56, rows: 20}).wheelCandidates.map(({pane}) => pane), ['secondary']);
 });
 
 test('long provider/model identities stay inside the page width', () => {

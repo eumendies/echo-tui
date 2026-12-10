@@ -170,8 +170,8 @@ async function calibrate() {
   await wheel('secondary', 'down');
   const rightScroll = frames.at(-1).previewScroll;
   const rightFocus = frames.at(-1).focus;
-  const listRegion = frames.at(-1).clickCandidates[0];
-  await app.handleChunk(`\x1b[<65;${listRegion.columnStart};${listRegion.rowStart + 1}M`);
+  const listRegion = frames.at(-1).wheelCandidates.find((candidate) => candidate.pane === 'list');
+  await app.handleChunk(`\x1b[<64;${listRegion.columnStart};${listRegion.rowStart + 1}M`);
   const selectedAfterListWheel = frames.at(-1).selectedId;
   const focusAfterListWheel = frames.at(-1).focus;
   const scrollAfterListWheel = frames.at(-1).previewScroll;

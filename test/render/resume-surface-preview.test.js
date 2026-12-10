@@ -59,6 +59,31 @@ test('maxScroll is rows minus the visible height, never negative', () => {
   assert.equal(calculateResumePreviewMaxScroll(3, 0), 2);
 });
 
+test('projection reuses the last result but never serves stale content', () => {
+  const records = [{role: 'user', text: 'hello'}, {role: 'assistant', text: 'world'}];
+  const first = projectResumePreviewRows(records, {width: 40, mode: 'single-line'});
+
+  // 内容相同（数组是新的拷贝）时复用同一份投影。
+  const same = projectResumePreviewRows(
+    [{role: 'user', text: 'hello'}, {role: 'assistant', text: 'world'}],
+    {width: 40, mode: 'single-line'}
+  );
+  assert.deepEqual(same, first);
+
+  // 同条数、同长度但正文不同：指纹失效，不能返回上一份内容。
+  const changed = projectResumePreviewRows(
+    [{role: 'user', text: 'hallo'}, {role: 'assistant', text: 'world'}],
+    {width: 40, mode: 'single-line'}
+  );
+  assert.equal(changed[0].text.startsWith('hallo'), true);
+
+  // 列宽与投影模式变化同样重新投影。
+  const narrow = projectResumePreviewRows(records, {width: 12, mode: 'single-line'});
+  assert.notDeepEqual(narrow, first);
+  const wrapped = projectResumePreviewRows(records, {width: 40, mode: 'wrapped'});
+  assert.equal(wrapped[0].kind, 'role');
+});
+
 test('roles keep the shared short labels', () => {
   assert.equal(formatResumePreviewRole('assistant'), 'ASSISTANT');
   assert.equal(formatResumePreviewRole('tool_result'), 'RESULT');

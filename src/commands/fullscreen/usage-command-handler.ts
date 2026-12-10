@@ -217,7 +217,8 @@ export class FullscreenUsageCommandHandler implements CommandHandler {
 
   /** 点击日期行把活动栏切回日期列表；直接激活时沿用「下钻当日模型」语义。 */
   handlePointer(session: CommandSession<FullscreenUsageCommandData>, target: FooterMouseTarget, activate: boolean, host: CommandHost): void {
-    if (target.kind !== 'command_usage_day' || session.surface.kind !== 'usage' || !session.data) {
+    // hover 只做视觉（区域声明 highlight），这里只接收点击。
+    if (!activate || target.kind !== 'command_usage_day' || session.surface.kind !== 'usage' || !session.data) {
       return;
     }
 
@@ -228,9 +229,19 @@ export class FullscreenUsageCommandHandler implements CommandHandler {
       return;
     }
 
+    // 命中当前日期：在日期视图与当日模型视图之间切换（下钻或收起）。
+    if (index === data.selectedDayIndex) {
+      const view = data.view === 'dayModels' ? 'daily' : 'dayModels';
+      if (view !== data.view) {
+        updateUsageSession({...data, view}, host);
+      }
+      return;
+    }
+
+    // 未选中：选中该日期、刷新模型栏并回到日期视图。
     const navigation = resolveNavigation({...data, view: 'daily'}, host);
     const next = selectDay(data, index, host, navigation);
-    const view = activate ? 'dayModels' : 'daily';
+    const view = 'daily';
 
     if (next.view !== view) {
       updateUsageSession({...next, view}, host);
@@ -242,15 +253,38 @@ export class FullscreenUsageCommandHandler implements CommandHandler {
     }
   }
 
-  /** 滚轮只作用于模型栏：命中的同时把活动栏交给它，与 `/resume`、`@` 文件选择器一致。 */
+  /**
+   * 左栏滚轮逐天移动选中并刷新模型栏；模型栏滚轮只移动窗口且把活动栏交给它。
+   * 两个栏位都不触发下钻，下钻仍要求点击已选中的日期或按 Enter。
+   */
   handleWheel(session: CommandSession<FullscreenUsageCommandData>, pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
-    if (pane !== 'secondary' || session.surface.kind !== 'usage' || !session.data) {
+    if (session.surface.kind !== 'usage' || !session.data) {
       return;
     }
 
     const data = session.data;
+    const step = direction === 'up' ? -1 : 1;
+
+    if (pane === 'list') {
+      const lastIndex = Math.max(0, data.dailyUsage.length - 1);
+      const target = Math.min(Math.max(0, data.selectedDayIndex + step), lastIndex);
+      // 边界上不切视图、不写 session。
+      if (target === data.selectedDayIndex) {
+        return;
+      }
+
+      const navigation = resolveNavigation({...data, view: 'daily'}, host);
+      const selected = selectDay(data, target, host, navigation);
+      if (selected.view !== 'daily') {
+        updateUsageSession({...selected, view: 'daily'}, host);
+      } else {
+        updateUsageSession(selected, host);
+      }
+      return;
+    }
+
     const navigation = resolveNavigation({...data, view: 'dayModels'}, host);
-    const scrolled = scrollModels(data, data.modelOffset + (direction === 'up' ? -1 : 1), navigation);
+    const scrolled = scrollModels(data, data.modelOffset + step, navigation);
     const next = scrolled.view === 'dayModels' ? scrolled : {...scrolled, view: 'dayModels' as const};
 
     if (next !== data) {

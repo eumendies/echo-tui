@@ -3,7 +3,7 @@ import type { CommandSurface, CommandSurfaceOption, StatusCommandPage, SurfaceVi
 import type { CompactionState, TranscriptRecord } from './transcript';
 import type { TuiTheme } from '../config/theme-config';
 import type { ContextUsage, ReasoningEffort } from './agent';
-import type { PointerRegion } from './pointer';
+import type { PointerRegion, PointerRegionHover } from './pointer';
 import type { AppRenderPreferences } from '../config/app-settings-config';
 import type { SubagentViewSnapshot } from './subagent-view';
 import type { ConversationReferenceProjectionMode } from './transcript';
@@ -172,6 +172,7 @@ export type RenderState = {
   mainTranscript?: Omit<MainTranscriptRenderState, 'records'>; // 主投影的边界与摘要提示；记录只从 renderRecords/renderDestructive 的 records 接收，其他窗口不得携带。
   composer: ComposerState;
   footerInteractionId?: string | null; // 当前 footer 可鼠标交互消费者的稳定身份；省略时所有命中区域仅作布局投影。
+  hoveredRegionId?: string; // 当前被 hover 的指针区域身份；自绘控件据此加高亮，两种后端共用。
   streamingOwner?: string; // 区分主会话与各个 BTW 会话独立的流式显示进度。
   conversationReference?: ConversationReferenceRenderState | null; // composer 上方展示的瞬时历史会话引用卡片。
   pendingMessage?: PendingMessageRenderState | null; // composer 上方展示的单条 transient 待发送消息。
@@ -189,14 +190,13 @@ export type RenderState = {
 };
 
 /**
- * fullscreen 后端的呈现状态：在共享投影之上补只有 alternate screen 才有的帧行与 hover 身份。
+ * fullscreen 后端的呈现状态：在共享投影之上补只有 alternate screen 才有的帧行。
  *
  * 这些都是整帧绘制与屏幕绝对命中区域的输入，inline 从不读取。放在这里而不是共享
  * `RenderState` 上，是为了让 fullscreen 加字段时不必给 inline 留一个永不生效的可选属性。
  */
 export type FullscreenRenderState = RenderState & {
   mouseInteractionEnabled?: boolean; // 是否允许暴露可鼠标交互区域；视口滚轮与状态栏 hover 据此决定是否产出区域。
-  hoveredRegionId?: string; // 当前被 hover 的指针区域身份；自绘控件据此加高亮。
   tabBar?: TabBarRenderState; // 标签栏首行快照；由外壳每帧现取，缺省时首行留空。
   tabOverlay?: TabOverlayRenderState; // 当前打开的标签浮层；优先于会话浮层，缺省表示没有。
 };
@@ -257,11 +257,11 @@ export type FooterClickCandidate = {
   columnEnd: number; // 相对终端行的 1-based 结束列，含端点。
 };
 
-export type FooterWheelPane = 'secondary';
+export type FooterWheelPane = 'list' | 'secondary';
 
 /** footer 空间的可滚候选：与可点候选同样只描述范围与语义，身份由组合层补齐。 */
 export type FooterWheelCandidate = {
-  pane: FooterWheelPane; // 滚轮命中后由处理器解释的右侧预览/详情主体语义。
+  pane: FooterWheelPane; // 滚轮命中后由处理器解释的栏位语义：左侧可选中列表或右侧预览/详情主体。
   rowStart: number; // 相对 footer 的 0-based 可见起始行，含端点。
   rowEnd: number; // 相对 footer 的 0-based 可见结束行，含端点。
   columnStart: number; // 相对终端的 1-based 可见起始列，含端点。
@@ -273,6 +273,7 @@ export type FooterLayout = {
   cursorRow: number;
   cursorColumn: number;
   showCursor: boolean;
+  hover?: PointerRegionHover; // 本布局可点区域的 hover 语义；缺省为 footer 面板的 `select`。
   clickCandidates?: FooterClickCandidate[]; // surface 产出的可点候选（footer 相对、无身份）。
   wheelCandidates?: FooterWheelCandidate[]; // surface 产出的可滚候选，独立于可点候选。
   regions?: PointerRegion[]; // 已绑定 owner 的区域；footer 相对行以当前布局的首行为原点。

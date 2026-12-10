@@ -20,6 +20,7 @@ import {
 } from '../../render/footer/file-picker-surface';
 import { displayWidth, safeRenderWidth } from '../../render/layout';
 import { resolveSelectionIndex } from '../../types/command';
+import { isRowHovered, paintHoverRow } from '../../render/footer/hover';
 import {
   createPageLayout,
   pageAlignRow,
@@ -31,7 +32,7 @@ import {
 
 import type { TuiTheme } from '../../config/theme-config';
 import type { FilePickerCommandSurface, FilePickerSurfaceEntry, SurfacePane } from '../../types/command';
-import type { FooterClickCandidate, FooterLayout } from '../../types/render';
+import type { FooterClickCandidate, FooterLayout, FooterWheelCandidate } from '../../types/render';
 import type { PageSurfaceRenderOptions } from './page';
 
 const PICKER_ROW_TITLE = 0; // 页面标题就是首行：没有页眉与前置空行。
@@ -111,7 +112,7 @@ export function renderFilePickerPage(surface: FilePickerCommandSurface, options:
   }
 
   const list = split || focus === 'list'
-    ? renderListPane(surface, selectedIndex, {width: split ? leftWidth : contentWidth, height: listHeight, focused: focus === 'list'}, theme)
+    ? renderListPane(surface, selectedIndex, {width: split ? leftWidth : contentWidth, height: listHeight, focused: focus === 'list'}, theme, options)
     : null;
   const preview = split || focus === 'content'
     ? renderPreviewPane(surface, {
@@ -156,6 +157,29 @@ export function renderFilePickerPage(surface: FilePickerCommandSurface, options:
     });
   }
 
+  const wheelCandidates: FooterWheelCandidate[] = [];
+
+  // 列表列整体可滚：滚轮逐项移动当前条目，与键盘上下键同一条路径。
+  if (list && surface.entries.length > 0) {
+    wheelCandidates.push({
+      pane: 'list',
+      rowStart: PICKER_ROW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: margin + 1,
+      columnEnd: margin + (split ? leftWidth : contentWidth)
+    });
+  }
+
+  if (preview) {
+    wheelCandidates.push({
+      pane: 'secondary',
+      rowStart: PICKER_ROW_PREVIEW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: split ? margin + leftWidth + 4 : margin + 1,
+      columnEnd: margin + (split ? leftWidth + 3 + rightWidth : contentWidth)
+    });
+  }
+
   return createPageLayout(lines, {
     // 只发布可见条目；溢出提示行与空态说明不对应任何路径。
     clickCandidates: list ? list.rows.flatMap((_row, offset): FooterClickCandidate[] => {
@@ -163,6 +187,7 @@ export function renderFilePickerPage(surface: FilePickerCommandSurface, options:
 
       return entry
         ? [{
+          // 未选中的条目点击只切换当前项；进入目录与多选仍要求点在同一行上第二次。
           target: {kind: 'file_picker_entry', id: entry.path},
           rowStart: PICKER_ROW_BODY + offset,
           rowEnd: PICKER_ROW_BODY + offset,
@@ -171,14 +196,7 @@ export function renderFilePickerPage(surface: FilePickerCommandSurface, options:
         }]
         : [];
     }) : [],
-    // 单栏列表态没有可见预览，不发布滚轮区域。
-    wheelCandidates: preview ? [{
-      pane: 'secondary',
-      rowStart: PICKER_ROW_PREVIEW_BODY,
-      rowEnd: bodyBottom,
-      columnStart: split ? margin + leftWidth + 4 : margin + 1,
-      columnEnd: margin + (split ? leftWidth + 3 + rightWidth : contentWidth)
-    }] : []
+    wheelCandidates
   });
 }
 
@@ -260,7 +278,8 @@ function renderListPane(
   surface: FilePickerCommandSurface,
   selectedIndex: number,
   options: {width: number; height: number; focused: boolean},
-  theme: FooterTheme
+  theme: FooterTheme,
+  page: PageSurfaceRenderOptions
 ): ListPane {
   const entries = surface.entries;
 
@@ -274,7 +293,8 @@ function renderListPane(
   const rows = visible.map((entry, offset) => renderListRow(entry, {
     width: options.width,
     selected: start + offset === selectedIndex,
-    focused: options.focused
+    focused: options.focused,
+    hovered: isRowHovered(page, {kind: 'file_picker_entry', id: entry.path})
   }, theme));
   const owners: Array<FilePickerSurfaceEntry | null> = [...visible];
 
@@ -299,7 +319,7 @@ function renderListPane(
  *
  * 焦点行的 active 背景只铺在竖条之后的列上，与 `/resume` 的焦点语言一致。
  */
-function renderListRow(entry: FilePickerSurfaceEntry, options: {width: number; selected: boolean; focused: boolean}, theme: FooterTheme): string {
+function renderListRow(entry: FilePickerSurfaceEntry, options: {width: number; selected: boolean; focused: boolean; hovered: boolean}, theme: FooterTheme): string {
   const kind = ENTRY_KIND_LABEL[entry.kind];
   const name = entry.kind === 'directory' ? `${entry.name}/` : entry.name;
   const bullet = entry.selected ? '●' : entry.selectable ? '○' : '-';
@@ -318,7 +338,9 @@ function renderListRow(entry: FilePickerSurfaceEntry, options: {width: number; s
   const body = `${tokenText(theme, bulletToken, bullet)} ${nameText}${gap}${tokenText(theme, 'muted', kind)}`;
 
   if (!options.selected) {
-    return `  ${body}`;
+    const row = `  ${body}`;
+    // 悬停只铺一档底色；当前项行的焦点配色优先。
+    return options.hovered ? paintHoverRow(theme, row, options.width) : row;
   }
 
   const bar = renderFocusBar(theme);

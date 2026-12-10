@@ -33,6 +33,7 @@ type SessionProjection = {
   appContext: AppContext; // 会话状态与上次成功绘制的终端尺寸。
   btwConversation: BtwConversationController; // BTW 全视图的记录与后台活动摘要。
   getActiveInputResolver: () => ActiveInputResolver; // 输入仲裁稍后组装，绘制时才读取有效 surface。
+  getHoveredRegionId: () => string | null; // 指针路由当前命中的区域身份；两种后端的列表行据此加高亮。
   getToolApproval: () => {isAllowAllForSession(): boolean} | null; // 会话级全量授权投影；审批面板稍后装配。
   renderer: ProjectionRenderer; // 本会话的绘制出口；投影只用到驻留边界同步。
   subagentView: SubagentViewController; // 子 Agent 窗口的当前 run 与只读记录。
@@ -69,6 +70,7 @@ function createSessionRenderState(sources: SessionProjection): {owner: RenderOwn
     toolApproval: sources.getToolApproval()
   });
   base.commandView = sources.viewStore.snapshot();
+  base.hoveredRegionId = sources.getHoveredRegionId() || undefined;
   const mainTranscript = {
     records: appContext.transcriptContext.getResidentRecords(),
     baseRecordIndex: appContext.transcriptContext.baseRecordIndex,

@@ -10,8 +10,7 @@ import { clampPlainText, padVisibleText } from '../../render/footer/text';
 import { displayWidth, safeRenderWidth } from '../../render/layout';
 import { calculatePageColumns, isPageTooSmall } from '../../render/footer/page-columns';
 import {
-  calculateResumePreviewMaxScroll,
-  projectResumePreviewRows,
+  projectResumePreviewWindow,
   RESUME_PAGE_PREVIEW_INDENT,
   resumePreviewRoleToken,
   resumePagePreviewWidth,
@@ -19,6 +18,7 @@ import {
   type ResumePreviewRow
 } from '../../render/footer/resume-surface/preview';
 import { resolveSelectionIndex } from '../../types/command';
+import { isRowHovered, paintHoverRow } from '../../render/footer/hover';
 import {
   createPageLayout,
   pageAlignRow,
@@ -37,7 +37,7 @@ import {
 } from './page';
 
 import type { ResumeCommandSurface, ResumeCommandSurfaceSession } from '../../types/command';
-import type { FooterClickCandidate, FooterLayout } from '../../types/render';
+import type { FooterClickCandidate, FooterLayout, FooterWheelCandidate } from '../../types/render';
 import type { PageSurfaceRenderOptions } from './page';
 
 /** 列表项：分组标题、分隔空行或可选择的会话行。 */
@@ -50,7 +50,6 @@ type ListEntry =
 type PreviewPane = {
   title: string; // 选中会话标题。
   meta: string; // 更新时间与消息数。
-  range: string; // 可见行区间指示；不溢出时为空。
   body: string[]; // 已按偏移切好的正文行。
 };
 
@@ -90,7 +89,7 @@ export function renderResumePage(surface: ResumeCommandSurface, options: PageSur
   }
 
   const list = split || focus === 'list'
-    ? renderListPane(surface, selectedIndex, {width: split ? leftWidth : contentWidth, height: listHeight, focused: focus === 'list'}, theme)
+    ? renderListPane(surface, selectedIndex, {width: split ? leftWidth : contentWidth, height: listHeight, focused: focus === 'list'}, theme, options)
     : null;
   const preview = split || focus === 'content'
     ? renderPreviewPane(surface, selectedIndex, {
@@ -104,7 +103,7 @@ export function renderResumePage(surface: ResumeCommandSurface, options: PageSur
   if (split) {
     lines[ROW_COLUMN_HEAD] = indent + pageJoinColumns(
       pageAlignRow(pageHeading(theme, '会话', focus === 'list', leftWidth), count, leftWidth),
-      pageAlignRow(pageHeading(theme, '预览', focus === 'content', rightWidth), preview?.range ?? '', rightWidth),
+      pageHeading(theme, '预览', focus === 'content', rightWidth),
       leftWidth,
       rightWidth,
       theme
@@ -126,7 +125,7 @@ export function renderResumePage(surface: ResumeCommandSurface, options: PageSur
       if (target <= bodyBottom) lines[target] = row === '' ? '' : indent + row;
     });
   } else if (preview) {
-    lines[ROW_COLUMN_HEAD] = indent + pageAlignRow(pageHeading(theme, '预览', true, contentWidth), preview.range, contentWidth);
+    lines[ROW_COLUMN_HEAD] = indent + pageHeading(theme, '预览', true, contentWidth);
     lines[ROW_BODY] = indent + preview.title;
     lines[ROW_PREVIEW_META] = indent + preview.meta;
     preview.body.forEach((row, offset) => {
@@ -135,21 +134,39 @@ export function renderResumePage(surface: ResumeCommandSurface, options: PageSur
     });
   }
 
+  const wheelCandidates: FooterWheelCandidate[] = [];
+
+  // 列表列整体可滚：页面列表没有独立偏移，滚轮与方向键走同一条路径逐项移动当前会话。
+  if (list && surface.sessions.length > 0) {
+    wheelCandidates.push({
+      pane: 'list',
+      rowStart: ROW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: margin + 1,
+      columnEnd: margin + (split ? leftWidth : contentWidth)
+    });
+  }
+
+  if (preview) {
+    wheelCandidates.push({
+      pane: 'secondary',
+      rowStart: ROW_PREVIEW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: split ? margin + leftWidth + 4 : margin + 1,
+      columnEnd: margin + (split ? leftWidth + 2 + rightWidth : contentWidth)
+    });
+  }
+
   return createPageLayout(lines, {
     clickCandidates: list ? list.entries.flatMap((entry, offset): FooterClickCandidate[] => entry.kind !== 'session' ? [] : [{
+      // 未选中的会话行点击只切换选中与预览；恢复仍要求点在同一行上第二次。
       target: {kind: 'command_resume_session', id: entry.id},
       rowStart: ROW_BODY + offset,
       rowEnd: ROW_BODY + offset,
       columnStart: margin + 1,
       columnEnd: margin + (split ? leftWidth : contentWidth)
     }]) : [],
-    wheelCandidates: preview ? [{
-      pane: 'secondary',
-      rowStart: ROW_PREVIEW_BODY,
-      rowEnd: bodyBottom,
-      columnStart: split ? margin + leftWidth + 4 : margin + 1,
-      columnEnd: margin + (split ? leftWidth + 2 + rightWidth : contentWidth)
-    }] : []
+    wheelCandidates
   });
 }
 
@@ -158,13 +175,18 @@ function renderListPane(
   surface: ResumeCommandSurface,
   selectedIndex: number,
   options: {width: number; height: number; focused: boolean},
-  theme: FooterTheme
+  theme: FooterTheme,
+  page: PageSurfaceRenderOptions
 ): {rows: string[]; entries: ListEntry[]} {
   const entries = buildListEntries(surface.sessions, selectedIndex);
   const selectedRow = Math.max(0, entries.findIndex((entry) => entry.kind === 'session' && entry.selected));
   const start = Math.min(Math.max(0, selectedRow - Math.floor(options.height / 2)), Math.max(0, entries.length - options.height));
   const visible = entries.slice(start, start + options.height);
-  const rows = visible.map((entry) => renderListEntry(entry, options, theme));
+  const rows = visible.map((entry) => renderListEntry(entry, {
+    width: options.width,
+    focused: options.focused,
+    hovered: entry.kind === 'session' && isRowHovered(page, {kind: 'command_resume_session', id: entry.id})
+  }, theme));
 
   // 溢出提示顶替的那一行已不可见，不能再作为点击目标，因此把它降级为不可交互行。
   if (start > 0 && rows.length > 0) {
@@ -207,7 +229,7 @@ function buildListEntries(sessions: ResumeCommandSurfaceSession[], selectedIndex
 }
 
 /** 单行列表项：分组标题弱化，选中项用竖条 + 焦点态底色表达。 */
-function renderListEntry(entry: ListEntry, options: {width: number; focused: boolean}, theme: FooterTheme): string {
+function renderListEntry(entry: ListEntry, options: {width: number; focused: boolean; hovered: boolean}, theme: FooterTheme): string {
   if (entry.kind === 'blank') {
     return '';
   }
@@ -219,7 +241,9 @@ function renderListEntry(entry: ListEntry, options: {width: number; focused: boo
   const text = clampPlainText(entry.label, Math.max(1, options.width - 2));
 
   if (!entry.selected) {
-    return `  ${tokenText(theme, 'text', text)}`;
+    const row = `  ${tokenText(theme, 'text', text)}`;
+    // 悬停只铺一档底色；选中行的焦点配色优先，因此不在这里覆盖。
+    return options.hovered ? paintHoverRow(theme, row, options.width) : row;
   }
 
   if (!options.focused) {
@@ -230,7 +254,7 @@ function renderListEntry(entry: ListEntry, options: {width: number; focused: boo
   return `${renderFocusBar(theme)}${activeBackground(theme, body)}`;
 }
 
-/** 预览列片段：标题、次要信息、可见行区间与已切片的正文行。 */
+/** 预览列片段：标题、次要信息、溢出指示与已切片的正文行。 */
 function renderPreviewPane(
   surface: ResumeCommandSurface,
   selectedIndex: number,
@@ -240,22 +264,53 @@ function renderPreviewPane(
   const selected = surface.sessions[selectedIndex];
   const status = surface.previewStatus || 'ready';
   const title = tokenText(theme, 'white', ansi.bold(clampPlainText(selected?.label ?? '', options.columnWidth)));
-  const meta = surface.selectedMeta ? tokenText(theme, 'muted', clampPlainText(surface.selectedMeta, options.columnWidth)) : '';
   const records = status === 'ready' ? surface.previewRecords : [];
-  const projection = projectResumePreviewRows(records, {width: options.width, mode: 'wrapped'});
-  const scroll = Math.min(Math.max(0, Math.floor(options.scroll) || 0), calculateResumePreviewMaxScroll(projection.length, options.height));
-  const range = projection.length > options.height
-    ? tokenText(theme, 'muted', `${scroll + 1}–${Math.min(scroll + options.height, projection.length)} / ${projection.length} 行`)
-    : '';
-  const body = status === 'loading'
-    ? [ansi.dim(clampPlainText('正在加载会话预览…', options.width))]
-    : status === 'error'
-      ? [tokenText(theme, 'warning', clampPlainText(surface.previewError || '无法读取会话预览', options.width))]
-      : projection.length === 0
-        ? [ansi.dim(clampPlainText(surface.emptyPreviewHint, options.width))]
-        : projection.slice(scroll, scroll + options.height).map((row) => renderPreviewRow(row, options.columnWidth, theme));
 
-  return {title, meta, range, body};
+  if (status !== 'ready') {
+    const hint = status === 'loading'
+      ? ansi.dim(clampPlainText('正在加载会话预览…', options.width))
+      : tokenText(theme, 'warning', clampPlainText(surface.previewError || '无法读取会话预览', options.width));
+    return {title, meta: renderPreviewMeta(surface.selectedMeta, false, false, options.columnWidth, theme), body: [hint]};
+  }
+
+  const window = projectResumePreviewWindow(records, {
+    width: options.width,
+    mode: 'wrapped',
+    start: options.scroll,
+    height: options.height
+  });
+  const meta = renderPreviewMeta(surface.selectedMeta, window.hasPrevious, window.hasMore, options.columnWidth, theme);
+  const body = window.rows.length === 0
+    ? [ansi.dim(clampPlainText(surface.emptyPreviewHint, options.width))]
+    : window.rows.map((row) => renderPreviewRow(row, options.columnWidth, theme));
+
+  return {title, meta, body};
+}
+
+/**
+ * 预览说明行：左侧次要信息，右侧用无计数的箭头指示两侧是否还有内容。
+ *
+ * 溢出指示放在说明行而不是正文里：盖住首尾行会让整屏滚动跳过被盖住的那一行。
+ */
+function renderPreviewMeta(metaText: string | undefined, hasPrevious: boolean, hasMore: boolean, width: number, theme: FooterTheme): string {
+  const arrows = `${hasPrevious ? '↑' : ''}${hasMore ? '↓' : ''}`;
+  const label = metaText ? tokenText(theme, 'muted', clampPlainText(metaText, width)) : '';
+
+  if (arrows === '') {
+    return label;
+  }
+
+  const arrowsWidth = displayWidth(arrows);
+
+  if (width - arrowsWidth - 1 < 1) {
+    return label;
+  }
+
+  const available = width - arrowsWidth - 1;
+  const left = metaText ? tokenText(theme, 'muted', clampPlainText(metaText, available)) : '';
+  const pad = Math.max(1, width - displayWidth(left) - arrowsWidth);
+
+  return `${left}${' '.repeat(pad)}${tokenText(theme, 'frame', arrows)}`;
 }
 
 /** 预览行：角色行用 transcript 词汇的图形前缀，正文行保持悬挂缩进。 */

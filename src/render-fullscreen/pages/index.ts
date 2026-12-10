@@ -44,6 +44,8 @@ export type RenderPageSurfaceOptions = {
   rows: number; // 终端行数；页面恒占满。
   theme: PageSurfaceRenderOptions['theme']; // 完整主题。
   view?: SurfaceViewSnapshot; // 当前 command session 的视图态。
+  owner?: string | null; // 页面指针区域的归属身份；缺省表示本帧不产出可交互区域。
+  hoveredRegionId?: string; // 当前帧被悬停的区域身份；页面据此高亮被悬停的行。
 };
 
 const PAGE_SURFACE_KINDS = new Set<CommandSurface['kind']>(['resume', 'confirm', 'file_picker', 'usage', 'copy', 'diff', 'config', 'agents', 'mcp', 'memory', 'skills', 'prompts', 'hooks', 'tasks']);
@@ -163,7 +165,9 @@ export function renderPageSurface(surface: CommandSurface, options: RenderPageSu
     width: options.width,
     rows: options.rows,
     theme: options.theme,
-    view
+    view,
+    owner: options.owner ?? null,
+    ...(options.hoveredRegionId ? {hoveredRegionId: options.hoveredRegionId} : {})
   };
 
   switch (surface.kind) {

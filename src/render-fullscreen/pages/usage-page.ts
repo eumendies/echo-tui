@@ -44,9 +44,10 @@ import {
   rowHints,
   rowRuleBottom
 } from './page';
+import { isRowHovered, paintHoverRow } from '../../render/footer/hover';
 
 import type { SurfacePane, UsageCommandSurface } from '../../types/command';
-import type { FooterClickCandidate, FooterLayout } from '../../types/render';
+import type { FooterClickCandidate, FooterLayout, FooterWheelCandidate } from '../../types/render';
 import type { UsageDailyAggregate } from '../../types/usage';
 import type { PageSurfaceRenderOptions } from './page';
 
@@ -92,7 +93,7 @@ export function renderUsagePage(surface: UsageCommandSurface, options: PageSurfa
   const summaryRows = showModels
     ? usageDaySummaryLines(selectedDay, Math.max(1, modelColumnWidth)).map((line) => tokenText(theme, 'muted', clampPlainText(line, Math.max(1, modelColumnWidth))))
     : [];
-  const dayRows = showDays ? buildDayRows(days, dayOffset, windows.dayWindowSize, selectedIndex, focus === 'list', listColumnWidth, theme) : [];
+  const dayRows = showDays ? buildDayRows(days, dayOffset, windows.dayWindowSize, selectedIndex, focus === 'list', listColumnWidth, theme, options) : [];
   const modelRows = showModels
     ? buildModelRows(models, modelOffset, windows.modelWindowSize, Math.max(1, modelColumnWidth), summaryRows, theme)
     : [];
@@ -136,6 +137,30 @@ export function renderUsagePage(surface: UsageCommandSurface, options: PageSurfa
     lines[row] = only === '' ? '' : indent + only;
   }
 
+  const wheelCandidates: FooterWheelCandidate[] = [];
+
+  // 日期栏可滚：滚轮逐天移动选中并刷新模型栏，与浮层会话列表同一手感。
+  if (showDays && days.length > 0) {
+    wheelCandidates.push({
+      pane: 'list',
+      rowStart: ROW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: margin + 1,
+      columnEnd: margin + listColumnWidth
+    });
+  }
+
+  // 模型栏是可滚区域；窄屏只看日期列表时没有可见的模型内容，因此不发布。
+  if (showModels) {
+    wheelCandidates.push({
+      pane: 'secondary',
+      rowStart: ROW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: split ? margin + leftWidth + 4 : margin + 1,
+      columnEnd: margin + (split ? leftWidth + 3 + rightWidth : contentWidth)
+    });
+  }
+
   return createPageLayout(lines, {
     // 只发布可见日期行；表头、空行与摘要行都不对应任何语义项。
     clickCandidates: showDays ? dayRows.flatMap((_row, offset): FooterClickCandidate[] => {
@@ -144,6 +169,7 @@ export function renderUsagePage(surface: UsageCommandSurface, options: PageSurfa
       return offset === 0 || day === undefined
         ? []
         : [{
+          // 未选中的日期行点击只切换选中与模型栏；下钻仍要求点在同一行上第二次。
           target: {kind: 'command_usage_day', id: day.localDay},
           rowStart: ROW_BODY + offset,
           rowEnd: ROW_BODY + offset,
@@ -151,14 +177,7 @@ export function renderUsagePage(surface: UsageCommandSurface, options: PageSurfa
           columnEnd: margin + listColumnWidth
         }];
     }) : [],
-    // 模型栏是可滚区域；窄屏只看日期列表时没有可见的模型内容，因此不发布。
-    wheelCandidates: showModels ? [{
-      pane: 'secondary',
-      rowStart: ROW_BODY,
-      rowEnd: bodyBottom,
-      columnStart: split ? margin + leftWidth + 4 : margin + 1,
-      columnEnd: margin + (split ? leftWidth + 3 + rightWidth : contentWidth)
-    }] : []
+    wheelCandidates
   });
 }
 
@@ -175,7 +194,8 @@ function buildDayRows(
   selectedIndex: number,
   focused: boolean,
   columnWidth: number,
-  theme: FooterTheme
+  theme: FooterTheme,
+  page: PageSurfaceRenderOptions
 ): string[] {
   const bodyWidth = Math.max(1, columnWidth - DAY_MARKER_WIDTH);
   // 日期行的选中标记由本层用竖条表达，因此投影侧不写 `›`。
@@ -184,9 +204,12 @@ function buildDayRows(
 
   return [`${gutter}${fitRow(table.header, bodyWidth)}`, ...table.rows.map((row, index) => {
     const body = fitRow(row, bodyWidth);
+    const day = days[dayOffset + index];
 
     if (dayOffset + index !== selectedIndex) {
-      return `${gutter}${body}`;
+      const line = `${gutter}${body}`;
+      // 悬停只铺一档底色；选中行的焦点条与焦点底色优先。
+      return day && isRowHovered(page, {kind: 'command_usage_day', id: day.localDay}) ? paintHoverRow(theme, line, columnWidth) : line;
     }
 
     return `${renderFocusBar(theme)}${focused ? activeBackground(theme, body) : body}`;

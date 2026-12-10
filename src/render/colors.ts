@@ -78,6 +78,19 @@ export function activeBackground(theme: FooterTheme, text: string): string {
   return colorBackground(theme.colors.selectionBackground, text);
 }
 
+/** 悬停行的轻微底色向正文色混合的比例；与选中使用的 selectionBackground 刻意拉开层级。 */
+const HOVER_SURFACE_MIX = 0.1;
+
+/**
+ * 列表行被指针悬停时的轻微底色。
+ *
+ * 浮层与整屏页面的列表行共用这一份口径：只比所在底色向正文色靠近一档，
+ * 不改变列宽与文本，也不得压过选中行的 `selectionBackground`。
+ */
+export function hoverSurfaceBackground(theme: FooterTheme): ThemeColor {
+  return {kind: 'rgb', value: mixRgb(colorToRgb(theme.colors.codeBackground), colorToRgb(theme.colors.text), HOVER_SURFACE_MIX)};
+}
+
 /**
  * 用统一 code-like 背景包裹内容。
  */

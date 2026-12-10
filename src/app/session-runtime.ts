@@ -420,7 +420,8 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
       handleWheel(target, direction) {
         if (!appContext.isMouseInteractionEnabled()) return;
         const consumer = activeInputResolver.getPointerConsumer();
-        if (!consumer?.handleWheel || consumer.canHandleWheel?.() === false || target.pane !== 'secondary') return;
+        if (!consumer?.handleWheel || consumer.canHandleWheel?.() === false) return;
+        if (target.pane !== 'secondary' && target.pane !== 'list') return;
         settlePointerResult(consumer.handleWheel(target, direction));
       }
     });

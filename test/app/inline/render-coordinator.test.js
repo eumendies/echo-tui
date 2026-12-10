@@ -107,13 +107,13 @@ test('inline 协调器每帧发布 footer 命中区域并校准终端尺寸', ()
   assert.equal(pointerFrames.length, frames.length);
 });
 
-test('inline 协调器不读取 hover 身份：inline 没有按区域高亮的自绘控件', () => {
+test('inline 协调器把 hover 身份交给 footer 面板，列表行据此加高亮', () => {
   const harness = createCoordinatorHarness();
   const coordinator = createCoordinator(harness);
   harness.setHoveredRegionKey('status:model');
   coordinator.render();
 
-  assert.equal(harness.frames.at(-1).options.hoveredRegionId, undefined);
+  assert.equal(harness.frames.at(-1).options.hoveredRegionId, 'status:model');
 });
 
 test('inline 正文恢复只读取一次窗口快照，并从同一快照取得记录与草稿', () => {

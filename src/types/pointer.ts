@@ -23,8 +23,8 @@ export type TabPointerAction =
   | 'confirm-close' // 确认关闭。
   | 'cancel-close'; // 取消关闭。
 
-/** 滚轮作用的栏位：footer 右栏预览、会话窗口或状态栏浮层。 */
-export type PointerWheelPane = 'secondary' | 'transcript' | 'popover';
+/** 滚轮作用的栏位：footer 左栏列表、右栏预览、会话窗口或状态栏浮层。 */
+export type PointerWheelPane = 'list' | 'secondary' | 'transcript' | 'popover';
 
 /**
  * 区域的坐标空间，与交互种类正交。

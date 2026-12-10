@@ -55,7 +55,23 @@ test('the page stamps footer-relative pointer regions from its own layout', () =
   assert.ok(clicks.length > 0);
   assert.equal(clicks.every((region) => region.owner === 'command-session'), true);
   assert.equal(clicks.every((region) => region.space === 'footer'), true);
+  // 页面行 hover 只做视觉：区域声明 highlight，不派发处理器。
+  assert.equal(clicks.every((region) => region.hover === 'highlight'), true);
   assert.equal(clicks.some((region) => region.target.kind === 'command' && region.target.target.kind === 'command_resume_session'), true);
+});
+
+test('footer surfaces keep the select hover semantics', () => {
+  const select = {
+    kind: 'select',
+    title: '/model',
+    options: [{label: 'gpt-5'}, {label: 'gpt-4'}],
+    selectedIndex: 0
+  };
+  const layout = renderFullscreenFrameLayout(createState({commandSurface: select, footerInteractionId: 'command-session'}));
+  const clicks = layout.footer.regions.filter((region) => region.kind === 'click');
+
+  assert.ok(clicks.length > 0);
+  assert.equal(clicks.every((region) => region.hover === 'select'), true);
 });
 
 test('a page suppresses popovers and the transcript dim', () => {

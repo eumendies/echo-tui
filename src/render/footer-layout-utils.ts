@@ -9,11 +9,16 @@ export const FOOTER_TOP_PADDING_LINES = 2;
 /**
  * 给可见候选区域补上归属身份与坐标空间，转成路由层可直接使用的完整区域。
  * 没有 pointer consumer 时不产出可执行区域，使"区域集合 == 可执行集合"保持在布局层。
+ *
+ * hover 语义由布局自己声明：命令面板与整屏页面的可选中列表行是 `highlight`（只高亮），
+ * 其余控件沿用缺省的 `select`（hover 即选中）。
  */
 export function stampFooterRegions(layout: FooterLayout, owner: string | null): PointerRegion[] {
   if (!owner) {
     return [];
   }
+
+  const hover = layout.hover ?? 'select';
 
   return [
     ...(layout.clickCandidates || []).map((region): PointerRegion => ({
@@ -22,7 +27,7 @@ export function stampFooterRegions(layout: FooterLayout, owner: string | null): 
       owner,
       target: {kind: 'command', target: region.target},
       ...boundsOf(region),
-      hover: 'select'
+      hover
     })),
     ...(layout.wheelCandidates || []).map((region): PointerRegion => ({
       kind: 'wheel',

@@ -739,18 +739,19 @@ test('renderFooterLayout binds right wheel rows to the current identity and snap
 
   // 布局层始终描述候选区域；没有 pointer consumer 时只是不可执行。
   assert.deepEqual(disabled.regions, []);
-  assert.equal(enabled.wheelCandidates.length, 1);
+  assert.equal(enabled.wheelCandidates.length, 2);
   assert.equal(enabled.regions[0].owner, 'command-session');
-  assert.deepEqual(enabled.wheelCandidates.map(({pane}) => pane), ['secondary']);
+  assert.deepEqual(enabled.wheelCandidates.map(({pane}) => pane), ['list', 'secondary']);
   assert.equal(enabled.wheelCandidates[0].rowStart, noPending.wheelCandidates[0].rowStart);
   assert.equal(enabled.clickCandidates[0].rowStart, noPending.clickCandidates[0].rowStart);
-  assert.ok(enabled.clickCandidates[0].columnEnd < enabled.wheelCandidates[0].columnStart);
+  const rightWheel = enabled.wheelCandidates.find(({pane}) => pane === 'secondary');
+  assert.ok(enabled.clickCandidates[0].columnEnd < rightWheel.columnStart);
   assert.ok(enabled.wheelCandidates[0].rowEnd < enabled.lines.length - 1);
 
   const renderer = createFooterRenderer({write() {}});
   const snapshot = renderer.render({...state, footerInteractionId: 'command-session'});
   const wheelCandidates = () => snapshot.regions.filter((region) => region.kind === 'wheel');
-  assert.equal(wheelCandidates().length, 1);
+  assert.equal(wheelCandidates().length, 2);
   assert.equal(wheelCandidates()[0].owner, 'command-session');
   assert.equal(wheelCandidates()[0].rowStart, enabled.wheelCandidates[0].rowStart);
   // 帧快照是拷贝：外部修改不得污染下一帧。

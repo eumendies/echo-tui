@@ -85,7 +85,7 @@ test('sessions are grouped with a blank line and the selected row carries the fo
   assert.ok(text.slice(0, selectedRow).some((line) => line.includes('今天')));
 });
 
-test('preview column shows the title, meta, role rows and the visible line range', () => {
+test('preview column shows the title, meta and role rows without a line count', () => {
   const layout = render(createSurface({previewRecords: Array.from({length: 6}, (_v, index) => ({role: index % 2 ? 'assistant' : 'user', text: `第 ${index} 条消息正文`}))}));
   const joined = layout.lines.map(stripAnsi).join('\n');
 
@@ -93,7 +93,54 @@ test('preview column shows the title, meta, role rows and the visible line range
   assert.match(joined, /11-26 15:42 · 10 条/);
   assert.match(joined, /› USER/);
   assert.match(joined, /◆ ASSISTANT/);
-  assert.match(joined, /\/ \d+ 行/);
+  // 可见行区间已移除：不再显示「x–y / N 行」。
+  assert.doesNotMatch(joined, /\/ \d+ 行/);
+});
+
+test('preview overflow hints use count-free arrows on the meta row', () => {
+  const records = Array.from({length: 30}, (_v, index) => ({role: index % 2 ? 'assistant' : 'user', text: `消息 ${index}`}));
+  const top = render(createSurface({previewRecords: records}));
+  const topText = top.lines.map(stripAnsi).join('\n');
+
+  // 指示落在说明行右端，既不占正文行也带不上计数。
+  assert.match(topText, /· \d+ 条 +↓/u);
+  assert.doesNotMatch(topText, /↓ \d+/u);
+  assert.doesNotMatch(topText, /· \d+ 条 +↑/u);
+
+  // 滚到最底部：只剩上方提示，说明窗口已经到底。
+  const surface = createSurface({previewRecords: records});
+  const bodyHeight = resumePageBodyHeight(26);
+  const metrics = surfaceScrollMetrics(surface, {width: 100, bodyHeight, presentation: 'page'});
+  const bottom = render(surface, {view: {focusedPane: 'list', scroll: {content: metrics.maxScroll}}});
+  const bottomText = bottom.lines.map(stripAnsi).join('\n');
+
+  assert.match(bottomText, /· \d+ 条 +↑/u);
+  assert.doesNotMatch(bottomText, /· \d+ 条 +↓/u);
+});
+
+test('paging the preview never skips a record', () => {
+  const records = Array.from({length: 12}, (_v, index) => ({role: 'user', text: `记录 ${index}`}));
+  const surface = createSurface({previewRecords: records});
+  const bodyHeight = resumePageBodyHeight(26);
+  const metrics = surfaceScrollMetrics(surface, {width: 100, bodyHeight, presentation: 'page'});
+  const seen = new Set();
+
+  for (let scroll = 0; ; scroll += bodyHeight) {
+    const offset = Math.min(scroll, metrics.maxScroll);
+    const layout = render(surface, {view: {focusedPane: 'list', scroll: {content: offset}}});
+
+    // 右栏是预览列：逐行取回后数出正文里的记录编号。
+    for (const line of layout.lines.slice(ROW_PREVIEW_BODY)) {
+      const right = stripAnsi(line).split('│')[1];
+      const match = right === undefined ? null : /记录 (\d+)/u.exec(right);
+      if (match) seen.add(Number(match[1]));
+    }
+
+    if (offset >= metrics.maxScroll) break;
+  }
+
+  // 溢出指示曾覆盖首尾正文行，整屏翻页会跳过被盖住的那一行。
+  assert.deepEqual([...seen].sort((left, right) => left - right), records.map((_record, index) => index));
 });
 
 test('narrow terminals collapse to one column and keep the focused pane', () => {
@@ -137,12 +184,17 @@ test('only visible session rows publish click targets', () => {
 
 test('preview publishes a wheel region inside its own column', () => {
   const layout = render(createSurface());
-  const [wheel] = layout.wheelCandidates || [];
+  const wheel = layout.wheelCandidates.find(({pane}) => pane === 'secondary');
 
   assert.deepEqual(wheel.pane, 'secondary');
   assert.ok(wheel.rowStart > 0);
   assert.ok(wheel.columnStart > 0);
   assert.ok(wheel.columnEnd <= safeRenderWidth(100));
+
+  // 列表列同样发布滚轮区域：页面没有独立偏移，滚轮逐项移动当前会话。
+  const list = layout.wheelCandidates.find(({pane}) => pane === 'list');
+  assert.ok(list);
+  assert.ok(list.columnEnd < wheel.columnStart);
 });
 
 test('loading, error and empty previews each show a stable hint', () => {

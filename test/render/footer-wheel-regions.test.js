@@ -12,9 +12,9 @@ const {constrainLayoutTail} = require('../../src/render/footer/window');
 const {createComposer} = require('../../src/input/composer');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
 
-function assertPreviewRegion(layout) {
-  assert.equal(layout.wheelCandidates.length, 1);
-  const [region] = layout.wheelCandidates;
+function assertPreviewRegion(layout, {list = true} = {}) {
+  const region = layout.wheelCandidates.find(({pane}) => pane === 'secondary');
+  assert.ok(region, 'right preview wheel region must exist');
   assert.equal(region.pane, 'secondary');
   assert.ok(region.rowStart < region.rowEnd && region.rowEnd < layout.lines.length - 2);
   assert.ok(region.columnEnd < displayWidth(layout.lines[region.rowStart]));
@@ -24,6 +24,14 @@ function assertPreviewRegion(layout) {
     assert.notEqual(line[region.columnEnd - 1], '│');
   }
   assert.ok(layout.clickCandidates.every((hit) => hit.columnEnd < region.columnStart || hit.rowEnd < region.rowStart || hit.rowStart > region.rowEnd));
+  // 有可选中项时左栏列表列同样发布滚轮区域，且与右栏区域不重叠。
+  const listRegion = layout.wheelCandidates.find(({pane}) => pane === 'list');
+  if (list) {
+    assert.ok(listRegion, 'left list wheel region must exist');
+    assert.ok(listRegion.columnEnd < region.columnStart);
+  } else {
+    assert.equal(listRegion, undefined, 'empty lists publish no list wheel region');
+  }
 }
 
 test('slash, choice and select options retain click targets but never expose wheel regions', () => {
@@ -66,13 +74,14 @@ test('four two-column surfaces project only the right preview body regardless of
     [renderFilePickerSurface(pickerSurface, 80, 11), 'file_picker']
   ]) {
     assert.deepEqual(layout.clickCandidates, []);
-    assertPreviewRegion(layout);
+    assertPreviewRegion(layout, {list: false});
   }
   const diff = renderDiffSurface({...diffSurface, files: [{path: 'x', kind: 'modified', added: 1, removed: 0, hunks: []}]}, 80, 11);
   assertPreviewRegion(diff);
   const narrow = renderDiffSurface(diffSurface, 32, 9);
-  assertPreviewRegion(narrow);
-  assert.equal(narrow.wheelCandidates[0].columnStart, 3);
+  // 窄屏没有左栏，也就不发布列表滚轮区域。
+  assertPreviewRegion(narrow, {list: false});
+  assert.equal(narrow.wheelCandidates.find(({pane}) => pane === 'secondary').columnStart, 3);
   for (const width of [3, 5, 8]) {
     for (const layout of [
       renderResumeSurface(resumeSurface, width, 9),
@@ -95,7 +104,7 @@ test('resume keeps left session hit regions after the preview takes focus', () =
     {kind: 'command_resume_session', id: 'session-2'}
   ]);
   assertPreviewRegion(layout);
-  assert.ok(layout.clickCandidates.every((region) => region.columnEnd < layout.wheelCandidates[0].columnStart));
+  assert.ok(layout.clickCandidates.every((region) => region.columnEnd < layout.wheelCandidates.find(({pane}) => pane === 'secondary').columnStart));
 });
 
 test('query, notice and loading rows shift only the visible right preview body', () => {

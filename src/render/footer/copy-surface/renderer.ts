@@ -12,6 +12,7 @@ import {clampPlainText} from '../text';
 import {createSelectedWindowRows, normalizeLineLimit} from '../window';
 import {resolveSelectionIndex} from '../../../types/command';
 import {surfaceHint} from '../surface-hints';
+import {isRowHovered, paintHoverRow, type HoverContext} from '../hover';
 import {copyPreviewMaxScroll, fitCell, projectCopyPreviewRows} from './preview';
 
 import type {CopyCommandSurface, CopySurfaceMessage, SurfaceContentView} from '../../../types/command';
@@ -33,7 +34,8 @@ function renderCopySurface(
   width: number,
   maxLines = Number.POSITIVE_INFINITY,
   tuiTheme: TuiTheme = DEFAULT_TUI_THEME,
-  view: SurfaceContentView = {focusedPane: 'list', scroll: 0}
+  view: SurfaceContentView = {focusedPane: 'list', scroll: 0},
+  hover?: HoverContext
 ): FooterLayout {
   const theme = resolveFooterTheme(tuiTheme);
   const safeWidth = Math.max(1, safeRenderWidth(width));
@@ -66,12 +68,25 @@ function renderCopySurface(
     renderDivider(leftWidth, rightWidth, theme)
   ];
   const bodyStart = lines.length;
-  lines.push(...bodyRows.slice(0, bodyHeight).map((row, visualIndex) => renderBodyLine(row.entry, row.entry !== null && row.entry.id === surface.selectedId, row.more, previewRows[visualIndex] || '', leftWidth, rightWidth, focus, visualIndex === 0, theme, leftPrefix)));
+  lines.push(...bodyRows.slice(0, bodyHeight).map((row, visualIndex) => renderBodyLine(
+    row.entry,
+    row.entry !== null && row.entry.id === surface.selectedId,
+    row.more,
+    previewRows[visualIndex] || '',
+    leftWidth,
+    rightWidth,
+    focus,
+    visualIndex === 0,
+    row.entry !== null && isRowHovered(hover, {kind: 'command_copy_message', id: row.entry.id}),
+    theme,
+    leftPrefix
+  )));
   lines.push(renderDivider(leftWidth, rightWidth, theme));
   lines.push(renderLine(ansi.dim(clampPlainText(surface.notice || surfaceHint(surface, {pannable, width: hintWidth}), innerWidth)), boxWidth, theme));
   lines.push(renderBottom(boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
   const clickCandidates: FooterClickCandidate[] = bodyRows.flatMap((row, visualIndex) => row.entry ? [{
+    // 未选中的消息行点击只切换当前消息；勾选仍要求点在同一行上第二次。
     target: {kind: 'command_copy_message' as const, id: row.entry.id},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
@@ -85,10 +100,12 @@ function renderCopySurface(
     cursorColumn: 0,
     showCursor: false,
     clickCandidates,
-    // 点击仅命中消息，滚轮仅覆盖右侧预览主体（含空白行）。
+    // 左栏逐项移动当前消息，右栏只滚预览主体（含空白行）。
     wheelCandidates: [
+      ...(surface.messages.length > 0 ? [{ pane: 'list' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: leftColumnStart, columnEnd: leftColumnStart + leftWidth - 1}] : []),
       { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: leftColumnStart + leftWidth + 3, columnEnd: leftColumnStart + leftWidth + 2 + rightWidth}
-    ].filter((region) => region.columnEnd <= safeWidth)
+    ].filter((region) => region.columnEnd <= safeWidth),
+    hover: 'highlight'
   };
 }
 
@@ -167,12 +184,13 @@ function createPreviewRows(rows: string[], height: number, width: number, scroll
 }
 
 /** 绘制双栏主体，左栏前缀与命中列范围共用同一份布局值。 */
-function renderBodyLine(entry: CopySurfaceMessage | null, selected: boolean, more: string, preview: string, leftWidth: number, rightWidth: number, focus: 'list' | 'preview', previewActive: boolean, theme: FooterTheme, leftPrefix: string): string {
+function renderBodyLine(entry: CopySurfaceMessage | null, selected: boolean, more: string, preview: string, leftWidth: number, rightWidth: number, focus: 'list' | 'preview', previewActive: boolean, hovered: boolean, theme: FooterTheme, leftPrefix: string): string {
   const active = selected && entry !== null;
   const left = more ? ansi.dim(more) : entry ? renderEntry(entry, active, Math.max(1, leftWidth - 4), theme) : '';
+  const plainLeft = fitCell(`  ${left}`, leftWidth);
   const focusedLeft = active && focus === 'list'
     ? `${renderFocusBar(theme)}${activeBackground(theme, fitCell(` ${left}`, leftWidth - 1))}`
-    : fitCell(`  ${left}`, leftWidth);
+    : hovered && !active ? paintHoverRow(theme, plainLeft, leftWidth) : plainLeft;
   const right = focus === 'preview' && previewActive
     ? activeBackground(theme, fitCell(preview, rightWidth))
     : fitCell(preview, rightWidth);

@@ -112,6 +112,7 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
     appContext,
     btwConversation: ports.btwConversation,
     getActiveInputResolver: ports.getActiveInput,
+    getHoveredRegionId: () => ports.pointerRouter.hoveredRegionKey(),
     getToolApproval: ports.getToolApproval,
     isStopped: ports.isStopped,
     observation: ports.observation,

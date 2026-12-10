@@ -181,11 +181,16 @@ class FilePickerController implements UiInputController<FilePickerCommandSurface
     }
   }
 
-  /** 按文件条目目标处理 hover、目录浏览与勾选；鼠标不直接插入 mention。 */
+  /** 按文件条目目标处理点击：未选中的条目只切换当前项与预览，已选中的条目执行进入或勾选。 */
   handlePointer(target: PointerClickTarget, phase: 'hover' | 'activate'): boolean {
     if (target.kind !== 'command' || target.target.kind !== 'file_picker_entry') return false;
     const {id} = target.target;
     if (!this.state || typeof id !== 'string' || id === '') {
+      return false;
+    }
+
+    // hover 只做视觉（区域声明 highlight），这里只接收点击。
+    if (phase !== 'activate') {
       return false;
     }
 
@@ -196,20 +201,23 @@ class FilePickerController implements UiInputController<FilePickerCommandSurface
       return false;
     }
 
-    const surface = this.getView();
-    const focusChanged = this.options.viewPort.focusedPane() !== 'list'
-      || this.state.selectedId !== id
-      || (surface ? this.options.viewPort.contentScroll(surface) : 0) !== 0
-      || this.state.notice !== undefined;
-    if (focusChanged) {
-      this.state = {...this.state, selectedId: id, notice: undefined};
+    // 用实际展示的当前项比较：`selectedId` 为空时列表仍把首项画成当前项。
+    const alreadySelected = this.currentEntry()?.path === id;
+
+    if (!alreadySelected) {
+      // 未选中：只切换当前项与预览，不进入目录、不改多选。
       this.options.viewPort.focusPane('list');
+      this.state = {...this.state, selectedId: id, notice: undefined};
       this.resetPreviewScroll();
       this.options.onChange();
+      return true;
     }
 
-    if (phase !== 'activate') {
-      return focusChanged;
+    // 已选中：沿用既有语义，并保证焦点回到列表、过期提示被清掉。
+    if (this.options.viewPort.focusedPane() !== 'list' || this.state.notice !== undefined) {
+      this.state = {...this.state, notice: undefined};
+      this.options.viewPort.focusPane('list');
+      this.options.onChange();
     }
 
     if (entry.kind === 'directory') {
@@ -221,9 +229,20 @@ class FilePickerController implements UiInputController<FilePickerCommandSurface
     return true;
   }
 
-  /** 只响应右侧文本预览滚轮；左侧条目由 hover/点击和键盘定位。 */
+  /** 左侧列表列逐项移动当前条目；右侧只滚动文本预览。 */
   handleWheel(target: PointerWheelTarget, direction: MouseWheelDirection): boolean {
-    if (target.pane !== 'secondary' || !this.state) {
+    if (!this.state) {
+      return false;
+    }
+
+    const step = direction === 'up' ? -1 : 1;
+
+    if (target.pane === 'list') {
+      // 边界上不切焦点、不重置预览。
+      return this.moveListSelection(step);
+    }
+
+    if (target.pane !== 'secondary') {
       return false;
     }
 
@@ -233,7 +252,6 @@ class FilePickerController implements UiInputController<FilePickerCommandSurface
       return false;
     }
 
-    const step = direction === 'up' ? -1 : 1;
     // 历史偏移可能超出当前窗口；按可见边界静默，不拉回也不抢焦点。
     if (!this.options.viewPort.scrollContent(surface, step)) {
       return false;
@@ -347,15 +365,37 @@ class FilePickerController implements UiInputController<FilePickerCommandSurface
       return;
     }
 
+    this.moveListSelection(direction);
+  }
+
+  /**
+   * 列表逐项移动当前条目：键盘上下键与列表滚轮共用。
+   * 返回是否真的换了当前项；边界上不重置预览、不抢焦点、不重绘。
+   */
+  private moveListSelection(direction: number): boolean {
+    if (!this.state) {
+      return false;
+    }
+
     const entries = this.getEntries();
     const currentIndex = resolveSelectionIndex(entries, entryPathOf, this.state.selectedId);
+    // 用解析后的当前项比较：`selectedId` 为空时列表把首项画成当前项。
+    const currentId = selectionIdAt(entries, entryPathOf, currentIndex) ?? '';
+    const nextId = selectionIdAt(entries, entryPathOf, currentIndex + direction) ?? '';
+
+    if (nextId === currentId) {
+      return false;
+    }
+
+    this.options.viewPort.focusPane('list');
     this.state = {
       ...this.state,
-      selectedId: selectionIdAt(entries, entryPathOf, currentIndex + direction) ?? '',
+      selectedId: nextId,
       notice: undefined
     };
     this.resetPreviewScroll();
     this.options.onChange();
+    return true;
   }
 
   private enterOrFocusPreview(): void {

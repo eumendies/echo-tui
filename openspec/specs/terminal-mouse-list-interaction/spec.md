@@ -187,20 +187,27 @@ TBD - created by archiving change add-mouse-list-interactions. Update Purpose af
 - **THEN** 系统 SHALL 保持既有 allow、deny、会话级授权和反馈安全语义
 
 ### Requirement: 文件选择器支持鼠标列表浏览和选择
-file picker SHALL 为左栏当前可见 entry 提供命中区域。hover 左栏 entry SHALL 将 list focus 和当前项切换到该 entry，并重置 preview 滚动位置。左键点击目录 SHALL 执行既有进入目录语义；点击可选择的非目录 SHALL 切换其多选状态；点击不可选择文件 SHALL 保持选择器打开并显示既有不可选择反馈。鼠标点击 SHALL NOT 直接插入 mention，mention 插入仍要求既有 Enter 确认。
+file picker SHALL 为左栏当前可见 entry 提供命中区域，并声明 hover 高亮语义：hover SHALL 只改变该行的视觉表现并请求一次重绘，SHALL NOT 改变当前项、已选路径集合或 preview 滚动位置。列表列滚轮 SHALL 逐项移动当前项、把焦点交给列表并重置 preview 滚动位置。
 
-#### Scenario: hover 文件列表项
+左键点击 SHALL 分两级：点击未选中 entry SHALL 只把当前项切换为该 entry、把焦点交给列表并重置 preview 滚动位置；点击当前已选中 entry SHALL 执行既有语义——目录进入目录、可选择的非目录切换多选状态、不可选择文件保持选择器打开并显示既有反馈。鼠标点击 SHALL NOT 直接插入 mention，mention 插入仍要求既有 Enter 确认。
+
+#### Scenario: hover 文件列表项只高亮
 - **WHEN** file picker 可见且鼠标移动到左栏一个当前可见 entry
-- **THEN** 系统 SHALL 将 list 设为当前焦点并将该 entry 设为当前项
-- **THEN** 系统 SHALL 重置 preview 滚动位置
+- **THEN** 系统 SHALL 只高亮该行并重绘
+- **THEN** 系统 SHALL NOT 改变当前项、焦点或 preview 滚动位置
 
-#### Scenario: 点击目录进入目录
-- **WHEN** file picker 可见且用户左键点击左栏一个当前可见目录
+#### Scenario: 首次点击只切换当前项
+- **WHEN** file picker 可见且用户左键点击一个当前未选中的可见 entry
+- **THEN** 系统 SHALL 把 list 设为当前焦点并将该 entry 设为当前项
+- **THEN** 系统 SHALL 重置 preview 滚动位置，SHALL NOT 进入目录或改变多选状态
+
+#### Scenario: 再次点击目录进入目录
+- **WHEN** file picker 可见且用户左键点击当前已选中的可见目录
 - **THEN** 系统 SHALL 执行与键盘 Right 相同的目录进入语义
 - **THEN** 系统 SHALL 重置目录浏览所要求的当前项、query 和 preview 滚动状态
 
-#### Scenario: 点击可选择文件切换多选
-- **WHEN** file picker 可见且用户左键点击左栏一个当前可见的可选择非目录文件
+#### Scenario: 再次点击可选择文件切换多选
+- **WHEN** file picker 可见且用户左键点击当前已选中的可选择非目录文件
 - **THEN** 系统 SHALL 执行与键盘 Space 相同的选中状态切换
 - **THEN** 系统 SHALL 保持 file picker 打开并更新已选路径摘要
 
@@ -281,3 +288,4 @@ file picker SHALL 为左栏当前可见 entry 提供命中区域。hover 左栏 
 - **WHEN** 没有悬空选区捕获，或正常拖选收到左键释放，或运行于非 TTY 与 headless 模式
 - **THEN** 系统 SHALL NOT 因普通 hover、正常释放或重绘尝试异常重初始化
 - **THEN** 既有终端模式、键盘输入和非交互行为 SHALL 保持不变
+

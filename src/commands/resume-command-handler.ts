@@ -240,9 +240,10 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
     }
   }
 
-  /** 鼠标命中会话时回到列表焦点；hover 更新预览，点击沿用立即恢复语义。 */
+  /** 鼠标点击：未选中的会话只切换选中与预览，已选中的会话直接恢复。 */
   handlePointer(session: CommandSession<ResumeData>, target: FooterMouseTarget, activate: boolean, host: CommandHost): void {
-    if (target.kind !== 'command_resume_session' || session.surface.kind !== 'resume') {
+    // hover 只做视觉（区域声明 highlight），这里只接收点击。
+    if (!activate || target.kind !== 'command_resume_session' || session.surface.kind !== 'resume') {
       return;
     }
 
@@ -253,26 +254,24 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
       return;
     }
 
+    // 已选中：与「先选中该会话再按 Enter」相同的恢复语义。
+    if (current.selectedId === target.id) {
+      this.previewController.invalidate();
+      confirmResumeData(current, host);
+      return;
+    }
+
+    // 未选中：只切换选中与预览，不恢复会话。
     const {notice: _notice, ...withoutNotice} = current;
-    const selectionChanged = current.selectedId !== target.id;
     const next = normalizeResumeData({
       ...withoutNotice,
       selectedId: target.id,
-      ...(selectionChanged ? {previewState: createLoadingSessionPreviewState(selected.sessionId)} : {})
+      previewState: createLoadingSessionPreviewState(selected.sessionId)
     });
-    const focusChanged = host.view.focusPane('list');
-    const scrollChanged = host.view.resetContentScroll(session.surface);
-    if (focusChanged || scrollChanged || selectionChanged || current.notice) {
-      host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
-      if (selectionChanged) {
-        this.schedulePreview(next, host, 120);
-      }
-    }
-
-    if (activate) {
-      this.previewController.invalidate();
-      confirmResumeData(next, host);
-    }
+    host.view.focusPane('list');
+    host.view.resetContentScroll(session.surface);
+    host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
+    this.schedulePreview(next, host, 120);
   }
 
   /**
@@ -302,13 +301,53 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
       ? 0
       : event.type === INPUT_EVENTS.MOVE_END
         ? lastIndex
-        : Math.min(Math.max(0, currentIndex + step), lastIndex);
+        : currentIndex + step;
 
-    if (targetIndex === currentIndex) {
+    this.selectListIndex(data, targetIndex, session, host);
+  }
+
+  /** 仅右侧预览接受滚轮；无需预先聚焦，边界不改变会话或预览请求。 */
+  handleWheel(session: CommandSession<ResumeData>, pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
+    if (session.surface.kind !== 'resume' || !session.data) {
+      return;
+    }
+    const current = normalizeResumeData(session.data);
+    if (current.deleteTarget || current.sessions.length === 0) {
       return;
     }
 
-    const selected = data.sessions[targetIndex];
+    const step = direction === 'up' ? -1 : 1;
+
+    // 左侧列表列：页面列表没有独立偏移，滚轮与方向键同样逐项移动当前会话。
+    if (pane === 'list') {
+      const currentIndex = resolveSelectionIndex(current.sessions, sessionIdOf, current.selectedId);
+      // 边界上不切焦点、不写 session、不请求预览。
+      if (this.selectListIndex(current, currentIndex + step, session, host)) {
+        host.view.focusPane('list');
+      }
+      return;
+    }
+
+    if (host.view.scrollContent(session.surface, step)) {
+      host.view.focusPane('content');
+      host.ui.render();
+    }
+  }
+
+  /**
+   * 列表选中项入口：方向键、翻页与列表滚轮共用同一份边界与预览规则。
+   * 返回是否真的换了选中项；边界上不写 session、不请求预览。
+   */
+  private selectListIndex(data: ResumeData, targetIndex: number, session: CommandSession<ResumeData>, host: CommandHost): boolean {
+    const lastIndex = data.sessions.length - 1;
+    const currentIndex = resolveSelectionIndex(data.sessions, sessionIdOf, data.selectedId);
+    const nextIndex = Math.min(Math.max(0, targetIndex), Math.max(0, lastIndex));
+
+    if (nextIndex === currentIndex) {
+      return false;
+    }
+
+    const selected = data.sessions[nextIndex];
     const next: ResumeData = {
       ...data,
       selectedId: sessionIdOf(selected),
@@ -318,22 +357,7 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
     host.view.resetContentScroll(session.surface);
     host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
     this.schedulePreview(next, host, 120);
-  }
-
-  /** 仅右侧预览接受滚轮；无需预先聚焦，边界不改变会话或预览请求。 */
-  handleWheel(session: CommandSession<ResumeData>, _pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
-    if (session.surface.kind !== 'resume' || !session.data) {
-      return;
-    }
-    const current = normalizeResumeData(session.data);
-    if (current.deleteTarget || current.sessions.length === 0) {
-      return;
-    }
-    const step = direction === 'up' ? -1 : 1;
-    if (host.view.scrollContent(session.surface, step)) {
-      host.view.focusPane('content');
-      host.ui.render();
-    }
+    return true;
   }
 
   /** 延迟加载稳定选中项，具体防抖和迟到结果隔离由共享 controller 负责。 */

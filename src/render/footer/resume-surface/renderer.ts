@@ -4,7 +4,14 @@ import { activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type F
 import { clampPlainText, padVisibleText } from '../text';
 import { createSelectedWindowRows } from '../window';
 import { surfaceHint } from '../surface-hints';
-import { calculateResumePreviewMaxScroll, projectResumePreviewRows, resumePreviewRoleToken, type ResumePreviewRow } from './preview';
+import { isRowHovered, paintHoverRow, type HoverContext } from '../hover';
+import {
+  calculateResumePreviewMaxScroll,
+  projectResumePreviewRows,
+  projectResumePreviewWindow,
+  resumePreviewRoleToken,
+  type ResumePreviewRow
+} from './preview';
 import { resolveSelectionIndex } from '../../../types/command';
 import type { ResumeCommandSurface, ResumeCommandSurfacePreviewRecord, ResumeCommandSurfaceSession, SurfaceContentView } from '../../../types/command';
 import type { FooterClickCandidate, FooterLayout } from '../../../types/render';
@@ -13,6 +20,12 @@ type PreviewRowsOptions = {
   height: number;
   scroll?: number;
   width: number;
+};
+
+type PreviewRows = {
+  rows: string[]; // 已按偏移切好并着色的可见行；不足一屏表示已到底。
+  hasPrevious: boolean; // 上方还有未显示行。
+  hasMore: boolean; // 下方还有未显示行。
 };
 
 type SessionListRow =
@@ -35,7 +48,7 @@ const WIDE_BOX_HORIZONTAL_MARGIN = 4;
 /**
  * 渲染 /resume 历史恢复面板；左侧是渲染层投影的候选窗口，右侧是当前选中项的多行预览。
  */
-export function renderResumeSurface(commandSurface: ResumeCommandSurface, width: number, maxLines: number | undefined = Number.POSITIVE_INFINITY, theme: FooterTheme = resolveFooterTheme(undefined), view: SurfaceContentView = {focusedPane: 'list', scroll: 0}): FooterLayout {
+export function renderResumeSurface(commandSurface: ResumeCommandSurface, width: number, maxLines: number | undefined = Number.POSITIVE_INFINITY, theme: FooterTheme = resolveFooterTheme(undefined), view: SurfaceContentView = {focusedPane: 'list', scroll: 0}, hover?: HoverContext): FooterLayout {
   const safeWidth = safeRenderWidth(width);
   const boxWidth = calculateBoxWidth(safeWidth);
   const {bodyHeight, leftWidth, rightWidth} = createResumePanelMetrics(commandSurface, safeWidth, maxLines);
@@ -48,7 +61,7 @@ export function renderResumeSurface(commandSurface: ResumeCommandSurface, width:
     : previewStatus === 'error'
       ? commandSurface.previewError || '无法读取会话预览'
       : commandSurface.emptyPreviewHint;
-  const previewRows = createPreviewRows(
+  const preview = createPreviewRows(
     previewStatus === 'ready' ? commandSurface.previewRecords : [],
     previewHint,
     {width: rightWidth, height: bodyHeight, scroll: view.scroll},
@@ -57,12 +70,14 @@ export function renderResumeSurface(commandSurface: ResumeCommandSurface, width:
   const focus = view.focusedPane === 'list' ? 'list' : 'preview';
   const leftPrefix = `${tokenText(theme, 'frame', '│')} `;
   const previewHeader = commandSurface.selectedMeta ? `预览 · ${commandSurface.selectedMeta}` : '预览';
+  // 溢出指示放在栏头右端，不占用正文行；两个箭头都不带计数。
+  const previewOverflow = `${preview.hasPrevious ? '↑' : ''}${preview.hasMore ? '↓' : ''}`;
   const lines = [
     renderBoxTop(boxWidth, theme),
     renderFullLine(renderTitle(commandSurface.title, boxWidth - 4, theme), boxWidth, theme),
     renderSplitLine(
       renderPanelHeader('会话', focus === 'list', theme, leftWidth),
-      renderPanelHeader(previewHeader, focus === 'preview', theme, rightWidth),
+      renderPanelHeader(previewHeader, focus === 'preview', theme, rightWidth, previewOverflow),
       leftWidth,
       rightWidth,
       theme,
@@ -80,9 +95,11 @@ export function renderResumeSurface(commandSurface: ResumeCommandSurface, width:
   const bodyStart = lines.length;
 
   for (let index = 0; index < bodyHeight; index += 1) {
+    const row = sessionRows[index];
+    const hovered = row?.kind === 'session' && isRowHovered(hover, {kind: 'command_resume_session', id: row.session.id});
     lines.push(renderSplitLine(
-      renderSessionListRow(sessionRows[index], leftWidth, theme),
-      previewRows[index] || '',
+      renderSessionListRow(row, leftWidth, theme, hovered),
+      preview.rows[index] || '',
       leftWidth,
       rightWidth,
       theme,
@@ -98,6 +115,7 @@ export function renderResumeSurface(commandSurface: ResumeCommandSurface, width:
   lines.push(renderBoxBottom(boxWidth, theme));
   const leftColumnStart = displayWidth(leftPrefix) + 1;
   const clickCandidates: FooterClickCandidate[] = sessionRows.flatMap((row, visualIndex) => row.kind === 'session' ? [{
+    // 未选中的会话行点击只切换选中与预览；恢复仍要求点在同一行上第二次。
     target: {kind: 'command_resume_session' as const, id: row.session.id},
     rowStart: bodyStart + visualIndex,
     rowEnd: bodyStart + visualIndex,
@@ -111,10 +129,12 @@ export function renderResumeSurface(commandSurface: ResumeCommandSurface, width:
     cursorColumn: 0,
     showCursor: false,
     clickCandidates,
-    // 预览即使未聚焦也保留右侧滚轮区域；左侧会话仅沿用原有点击区域。
+    // 两栏各有一条滚轮区域：左栏逐项移动当前会话，右栏只滚预览。
     wheelCandidates: [
+      ...(sessionRows.some((row) => row.kind === 'session') ? [{ pane: 'list' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: leftColumnStart, columnEnd: leftColumnStart + leftWidth - 1}] : []),
       { pane: 'secondary' as const, rowStart: bodyStart, rowEnd: bodyStart + bodyHeight - 1, columnStart: leftColumnStart + leftWidth + 3, columnEnd: leftColumnStart + leftWidth + 2 + rightWidth}
-    ].filter((region) => region.columnEnd <= safeWidth)
+    ].filter((region) => region.columnEnd <= safeWidth),
+    hover: 'highlight'
   };
 }
 
@@ -201,16 +221,26 @@ function renderTitle(title: string, width: number, theme: FooterTheme): string {
 
 /**
  * 渲染栏标题；当前焦点栏使用统一粗竖条提示方向键作用对象。
+ *
+ * 传入 `suffix` 时右对齐到栏宽，用于承载不带计数的溢出指示。
  */
-function renderPanelHeader(label: string, active: boolean, theme: FooterTheme, maxWidth?: number): string {
+function renderPanelHeader(label: string, active: boolean, theme: FooterTheme, maxWidth?: number, suffix = ''): string {
   const prefix = active ? `${renderFocusBar(theme)} ` : '  ';
+  const suffixWidth = displayWidth(suffix);
+  const reserved = suffixWidth > 0 ? suffixWidth + 1 : 0;
   // 栏头必须留在自己的列宽内：右侧元数据在窄终端按裁剪省略，不能挤掉预览列。
-  const available = maxWidth === undefined ? undefined : Math.max(1, maxWidth - displayWidth(prefix));
+  const available = maxWidth === undefined ? undefined : Math.max(1, maxWidth - displayWidth(prefix) - reserved);
   const content = available === undefined ? label : clampPlainText(label, available);
   const text = `${prefix}${content}`;
   const styled = tokenText(theme, active ? 'accentStrong' : 'accent', active ? ansi.bold(text) : text);
 
-  return styled;
+  if (suffix === '' || maxWidth === undefined) {
+    return styled;
+  }
+
+  const pad = Math.max(1, maxWidth - displayWidth(text) - suffixWidth);
+
+  return `${styled}${' '.repeat(pad)}${tokenText(theme, 'frame', suffix)}`;
 }
 
 /**
@@ -223,7 +253,7 @@ function renderPanelDivider(width: number, theme: FooterTheme): string {
 /**
  * 渲染左侧会话或窗口提示行，选中会话使用整行背景突出显示。
  */
-function renderSessionListRow(row: SessionListRow | undefined, width: number, theme: FooterTheme): string {
+function renderSessionListRow(row: SessionListRow | undefined, width: number, theme: FooterTheme, hovered: boolean): string {
   if (!row) {
     return '';
   }
@@ -240,7 +270,9 @@ function renderSessionListRow(row: SessionListRow | undefined, width: number, th
     return `${renderFocusBar(theme)}${activeBackground(theme, body)}`;
   }
 
-  return ansi.dim(`  ${text}`);
+  const line = ansi.dim(`  ${text}`);
+  // 悬停只铺一档底色；选中会话的焦点配色优先。
+  return hovered ? paintHoverRow(theme, line, width) : line;
 }
 
 /**
@@ -259,31 +291,19 @@ function renderPreviewRow(row: ResumePreviewRow, theme: FooterTheme): string {
 }
 
 /**
- * 把预览记录投影为单行摘要，再按 scroll 裁剪到右栏窗口内。
+ * 把预览记录投影为单行摘要，只折到窗口末尾，并回报两侧是否还有内容。
+ *
+ * 溢出指示不覆盖正文行：盖住首行会让滚到底部时那一行永久不可见。
  */
-function createPreviewRows(records: ResumeCommandSurfacePreviewRecord[], emptyPreviewHint: string, options: PreviewRowsOptions, theme: FooterTheme): string[] {
+function createPreviewRows(records: ResumeCommandSurfacePreviewRecord[], emptyPreviewHint: string, options: PreviewRowsOptions, theme: FooterTheme): PreviewRows {
   const {height, scroll, width} = options;
-  // 投影已在源头跳过空正文，渲染行必然非空，不需要二次过滤。
-  const rows = projectResumePreviewRows(records, {width, mode: 'single-line'})
-    .map((row) => renderPreviewRow(row, theme));
+  const window = projectResumePreviewWindow(records, {width, mode: 'single-line', start: scroll ?? 0, height});
 
-  if (rows.length === 0) {
-    return [ansi.dim(clampPlainText(emptyPreviewHint, width))];
+  if (window.rows.length === 0) {
+    return {rows: [ansi.dim(clampPlainText(emptyPreviewHint, width))], hasPrevious: false, hasMore: false};
   }
 
-  const maxScroll = calculateResumePreviewMaxScroll(rows.length, height);
-  const start = Math.min(Math.max(0, Number.isInteger(scroll) ? Number(scroll) : 0), maxScroll);
-  const visibleRows = rows.slice(start, start + height);
-
-  if (start > 0) {
-    visibleRows[0] = ansi.dim(clampPlainText(`↑ ${start} 更多`, width));
-  }
-
-  if (start + height < rows.length) {
-    visibleRows[visibleRows.length - 1] = ansi.dim(clampPlainText(`↓ ${rows.length - start - height} 更多`, width));
-  }
-
-  return visibleRows;
+  return {rows: window.rows.map((row) => renderPreviewRow(row, theme)), hasPrevious: window.hasPrevious, hasMore: window.hasMore};
 }
 
 /**

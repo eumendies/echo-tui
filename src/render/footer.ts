@@ -245,7 +245,13 @@ export function renderFooterInputSurface(state: RenderState, maxFooterLines: num
   const effectiveStatusLine = attachStatusLineActivity(statusLine, pending, working);
 
   return commandSurface
-    ? renderCommandSurface(commandSurface, footerWidth, {maxLines: inputMaxLines, theme, view: commandView})
+    ? renderCommandSurface(commandSurface, footerWidth, {
+        maxLines: inputMaxLines,
+        theme,
+        view: commandView,
+        owner: state.footerInteractionId || null,
+        ...(state.hoveredRegionId ? {hoveredRegionId: state.hoveredRegionId} : {})
+      })
     : isSubagentViewSurface
       ? renderSubagentViewSurface(effectiveStatusLine, footerWidth, boundedViewIndexLines, theme, renderPreferences)
       : renderComposerSurface(composer, effectiveStatusLine, footerWidth, slashSuggestions ?? null, inputMaxLines, theme, renderPreferences, conversationReference, pendingMessage);
@@ -272,6 +278,7 @@ export function renderFooterLayout(
     cursorRow: pendingLines.length + 1 + inputSurface.cursorRow,
     cursorColumn: inputSurface.cursorColumn,
     showCursor: inputSurface.showCursor,
+    ...(inputSurface.hover ? {hover: inputSurface.hover} : {}),
     clickCandidates: offsetCandidates(inputSurface.clickCandidates, inputOffset),
     wheelCandidates: offsetCandidates(inputSurface.wheelCandidates, inputOffset)
   };

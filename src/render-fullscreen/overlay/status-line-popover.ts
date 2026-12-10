@@ -5,7 +5,7 @@
  * 渲染器不感知菜单语义。
  */
 import * as ansi from '../../terminal/ansi';
-import { colorBackground, colorToRgb, mixRgb, renderFocusBar, resolveFooterTheme, tokenText, type ThemeColor } from '../../render/colors';
+import { colorBackground, hoverSurfaceBackground, renderFocusBar, resolveFooterTheme, tokenText } from '../../render/colors';
 import { collapseToSingleLine, displayWidth, safeRenderWidth } from '../../render/layout';
 import { sanitizeTerminalText } from '../../terminal/control-chars';
 import { clampPlainText, padVisibleText } from '../../render/footer/text';
@@ -59,11 +59,9 @@ export function renderStatusLinePopover(options: {
   const barWidth = displayWidth(theme.focusBar);
   const markerWidth = barWidth > 0 && innerWidth >= Math.max(4, barWidth + 2) ? barWidth + 1 : 0;
   const blankMarker = ' '.repeat(markerWidth);
-  // 复用主题的局部底色；悬停向正文色略微靠拢，深浅主题都比选中带克制。
+  // 复用主题的局部底色；悬停与页面列表共用同一档轻微底色。
   const background = theme.colors.codeBackground;
-  const hoverBackground: ThemeColor = {
-    kind: 'rgb', value: mixRgb(colorToRgb(background), colorToRgb(theme.colors.text), 0.10)
-  };
+  const hoverBackground = hoverSurfaceBackground(theme);
   const paintRow = (content: string, fill = background) => fill === background
     ? colorBackground(background, `${gutter}${padVisibleText(content, innerWidth)}${gutter}`)
     : `${colorBackground(background, gutter)}${colorBackground(fill, padVisibleText(content, innerWidth))}${colorBackground(background, gutter)}`;

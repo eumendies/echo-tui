@@ -438,7 +438,7 @@ test('createApp gates command pointer sessions, recovers calibration after resiz
   }
 });
 
-test('createApp routes raw SGR wheel reports only to the right /copy preview', () => {
+test('createApp routes raw SGR wheel reports to the list column and the right /copy preview', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-main-copy-wheel-'));
 
   try {
@@ -461,9 +461,10 @@ test('createApp routes raw SGR wheel reports only to the right /copy preview', (
     assert.equal(wheel.afterStaleCopyCprScroll, 0);
     assert.equal(wheel.rightScroll, 1);
     assert.equal(wheel.rightFocus, 'preview');
-    assert.equal(wheel.selectedAfterListWheel, wheel.initialCopy.selectedId, '左栏滚轮不改变列表选中项');
-    assert.equal(wheel.focusAfterListWheel, 'preview');
-    assert.equal(wheel.scrollAfterListWheel, wheel.rightScroll);
+    // 该 fixture 只有一条可复制消息：左栏滚轮落在边界，必须完全无副作用。
+    assert.equal(wheel.selectedAfterListWheel, wheel.initialCopy.selectedId, '边界不改变选中项');
+    assert.equal(wheel.focusAfterListWheel, 'preview', '边界不改变焦点');
+    assert.equal(wheel.scrollAfterListWheel, wheel.rightScroll, '边界不重置预览偏移');
     assert.equal(wheel.afterFreshWheel > wheel.afterStaleWheel, true);
     assert.equal(wheel.selectedIdsAfterWheel.length, 1);
     assert.equal(wheel.ownerIgnored, true);

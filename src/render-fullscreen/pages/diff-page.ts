@@ -17,6 +17,7 @@ import { calculatePageColumns, isPageTooSmall } from '../../render/footer/page-c
 import { clampPlainText, clampPlainTextKeepEnd, padVisibleText } from '../../render/footer/text';
 import { displayWidth, safeRenderWidth } from '../../render/layout';
 import { resolveSelectionIndex } from '../../types/command';
+import { isRowHovered, paintHoverRow } from '../../render/footer/hover';
 import {
   createPageLayout,
   pageAlignRow,
@@ -36,7 +37,7 @@ import {
 
 import type { DiffCommandSurface, SurfacePane } from '../../types/command';
 import type { DiffFile } from '../../types/diff';
-import type { FooterClickCandidate, FooterLayout } from '../../types/render';
+import type { FooterClickCandidate, FooterLayout, FooterWheelCandidate } from '../../types/render';
 import type { PageSurfaceRenderOptions } from './page';
 
 const ROW_SUMMARY = 2; // 汇总行：source 标签与文件/增删统计。
@@ -93,7 +94,7 @@ export function renderDiffPage(surface: DiffCommandSurface, options: PageSurface
   const detailRows = projectDiffDetailRows(selectedFile, detailColumnWidth, theme, options.view.diffView, false);
   const detailScroll = Math.min(Math.max(0, Math.floor(options.view.scroll) || 0), Math.max(0, detailRows.length - detailHeight));
   const list = split || focus === 'list'
-    ? renderListPane(files, selectedIndex, {width: listColumnWidth, height: listHeight, focused: focus === 'list'}, theme)
+    ? renderListPane(files, selectedIndex, {width: listColumnWidth, height: listHeight, focused: focus === 'list'}, theme, options)
     : null;
   const detail = split || focus === 'content'
     ? buildDetailPane(selectedFile, detailRows, {height: detailHeight, scroll: detailScroll, columnWidth: detailColumnWidth}, theme)
@@ -141,6 +142,29 @@ export function renderDiffPage(surface: DiffCommandSurface, options: PageSurface
     });
   }
 
+  const wheelCandidates: FooterWheelCandidate[] = [];
+
+  // 列表列整体可滚：滚轮逐项移动当前文件，与键盘上下键同一条路径。
+  if (list && files.length > 0) {
+    wheelCandidates.push({
+      pane: 'list',
+      rowStart: ROW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: margin + 1,
+      columnEnd: margin + listColumnWidth
+    });
+  }
+
+  if (detail) {
+    wheelCandidates.push({
+      pane: 'secondary',
+      rowStart: ROW_PREVIEW_BODY,
+      rowEnd: bodyBottom,
+      columnStart: split ? margin + leftWidth + 4 : margin + 1,
+      columnEnd: margin + (split ? leftWidth + 3 + rightWidth : contentWidth)
+    });
+  }
+
   return createPageLayout(lines, {
     // 只发布可见文件行；分组标题、空行与溢出提示不对应任何文件。
     clickCandidates: list ? list.rows.flatMap((_row, offset): FooterClickCandidate[] => {
@@ -148,6 +172,7 @@ export function renderDiffPage(surface: DiffCommandSurface, options: PageSurface
 
       return file
         ? [{
+          // 未选中的文件行点击只切换当前文件；焦点转移仍要求点在同一行上第二次。
           target: {kind: 'command_diff_file', id: file.path},
           rowStart: ROW_BODY + offset,
           rowEnd: ROW_BODY + offset,
@@ -156,14 +181,7 @@ export function renderDiffPage(surface: DiffCommandSurface, options: PageSurface
         }]
         : [];
     }) : [],
-    // 单栏列表态没有可见详情，不发布滚轮区域。
-    wheelCandidates: detail ? [{
-      pane: 'secondary',
-      rowStart: ROW_PREVIEW_BODY,
-      rowEnd: bodyBottom,
-      columnStart: split ? margin + leftWidth + 4 : margin + 1,
-      columnEnd: margin + (split ? leftWidth + 3 + rightWidth : contentWidth)
-    }] : []
+    wheelCandidates
   });
 }
 
@@ -197,7 +215,8 @@ function renderListPane(
   files: DiffFile[],
   selectedIndex: number,
   options: {width: number; height: number; focused: boolean},
-  theme: FooterTheme
+  theme: FooterTheme,
+  page: PageSurfaceRenderOptions
 ): ListPane {
   if (files.length === 0) {
     return {rows: [tokenText(theme, 'muted', '没有可展示文件')], owners: [null]};
@@ -207,7 +226,11 @@ function renderListPane(
   const selectedRow = entries.findIndex((entry) => entry.kind === 'file' && entry.index === selectedIndex);
   const start = Math.min(Math.max(0, selectedRow - Math.floor(options.height / 2)), Math.max(0, entries.length - options.height));
   const visible = entries.slice(start, start + options.height);
-  const rows = visible.map((entry) => renderListEntry(entry, selectedIndex, options, theme));
+  const rows = visible.map((entry) => renderListEntry(entry, selectedIndex, {
+    width: options.width,
+    focused: options.focused,
+    hovered: entry.kind === 'file' && isRowHovered(page, {kind: 'command_diff_file', id: entry.file.path})
+  }, theme));
   const owners = visible.map((entry) => entry.kind === 'file' ? entry.file : null);
 
   // 溢出提示顶替的那一行已经不可见，不能再作为点击目标。
@@ -252,7 +275,7 @@ function buildListEntries(files: DiffFile[]): ListEntry[] {
 }
 
 /** 单行列表项：分组标题弱化，文件行用类型字母 + 名称 + 增删统计。 */
-function renderListEntry(entry: ListEntry, selectedIndex: number, options: {width: number; focused: boolean}, theme: FooterTheme): string {
+function renderListEntry(entry: ListEntry, selectedIndex: number, options: {width: number; focused: boolean; hovered: boolean}, theme: FooterTheme): string {
   if (entry.kind === 'blank') {
     return '';
   }
@@ -270,7 +293,9 @@ function renderListEntry(entry: ListEntry, selectedIndex: number, options: {widt
     + `${tokenText(theme, 'success', `+${file.added}`)} ${tokenText(theme, 'danger', `−${file.removed}`)}`;
 
   if (!current) {
-    return `  ${content}`;
+    const row = `  ${content}`;
+    // 悬停只铺一档底色；当前文件行的焦点配色优先。
+    return options.hovered ? paintHoverRow(theme, row, options.width) : row;
   }
 
   const bar = renderFocusBar(theme);
