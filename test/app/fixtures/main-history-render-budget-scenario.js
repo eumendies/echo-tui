@@ -15,7 +15,8 @@ const terminal = {
   cleanup() {},
   getSize() { return this.size; },
   setMouseTracking() {},
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 };
 require(path.join(root, 'dist/src/terminal/tty')).setupTerminal = () => terminal;
 

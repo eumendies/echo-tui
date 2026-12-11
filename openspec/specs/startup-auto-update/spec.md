@@ -2,7 +2,6 @@
 
 ## Purpose
 定义 echo-tui 启动更新检测与前台自更新的外部行为：检查触发时机、资格与开关边界、registry 请求与缓存、更新提示的呈现门控与交互，以及稍后提醒和忽略版本的持久化语义。
-
 ## Requirements
 ### Requirement: 启动更新检查
 系统 SHALL 在 TUI 首帧渲染完成后异步执行更新检查，SHALL NOT 阻塞启动，SHALL NOT 写入 transcript 或进入 provider 请求；`--once` 等 headless 路径 SHALL NOT 执行更新检查。检查 SHALL 只对包管理器安装的副本生效：从源码目录运行（`npm start`、`npm link`）或从 npx 缓存运行时 SHALL 跳过；`updates.checkOnStartup` 为 false 时 SHALL 关闭检查。检查 SHALL 请求 npm registry（优先 `npm_config_registry`，缺省官方源）的 `@eumendies/echo-tui` latest 版本并设置超时；网络失败、超时或响应非法时 SHALL 静默降级且 SHALL NOT 呈现提示。当 registry latest 的版本号高于当前版本且不等于已忽略版本时，系统 SHALL 进入可提示状态。
@@ -38,12 +37,18 @@
 - **THEN** 系统 SHALL 记录可提示状态并等待呈现门控满足后展示提示
 
 ### Requirement: 更新提示 surface
-可提示状态且呈现门控满足时，系统 SHALL 以 choice surface 呈现更新提示，包含中文标题（如「更新可用」）、当前版本与最新版本说明、按序排列的三个选项 `立即更新`、`稍后提醒`、`忽略此版本` 及各自描述，以及键位提示。默认键盘焦点 SHALL 位于「稍后提醒」（提示为自动弹出，避免误触 Enter 直接触发退出与全局安装）。↑/↓ SHALL 移动焦点，Enter SHALL 确认当前选项，Esc SHALL 等同「稍后提醒」。提示 SHALL 不写入 transcript，SHALL NOT 切换 alternate screen，SHALL 使用既有 footer surface 与 ANSI 渲染机制。
+可提示状态且呈现门控满足时，系统 SHALL 以 choice surface 呈现更新提示，包含中文标题（如「更新可用」）、当前版本与最新版本说明、按序排列的三个选项 `立即更新`、`稍后提醒`、`忽略此版本` 及各自描述，以及键位提示。默认键盘焦点 SHALL 位于「稍后提醒」（提示为自动弹出，避免误触 Enter 直接触发退出与全局安装）。↑/↓ SHALL 移动焦点，Enter SHALL 确认当前选项，Esc SHALL 等同「稍后提醒」。提示 SHALL 不写入 transcript，SHALL NOT 切换 alternate screen，SHALL 使用既有 footer surface 与 ANSI 渲染机制。呈现形态 SHALL 由渲染后端决定：inline 后端 SHALL 使用既有 choice card，fullscreen 后端 SHALL 使用全宽贴底 surface；fullscreen 形态 SHALL NOT 渲染圆角边框，SHALL NOT 占用 footer 首行「回到底部」槽位，SHALL 保留上方 transcript，且三个选项及其描述 SHALL 继续可见。
 
 #### Scenario: 提示内容与选项
 - **WHEN** 可提示状态就绪且呈现门控满足
-- **THEN** footer SHALL 显示 choice 卡片而不是 composer
-- **THEN** 卡片 SHALL 显示标题、当前版本与最新版本说明、三个中文选项与描述、键位提示
+- **THEN** footer SHALL 显示 choice surface 而不是 composer
+- **THEN** surface SHALL 显示标题、当前版本与最新版本说明、三个中文选项与描述、键位提示
+
+#### Scenario: fullscreen 提示形态
+- **WHEN** fullscreen 后端呈现更新提示
+- **THEN** TUI SHALL 渲染全宽贴底 surface 而不是圆角 choice card
+- **THEN** surface SHALL 保留上方会话窗口，并显示三个选项及其描述
+- **THEN** surface SHALL NOT 占用 footer 首行「回到底部」槽位
 
 #### Scenario: 默认焦点与键位
 - **WHEN** 更新提示出现
@@ -55,24 +60,29 @@
 - **THEN** transcript SHALL NOT 新增任何记录
 
 ### Requirement: 更新提示的呈现门控与输入优先级
-系统 SHALL 仅在用户空闲时呈现更新提示：存在进行中的 assistant turn、shell 命令、pending 消息、会话引用准备或总结、用户问题、工具审批、文件选择、其它 modal、command session、subagent 视图、BTW 会话、model tuning 面板或本地错误 surface 时 SHALL NOT 呈现；composer 非空或最近 1 秒内存在 stdin 输入时 SHALL NOT 呈现；MCP bootstrap 完成前 SHALL NOT 呈现。门控不满足时系统 SHALL 保持待命并在后续时机重试，SHALL NOT 以降级形式（toast、transcript 记录、状态行常驻提示）打扰用户。提示激活期间 SHALL 以最低优先级 modal 参与输入路由：优先级低于用户问题、工具审批与文件选择，并 SHALL 消费所有输入直到用户做出决策。
+系统 SHALL 仅在用户空闲时呈现更新提示：存在进行中的 assistant turn、shell 命令、pending 消息、会话引用准备或总结、用户问题、工具审批、文件选择、其它 modal、command session、subagent 视图、BTW 会话或本地错误 surface 时 SHALL NOT 呈现；fullscreen 多标签下，任一标签存在上述进行中状态 SHALL 视为不空闲。活动标签 composer 非空或最近 1 秒内存在 stdin 输入时 SHALL NOT 呈现；MCP bootstrap 完成前 SHALL NOT 呈现。门控不满足时系统 SHALL 保持待命并在后续时机重试，SHALL NOT 以降级形式（toast、transcript 记录、状态行常驻提示）打扰用户。提示激活期间 SHALL 以最低优先级 modal 参与输入路由：优先级低于用户问题、工具审批与文件选择，并 SHALL 消费所有输入直到用户做出决策。
 
 #### Scenario: 用户正在输入时不打断
-- **WHEN** 检查发现新版本但 composer 非空，或最近 1 秒内存在 stdin 输入
+- **WHEN** 检查发现新版本但活动标签 composer 非空，或最近 1 秒内存在 stdin 输入
 - **THEN** 系统 SHALL NOT 呈现提示，SHALL 保持待命并稍后重试
 
 #### Scenario: 回合与其它交互活跃时延后
-- **WHEN** assistant turn、shell 命令、command session 或其它 modal 处于活跃状态
+- **WHEN** 活动标签的 assistant turn、shell 命令、command session 或其它 modal 处于活跃状态
 - **THEN** 系统 SHALL NOT 呈现提示
 - **THEN** 相关活动结束且门控满足后，系统 SHALL 再呈现提示
+
+#### Scenario: 其他标签忙碌时延后
+- **WHEN** 活动标签空闲，但其他标签正在运行 assistant turn、shell、后台任务相关审批或用户提问
+- **THEN** 系统 SHALL NOT 呈现更新提示
+- **THEN** 所有标签空闲后，系统 SHALL 再尝试呈现
 
 #### Scenario: 输入优先级最低
 - **WHEN** 更新提示与其它 modal（用户问题、工具审批、文件选择）同时可能消费输入
 - **THEN** 其它 modal SHALL 优先消费输入，更新提示 SHALL NOT 抢先响应
 
 #### Scenario: 长会话始终不空闲
-- **WHEN** 本次会话中呈现门控始终未满足
-- **THEN** 系统 SHALL 保持待命且 SHALL NOT 强行呈现提示，直到会话结束
+- **WHEN** 本次会话中任一标签的呈现门控始终未满足
+- **THEN** 系统 SHALL 保持待命且 SHALL NOT 强行呈现提示，直到所有标签结束
 
 ### Requirement: 立即更新与自动重启
 用户选择「立即更新」时，系统 SHALL 先完成终端收尾（移除 stdin 与 resize 监听、暂停 stdin、停止周期重绘、清理 footer、退出 raw mode、恢复光标可见性），SHALL NOT 在 npm 与重启进程运行期间继续消费输入、响应 resize 或重绘 TUI，SHALL NOT 切换 alternate screen。随后系统 SHALL 在前台执行 `npm install -g @eumendies/echo-tui@latest`，npm 的 stdout/stderr SHALL 直接透传用户终端。安装成功后系统 SHALL 自动重启 echo-tui：使用当前 Node 可执行文件与入口脚本、保持当前工作目录、继承标准输入输出，并 SHALL 以重启进程的退出码退出；重启前系统 SHALL 记录短窗口防重弹标记，使重启进程在窗口内跳过重新提示。安装失败时系统 SHALL 输出可读错误与手动安装命令，并 SHALL 以当前版本重启。重启无法启动时系统 SHALL 输出手动重启提示并以非零状态退出。

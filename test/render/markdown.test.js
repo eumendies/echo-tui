@@ -11,6 +11,16 @@ const { getCommittableStreamingText } = require('../../src/render/blocks/streami
 const fgCode = (style) => `\x1b[38;2;${colorToRgb(style.foreground).join(';')}m`;
 const MARKDOWN = DEFAULT_TUI_THEME.markdown.styles;
 const SYNTAX = DEFAULT_TUI_THEME.syntax;
+const OSC8_OPEN = /\x1b]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+const OSC8_CLOSE = /\x1b]8;[^;]*;\x1b\\/g;
+
+function hyperlinkTargets(line) {
+  return [...line.matchAll(OSC8_OPEN)].map((match) => match[1]).filter(Boolean);
+}
+
+function countMatches(line, pattern) {
+  return [...line.matchAll(pattern)].length;
+}
 
 test('renderMarkdownLines projects headings, paragraphs, lists, quotes, and rules', () => {
   const lines = renderMarkdownLines(
@@ -31,6 +41,29 @@ test('renderMarkdownLines projects headings, paragraphs, lists, quotes, and rule
   for (const line of lines) {
     assert.ok(displayWidth(line) <= safeRenderWidth(28));
   }
+});
+
+test('renderMarkdownLines 展开行内制表符，渲染行不留裸 TAB', () => {
+  // 终端只在输出时展开 TAB；渲染行必须自己按 8 列制表位展开，
+  // 否则 displayWidth 与屏幕列数不一致——覆盖该行的浮层会按错误的列号拼接。
+  const lines = renderMarkdownLines('- 制表符宽度：`|\ta\t|\tb\t|`', 80, '◆ ');
+  const plain = lines.map(stripAnsi);
+
+  assert.equal(plain.some((line) => line.includes('\t')), false);
+  // 前缀 16 列 + 首个竖线后 7 列制表位、`a`、7 列、竖线、7 列、`b`、7 列、竖线。
+  assert.equal(displayWidth(plain[0]), 49);
+  assert.match(plain[0], /^◆ • 制表符宽度：\| {7}a {7}\| {7}b {7}\|$/u);
+});
+
+test('renderMarkdownLines 表格单元格内的制表符同样展开成空格', () => {
+  // 表格按 displayWidth 的制表位口径算列宽；单元格里留裸 TAB 会让实际宽度大于排版结果。
+  const lines = renderMarkdownLines(['| a\tb | c |', '| --- | --- |', '| d | e\tf |'].join('\n'), 60, '');
+  const plain = lines.map((line) => stripAnsi(line));
+  const widths = new Set(plain.map((line) => displayWidth(line)));
+
+  assert.equal(plain.some((line) => line.includes('\t')), false);
+  // 三行仍然等宽：表头、分隔线与内容行共用同一组列宽。
+  assert.equal(widths.size, 1);
 });
 
 test('renderMarkdownLines keeps quote gutter styled across wrapped quote lines', () => {
@@ -89,6 +122,135 @@ test('renderMarkdownLines keeps inline style ANSI from affecting display width',
   }
 });
 
+test('renderMarkdownLines emits OSC 8 for Markdown links without changing visible width', () => {
+  const line = renderMarkdownLines('see [docs](https://example.com/docs) now', 80, '◆ ')[0];
+
+  assert.equal(stripAnsi(line), '◆ see docs (https://example.com/docs) now');
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/docs']);
+  assert.equal(countMatches(line, OSC8_CLOSE), 1);
+  assert.equal(displayWidth(line), displayWidth(stripAnsi(line)));
+});
+
+test('renderMarkdownLines emits OSC 8 for links in lists and quotes', () => {
+  const lines = renderMarkdownLines('- [list](https://example.com/list)\n> [quote](https://example.com/quote)', 80, '◆ ');
+  const targets = lines.flatMap(hyperlinkTargets);
+
+  assert.deepEqual(targets, ['https://example.com/list', 'https://example.com/quote']);
+  assert.ok(lines.every((line) => hyperlinkTargets(line).length === countMatches(line, OSC8_CLOSE)));
+});
+
+test('renderMarkdownLines closes each wrapped link line independently', () => {
+  const lines = renderMarkdownLines('[a very long link label with a target](https://example.com/docs)', 20, '◆ ');
+
+  assert.ok(lines.length > 1);
+  for (const line of lines) {
+    assert.equal(hyperlinkTargets(line).length, 1);
+    assert.equal(countMatches(line, OSC8_CLOSE), 1);
+    assert.equal(displayWidth(line), displayWidth(stripAnsi(line)));
+  }
+});
+
+test('renderMarkdownLines closes a table cell hyperlink before the column separator', () => {
+  const lines = renderMarkdownLines(
+    ['| Link | Value |', '| --- | --- |', '| [docs](https://example.com/docs) | ok |'].join('\n'),
+    80,
+    '◆ '
+  );
+  const row = lines.find((line) => stripAnsi(line).includes('docs (https://example.com/docs)'));
+
+  assert.ok(row);
+  assert.deepEqual(hyperlinkTargets(row), ['https://example.com/docs']);
+  assert.ok(row.indexOf('\x1b]8;;\x1b\\') < row.indexOf('│'));
+});
+
+test('renderMarkdownLines only emits OSC 8 for allowed URL schemes', () => {
+  for (const target of ['http://example.com', 'https://example.com', 'mailto:user@example.com']) {
+    const line = renderMarkdownLines(`[link](${target})`, 80, '◆ ')[0];
+    assert.deepEqual(hyperlinkTargets(line), [target]);
+  }
+
+  for (const target of ['javascript:alert(1)', 'data:text/plain,x', 'file:///tmp/x', './relative']) {
+    const line = renderMarkdownLines(`[link](${target})`, 80, '◆ ')[0];
+    assert.equal(hyperlinkTargets(line).length, 0, target);
+    assert.ok(!line.includes('\x1b]8;'), target);
+  }
+});
+
+test('renderMarkdownLines removes control characters from unsafe link targets', () => {
+  const line = renderMarkdownLines('[link](https://example.com/\x1b]8;;bad)', 80, '◆ ')[0];
+
+  assert.equal(hyperlinkTargets(line).length, 0);
+  assert.ok(!line.includes('\x1b]8;'));
+  assert.equal(stripAnsi(line), '◆ link (https://example.com/]8;;bad)');
+});
+
+test('renderMarkdownLines renders heading inline styles and links', () => {
+  const line = renderMarkdownLines('## 查看 [文档](https://example.com/docs) `code` **bold**', 80, '◆ ')[0];
+
+  assert.equal(stripAnsi(line), '◆ 查看 文档 (https://example.com/docs) code bold');
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/docs']);
+  assert.ok(line.includes(`${fgCode(MARKDOWN.heading)}`));
+  assert.ok(line.includes(`${fgCode(MARKDOWN.inlineCode)}code`));
+  assert.ok(line.includes('\x1b[1mbold'));
+});
+
+test('renderMarkdownLines autolinks bare HTTP(S) URLs and trims trailing punctuation', () => {
+  const line = renderMarkdownLines('访问 https://example.com/docs。 和 https://example.com/next). 结束', 80, '◆ ')[0];
+
+  assert.equal(stripAnsi(line), '◆ 访问 https://example.com/docs。 和 https://example.com/next). 结束');
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/docs', 'https://example.com/next']);
+});
+
+test('renderMarkdownLines keeps balanced parentheses in bare URLs', () => {
+  const line = renderMarkdownLines('A https://example.com/a_(b) B', 80, '◆ ')[0];
+
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/a_(b)']);
+  assert.equal(stripAnsi(line), '◆ A https://example.com/a_(b) B');
+});
+
+test('renderMarkdownLines keeps balanced parentheses in Markdown link targets', () => {
+  const line = renderMarkdownLines('[wiki](https://example.com/Foo_(bar))', 80, '◆ ')[0];
+
+  assert.deepEqual(hyperlinkTargets(line), ['https://example.com/Foo_(bar)']);
+  assert.equal(stripAnsi(line), '◆ wiki (https://example.com/Foo_(bar))');
+});
+
+test('renderMarkdownLines stops bare URLs at Chinese punctuation', () => {
+  for (const punctuation of ['。', '，', '、', '；', '：', '！', '？', '）']) {
+    const line = renderMarkdownLines(`https://example.com/path${punctuation}后面`, 80, '◆ ')[0];
+
+    assert.deepEqual(hyperlinkTargets(line), ['https://example.com/path'], punctuation);
+    assert.equal(stripAnsi(line), `◆ https://example.com/path${punctuation}后面`);
+  }
+});
+
+test('renderMarkdownLines degrades overlong hyperlink targets to text', () => {
+  const target = `https://example.com/${'a'.repeat(3000)}`;
+  const bare = renderMarkdownLines(target, 80, '◆ ').join('\n');
+  const markdown = renderMarkdownLines(`[long](${target})`, 80, '◆ ').join('\n');
+
+  assert.equal(hyperlinkTargets(bare).length, 0);
+  assert.equal(hyperlinkTargets(markdown).length, 0);
+  assert.ok(stripAnsi(markdown).includes('long (https://example.com/'));
+});
+
+test('renderMarkdownLines intentionally leaves narrow table fallback unlinked', () => {
+  const text = ['| A | B | C |', '| --- | --- | --- |', '| [link](https://example.com) | 1 | 2 |'].join('\n');
+  const lines = renderMarkdownLines(text, 12, '◆ ');
+
+  assert.ok(lines.every((line) => !line.includes('\x1b]8;')));
+  assert.ok(lines.map(stripAnsi).join('\n').includes('[link]('));
+});
+
+test('renderMarkdownLines does not autolink code or duplicate Markdown link targets', () => {
+  const codeLines = renderMarkdownLines('`https://example.com`\n\n```\nhttps://example.com\n```', 80, '◆ ');
+  const markdownLink = renderMarkdownLines('[https://a.example](https://b.example)', 80, '◆ ')[0];
+
+  assert.ok(codeLines.every((line) => !line.includes('\x1b]8;')));
+  assert.deepEqual(hyperlinkTargets(markdownLink), ['https://b.example']);
+  assert.equal(stripAnsi(markdownLink), '◆ https://a.example (https://b.example)');
+});
+
 test('renderMarkdownLines keeps syntax highlight ANSI from affecting display width', () => {
   const width = 18;
   const lines = renderMarkdownLines(['```js', 'const veryLongIdentifier = "中文中文中文";', '```'].join('\n'), width, '◆ ');
@@ -108,15 +270,36 @@ test('renderMarkdownLines renders pipe tables with unicode internal separators',
   );
   const plainLines = lines.map((line) => stripAnsi(line));
 
-  assert.equal(plainLines.length, 4);
+  assert.equal(plainLines.length, 5);
   assert.match(plainLines[0], /^◆ Name\s+│ Count │\s+Notes\s+$/);
   assert.match(plainLines[1], /^  ─+┼─+┼─+$/);
   assert.match(plainLines[2], /^  alpha\s+│\s+1 │\s+short\s+$/);
-  assert.match(plainLines[3], /^  beta\s+│\s+23 │ longer wrapped note$/);
+  assert.match(plainLines[3], /^  ─+┼─+┼─+$/);
+  assert.match(plainLines[4], /^  beta\s+│\s+23 │ longer wrapped note$/);
   assert.ok(plainLines.every((line) => !line.includes('|')));
 
   for (const line of lines) {
     assert.ok(displayWidth(line) <= safeRenderWidth(80));
+  }
+});
+
+test('renderMarkdownLines separates every body row without cutting wrapped cells', () => {
+  const lines = renderMarkdownLines(
+    ['| 名称 | 说明 |', '| --- | --- |', '| 渲染层 | 一个很长的中文说明用于换行 |', '| 输入层 | 短 |'].join('\n'),
+    26,
+    '◆ '
+  );
+  const plainLines = lines.map((line) => stripAnsi(line));
+
+  assert.equal(plainLines.length, 6);
+  // 表头下方与两个逻辑行之间各有一条分隔线，单行表格不会再额外加线。
+  assert.match(plainLines[1], /^  ─+┼─+$/);
+  assert.ok(plainLines[3].includes('说明用于换行'));
+  assert.match(plainLines[4], /^  ─+┼─+$/);
+  assert.equal(plainLines.filter((line) => line.includes('┼')).length, 2);
+
+  for (const line of lines) {
+    assert.ok(displayWidth(line) <= safeRenderWidth(26));
   }
 });
 
@@ -170,10 +353,11 @@ test('renderMarkdownLines keeps long text table columns readable', () => {
 test('renderMarkdownLines keeps table separators aligned with emoji cells', () => {
   const lines = renderMarkdownLines(['| Status | Note |', '| --- | --- |', '| ✅ | done |', '| 🙂 | ok |', '| 👨‍👩‍👧‍👦 | family |'].join('\n'), 80, '◆ ');
   const plainLines = lines.map((line) => stripAnsi(line));
-  const separatorColumns = [plainLines[0], plainLines[2], plainLines[3], plainLines[4]].map((line) => displayWidth(line.slice(0, line.indexOf('│'))));
+  const rowLines = plainLines.filter((line) => !line.includes('┼'));
+  const separatorColumns = rowLines.map((line) => displayWidth(line.slice(0, line.indexOf('│'))));
 
   assert.deepEqual(separatorColumns, [9, 9, 9, 9]);
-  assert.equal(displayWidth(plainLines[1].slice(0, plainLines[1].indexOf('┼'))), 9);
+  assert.ok(plainLines.filter((line) => line.includes('┼')).every((line) => displayWidth(line.slice(0, line.indexOf('┼'))) === 9));
   assert.ok(plainLines.some((line) => line.includes('✅')));
   assert.ok(plainLines.some((line) => line.includes('🙂')));
   assert.ok(plainLines.some((line) => line.includes('👨‍👩‍👧‍👦')));
@@ -190,7 +374,7 @@ test('renderMarkdownLines aligns tables with supplementary-plane and VS16 chars'
     '◆ '
   );
   const plainLines = lines.map((line) => stripAnsi(line));
-  const firstColumnWidths = [plainLines[0], plainLines[2], plainLines[3], plainLines[4], plainLines[5], plainLines[6]]
+  const firstColumnWidths = plainLines.filter((line) => !line.includes('┼'))
     .map((line) => displayWidth(line.slice(0, line.indexOf('│'))));
 
   // 所有行的第一列边界必须落在同一列：CJK 扩展 B 与 VS16 emoji 按 2 列、文本呈现符号按 1 列。
@@ -208,7 +392,7 @@ test('renderMarkdownLines keeps zero-width chars from shifting table borders', (
     '◆ '
   );
   const plainLines = lines.map((line) => stripAnsi(line));
-  const firstColumnWidths = [plainLines[0], plainLines[2], plainLines[3]]
+  const firstColumnWidths = plainLines.filter((line) => !line.includes('┼'))
     .map((line) => displayWidth(line.slice(0, line.indexOf('│'))));
 
   // 组合音标与 ZWSP 不占列：cafe 视觉宽度 4（c+组合音标=1），列宽 4，边界一致。

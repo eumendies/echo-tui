@@ -41,6 +41,10 @@ export type UserTranscriptMetadata = {
     name: string; // server 侧 prompt 名称。
     argumentsText?: string; // 用户在命令后传入的原始参数字符串。
   };
+  promptInvocation?: {
+    name: string; // 被调用的用户预设名称（不含前导 `/`）。
+    argumentsText?: string; // 追加到正文末尾的原始参数；未提供时缺省。
+  };
   conversationReference?: ConversationReferenceMetadata; // 标识该用户消息附加了一段历史会话引用。
 };
 
@@ -467,7 +471,21 @@ export type TranscriptSessionDeleteResult =
     }
   | {
       ok: false; // 表示没有完成删除，任何成功路径之外均不得视为目标已移除。
-      reason: 'current' | 'failed' | 'missing'; // 区分当前会话保护、I/O 失败和目标已不存在或不属于当前 cwd。
+      // 区分当前会话保护、被其他标签持有、I/O 失败和目标已不存在或不属于当前 cwd。
+      reason: 'current' | 'failed' | 'in-use' | 'missing';
+      error?: string; // 仅 I/O 失败时携带的脱敏用户可见原因。
+    };
+
+export type TranscriptSessionRelocateResult =
+  | {
+      ok: true; // 表示目标 journal 已可加载且源 journal 已移除。
+      sessionId: string; // 迁移后仍然稳定的会话身份，与迁移前一致。
+      fromCwd: string; // 迁移前所属的项目分区目录。
+      toCwd: string; // 迁移后所属的项目分区目录。
+    }
+  | {
+      ok: false; // 表示没有发生迁移，任何成功路径之外均不得视为已搬迁。
+      reason: 'missing' | 'conflict' | 'failed'; // 区分源不存在或身份不符、目标已占用与 I/O 失败。
       error?: string; // 仅 I/O 失败时携带的脱敏用户可见原因。
     };
 
@@ -491,4 +509,5 @@ export type TranscriptStore = {
   loadSessionPreview: (cwd: string, sessionId: string) => Promise<TranscriptSessionPreview | null>;
   deleteSession: (cwd: string, sessionId: string) => TranscriptSessionDeleteResult; // 删除当前 cwd 中已验证的历史 journal，并尽力同步 index。
   updateSessionIndex: (cwd: string, reference: TranscriptSessionJournalReference, state: TranscriptSessionIndexState) => void; // 使用轻量事实更新可重建索引，不重放完整 journal。
+  relocateSession: (fromCwd: string, toCwd: string, sessionId: string) => TranscriptSessionRelocateResult; // 把已验证 session 搬到目标分区并改写首行 cwd；提交点是源 journal 已移除。
 };

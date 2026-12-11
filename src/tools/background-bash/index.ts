@@ -5,7 +5,7 @@ export {
   calculateElapsedMs,
   createBackgroundTaskManager
 } from './manager';
-export {formatBackgroundTaskNotice, formatStopReason} from './notice';
+export {createBackgroundTaskNotice} from './notice';
 export {
   BACKGROUND_TASK_STATUS_VERSION,
   normalizeLogText,

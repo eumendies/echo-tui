@@ -968,3 +968,190 @@ test('loadSessionPreview asynchronously replays final records without repairing 
   assert.deepEqual(preview.previewRecords.map((record) => record.text), ['kept', 'final']);
   assert.equal(fs.readFileSync(filePath, 'utf8'), before);
 });
+
+test('relocateSession moves a journal across partitions and rewrites only the start line', () => {
+  const rootDir = createTempRoot();
+  const store = createTranscriptStore({rootDir});
+  const fromCwd = '/tmp/example/relocate-source';
+  const toCwd = '/tmp/example/relocate-target';
+  const records = [
+    {role: 'user', text: '首条消息'},
+    {role: 'assistant', text: 'answer'}
+  ];
+  const reference = store.createSession(fromCwd, createAppendRecordsOperation(records), '2026-07-01T00:00:00.000Z');
+  store.updateSessionIndex(fromCwd, reference, {messageCount: records.length, title: '生成的标题', titleSource: 'generated'});
+  const sourcePath = store.getSessionFilePath(fromCwd, reference.sessionId);
+  const [sourceStart, ...sourceRest] = fs.readFileSync(sourcePath, 'utf8').split('\n');
+
+  const result = store.relocateSession(fromCwd, toCwd, reference.sessionId);
+
+  assert.deepEqual(result, {ok: true, sessionId: reference.sessionId, fromCwd, toCwd});
+  assert.equal(fs.existsSync(sourcePath), false);
+
+  const targetPath = store.getSessionFilePath(toCwd, reference.sessionId);
+  const [targetStart, ...targetRest] = fs.readFileSync(targetPath, 'utf8').split('\n');
+  const start = JSON.parse(targetStart);
+
+  assert.equal(start.cwd, toCwd);
+  assert.equal(start.sessionId, reference.sessionId);
+  assert.equal(start.createdAt, JSON.parse(sourceStart).createdAt);
+  // 除首行外逐字节一致：记录里的历史工作目录属于事实，不能被迁移改写。
+  assert.deepEqual(targetRest, sourceRest);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(store.getProjectDir(toCwd), 'project.json'), 'utf8')),
+    store.getProjectMetadata(toCwd)
+  );
+
+  const loaded = store.loadSession(toCwd, reference.sessionId);
+  assert.equal(loaded.session.sessionId, reference.sessionId);
+  assert.equal(loaded.session.cwd, toCwd);
+  assert.deepEqual(loaded.session.records, records);
+  assert.equal(store.loadSession(fromCwd, reference.sessionId), null);
+  assert.deepEqual(store.listSessionSummaries(fromCwd), []);
+
+  const [summary] = store.listSessionSummaries(toCwd);
+  assert.equal(summary.sessionId, reference.sessionId);
+  assert.equal(summary.cwd, toCwd);
+  assert.equal(summary.title, '生成的标题');
+  assert.equal(summary.titleSource, 'generated');
+  assert.equal(summary.messageCount, records.length);
+});
+
+test('relocated session accepts further appends in the target partition only', () => {
+  const rootDir = createTempRoot();
+  const store = createTranscriptStore({rootDir});
+  const fromCwd = '/tmp/example/relocate-append-source';
+  const toCwd = '/tmp/example/relocate-append-target';
+  const reference = store.createSession(fromCwd, createAppendRecordsOperation([{role: 'user', text: 'hello'}]), '2026-07-01T00:00:00.000Z');
+
+  store.relocateSession(fromCwd, toCwd, reference.sessionId);
+  const loaded = store.loadSession(toCwd, reference.sessionId);
+  const next = store.appendSession(
+    toCwd,
+    loaded.reference,
+    createAppendRecordsOperation([{role: 'assistant', text: 'later'}]),
+    '2026-07-01T00:00:02.000Z'
+  );
+
+  assert.equal(next.sequence, loaded.reference.sequence + 1);
+  assert.deepEqual(
+    store.loadSession(toCwd, reference.sessionId).session.records.map((record) => record.text),
+    ['hello', 'later']
+  );
+  assert.equal(store.loadSession(fromCwd, reference.sessionId), null);
+  // 用旧分区身份追加必须在落盘前被拒绝，否则会在源分区重建文件。
+  assert.throws(
+    () => store.appendSession(fromCwd, loaded.reference, createAppendRecordsOperation([{role: 'assistant', text: 'leak'}])),
+    /cwd does not match append cwd/
+  );
+});
+
+test('relocateSession rejects missing, mismatched and conflicting targets without touching files', () => {
+  const rootDir = createTempRoot();
+  const store = createTranscriptStore({rootDir});
+  const fromCwd = '/tmp/example/relocate-reject-source';
+  const toCwd = '/tmp/example/relocate-reject-target';
+  const reference = store.createSession(fromCwd, createAppendRecordsOperation([{role: 'user', text: 'hello'}]), '2026-07-01T00:00:00.000Z');
+  const sourcePath = store.getSessionFilePath(fromCwd, reference.sessionId);
+  const sourceJournal = fs.readFileSync(sourcePath, 'utf8');
+
+  const occupiedPath = store.getSessionFilePath(toCwd, reference.sessionId);
+  fs.mkdirSync(path.dirname(occupiedPath), {recursive: true});
+  fs.writeFileSync(occupiedPath, 'occupied', 'utf8');
+
+  assert.deepEqual(store.relocateSession(fromCwd, toCwd, reference.sessionId), {ok: false, reason: 'conflict'});
+  assert.equal(fs.readFileSync(occupiedPath, 'utf8'), 'occupied');
+  assert.equal(fs.readFileSync(sourcePath, 'utf8'), sourceJournal);
+
+  fs.rmSync(occupiedPath);
+  fs.rmSync(sourcePath);
+  assert.deepEqual(store.relocateSession(fromCwd, toCwd, reference.sessionId), {ok: false, reason: 'missing'});
+  assert.equal(fs.existsSync(store.getSessionFilePath(toCwd, reference.sessionId)), false);
+
+  const other = store.createSession(fromCwd, createAppendRecordsOperation([{role: 'user', text: 'hello'}]), '2026-07-01T00:00:01.000Z');
+  // 调用方声明的源分区与 journal 首行不一致时必须拒绝，不能按传入路径搬运。
+  assert.deepEqual(store.relocateSession('/tmp/example/relocate-unknown', toCwd, other.sessionId), {ok: false, reason: 'missing'});
+  assert.equal(fs.existsSync(store.getSessionFilePath(fromCwd, other.sessionId)), true);
+
+  assert.deepEqual(store.relocateSession(fromCwd, toCwd, '../escape'), {ok: false, reason: 'missing'});
+});
+
+test('relocateSession refuses to move a journal inside the same partition', () => {
+  const rootDir = createTempRoot();
+  const store = createTranscriptStore({rootDir});
+  const cwd = '/tmp/example/relocate-same';
+  const reference = store.createSession(cwd, createAppendRecordsOperation([{role: 'user', text: 'hello'}]), '2026-07-01T00:00:00.000Z');
+  const filePath = store.getSessionFilePath(cwd, reference.sessionId);
+  const journal = fs.readFileSync(filePath, 'utf8');
+
+  assert.deepEqual(store.relocateSession(cwd, cwd, reference.sessionId), {
+    ok: true,
+    sessionId: reference.sessionId,
+    fromCwd: cwd,
+    toCwd: cwd
+  });
+  assert.equal(fs.readFileSync(filePath, 'utf8'), journal);
+});
+
+test('relocateSession restores the source journal when the move fails', () => {
+  const rootDir = createTempRoot();
+  const store = createTranscriptStore({rootDir});
+  const fromCwd = '/tmp/example/relocate-atomic-source';
+  const toCwd = '/tmp/example/relocate-atomic-target';
+  const records = [{role: 'user', text: 'hello'}];
+  const reference = store.createSession(fromCwd, createAppendRecordsOperation(records), '2026-07-01T00:00:00.000Z');
+  const targetPath = store.getSessionFilePath(toCwd, reference.sessionId);
+
+  // 只让「搬到目标分区」这一步失败，首行改写仍走正常路径。
+  const failingFs = {
+    ...fs,
+    renameSync(from, to) {
+      if (path.resolve(to) === path.resolve(targetPath)) {
+        throw new Error('EXDEV');
+      }
+
+      return fs.renameSync(from, to);
+    }
+  };
+  const failingStore = createTranscriptStore({rootDir, fsImpl: failingFs});
+
+  assert.deepEqual(
+    failingStore.relocateSession(fromCwd, toCwd, reference.sessionId),
+    {ok: false, reason: 'failed', error: '无法移动到目标会话目录'}
+  );
+  // 改写已回滚：源 journal 仍能从原分区加载，目标分区没有文件。
+  assert.deepEqual(failingStore.loadSession(fromCwd, reference.sessionId).session.records, records);
+  assert.equal(fs.existsSync(targetPath), false);
+});
+
+test('relocateSession reports an unrecoverable rewrite when the move and rollback both fail', () => {
+  const rootDir = createTempRoot();
+  const store = createTranscriptStore({rootDir});
+  const fromCwd = '/tmp/example/relocate-rollback-source';
+  const toCwd = '/tmp/example/relocate-rollback-target';
+  const reference = store.createSession(fromCwd, createAppendRecordsOperation([{role: 'user', text: 'hello'}]), '2026-07-01T00:00:00.000Z');
+  const targetPath = store.getSessionFilePath(toCwd, reference.sessionId);
+  let renames = 0;
+  const failingFs = {
+    ...fs,
+    renameSync(from, to) {
+      renames += 1;
+
+      // 第 1 次是首行改写，第 2 次是搬到目标分区，第 3 次是回滚改写。
+      if (renames >= 2) {
+        throw new Error('EIO');
+      }
+
+      return fs.renameSync(from, to);
+    }
+  };
+  const failingStore = createTranscriptStore({rootDir, fsImpl: failingFs});
+
+  assert.deepEqual(
+    failingStore.relocateSession(fromCwd, toCwd, reference.sessionId),
+    {ok: false, reason: 'failed', error: '会话记录已改写但未能移动，请检查会话分区'}
+  );
+  assert.equal(fs.existsSync(targetPath), false);
+  // 首行已是新 cwd，旧分区不再把它当作自己的会话：这正是调用方必须如实告知用户的状态。
+  assert.equal(failingStore.loadSession(fromCwd, reference.sessionId), null);
+});

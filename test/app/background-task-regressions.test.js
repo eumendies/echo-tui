@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { createBackgroundTaskManager, formatBackgroundTaskNotice } = require('../../src/tools/background-bash');
+const { createBackgroundTaskManager, createBackgroundTaskNotice } = require('../../src/tools/background-bash');
 const { createBackgroundCommandPort } = require('../../src/app/command/background-command-port');
 const { createTasksSurface } = require('../../src/commands/tasks-command-handler');
 const { renderTasksSurface } = require('../../src/render/footer/tasks-surface');
@@ -298,18 +298,42 @@ test('task panels hide internal ids while keeping commands and operation titles'
   }
 });
 
+test('completion notices map terminal states to transient levels', () => {
+  const cases = [
+    [{state: 'exited', exitCode: 0}, 'success', /后台任务完成/u, /exit 0/u],
+    [{state: 'exited', exitCode: 1}, 'warning', /后台任务结束/u, /exit 1/u],
+    [{state: 'exited', exitCode: null}, 'warning', /后台任务结束/u, /exit unknown/u],
+    [{state: 'stopped', reason: 'user_stop'}, 'info', /后台任务已停止/u, /用户停止/u],
+    [{state: 'stopped', reason: 'timeout'}, 'warning', /后台任务已停止/u, /超时/u],
+    [{state: 'stopped', reason: 'output_limit'}, 'warning', /后台任务已停止/u, /日志上限/u],
+    [{state: 'failed', reason: 'runtime_error'}, 'error', /后台任务失败/u, /运行时故障/u],
+    [{state: 'failed', reason: 'cleanup_timeout'}, 'error', /后台任务失败/u, /未能确认停止/u]
+  ];
+
+  for (const [overrides, level, text, detail] of cases) {
+    const notice = createBackgroundTaskNotice(createTaskView(overrides));
+    assert.equal(notice.level, level);
+    assert.match(notice.text, text);
+    assert.match(notice.text, /npm run dev/u);
+    assert.match(notice.detail, detail);
+    assert.match(notice.detail, /\/tasks/u);
+  }
+});
+
 test('completion notices use a bounded single-line command instead of the task id', () => {
-  const notice = formatBackgroundTaskNotice(createTaskView({
+  const notice = createBackgroundTaskNotice(createTaskView({
     command: 'npm run\n dev', state: 'exited', exitCode: 0
   }));
-  assert.match(notice, /后台任务「npm run dev」已完成/u);
-  assert.equal(notice.includes('bash-1'), false);
-  assert.equal(notice.includes('\n'), false);
+  assert.match(notice.text, /后台任务完成 · npm run dev/u);
+  assert.equal(notice.text.includes('bash-1'), false);
+  assert.equal(notice.detail.includes('bash-1'), false);
+  assert.equal(notice.text.includes('\n'), false);
+  assert.equal(notice.detail.includes('\n'), false);
 
-  const longNotice = formatBackgroundTaskNotice(createTaskView({command: '构建'.repeat(200)}));
-  assert.match(longNotice, /…」/u);
-  assert.equal(longNotice.includes('\uFFFD'), false);
-  assert.ok(Buffer.byteLength(longNotice, 'utf8') < 300);
+  const longNotice = createBackgroundTaskNotice(createTaskView({command: '构建'.repeat(200)}));
+  assert.match(longNotice.text, /…/u);
+  assert.equal(`${longNotice.text}${longNotice.detail}`.includes('\uFFFD'), false);
+  assert.ok(Buffer.byteLength(`${longNotice.text}${longNotice.detail}`, 'utf8') < 300);
 });
 
 test('detail view keeps every line of a multi-line command', () => {

@@ -10,7 +10,6 @@ const TABS = [
   {id: 'general', label: '常规'},
   {id: 'models', label: '模型与 Provider'},
   {id: 'tools', label: '工具'},
-  {id: 'sandbox', label: '沙箱'},
   {id: 'appearance', label: '外观'}
 ];
 
@@ -52,7 +51,9 @@ function createDiffFile(index) {
 function createSessions(count) {
   return Array.from({length: count}, (_value, index) => ({
     id: `session-${index + 1}`,
-    label: `2026-05-${String(index + 10).padStart(2, '0')} 会话标题 ${index + 1}`
+    label: `2026-05-${String(index + 10).padStart(2, '0')} 会话标题 ${index + 1}`,
+    // 页面渲染器按分组标题投影；面板忽略该字段，因此内联基线不变。
+    group: index < Math.ceil(count / 2) ? '今天' : '更早'
   }));
 }
 
@@ -152,6 +153,21 @@ function createSurfaceFixtures() {
       rightLabel: 'high',
       options: [{label: 'low'}, {label: 'medium'}, {label: 'high'}, {label: 'xhigh'}],
       selectedIndex: 2,
+    }],
+
+    effort: [{
+      kind: 'effort',
+      modelLabel: 'gpt-fixture',
+      appliedIndex: 2,
+      selectedIndex: 3,
+      options: [
+        {value: 'none', label: 'NONE', description: '不使用额外推理预算'},
+        {value: 'low', label: 'LOW', description: '偏向速度，适合简单任务'},
+        {value: 'medium', label: 'MED', description: '兼顾响应速度和推理深度'},
+        {value: 'high', label: 'HIGH', description: '投入更多推理，适合复杂任务'},
+        {value: 'xhigh', label: 'XHIGH', description: '更深入地分析多步问题'},
+        {value: 'max', label: 'MAX', description: '使用最高推理档位'}
+      ]
     }],
 
     confirm: [{
@@ -296,6 +312,44 @@ function createSurfaceFixtures() {
         enabled: index % 2 === 0,
         modelLabel: index % 3 === 0 ? 'inherit' : 'gpt-fixture'
       })),
+    }],
+
+    prompts: [{
+      kind: 'prompts',
+      title: '预设提示词',
+      mode: 'list',
+      prompts: Array.from({length: 10}, (_value, index) => ({
+        name: `preset-${index + 1}`,
+        description: `第 ${index + 1} 条预设的说明文本，会在安全宽度内截断`,
+        body: `第 ${index + 1} 条预设的正文。\n按「变更摘要」「测试」「风险」分节。`
+      })),
+      selectedIndex: 4,
+      confirmIndex: 0,
+    }, {
+      kind: 'prompts',
+      title: '编辑预设',
+      mode: 'edit',
+      prompts: [{name: 'preset-1', description: '生成 PR 说明', body: '第一行\n第二行'}],
+      selectedIndex: 0,
+      confirmIndex: 0,
+      editingName: 'preset-1',
+      draft: {
+        name: 'preset-1',
+        description: '生成 PR 说明',
+        body: '第一行',
+        focusIndex: 2,
+        cursor: 4,
+        editField: 'body',
+        editText: '第一行\n第二行'
+      },
+    }, {
+      kind: 'prompts',
+      title: '删除预设',
+      mode: 'deleteConfirm',
+      prompts: [{name: 'preset-1', description: '生成 PR 说明', body: '第一行'}],
+      selectedIndex: 0,
+      confirmIndex: 1,
+      editingName: 'preset-1',
     }],
 
     'mcp-overview': [{
@@ -751,7 +805,7 @@ function createSurfaceFixtures() {
     'config-sandbox': [{
       kind: 'config',
       view: 'sandbox',
-      activeTab: 'sandbox',
+      activeTab: 'general',
       tabs: TABS,
       state: {
         draft: {mode: 'workspace-write', network: false, extraWritablePaths: ['/Users/fixture/data']},

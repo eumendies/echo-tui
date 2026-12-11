@@ -21,6 +21,10 @@ type ResumeData = SessionBrowserData<TranscriptSessionSummary> & {
   deleteTarget?: TranscriptSessionSummary; // 进入确认时冻结的删除目标，禁止确认期间跟随列表变化漂移。
 };
 
+// 列表每行一个会话，PageUp/PageDown 按「一屏的量级」移动选中项；真实窗口高度由渲染层决定，
+// handler 不读取终端尺寸。
+const RESUME_LIST_PAGE_STEP = 10;
+
 /** 在共享浏览器归一化结果上保留仅属于 /resume 删除确认的命令状态。 */
 function normalizeResumeData(data: Partial<ResumeData> | null | undefined): ResumeData {
   const source = data || {};
@@ -91,8 +95,9 @@ async function confirmResumeData(data: ResumeData, host: CommandHost): Promise<v
   const leavingSessionId = host.transcript.getCurrentSessionId();
   host.session.close();
 
-  // 加载失败时保持原会话与原任务;成功后才停止离开会话的运行任务。
-  if (host.transcript.loadSession(selectedSession.sessionId)) {
+  // 加载失败时保持原会话与原任务;只有真正加载了目标才停止离开会话的运行任务。
+  // 「已由别的标签持有」只切换焦点，当前会话不变，因此同样不该停它的任务。
+  if (host.transcript.loadSession(selectedSession.sessionId) === 'loaded') {
     await host.transcript.stopSessionTasks(leavingSessionId);
   }
 }
@@ -124,6 +129,10 @@ function createResumeData(sessions: TranscriptSessionSummary[], selectedId?: str
 function createDeleteFailureMessage(result: Exclude<TranscriptSessionDeleteResult, {ok: true}>): string {
   if (result.reason === 'current') {
     return '当前正在使用的会话不能删除。';
+  }
+
+  if (result.reason === 'in-use') {
+    return '该会话正在另一个标签中使用，请先关闭那个标签。';
   }
 
   if (result.reason === 'missing') {
@@ -180,6 +189,12 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
       return;
     }
 
+    if (event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+      || event.type === INPUT_EVENTS.MOVE_HOME || event.type === INPUT_EVENTS.MOVE_END) {
+      this.handlePaging(current, event, session, host);
+      return;
+    }
+
     // 内容焦点下方向键只滚动右栏，不移动左侧选中项。
     if ((event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN)
       && host.view.focusedPane() === 'content') {
@@ -225,9 +240,10 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
     }
   }
 
-  /** 鼠标命中会话时回到列表焦点；hover 更新预览，点击沿用立即恢复语义。 */
+  /** 鼠标点击：未选中的会话只切换选中与预览，已选中的会话直接恢复。 */
   handlePointer(session: CommandSession<ResumeData>, target: FooterMouseTarget, activate: boolean, host: CommandHost): void {
-    if (target.kind !== 'command_resume_session' || session.surface.kind !== 'resume') {
+    // hover 只做视觉（区域声明 highlight），这里只接收点击。
+    if (!activate || target.kind !== 'command_resume_session' || session.surface.kind !== 'resume') {
       return;
     }
 
@@ -238,30 +254,60 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
       return;
     }
 
+    // 已选中：与「先选中该会话再按 Enter」相同的恢复语义。
+    if (current.selectedId === target.id) {
+      this.previewController.invalidate();
+      confirmResumeData(current, host);
+      return;
+    }
+
+    // 未选中：只切换选中与预览，不恢复会话。
     const {notice: _notice, ...withoutNotice} = current;
-    const selectionChanged = current.selectedId !== target.id;
     const next = normalizeResumeData({
       ...withoutNotice,
       selectedId: target.id,
-      ...(selectionChanged ? {previewState: createLoadingSessionPreviewState(selected.sessionId)} : {})
+      previewState: createLoadingSessionPreviewState(selected.sessionId)
     });
-    const focusChanged = host.view.focusPane('list');
-    const scrollChanged = host.view.resetContentScroll(session.surface);
-    if (focusChanged || scrollChanged || selectionChanged || current.notice) {
-      host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
-      if (selectionChanged) {
-        this.schedulePreview(next, host, 120);
+    host.view.focusPane('list');
+    host.view.resetContentScroll(session.surface);
+    host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
+    this.schedulePreview(next, host, 120);
+  }
+
+  /**
+   * 翻页与首尾：预览焦点滚动内容，列表焦点移动选中项。
+   * 滚动一律经视图端口；选中项变化后重置预览偏移并重新拉取预览。
+   */
+  private handlePaging(data: ResumeData, event: InputEvent, session: CommandSession<ResumeData>, host: CommandHost): void {
+    if (host.view.focusedPane() === 'content') {
+      const changed = event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+        ? host.view.scrollContentByPage(session.surface, event.type === INPUT_EVENTS.PAGE_UP ? -1 : 1)
+        : host.view.scrollContentToEdge(session.surface, event.type === INPUT_EVENTS.MOVE_HOME ? 'start' : 'end');
+
+      if (changed) {
+        host.ui.render();
       }
+      return;
     }
 
-    if (activate) {
-      this.previewController.invalidate();
-      confirmResumeData(next, host);
+    const lastIndex = data.sessions.length - 1;
+    if (lastIndex < 0) {
+      return;
     }
+
+    const currentIndex = resolveSelectionIndex(data.sessions, sessionIdOf, data.selectedId);
+    const step = event.type === INPUT_EVENTS.PAGE_UP ? -RESUME_LIST_PAGE_STEP : RESUME_LIST_PAGE_STEP;
+    const targetIndex = event.type === INPUT_EVENTS.MOVE_HOME
+      ? 0
+      : event.type === INPUT_EVENTS.MOVE_END
+        ? lastIndex
+        : currentIndex + step;
+
+    this.selectListIndex(data, targetIndex, session, host);
   }
 
   /** 仅右侧预览接受滚轮；无需预先聚焦，边界不改变会话或预览请求。 */
-  handleWheel(session: CommandSession<ResumeData>, _pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
+  handleWheel(session: CommandSession<ResumeData>, pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
     if (session.surface.kind !== 'resume' || !session.data) {
       return;
     }
@@ -269,11 +315,49 @@ export class ResumeCommandHandler implements CommandHandler<ResumeData> {
     if (current.deleteTarget || current.sessions.length === 0) {
       return;
     }
+
     const step = direction === 'up' ? -1 : 1;
+
+    // 左侧列表列：页面列表没有独立偏移，滚轮与方向键同样逐项移动当前会话。
+    if (pane === 'list') {
+      const currentIndex = resolveSelectionIndex(current.sessions, sessionIdOf, current.selectedId);
+      // 边界上不切焦点、不写 session、不请求预览。
+      if (this.selectListIndex(current, currentIndex + step, session, host)) {
+        host.view.focusPane('list');
+      }
+      return;
+    }
+
     if (host.view.scrollContent(session.surface, step)) {
       host.view.focusPane('content');
       host.ui.render();
     }
+  }
+
+  /**
+   * 列表选中项入口：方向键、翻页与列表滚轮共用同一份边界与预览规则。
+   * 返回是否真的换了选中项；边界上不写 session、不请求预览。
+   */
+  private selectListIndex(data: ResumeData, targetIndex: number, session: CommandSession<ResumeData>, host: CommandHost): boolean {
+    const lastIndex = data.sessions.length - 1;
+    const currentIndex = resolveSelectionIndex(data.sessions, sessionIdOf, data.selectedId);
+    const nextIndex = Math.min(Math.max(0, targetIndex), Math.max(0, lastIndex));
+
+    if (nextIndex === currentIndex) {
+      return false;
+    }
+
+    const selected = data.sessions[nextIndex];
+    const next: ResumeData = {
+      ...data,
+      selectedId: sessionIdOf(selected),
+      previewState: createLoadingSessionPreviewState(selected.sessionId)
+    };
+    delete next.notice;
+    host.view.resetContentScroll(session.surface);
+    host.session.update({data: next, surface: createResumeSurfaceFromData(next)});
+    this.schedulePreview(next, host, 120);
+    return true;
   }
 
   /** 延迟加载稳定选中项，具体防抖和迟到结果隔离由共享 controller 负责。 */

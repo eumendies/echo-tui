@@ -5,10 +5,15 @@ import { renderComposerSurface, renderSubagentViewSurface } from './footer/compo
 import { constrainLayoutTail } from './footer/window';
 import { DEFAULT_RENDER_PREFERENCES } from '../config/app-settings-config';
 import { DEFAULT_TUI_THEME } from '../config/theme-config';
-import type { FooterHitRegion, FooterLayout, FooterPointerSnapshot, FooterRenderer, FooterWheelRegion, PendingState, RenderState, StatusLineState, WorkingState } from '../types/render';
+import {createPointerFrame} from './pointer-frame';
+import { attachStatusLineActivity } from './footer/status-line-segments';
+import { renderSubagentViewPresentation } from './subagent-renderer';
+import { FOOTER_TOP_PADDING_LINES, calculateFooterMaxLines, offsetCandidates, stampFooterRegions } from './footer-layout-utils';
 
-const FOOTER_TOP_PADDING_LINES = 2;
-const DEFAULT_TERMINAL_ROWS = 24;
+import type { FooterLayout, FooterRenderer, RenderState } from '../types/render';
+import type { PointerFrame } from '../types/pointer';
+
+export { FOOTER_TOP_PADDING_LINES, calculateFooterMaxLines, offsetCandidates, stampFooterRegions } from './footer-layout-utils';
 // composer 自带边框；这里保留语义空行，分隔 transcript 与输入区而不画额外实线。
 const TRANSCRIPT_COMPOSER_SPACER_LINE = '';
 const TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT = 1;
@@ -77,7 +82,7 @@ class DefaultFooterRenderer implements FooterRenderer {
    * 在一个终端帧中移除旧 footer、追加稳定内容并恢复新 footer。
    * content 必须以换行结束，使新 footer 从追加内容后的下一行开始；该内容后续不再重绘。
    */
-  append(content: string, options: RenderState): FooterPointerSnapshot {
+  append(content: string, options: RenderState): PointerFrame {
     const layout = renderFooterLayout(options);
 
     // 无 transcript 追加且已有上一帧时走帧级增量重绘；首帧与追加路径保持整帧重绘。
@@ -106,7 +111,7 @@ class DefaultFooterRenderer implements FooterRenderer {
    * 帧高变化只处理增量行(尾部追加或清理底部多余行)。全部序列合并为一次 write；
    * hide cursor 仅在整帧语义(帧高变化或多行变化)时输出，单行覆写不重置光标闪烁相位。
    */
-  private appendIncrementally(layout: FooterLayout): FooterPointerSnapshot {
+  private appendIncrementally(layout: FooterLayout): PointerFrame {
     const previousLines = this.previousLines;
     const previousHeight = previousLines.length;
     const nextLines = layout.lines;
@@ -189,25 +194,24 @@ class DefaultFooterRenderer implements FooterRenderer {
   }
 
   /** 渲染新的 footer 布局，并把光标放回 composer 的逻辑位置。 */
-  render(options: RenderState): FooterPointerSnapshot {
+  render(options: RenderState): PointerFrame {
     return this.append('', options);
   }
 
   /** 在其他路径完整绘制 footer 后，同步记录其形状供下一次局部清理使用。 */
-  rememberLayout(layout: FooterLayout, originStable = false): FooterPointerSnapshot {
+  rememberLayout(layout: FooterLayout, footerTopStable = false): PointerFrame {
     this.previousCursorRow = layout.cursorRow;
     this.previousLines = layout.lines.slice();
     this.previousCursorColumn = layout.cursorColumn;
     this.cursorVisible = layout.showCursor;
     this.renderVersion += 1;
-    return {
+    return createPointerFrame({
       version: this.renderVersion,
-      cursorRow: layout.cursorRow,
-      cursorColumn: layout.cursorColumn,
-      hitRegions: layout.hitRegions ? layout.hitRegions.map((region) => ({...region, target: {...region.target}})) : [],
-      wheelRegions: layout.wheelRegions ? layout.wheelRegions.map((region) => ({...region})) : [],
-      originStable
-    };
+      footerCursorRow: layout.cursorRow,
+      footerCursorColumn: layout.cursorColumn,
+      footerTopStable,
+      regions: layout.regions || []
+    });
   }
 }
 
@@ -220,98 +224,76 @@ export function createFooterRenderer(output: NodeJS.WriteStream = process.stdout
  * 根据当前状态生成 footer 的逐行布局和光标坐标。
  *
  */
-export function renderFooterLayout({ composer, conversationReference, pendingMessage, commandSurface, commandView, footerInteractionId, slashSuggestions, pending, working, viewIndexLines, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, statusLine, rows, width }: RenderState): FooterLayout {
+/**
+ * 选择并渲染 footer 的输入区：command surface / 只读 subagent 视图 / 普通 composer。
+ *
+ * inline 在外层补 pending 预览与固定空行，本函数只选择并渲染输入区。
+ * `pending` 即使不展示预览也参与 status line 的计时派生，因此照常传入。
+ */
+export function renderFooterInputSurface(state: RenderState, maxFooterLines: number): FooterLayout {
+  const { composer, conversationReference, pendingMessage, commandSurface, commandView, slashSuggestions, pending, working, theme = DEFAULT_TUI_THEME, renderPreferences = DEFAULT_RENDER_PREFERENCES, width } = state;
   const footerWidth = width || 80;
-  const maxFooterLines = calculateFooterMaxLines(rows);
-  const transcriptComposerSpacerLine = TRANSCRIPT_COMPOSER_SPACER_LINE;
-  const fixedLineCount = TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT;
-  const inputMaxLines = calculateCommandSurfaceMaxLines(rows);
+  const inputMaxLines = calculateCommandSurfaceMaxLinesForFooter(maxFooterLines);
+  const view = !commandSurface && state.subagentView
+    ? renderSubagentViewPresentation(state.subagentView, state.statusLine, footerWidth, theme)
+    : null;
+  const statusLine = view?.statusLine ?? state.statusLine;
   // 只读会话窗口不渲染 composer 框；run 索引块直接贴状态行，仅预留 spacer 与状态行。
   const isSubagentViewSurface = !commandSurface && statusLine?.mode === 'subagent_view';
   // run 索引按终端高度封顶；普通 composer 分支额外预留 composer 最小框，避免索引把状态行挤出预算。
-  const boundedViewIndexLines = (viewIndexLines ?? []).slice(0, Math.max(0, maxFooterLines - fixedLineCount - (isSubagentViewSurface ? VIEW_SURFACE_RESERVED_LINES : VIEW_INDEX_RESERVED_LINES)));
+  const boundedViewIndexLines = (view?.indexLines ?? []).slice(0, Math.max(0, maxFooterLines - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT - (isSubagentViewSurface ? VIEW_SURFACE_RESERVED_LINES : VIEW_INDEX_RESERVED_LINES)));
   const effectiveStatusLine = attachStatusLineActivity(statusLine, pending, working);
-  const inputSurface = commandSurface
-    ? renderCommandSurface(commandSurface, footerWidth, {maxLines: inputMaxLines, theme, view: commandView})
+
+  return commandSurface
+    ? renderCommandSurface(commandSurface, footerWidth, {
+        maxLines: inputMaxLines,
+        theme,
+        view: commandView,
+        owner: state.footerInteractionId || null,
+        ...(state.hoveredRegionId ? {hoveredRegionId: state.hoveredRegionId} : {})
+      })
     : isSubagentViewSurface
       ? renderSubagentViewSurface(effectiveStatusLine, footerWidth, boundedViewIndexLines, theme, renderPreferences)
       : renderComposerSurface(composer, effectiveStatusLine, footerWidth, slashSuggestions ?? null, inputMaxLines, theme, renderPreferences, conversationReference, pendingMessage);
-  const pendingMaxLines = Math.max(0, maxFooterLines - fixedLineCount - inputSurface.lines.length);
-  const pendingLines = pending ? renderPendingAssistantLines(pending, footerWidth, pendingMaxLines, theme) : [];
+}
+
+/**
+ * inline footer 布局：pending 预览 + 固定空行 + 输入区，再裁剪与盖章。
+ */
+export function renderFooterLayout(
+  state: RenderState,
+  options: { footerMaxLines?: number; suppressPendingPreview?: boolean } = {}
+): FooterLayout {
+  const { pending, footerInteractionId, theme = DEFAULT_TUI_THEME, width } = state;
+  const footerWidth = width || 80;
+  // footer 上限可由后端直接指定：fullscreen 需要为会话窗口保留行数，不能再套 inline 的顶部预留语义。
+  const maxFooterLines = options.footerMaxLines ?? calculateFooterMaxLines(state.rows);
+  const inputSurface = renderFooterInputSurface(state, maxFooterLines);
+  const pendingMaxLines = Math.max(0, maxFooterLines - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT - inputSurface.lines.length);
+  // fullscreen 把未提交尾部并入会话窗口，此时仍需要 pending 参与 status line 的计时派生。
+  const pendingLines = pending && !options.suppressPendingPreview ? renderPendingAssistantLines(pending, footerWidth, pendingMaxLines, theme) : [];
   const inputOffset = pendingLines.length + 1;
-  // 只有组合根已确认当前 surface 的 pointer consumer 时才暴露可执行 hit map，避免通用 choice 布局猜测业务所有者。
-  const hitRegions = footerInteractionId && inputSurface.hitRegions
-    ? inputSurface.hitRegions.map((region) => ({...region, interactionId: footerInteractionId, target: {...region.target}}))
-    : undefined;
-  const wheelRegions = footerInteractionId && inputSurface.wheelRegions
-    ? inputSurface.wheelRegions.map((region) => ({...region, interactionId: footerInteractionId}))
-    : undefined;
   const layout = {
-    lines: [...pendingLines, transcriptComposerSpacerLine, ...inputSurface.lines],
+    lines: [...pendingLines, TRANSCRIPT_COMPOSER_SPACER_LINE, ...inputSurface.lines],
     cursorRow: pendingLines.length + 1 + inputSurface.cursorRow,
     cursorColumn: inputSurface.cursorColumn,
     showCursor: inputSurface.showCursor,
-    ...(hitRegions ? {hitRegions: offsetHitRegions(hitRegions, inputOffset)} : {}),
-    ...(wheelRegions ? {wheelRegions: offsetWheelRegions(wheelRegions, inputOffset)} : {})
+    ...(inputSurface.hover ? {hover: inputSurface.hover} : {}),
+    clickCandidates: offsetCandidates(inputSurface.clickCandidates, inputOffset),
+    wheelCandidates: offsetCandidates(inputSurface.wheelCandidates, inputOffset)
   };
 
-  return constrainLayoutTail(layout, maxFooterLines);
+  // 先裁剪再盖章：被裁掉的候选行不得留下可命中区域。
+  const clipped = constrainLayoutTail(layout, maxFooterLines);
+  return {...clipped, regions: stampFooterRegions(clipped, footerInteractionId || null)};
 }
 
-/** 把 input surface 的相对行命中区域平移到完整 footer 的坐标系。 */
-function offsetHitRegions(regions: FooterHitRegion[], rowOffset: number): FooterHitRegion[] {
-  return regions.map((region) => ({
-    ...region,
-    rowStart: region.rowStart + rowOffset,
-    rowEnd: region.rowEnd + rowOffset,
-    target: {...region.target}
-  }));
+/** 从对应后端的终端保留行数推导命令面板高度。 */
+export function calculateCommandSurfaceMaxLines(rows: number | undefined, reservedTopRows = FOOTER_TOP_PADDING_LINES): number {
+  return calculateCommandSurfaceMaxLinesForFooter(calculateFooterMaxLines(rows, reservedTopRows));
 }
 
-/** 将滚轮主体区域平移到组合 footer 的行坐标；保持与点击 map 分离。 */
-function offsetWheelRegions(regions: FooterWheelRegion[], rowOffset: number): FooterWheelRegion[] {
-  return regions.map((region) => ({...region, rowStart: region.rowStart + rowOffset, rowEnd: region.rowEnd + rowOffset}));
-}
-
-/**
- * 计算 command surface 可使用的 footer 行数；需扣除 transcript 与 composer 之间的固定空行。
- */
-export function calculateCommandSurfaceMaxLines(rows: number | undefined): number {
-  return Math.max(1, calculateFooterMaxLines(rows) - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT);
-}
-
-/**
- * 根据终端总行数计算 footer 可占用高度；顶部保留两行，避免局部 footer 写入 scrollback。
- */
-function calculateFooterMaxLines(rows: number | undefined): number {
-  const terminalRows = Number.isFinite(rows) ? Number(rows) : DEFAULT_TERMINAL_ROWS;
-  return Math.max(1, Math.floor(terminalRows) - FOOTER_TOP_PADDING_LINES);
-}
-
-/**
- * 把响应中状态附加到 status line 的 mode 段，替代独立 thinking/working 行。
- */
-function attachStatusLineActivity(statusLine: StatusLineState | undefined, pending: PendingState | null, working: WorkingState | null): StatusLineState | undefined {
-  if (!statusLine) {
-    return undefined;
-  }
-
-  // 主 turn 的计时器优先：子 agent 的 elapsedMs 从它自己的 run 开始计，用它会让本轮累积时间看起来被重置。
-  // 只有在没有主 turn 计时器时才回退到子 agent 的 elapsed。
-  if (working) {
-    return {...statusLine, activity: {kind: 'working', elapsedMs: working.elapsedMs}};
-  }
-
-  if (pending?.kind === 'subagent' || pending?.kind === 'subagents') {
-    const elapsedMs = pending.kind === 'subagent'
-      ? pending.elapsedMs
-      : Math.max(0, ...pending.runs.map((run) => run.elapsedMs));
-    return {...statusLine, activity: {kind: 'working', elapsedMs}};
-  }
-
-  if (pending?.kind === 'thinking') {
-    return {...statusLine, activity: {kind: 'thinking', elapsedMs: pending.elapsedMs}};
-  }
-
-  return statusLine;
+/** 面板可用行数 = footer 上限减去 transcript/composer 之间的固定空行。 */
+function calculateCommandSurfaceMaxLinesForFooter(maxFooterLines: number): number {
+  return Math.max(1, maxFooterLines - TRANSCRIPT_COMPOSER_SPACER_LINE_COUNT);
 }

@@ -29,6 +29,8 @@ const PLAN_WRITE_TOOL_REJECTION = 'In plan mode, tools that modify files or syst
 const READONLY_TOOL_REJECTION = 'This run only allows read-only tools. The requested tool was not executed.';
 const READONLY_MCP_TOOL_REJECTION = 'This run only allows read-only tools. The requested MCP tool is not declared read-only by its server.';
 const READONLY_SUBAGENT_REJECTION = 'This run only allows delegating to read-only subagents. The requested subagent was not started.';
+const READONLY_SUBAGENT_UNAVAILABLE_REJECTION = 'This run does not allow delegating to subagents. No subagent was started.';
+const READONLY_SUBAGENT_EMPTY_REJECTION = 'No read-only subagents are available to delegate to in this run. No subagent was started.';
 const READONLY_OBSERVATION_TOOL_NAMES: ReadonlySet<string> = new Set(['read_files', 'glob', 'grep', 'web_fetch', 'web_search', 'use_skill', LIST_MCP_RESOURCES_TOOL_NAME, READ_MCP_RESOURCE_TOOL_NAME]);
 
 /**
@@ -49,8 +51,18 @@ function classifyReadonlyToolCall(call: ToolCall, readonlySubagentNames?: Readon
   }
 
   if (call.toolName === RUN_SUBAGENT_TOOL_NAME) {
+    // 三种情形对模型的动作提示不同：没有执行端口时任何委派都不可用（BTW），
+    // 目录里没有只读 Agent 时换目标也没有意义，只有目标不在名单里才值得改选其他 Agent。
+    if (readonlySubagentNames === undefined) {
+      return {risk: 'rejected', reason: 'readonly_policy', message: READONLY_SUBAGENT_UNAVAILABLE_REJECTION};
+    }
+
+    if (readonlySubagentNames.size === 0) {
+      return {risk: 'rejected', reason: 'readonly_policy', message: READONLY_SUBAGENT_EMPTY_REJECTION};
+    }
+
     const agentName = parseRunSubagentAgentName(call.argumentsText);
-    return agentName !== null && readonlySubagentNames?.has(agentName) === true
+    return agentName !== null && readonlySubagentNames.has(agentName)
       ? {risk: 'safe'}
       : {risk: 'rejected', reason: 'readonly_policy', message: READONLY_SUBAGENT_REJECTION};
   }
@@ -235,7 +247,9 @@ function hasBashRisk(command: string): boolean {
 export {
   READONLY_OBSERVATION_TOOL_NAMES,
   READONLY_MCP_TOOL_REJECTION,
+  READONLY_SUBAGENT_EMPTY_REJECTION,
   READONLY_SUBAGENT_REJECTION,
+  READONLY_SUBAGENT_UNAVAILABLE_REJECTION,
   READONLY_TOOL_REJECTION,
   classifyReadonlyToolCall,
   classifySubagentToolCall,

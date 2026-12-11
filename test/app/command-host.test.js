@@ -179,6 +179,7 @@ function createHostHarness(options = {}) {
     },
     appContext,
     renderRecords() {},
+    notifyNotice() {},
     exit() {},
     // CommandHostApp['assistant'] 要求该端口可用；缺失会让 fake host 不满足真实协议。
     submitUserMessage: async () => true,
@@ -243,8 +244,8 @@ test('createCommandHost composes the complete command protocol from domain ports
   // 端口集合是运行时协议：每个域都必须存在；插入顺序不是契约。
   assert.deepEqual(Object.keys(host).sort(), [
     'agents', 'assistant', 'background', 'btw', 'clipboard', 'config', 'context', 'diff', 'hooks',
-    'mcp', 'memory', 'mode', 'model', 'reference', 'skills', 'status', 'theme', 'transcript', 'ui',
-    'undo', 'usage', 'view'
+    'mcp', 'memory', 'mode', 'model', 'notice', 'prompts', 'reference', 'skills', 'status', 'theme', 'transcript',
+    'ui', 'undo', 'usage', 'view', 'workspace'
   ]);
   for (const method of ['listSessionSummaries', 'loadSessionPreview', 'cancelPreparation', 'prepare', 'prepareForSubmission']) {
     assert.equal(typeof host.reference[method], 'function', method);
@@ -304,6 +305,49 @@ test('CommandHost memory facade persists user memories without exposing filesyst
     assert.equal(host.memory.update(created.memories[0].id, '使用 TypeScript 和中文注释').ok, true);
     assert.equal(host.memory.delete(created.memories[0].id).ok, true);
     assert.deepEqual(host.memory.list(), {ok: true, memories: []});
+  });
+});
+
+test('CommandHost prompts facade stores presets and assembles submissions without exposing the file path', () => {
+  withTemporaryUserConfig(null, () => {
+    const {host} = createHostHarness();
+
+    assert.deepEqual(host.prompts.list(), {ok: true, prompts: []});
+    assert.deepEqual(host.prompts.listDescriptors(), []);
+
+    const saved = host.prompts.save({name: 'pr-notes', description: '生成 PR 说明', body: '根据当前改动生成 PR 说明。'});
+    assert.equal(saved.ok, true);
+    assert.deepEqual(host.prompts.listDescriptors(), [{name: 'pr-notes', description: '生成 PR 说明'}]);
+
+    // 参数以空行追加到正文末尾；metadata 只带上参数原文，不重复正文。
+    assert.deepEqual(host.prompts.createSubmission('pr-notes', '  这次只写风险  '), {
+      ok: true,
+      text: '根据当前改动生成 PR 说明。\n\n这次只写风险',
+      metadata: {promptInvocation: {name: 'pr-notes', argumentsText: '这次只写风险'}}
+    });
+    assert.deepEqual(host.prompts.createSubmission('pr-notes', '   '), {
+      ok: true,
+      text: '根据当前改动生成 PR 说明。',
+      metadata: {promptInvocation: {name: 'pr-notes'}}
+    });
+    assert.deepEqual(host.prompts.createSubmission('missing'), {ok: false, reason: 'missing'});
+
+    // 保存失败把字段带回给面板，handler 不需要自己判断哪一列出错。
+    assert.deepEqual(host.prompts.save({name: 'Release Notes', body: 'x'}), {
+      ok: false,
+      error: '调用命令仅限小写字母、数字和单个连字符',
+      field: 'name'
+    });
+
+    // 补全描述来自可能被手工编辑的文件：控制序列必须在进入补全前剥掉。
+    assert.equal(host.prompts.save({name: 'hostile', description: 'a\u001b[31mb', body: 'c'}).ok, true);
+    assert.deepEqual(host.prompts.listDescriptors(), [
+      {name: 'pr-notes', description: '生成 PR 说明'},
+      {name: 'hostile', description: 'a[31mb'}
+    ]);
+
+    host.prompts.remove('hostile');
+    assert.deepEqual(host.prompts.remove('pr-notes'), {ok: true, prompts: []});
   });
 });
 
@@ -608,7 +652,7 @@ test('CommandHost config facade refreshes model catalog while preserving current
 test('CommandHost config facade saves and refreshes skill catalog context ratio', () => {
   withTemporaryUserConfig(JSON.stringify({unknown: {kept: true}}), ({readConfig}) => {
     const {calls, host} = createHostHarness();
-    const result = host.config.saveSettings({
+    const result = host.config.saveConfigDomains({settings: {
       activeTurnMessagePolicy: 'pending',
       agentInstructionFileName: 'CLAUDE.md',
       autoCompressImages: false,
@@ -616,21 +660,22 @@ test('CommandHost config facade saves and refreshes skill catalog context ratio'
       compactionThresholdRatio: 0.8,
       defaultInteractionMode: 'plan',
       historyRenderLineLimit: 1000,
-      mouseInteractionEnabled: false,
+      mouseControls: false,
+      renderMode: 'inline',
       skillCatalogContextRatio: 0.03,
       slashSuggestionMaxVisible: 8,
       showReasoningSummary: true,
       statusLineSegments: {approval: true, contextUsage: true, dir: true, effort: true, model: true, rate: true, title: true},
       toolApprovalMode: 'manual',
       titleGenerationEnabled: true
-    });
+    }});
 
     assert.deepEqual(result, {ok: true});
     assert.equal(calls.settingsRefreshes, 1);
     assert.equal(readConfig().skills.catalogContextRatio, 0.03);
     assert.equal(readConfig().ui.defaultInteractionMode, 'plan');
     assert.equal(readConfig().ui.historyRenderLineLimit, 1000);
-    assert.equal(readConfig().ui.mouseInteractionEnabled, false);
+    assert.equal(readConfig().ui.mouseControls, false);
     assert.equal(readConfig().tools.fileEdit, undefined);
     assert.equal(readConfig().tools.readFiles.autoCompressImages, false);
     assert.equal(readConfig().updates.checkOnStartup, false);

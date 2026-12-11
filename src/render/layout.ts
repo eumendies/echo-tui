@@ -95,6 +95,28 @@ export function tabWidthAt(column: number): number {
 }
 
 /**
+ * 一个字素的可输出文本与显示宽度。
+ *
+ * `TAB` 没有固定宽度：它按当前列展开到下一个制表位。渲染行必须自己展开成空格，
+ * 否则终端只在输出时展开，实际屏幕列数会大于 `displayWidth()` 的口径，
+ * 按列拼接的浮层与截断都会错位。
+ */
+export type TabCell = {
+  text: string; // 可直接写进渲染行的文本；TAB 已展开成空格。
+  width: number; // 该字素占用的显示列。
+};
+
+/** 按当前列把字素转成可直接输出的文本与宽度；非 TAB 原样返回。 */
+export function tabCell(char: string, column: number): TabCell {
+  if (char !== '\t') {
+    return {text: char, width: charWidth(char)};
+  }
+
+  const width = tabWidthAt(column);
+  return {text: ' '.repeat(width), width};
+}
+
+/**
  * 判断文本是否只含可打印 ASCII。
  *
  * 这类文本没有宽字符、零宽字符、制表位与 ANSI 序列语义，每个字符恰占一列，
@@ -155,7 +177,7 @@ export function safeRenderWidth(width: number): number {
  *
  */
 export function stripAnsi(text: string): string {
-  return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+  return ansi.stripAnsiSequences(text);
 }
 
 /**
@@ -200,6 +222,61 @@ function sumCodePointWidths(codePoints: number[]): number {
  */
 export function wrapText(text: string, width: number, prefix = ''): string[] {
   return wrapTextToWidth(text, safeRenderWidth(width), prefix);
+}
+
+/**
+ * 按词折行：在空白处分词，尽量不把英文单词或路径拦腰截断。
+ *
+ * 前缀语义与 `wrapTextToWidth` 一致（每行都带 `prefix`，且计入可用宽度）；
+ * 单个词比整行还宽时退回逐 grapheme 折行，保证长路径、长标识也不会越界。
+ */
+export function wrapWordsToWidth(text: string, usableWidth: number, prefix = ''): string[] {
+  const safeWidth = Math.max(1, Math.floor(usableWidth));
+  const prefixWidth = displayWidth(prefix);
+  const lines: string[] = [];
+
+  for (const sourceLine of text.split('\n')) {
+    let line = prefix;
+    let column = prefixWidth;
+
+    for (const token of sourceLine.split(/(\s+)/u)) {
+      if (token === '') continue;
+      const isSpace = /^\s+$/u.test(token);
+      const segment = isSpace ? ' ' : token;
+      const segmentWidth = displayWidth(segment);
+
+      if (column + segmentWidth > safeWidth && column > prefixWidth) {
+        lines.push(line);
+        line = prefix;
+        column = prefixWidth;
+        // 折行处的空白直接丢弃，避免续行以空格开头。
+        if (isSpace) continue;
+      }
+
+      if (column + segmentWidth <= safeWidth) {
+        line += segment;
+        column += segmentWidth;
+        continue;
+      }
+
+      for (const char of splitGraphemes(segment)) {
+        let widthOfChar = char === '\t' ? tabWidthAt(column) : charWidth(char);
+        if (column + widthOfChar > safeWidth && column > prefixWidth) {
+          lines.push(line);
+          line = prefix;
+          column = prefixWidth;
+          widthOfChar = char === '\t' ? tabWidthAt(column) : charWidth(char);
+        }
+
+        line += char === '\t' ? ' '.repeat(widthOfChar) : char;
+        column += widthOfChar;
+      }
+    }
+
+    lines.push(line);
+  }
+
+  return lines.length > 0 ? lines : [prefix];
 }
 
 /**

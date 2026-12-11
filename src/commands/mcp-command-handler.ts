@@ -5,15 +5,15 @@ import {
   CONFIRM_CANCEL_ID,
   SAVE_ROW_ID,
   createDraftFingerprint,
-  createConfirmContent,
   createEntriesContent,
   createEntryDetailContent,
-  createErrorContent,
-  createInventoryContent,
   createOverviewContent,
   createServerContent,
+  createViewSummary,
+  selectContent,
   currentEntryDefinition,
   currentServer,
+  findServerByRowId,
   isDirty,
   markSaved,
   validateDraft
@@ -628,40 +628,25 @@ function readFacts(host: CommandHost): Record<string, CommandMcpServerFacts> {
   return facts;
 }
 
-function selectContent(data: McpPanelData): SurfaceContent {
-  switch (data.view) {
-    case 'overview':
-      return createOverviewContent(data);
-    case 'server':
-      return createServerContent(data);
-    case 'entries':
-      return createEntriesContent(data);
-    case 'entryDetail':
-      return createEntryDetailContent(data);
-    case 'inventory':
-      return createInventoryContent(data);
-    case 'discardConfirm':
-      return createConfirmContent(data, 'discard');
-    case 'deleteConfirm':
-      return createConfirmContent(data, 'delete');
-    case 'error':
-      return createErrorContent(data);
-  }
-}
 
 function createSurface(data: McpPanelData): McpCommandSurface {
+  const content = selectContent(data);
+  const summary = createViewSummary(data, content);
+
   return {
     kind: 'mcp',
     view: data.view,
     title: createTitle(data),
-    content: selectContent(data),
-    selectedId: selectRowId(data),
+    content,
+    selectedId: selectRowId(data, content),
     ...(data.view === 'overview' && data.draft.servers.length === 0
       ? {emptyLines: ['当前没有配置 MCP server。', '配置位置：~/.echo/config.json', 'Enter 新增 server，或保持空态退出']}
       : {}),
     ...(data.feedback ? {feedback: data.feedback} : {}),
     ...(data.error ? {error: data.error} : {}),
     dirty: isDirty(data),
+    ...(data.entriesSection ? {entriesSection: data.entriesSection} : {}),
+    ...(summary ? {summary} : {}),
     editing: data.editTarget !== undefined,
     ...describeEdit(data)
   };
@@ -709,24 +694,27 @@ function createTitle(data: McpPanelData): string {
 /**
  * 把当前视图焦点投影为条目 id，使 surface 只暴露一种选中表示。
  * entries 与 inventory 的游标是位置性的，这里换算成 id；其余视图直接就是 id。
+ *
+ * 复用调用方已构建好的内容集合：摘要与选中 id 都从同一份投影取出，
+ * 否则每次更新都要把条目集合重建两遍。
  */
-function selectRowId(data: McpPanelData): string {
+function selectRowId(data: McpPanelData, content: SurfaceContent): string {
   switch (data.view) {
     case 'overview':
-      return resolveFocusId(createOverviewContent(data), data.overviewId);
+      return resolveFocusId(content, data.overviewId);
     case 'server':
-      return resolveFocusId(createServerContent(data), data.fieldId);
+      return resolveFocusId(content, data.fieldId);
     case 'entries':
-      return surfaceFocusIds(createEntriesContent(data))[data.entriesIndex] ?? '';
+      return surfaceFocusIds(content)[data.entriesIndex] ?? '';
     case 'entryDetail':
       return data.entryDetailField;
     case 'inventory':
-      return surfaceFocusIds(createInventoryContent(data))[data.inventoryIndex] ?? '';
+      return surfaceFocusIds(content)[data.inventoryIndex] ?? '';
     case 'discardConfirm':
     case 'deleteConfirm':
       return data.discardId;
     case 'error':
-      return surfaceFocusIds(createErrorContent(data))[0] ?? '';
+      return surfaceFocusIds(content)[0] ?? '';
   }
 }
 
@@ -749,11 +737,6 @@ function getEntriesCount(data: McpPanelData): number {
   return (data.entriesSection === 'env' ? server.env : server.headers).length;
 }
 
-/** 总览行 id 形如 `server:<草稿 id>`；据它取回对应的草稿 server。 */
-function findServerByRowId(data: McpPanelData, rowId: string): McpServerEditDraft | undefined {
-  return data.draft.servers.find((server) => `server:${server.id}` === rowId);
-}
-
 function clamp(value: number, length: number): number {
   return Math.min(Math.max(0, value), Math.max(0, length - 1));
 }
@@ -762,6 +745,5 @@ export {
   createDraftServerName,
   createPanelData,
   createSurface,
-  readFacts,
-  selectContent
+  readFacts
 };

@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {AppContext} = require('../../src/app/state/app-context');
-const {ToolApprovalContext} = require('../../src/app/state/tool-approval-context');
+const {ToolApprovalPrompt} = require('../../src/app/ui-controller/tool-approval-prompt');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {createSessionApprovalsStore} = require('../../src/persistence/session-approvals-store');
@@ -36,13 +36,13 @@ function createSessionWithRecord(context) {
 
 function createToolApproval(context, store, options = {}) {
   const errors = [];
-  const toolApproval = new ToolApprovalContext(() => {}, {
+  const toolApproval = new ToolApprovalPrompt(() => {}, {
     getCwd: () => context.getCurrentCwd(),
     getSessionId: () => context.transcriptContext.getCurrentSessionId(),
     onPersistError: options.onPersistError || ((error, operation) => errors.push({error, operation})),
     store
   });
-  context.attachToolApprovalContext(toolApproval);
+  context.attachToolApprovalPrompt(toolApproval);
   return {errors, toolApproval};
 }
 
@@ -75,7 +75,7 @@ test('session approvals survive a new process for the same session', async (t) =
     }
   });
 
-  // 模拟重启：新的 ToolApprovalContext 在同一会话上没有内存授权，恢复后才命中缓存。
+  // 模拟重启：新的 ToolApprovalPrompt 在同一会话上没有内存授权，恢复后才命中缓存。
   const restarted = createToolApproval(context, store);
   assert.equal(restarted.toolApproval.getCachedDecision(call), null);
   restarted.toolApproval.restoreForSession();
@@ -193,7 +193,7 @@ test('persistence failures keep the in-memory approval for the current session',
   const {context, store} = createHarness(t);
   createSessionWithRecord(context);
   const failures = [];
-  const toolApproval = new ToolApprovalContext(() => {}, {
+  const toolApproval = new ToolApprovalPrompt(() => {}, {
     getCwd: () => context.getCurrentCwd(),
     getSessionId: () => context.transcriptContext.getCurrentSessionId(),
     onPersistError: (error, operation) => failures.push({error, operation}),
@@ -216,12 +216,12 @@ test('clearing the transcript does not attempt to persist an unbound session', (
   const {context, store} = createHarness(t);
   createSessionWithRecord(context);
   const writes = [];
-  const toolApproval = new ToolApprovalContext(() => {}, {
+  const toolApproval = new ToolApprovalPrompt(() => {}, {
     getCwd: () => context.getCurrentCwd(),
     getSessionId: () => context.transcriptContext.getCurrentSessionId(),
     store: {...store, write(cwd, input) { writes.push(input); return null; }}
   });
-  context.attachToolApprovalContext(toolApproval);
+  context.attachToolApprovalPrompt(toolApproval);
 
   toolApproval.toggleAllowAllForSession();
   assert.equal(writes.length, 1);
@@ -230,4 +230,47 @@ test('clearing the transcript does not attempt to persist an unbound session', (
   context.clearTranscriptRecords();
   assert.equal(writes.length, 1);
   assert.equal(toolApproval.isAllowAllForSession(), false);
+});
+
+test('relocating approvals copies them to the target and clears the source', (t) => {
+  const {context, store} = createHarness(t);
+  const sessionId = createSessionWithRecord(context);
+  const toCwd = '/tmp/echo_tui/approval-persistence-moved';
+  store.write(CWD, {sessionId, allowAll: false, tools: ['apply_patch'], bashCommands: ['npm test']});
+  const {toolApproval} = createToolApproval(context, store);
+
+  toolApproval.relocateSession(CWD, toCwd, sessionId);
+
+  const moved = store.read(toCwd, sessionId);
+  assert.equal(moved.kind, 'found');
+  assert.deepEqual(moved.approvals.tools, ['apply_patch']);
+  assert.deepEqual(moved.approvals.bashCommands, ['npm test']);
+  assert.deepEqual(store.read(CWD, sessionId), {kind: 'missing'});
+});
+
+test('relocating approvals keeps the source sidecar when the target write fails', (t) => {
+  const {context, store} = createHarness(t);
+  const sessionId = createSessionWithRecord(context);
+  const toCwd = '/tmp/echo_tui/approval-persistence-write-failed';
+  store.write(CWD, {sessionId, allowAll: false, tools: ['apply_patch'], bashCommands: []});
+  const failures = [];
+  const toolApproval = new ToolApprovalPrompt(() => {}, {
+    getCwd: () => context.getCurrentCwd(),
+    getSessionId: () => context.transcriptContext.getCurrentSessionId(),
+    onPersistError: (error, operation) => failures.push({error, operation}),
+    store: {
+      ...store,
+      write() {
+        throw new Error('disk full');
+      }
+    }
+  });
+
+  toolApproval.relocateSession(CWD, toCwd, sessionId);
+
+  // 先删源再写目标会让授权两边一起消失；写入失败时必须把源留在原地。
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].operation, 'write');
+  assert.equal(store.read(CWD, sessionId).kind, 'found');
+  assert.deepEqual(store.read(toCwd, sessionId), {kind: 'missing'});
 });

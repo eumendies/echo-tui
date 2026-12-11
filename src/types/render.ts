@@ -1,10 +1,17 @@
 import type { ComposerState } from './composer';
-import type { CommandSurface, CommandSurfaceOption, SurfaceViewSnapshot } from './command';
+import type { CommandSurface, CommandSurfaceOption, StatusCommandPage, SurfaceViewSnapshot } from './command';
 import type { CompactionState, TranscriptRecord } from './transcript';
 import type { TuiTheme } from '../config/theme-config';
 import type { ContextUsage, ReasoningEffort } from './agent';
+import type { PointerRegion, PointerRegionHover } from './pointer';
 import type { AppRenderPreferences } from '../config/app-settings-config';
+import type { SubagentViewSnapshot } from './subagent-view';
 import type { ConversationReferenceProjectionMode } from './transcript';
+import type { PointerFrame } from './pointer';
+
+/** 当前接管可见投影的 owner；子 Agent 窗口优先于 BTW，都不活跃时为主会话。 */
+export type RenderOwner = 'view' | 'btw' | 'main';
+import type { TabBarRenderState, TabOverlayRenderState, TabPreviewSnapshot } from './tabs';
 
 export type TerminalSize = {
   columns: number;
@@ -117,20 +124,11 @@ export type StatusLineModelState = {
   skillOverride?: boolean;
 };
 
-export type StatusLineModelRenderState =
-  | {
-      kind: 'default';
-      label: string;
-      effort?: ReasoningEffort;
-      skillOverride?: boolean;
-    }
-  | {
-      kind: 'tuning';
-      label: string;
-      effort: ReasoningEffort;
-      activeField: 'model' | 'effort';
-      error?: string;
-    };
+export type StatusLineModelRenderState = {
+  label: string; // 当前 session 展示用模型名；空串由渲染层替换为占位文案。
+  effort?: ReasoningEffort; // 有效推理强度；缺省表示该 profile 没有显式 effort。
+  skillOverride?: boolean; // 该模型来自显式 skill 覆盖，渲染时追加 override 标记。
+};
 
 export type StatusLineActivityState = {
   kind: 'thinking' | 'working';
@@ -174,20 +172,34 @@ export type RenderState = {
   mainTranscript?: Omit<MainTranscriptRenderState, 'records'>; // 主投影的边界与摘要提示；记录只从 renderRecords/renderDestructive 的 records 接收，其他窗口不得携带。
   composer: ComposerState;
   footerInteractionId?: string | null; // 当前 footer 可鼠标交互消费者的稳定身份；省略时所有命中区域仅作布局投影。
+  hoveredRegionId?: string; // 当前被 hover 的指针区域身份；自绘控件据此加高亮，两种后端共用。
   streamingOwner?: string; // 区分主会话与各个 BTW 会话独立的流式显示进度。
   conversationReference?: ConversationReferenceRenderState | null; // composer 上方展示的瞬时历史会话引用卡片。
   pendingMessage?: PendingMessageRenderState | null; // composer 上方展示的单条 transient 待发送消息。
   commandSurface: CommandSurface | null;
   commandView?: SurfaceViewSnapshot; // 当前 command session 的视图态；普通输入态省略。
   slashSuggestions?: SlashSuggestionState | null;
-  viewIndexLines?: string[]; // subagent 会话窗口输入区下方的 run 索引块；命令 surface 浮层激活时保持为空。
+  subagentView?: SubagentViewSnapshot; // 子 Agent 窗口语义事实；索引与状态栏由渲染侧按当前主题和尺寸生成。
   pending: PendingState | null;
   working: WorkingState | null;
   theme: TuiTheme;
   renderPreferences: RenderPreferences;
   statusLine?: StatusLineState;
-  rows?: number;
+  rows?: number; // 终端总行数（不是 footer、窗口或可用内容高度）；inline 由它推 footer 上限 rows-2，fullscreen 推 rows-3 且窗口占其余部分。缺省按 24。
   width: number;
+};
+
+/**
+ * fullscreen 后端的呈现状态：在共享投影之上补只有 alternate screen 才有的帧行。
+ *
+ * 这些都是整帧绘制与屏幕绝对命中区域的输入，inline 从不读取。放在这里而不是共享
+ * `RenderState` 上，是为了让 fullscreen 加字段时不必给 inline 留一个永不生效的可选属性。
+ */
+export type FullscreenRenderState = RenderState & {
+  mouseInteractionEnabled?: boolean; // 是否允许暴露可鼠标交互区域；视口滚轮与状态栏 hover 据此决定是否产出区域。
+  tabBar?: TabBarRenderState; // 标签栏首行快照；由外壳每帧现取，缺省时首行留空。
+  tabOverlay?: TabOverlayRenderState; // 当前打开的标签浮层；优先于会话浮层，缺省表示没有。
+  tabPreview?: TabPreviewSnapshot; // 悬停预览的快照；优先级最低，缺省表示本帧没有预览。
 };
 
 export type FooterMouseTarget =
@@ -223,24 +235,35 @@ export type FooterMouseTarget =
   | {
       kind: 'command_diff_file'; // /diff 左栏中当前可见的文件。
       id: string; // 文件的 path；重新读取 diff 后不复用位置。
+    }
+  | {
+      kind: 'command_usage_day'; // /usage 日期列表中当前可见的一天。
+      id: string; // 该日的 localDay；账本变化后可失效，失效命中不改变选择。
+    }
+  | {
+      kind: 'command_status_page'; // /status 面板中当前可见的页面页签。
+      page: StatusCommandPage; // 目标页面；状态面板据此切换 page。
+    }
+  | {
+      kind: 'command_effort_index'; // fullscreen /effort 轨道或档位标签。
+      index: number; // 目标档位在 effort options 中的绝对索引。
     };
 
-export type FooterHitRegion = {
-  interactionId?: string; // 生成本区域的 pointer consumer 身份；缺省区域不得被终端鼠标路由执行。
-  owner: 'slash_suggestion' | 'choice' | 'file_picker' | 'command_select' | 'resume' | 'copy' | 'diff'; // 生成该区域的 footer 交互 surface 类别。
-  target: FooterMouseTarget; // 命中后交给输入路由的无副作用语义目标。
+/** footer 空间的可点候选：还没有归属身份与坐标空间标签，由 footer 组合层盖章成 PointerRegion。 */
+export type FooterClickCandidate = {
+  target: FooterMouseTarget; // 命中后交给输入消费者的语义目标；归属身份由组合层补齐。
   rowStart: number; // 相对 footer 的 0-based 起始可见行，含端点。
   rowEnd: number; // 相对 footer 的 0-based 结束可见行，含端点。
   columnStart: number; // 相对终端行的 1-based 起始列，含端点。
   columnEnd: number; // 相对终端行的 1-based 结束列，含端点。
+  hover?: PointerRegionHover; // 该候选自己的 hover 语义；缺省继承所在布局的声明。
 };
 
-export type FooterWheelPane = 'secondary';
+export type FooterWheelPane = 'list' | 'secondary';
 
-export type FooterWheelRegion = {
-  interactionId?: string; // 当前可执行滚轮消费者的唯一身份；缺省时不执行。
-  owner: FooterHitRegion['owner']; // 生成滚轮区域的可见 footer surface 类别。
-  pane: FooterWheelPane; // 滚轮命中后由消费者解释的右侧预览/详情主体语义。
+/** footer 空间的可滚候选：与可点候选同样只描述范围与语义，身份由组合层补齐。 */
+export type FooterWheelCandidate = {
+  pane: FooterWheelPane; // 滚轮命中后由处理器解释的栏位语义：左侧可选中列表或右侧预览/详情主体。
   rowStart: number; // 相对 footer 的 0-based 可见起始行，含端点。
   rowEnd: number; // 相对 footer 的 0-based 可见结束行，含端点。
   columnStart: number; // 相对终端的 1-based 可见起始列，含端点。
@@ -252,20 +275,13 @@ export type FooterLayout = {
   cursorRow: number;
   cursorColumn: number;
   showCursor: boolean;
-  hitRegions?: FooterHitRegion[]; // 当前 frame 可鼠标命中的临时区域；不参与持久化。
-  wheelRegions?: FooterWheelRegion[]; // 当前 frame 可滚轮导航的主体区域，独立于点击区域。
+  hover?: PointerRegionHover; // 本布局可点区域的 hover 语义；缺省为 footer 面板的 `select`。
+  clickCandidates?: FooterClickCandidate[]; // surface 产出的可点候选（footer 相对、无身份）。
+  wheelCandidates?: FooterWheelCandidate[]; // surface 产出的可滚候选，独立于可点候选。
+  regions?: PointerRegion[]; // 已绑定 owner 的区域；footer 相对行以当前布局的首行为原点。
 };
 
-export type FooterPointerSnapshot = {
-  version: number; // footer 实际写入终端后的单调递增 frame 版本。
-  cursorRow: number; // 当前终端光标相对 footer 的 0-based 行位置。
-  cursorColumn: number; // 当前终端光标相对 footer 的 0-based 列位置。
-  hitRegions: FooterHitRegion[]; // 与该 frame 版本绑定的全部可见命中区域。
-  wheelRegions: FooterWheelRegion[]; // 与该 frame 版本绑定的全部可见滚轮区域。
-  originStable: boolean; // 本帧是否仅原位更新且 footer 顶部物理屏幕位置未变。
-};
-
-export type ComposerLayout = Omit<FooterLayout, 'showCursor'>;
+export type ComposerLayout = Omit<FooterLayout, 'showCursor' | 'regions'>;
 
 export type RenderInitialOptions = RenderState & {
   bannerContext: BannerContext;
@@ -281,18 +297,42 @@ export type RenderDestructiveOptions = RenderState & {
   skipParallelSubagentFilter?: boolean; // subagent 会话窗口 body 专用：调用方已按 runId 选定记录，跳过主窗口的并行 run 过滤，否则窗口内容会被自己的过滤规则滤空。
 };
 
-export type AppRenderer = {
-  syncMainTranscript: (snapshot: MainTranscriptRenderState, pending: PendingState | null) => void; // coordinator 每帧统一同步主会话驻留状态；后台逐出也不写终端。
-  renderRecords: (options: RenderRecordsOptions) => FooterPointerSnapshot;
-  render: (options: RenderState, finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>) => FooterPointerSnapshot;
-  clearFooter: () => void;
-  renderDestructive: (options: RenderDestructiveOptions) => FooterPointerSnapshot;
-  renderInitial: (options: RenderInitialOptions) => FooterPointerSnapshot;
+export type FullscreenRenderInitialOptions = FullscreenRenderState & {
+  bannerContext: BannerContext;
+};
+
+export type FullscreenRenderRecordsOptions = FullscreenRenderState & {
+  records: TranscriptRecord[];
+};
+
+export type FullscreenRenderDestructiveOptions = FullscreenRenderState & {
+  bannerContext: BannerContext;
+  records: TranscriptRecord[];
+  skipParallelSubagentFilter?: boolean; // subagent 会话窗口 body 专用：调用方已按 runId 选定记录，跳过主窗口的并行 run 过滤。
+};
+
+/** 拖拽指针相对会话窗口的越界意图；null 表示指针仍在窗口内。 */
+export type TranscriptSelectionEdge = 'up' | 'down' | null;
+
+/**
+ * 会话窗口文本选区端口：只有 fullscreen 后端实现。
+ *
+ * 坐标一律是屏幕 1-based 行列，renderer 自己换算成缓冲行与显示列，
+ * 因此调用方不需要知道滚动位置、缓冲结构或列宽。
+ */
+export type TranscriptSelectionPort = {
+  beginSelection: (row: number, column: number) => void; // 开始拖拽；落点不可选时清除既有选区。
+  updateSelection: (row: number, column: number) => TranscriptSelectionEdge; // 更新终点并回报越界意图；越界坐标钳制到最近可选位置。
+  endSelection: (row: number, column: number) => string | null; // 先按释放坐标更新终点，再结束拖拽并返回纯文本；空选区返回 null。
+  /** 按已记录的终点结束拖拽，不用鼠标坐标重算；空选区返回 null。 */
+  finishSelection: () => string | null; // 丢失释放事件时保留当前选区并返回纯文本。
+  clearSelection: () => void; // 清除选区；不改变视口与内容。
+  hasSelection: () => boolean; // 是否存在可复制的非空选区。
 };
 
 export type FooterRenderer = {
-  append: (content: string, options: RenderState) => FooterPointerSnapshot;
+  append: (content: string, options: RenderState) => PointerFrame;
   clear: () => void;
-  rememberLayout: (layout: FooterLayout) => FooterPointerSnapshot;
-  render: (options: RenderState) => FooterPointerSnapshot;
+  rememberLayout: (layout: FooterLayout, footerTopStable?: boolean) => PointerFrame;
+  render: (options: RenderState) => PointerFrame;
 };

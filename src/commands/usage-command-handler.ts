@@ -59,6 +59,9 @@ function resolveNavigation(data: UsageCommandData, host: CommandHost): {maxOffse
   return {maxOffset: metrics.maxOffset, windowSize: metrics.pageSize};
 }
 
+/**
+ * 把「按日列表下标」收敛到合法范围；fullscreen 实现复用同一份。
+ */
 function clampIndex(index: number, length: number): number {
   return length > 0 ? Math.max(0, Math.min(length - 1, Math.floor(Number.isFinite(index) ? index : 0))) : 0;
 }
@@ -230,6 +233,7 @@ function updateUsageSession(data: UsageCommandData, host: CommandHost): void {
 }
 
 export {
+  clampIndex,
   createUsageSurface,
   createUsageUnavailableSurface
 };

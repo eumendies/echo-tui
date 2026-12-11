@@ -7,10 +7,11 @@ const {BtwCommandHandler} = require('../../src/commands/btw-command-handler');
 const { ClearCommandHandler } = require('../../src/commands/clear-command-handler');
 const { CompactCommandHandler } = require('../../src/commands/compact-command-handler');
 const { ConfigCommandHandler } = require('../../src/commands/config/handler');
-const {getGeneralConfigRowIds} = require('../../src/commands/config/state');
+const {getGeneralConfigRowIds, getStatusLineConfigRowIds} = require('../../src/commands/config/state');
 const {DEFAULT_APP_SETTINGS, validateAppSettingsDraft} = require('../../src/config/app-settings-config');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const { ContextCommandHandler } = require('../../src/commands/context-command-handler');
+const { CdCommandHandler } = require('../../src/commands/cd-command-handler');
 const { CopyCommandHandler } = require('../../src/commands/copy-command-handler');
 const { DiffCommandHandler } = require('../../src/commands/diff-command-handler');
 const { EffortCommandHandler } = require('../../src/commands/effort-command-handler');
@@ -25,6 +26,8 @@ const { ResumeCommandHandler } = require('../../src/commands/resume-command-hand
 const { ReferenceCommandHandler } = require('../../src/commands/reference-command-handler');
 const { SkillsCommandHandler } = require('../../src/commands/skills-command-handler');
 const { SkillInvocationCommandHandler } = require('../../src/commands/skill-invocation-command-handler');
+const {PromptInvocationCommandHandler} = require('../../src/commands/prompt-invocation-command-handler');
+const {PromptsCommandHandler} = require('../../src/commands/prompts-command-handler');
 const { StatusCommandHandler } = require('../../src/commands/status-command-handler');
 const { UndoCommandHandler } = require('../../src/commands/undo-command-handler');
 const { TasksCommandHandler } = require('../../src/commands/tasks-command-handler');
@@ -120,6 +123,7 @@ function createFakeHost(options = {}) {
     statusQueries: 0,
     opencodeUsageQueries: 0,
     clipboardWrites: [],
+    notices: [],
     transcriptAppends: [],
     themeSelections: [],
     undoExecutes: 0,
@@ -177,7 +181,7 @@ function createFakeHost(options = {}) {
       },
       loadSession(sessionId) {
         calls.loadedSessionIds.push(sessionId);
-        return true;
+        return 'loaded';
       },
       deleteSession(sessionId) {
         calls.deletedSessionIds.push(sessionId);
@@ -247,6 +251,11 @@ function createFakeHost(options = {}) {
         return Promise.resolve(options.clipboardResult || {ok: true});
       }
     },
+    notice: {
+      notify(notice) {
+        calls.notices.push(notice);
+      }
+    },
     model: {
       createModelCommandInfo() {
         return { ...(options.modelCommandInfo || { error: 'LLM 配置缺少 models' }) };
@@ -298,9 +307,9 @@ function createFakeHost(options = {}) {
         calls.savedConfigDrafts.push(draft);
         return options.saveConfig ? options.saveConfig(draft) : {ok: true};
       },
-      saveSettings(draft) {
-        calls.savedSettingsDrafts.push(structuredClone(draft));
-        return options.saveSettings ? options.saveSettings(draft) : {ok: true};
+      saveConfigDomains(changes) {
+        calls.savedSettingsDrafts.push(structuredClone(changes.settings));
+        return options.saveSettings ? options.saveSettings(changes.settings) : {ok: true};
       },
       readToolsDraft() {
         if (options.toolsReadError) throw new Error(options.toolsReadError);
@@ -582,6 +591,20 @@ async function openConfigModelsTab(handler, session, host) {
   return host.session.getActive();
 }
 
+/** 从常规 Tab 打开沙箱子面板；沙箱不再占用独立 Tab。 */
+function openSandboxPanel(handler, host) {
+  let session = host.session.getActive();
+  const target = getGeneralConfigRowIds(session.surface.state).indexOf('sandbox');
+
+  for (let index = 0; index < target; index += 1) {
+    handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, host);
+    session = host.session.getActive();
+  }
+
+  handler.handleEvent(session, {type: INPUT_EVENTS.SUBMIT}, host);
+  return host.session.getActive();
+}
+
 test('resolveSlashCommand asks handlers in order and returns the first match', () => {
   const hits = [];
   const handlers = [
@@ -617,7 +640,7 @@ test('resolveSlashCommand asks handlers in order and returns the first match', (
 test('createDefaultSlashCommandHandlers wires handlers in order', () => {
   const handlers = createDefaultHandlersForTest();
 
-  assert.equal(handlers.length, 26);
+  assert.equal(handlers.length, 28);
   assert.equal(handlers.some((handler) => handler.name === 'skill'), false);
   assert.equal(handlers[0].name, 'help');
   assert.equal(handlers[1].name, 'btw');
@@ -634,16 +657,18 @@ test('createDefaultSlashCommandHandlers wires handlers in order', () => {
   assert.equal(handlers[13].name, 'diff');
   assert.equal(handlers[14].name, 'undo');
   assert.equal(handlers[15].name, 'fork');
-  assert.equal(handlers[16].name, 'resume');
-  assert.equal(handlers[17].name, 'reference');
-  assert.equal(handlers[18].name, 'mcp');
-  assert.equal(handlers[19].name, 'memory');
-  assert.equal(handlers[20].name, 'agents');
-  assert.equal(handlers[21].name, 'hooks');
-  assert.equal(handlers[22].name, 'skills');
-  assert.equal(handlers[23].name, 'init');
-  assert.equal(handlers[24].name, 'review');
-  assert.equal(handlers[25].name, undefined);
+  assert.equal(handlers[16].name, 'cd');
+  assert.equal(handlers[17].name, 'resume');
+  assert.equal(handlers[18].name, 'reference');
+  assert.equal(handlers[19].name, 'mcp');
+  assert.equal(handlers[20].name, 'memory');
+  assert.equal(handlers[21].name, 'agents');
+  assert.equal(handlers[22].name, 'hooks');
+  assert.equal(handlers[23].name, 'skills');
+  assert.equal(handlers[24].name, 'prompts');
+  assert.equal(handlers[25].name, 'init');
+  assert.equal(handlers[26].name, 'review');
+  assert.equal(handlers[27].name, undefined);
   assert.equal(handlers[0] instanceof HelpCommandHandler, true);
   assert.equal(handlers[1] instanceof BtwCommandHandler, true);
   assert.equal(handlers[2] instanceof ConfigCommandHandler, true);
@@ -659,16 +684,35 @@ test('createDefaultSlashCommandHandlers wires handlers in order', () => {
   assert.equal(handlers[13] instanceof DiffCommandHandler, true);
   assert.equal(handlers[14] instanceof UndoCommandHandler, true);
   assert.equal(handlers[15] instanceof ForkCommandHandler, true);
-  assert.equal(handlers[16] instanceof ResumeCommandHandler, true);
-  assert.equal(handlers[17] instanceof ReferenceCommandHandler, true);
-  assert.equal(handlers[18] instanceof McpCommandHandler, true);
-  assert.equal(handlers[19] instanceof MemoryCommandHandler, true);
-  assert.equal(handlers[20] instanceof AgentsCommandHandler, true);
-  assert.equal(handlers[21] instanceof HooksCommandHandler, true);
-  assert.equal(handlers[22] instanceof SkillsCommandHandler, true);
-  assert.equal(handlers[23] instanceof AgentWorkflowCommandHandler, true);
-  assert.equal(handlers[24] instanceof AgentWorkflowCommandHandler, true);
-  assert.equal(handlers[25] instanceof SkillInvocationCommandHandler, true);
+  assert.equal(handlers[16] instanceof CdCommandHandler, true);
+  assert.equal(handlers[17] instanceof ResumeCommandHandler, true);
+  assert.equal(handlers[18] instanceof ReferenceCommandHandler, true);
+  assert.equal(handlers[19] instanceof McpCommandHandler, true);
+  assert.equal(handlers[20] instanceof MemoryCommandHandler, true);
+  assert.equal(handlers[21] instanceof AgentsCommandHandler, true);
+  assert.equal(handlers[22] instanceof HooksCommandHandler, true);
+  assert.equal(handlers[23] instanceof SkillsCommandHandler, true);
+  assert.equal(handlers[24] instanceof PromptsCommandHandler, true);
+  assert.equal(handlers[25] instanceof AgentWorkflowCommandHandler, true);
+  assert.equal(handlers[26] instanceof AgentWorkflowCommandHandler, true);
+  assert.equal(handlers[27] instanceof SkillInvocationCommandHandler, true);
+});
+
+test('预设调用排在内置命令之后、skill fallback 之前', () => {
+  const prompts = ['pr-notes'];
+  const handlers = createDefaultSlashCommandHandlers(undefined, undefined, () => prompts);
+  const promptHandlerIndex = handlers.findIndex((handler) => handler instanceof PromptInvocationCommandHandler);
+  const skillHandlerIndex = handlers.findIndex((handler) => handler instanceof SkillInvocationCommandHandler);
+
+  assert.ok(promptHandlerIndex > 0);
+  assert.ok(promptHandlerIndex < skillHandlerIndex);
+  // 命中预设时由调用 handler 认领；名字不存在时仍落到 skill fallback，不吞掉其它路由。
+  assert.equal(resolveSlashCommand('/pr-notes 补充说明', handlers), handlers[promptHandlerIndex]);
+  assert.equal(resolveSlashCommand('/unknown', handlers), handlers[skillHandlerIndex]);
+  // 内置命令永远优先于同名预设。
+  assert.equal(resolveSlashCommand('/review', handlers)?.name, 'review');
+  // 预设调用 handler 不产生 descriptor，补全项由端口另行提供。
+  assert.equal(handlers[promptHandlerIndex].name, undefined);
 });
 
 test('statusCommandHandler navigates session details and refreshes only the local snapshot', () => {
@@ -705,7 +749,7 @@ test('statusCommandHandler navigates session details and refreshes only the loca
   assert.equal(harness.calls.deepseekBalanceQueries, 1);
   assert.equal(harness.calls.opencodeUsageQueries, 1);
 
-  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, harness.host);
+  handler.handleEvent(session, {type: INPUT_EVENTS.TAB}, harness.host);
   session = harness.host.session.getActive();
   assert.equal(session.surface.page, 'compaction');
 
@@ -714,7 +758,7 @@ test('statusCommandHandler navigates session details and refreshes only the loca
   assert.ok(harness.view.scrollOf('compaction') > 0);
   const compactionScroll = harness.view.scrollOf('compaction');
 
-  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, harness.host);
+  handler.handleEvent(session, {type: INPUT_EVENTS.TAB}, harness.host);
   session = harness.host.session.getActive();
   assert.equal(session.surface.page, 'todos');
   handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, harness.host);
@@ -731,10 +775,51 @@ test('statusCommandHandler navigates session details and refreshes only the loca
   assert.equal(harness.calls.opencodeUsageQueries, 1);
   assert.deepEqual(harness.calls.transcriptAppends, []);
 
-  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_LEFT}, harness.host);
+  handler.handleEvent(session, {type: INPUT_EVENTS.SHIFT_TAB}, harness.host);
   session = harness.host.session.getActive();
   assert.equal(session.surface.page, 'compaction');
   assert.equal(harness.view.scrollOf('compaction'), compactionScroll);
+
+  const pageBeforeArrow = session.surface.page;
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_LEFT}, harness.host);
+  assert.equal(harness.host.session.getActive().surface.page, pageBeforeArrow);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, harness.host);
+  assert.equal(harness.host.session.getActive().surface.page, pageBeforeArrow);
+});
+
+test('statusCommandHandler switches pages from status tabs and scrolls the active page with wheel', () => {
+  const handler = new StatusCommandHandler();
+  const snapshot = {
+    agentInstructionFileName: 'AGENTS.md',
+    cwd: '/tmp/project',
+    sessionId: 'session-wheel',
+    model: null,
+    sandbox: {mode: 'off', network: false, provider: null, available: false},
+    agentInstructions: [],
+    userMemoryCount: 0,
+    agentMemoryCatalogs: [],
+    compaction: {
+      summaryText: Array.from({length: 30}, (_value, index) => `摘要行 ${index + 1}`).join('\n'),
+      activeStartIndex: 4,
+      createdAt: '2030-01-02T03:04:00.000Z'
+    },
+    todoState: {items: [], updatedAt: ''},
+    diagnostics: []
+  };
+  const harness = createFakeHost({statusSnapshot: snapshot, statusViewport: {width: 80, maxLines: 18}});
+  let session = startCommand(handler, '/status', harness.host);
+
+  handler.handlePointer(session, {kind: 'command_status_page', page: 'compaction'}, true, harness.host);
+  session = harness.host.session.getActive();
+  assert.equal(session.surface.page, 'compaction');
+
+  handler.handlePointer(session, {kind: 'command_status_page', page: 'todos'}, false, harness.host);
+  assert.equal(harness.host.session.getActive().surface.page, 'compaction');
+
+  const before = harness.view.scrollOf('compaction');
+  handler.handleWheel(session, 'secondary', 'down', harness.host);
+  assert.ok(harness.view.scrollOf('compaction') > before);
+  assert.equal(harness.host.session.getActive().surface.page, 'compaction');
 });
 
 test('statusCommandHandler loads Codex usage and isolates late results', async () => {
@@ -828,7 +913,7 @@ test('statusCommandHandler keeps detail page and refreshed snapshot when an acco
   });
   let session = startCommand(handler, '/status', harness.host);
 
-  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, harness.host);
+  handler.handleEvent(session, {type: INPUT_EVENTS.TAB}, harness.host);
   session = harness.host.session.getActive();
   handler.handleEvent(session, {type: INPUT_EVENTS.TEXT, value: 'r'}, harness.host);
   assert.equal(harness.calls.statusQueries, 1);
@@ -963,8 +1048,9 @@ test('copyCommandHandler opens copy surface, toggles selection, and copies forma
   await copyCommandHandler.handleEvent(session, {type: INPUT_EVENTS.SUBMIT}, host.host);
   assert.deepEqual(host.calls.clipboardWrites, ['Assistant:\nanswer\n\nUser:\nfollow up']);
   assert.equal(host.calls.sessionCloses, 1);
-  assert.equal(host.calls.transcriptAppends[0].role, 'local_notice');
-  assert.match(host.calls.transcriptAppends[0].text, /已复制 2 条消息/);
+  // 复制结果是瞬时反馈：只发通知，不写 transcript。
+  assert.deepEqual(host.calls.notices, [{level: 'success', text: '已复制 2 条消息'}]);
+  assert.deepEqual(host.calls.transcriptAppends, []);
 });
 
 test('copyCommandHandler handles empty, no selection, and clipboard failure states', async () => {
@@ -1065,6 +1151,75 @@ test('copyCommandHandler switches focus and scrolls preview pane', () => {
   session = host.host.session.getActive();
   assert.equal(session.surface.selectedId, 'message-2');
   assert.equal(host.view.scrollOf('content'), 0);
+});
+
+test('copyCommandHandler pages and jumps in both panes through the view port', () => {
+  const longText = Array.from({length: 80}, (_value, index) => `line ${index + 1}`).join('\n');
+  const copy = createFakeHost({
+    copyableRecords: [
+      ...Array.from({length: 20}, (_value, index) => ({
+        id: `message-${index}`,
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        text: `message ${index}`
+      })),
+      {id: 'message-long', role: 'assistant', text: longText}
+    ]
+  });
+  const handler = new CopyCommandHandler();
+  let session = startCommand(handler, '/copy', copy.host);
+
+  assert.equal(session.data.selectedId, 'message-long');
+  assert.equal(copy.view.focusedPane(), 'list');
+
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_HOME}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(session.data.selectedId, 'message-0');
+
+  // 已在首条：边界不写 session。
+  const atTop = copy.calls.sessionUpdates.length;
+  handler.handleEvent(copy.host.session.getActive(), {type: INPUT_EVENTS.MOVE_HOME}, copy.host);
+  assert.equal(copy.calls.sessionUpdates.length, atTop);
+
+  handler.handleEvent(copy.host.session.getActive(), {type: INPUT_EVENTS.PAGE_DOWN}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(session.data.selectedId, 'message-10');
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_UP}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(session.data.selectedId, 'message-0');
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_END}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(session.data.selectedId, 'message-long');
+
+  // 预览焦点：分页与首尾只移动原文偏移，不改变当前消息与勾选。
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(copy.view.focusedPane(), 'content');
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_DOWN}, copy.host);
+  session = copy.host.session.getActive();
+  assert.ok(copy.view.scrollOf('content') > 0);
+  const pageStep = copy.view.scrollOf('content');
+  assert.equal(session.data.selectedId, 'message-long');
+
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_HOME}, copy.host);
+  session = copy.host.session.getActive();
+  assert.equal(copy.view.scrollOf('content'), 0);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_END}, copy.host);
+  session = copy.host.session.getActive();
+  const maxScroll = copy.view.scrollOf('content');
+  assert.ok(maxScroll > pageStep);
+
+  const renders = copy.calls.renders;
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_DOWN}, copy.host);
+  assert.equal(copy.view.scrollOf('content'), maxScroll, '到边界后偏移不再累积');
+  assert.equal(copy.calls.renders, renders, '边界不产生多余重绘');
+
+  // 键盘移动当前项与指针选择同口径：预览偏移归零。
+  handler.handleEvent(copy.host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, copy.host);
+  handler.handleEvent(copy.host.session.getActive(), {type: INPUT_EVENTS.MOVE_UP}, copy.host);
+  session = copy.host.session.getActive();
+  assert.notEqual(session.data.selectedId, 'message-long');
+  assert.equal(copy.view.scrollOf('content'), 0);
+  assert.deepEqual(copy.calls.clipboardWrites, []);
 });
 
 test('usageCommandHandler opens empty state without submitting transcript', () => {
@@ -1598,6 +1753,88 @@ test('diffCommandHandler opens empty info surface', () => {
   assert.equal(empty.calls.sessionCloses, 1);
 });
 
+test('diffCommandHandler toggles the detail layout only when the viewport allows it', () => {
+  const diffSource = {
+    status: 'ready',
+    source: {kind: 'git', label: 'Git workspace'},
+    notices: [],
+    files: [{
+      path: 'src/file.ts',
+      kind: 'modified',
+      added: 1,
+      removed: 1,
+      hunks: [{
+        oldStart: 1,
+        newStart: 1,
+        lines: [
+          {kind: 'removed', text: 'old', oldLine: 1, newLine: null},
+          {kind: 'added', text: 'new', oldLine: null, newLine: 1}
+        ]
+      }]
+    }]
+  };
+  const handler = new DiffCommandHandler();
+  const host = createFakeHost({columns: 140, diffSource});
+  const session = startCommand(handler, '/diff', host.host);
+
+  assert.equal(host.view.diffView(), 'auto');
+  const updates = host.calls.sessionUpdates.length;
+  const renders = host.calls.renders;
+
+  handler.handleEvent(session, {type: INPUT_EVENTS.TEXT, value: 'v'}, host.host);
+  assert.equal(host.view.diffView(), 'split');
+  assert.equal(host.view.focusedPane(), 'content');
+  assert.ok(host.calls.renders > renders);
+  assert.equal(host.calls.sessionUpdates.length, updates, '视图偏好不写 session');
+  assert.equal(host.host.session.getActive().data.selectedId, 'src/file.ts');
+
+  handler.handleEvent(host.host.session.getActive(), {type: INPUT_EVENTS.TEXT, value: 'v'}, host.host);
+  assert.equal(host.view.diffView(), 'unified');
+
+  // 窄屏无并排空间：按键不生效、不产生多余重绘。
+  const narrow = createFakeHost({columns: 80, diffSource});
+  const narrowSession = startCommand(handler, '/diff', narrow.host);
+  const narrowRenders = narrow.calls.renders;
+  handler.handleEvent(narrowSession, {type: INPUT_EVENTS.TEXT, value: 'v'}, narrow.host);
+  assert.equal(narrow.view.diffView(), 'auto');
+  assert.equal(narrow.calls.renders, narrowRenders);
+});
+
+test('the view port clamps the diff scroll bound with the current layout preference', () => {
+  const longLines = Array.from({length: 12}, (_value, index) => ({
+    kind: 'added',
+    text: `line ${index + 1} ${'x'.repeat(400)}`,
+    oldLine: null,
+    newLine: index + 1
+  }));
+  const surface = {
+    kind: 'diff',
+    title: '/diff',
+    source: {kind: 'git', label: 'Git workspace'},
+    notices: [],
+    selectedId: 'src/long.ts',
+    files: [{
+      path: 'src/long.ts',
+      kind: 'modified',
+      added: 12,
+      removed: 0,
+      hunks: [{oldStart: 0, newStart: 1, lines: longLines}]
+    }]
+  };
+  const {port, store} = createFixtureViewPort({viewport: {columns: 140, rows: 26}});
+
+  store.setDiffView('split');
+  port.scrollContentToEdge(surface, 'end');
+  const splitMax = store.scrollOf('content');
+  store.reset();
+  store.setDiffView('unified');
+  port.scrollContentToEdge(surface, 'end');
+  const unifiedMax = store.scrollOf('content');
+
+  assert.equal(splitMax, 0, '并排截断后一屏放得下');
+  assert.ok(unifiedMax > splitMax, 'unified 折行后需要更多滚动');
+});
+
 test('configCommandHandler opens general tab, saves independently, and lazily opens models', () => {
   const configCommandHandler = new ConfigCommandHandler();
   const {calls, host} = createFakeHost();
@@ -1622,15 +1859,27 @@ test('configCommandHandler opens general tab, saves independently, and lazily op
   while (getGeneralConfigRowIds(host.session.getActive().surface.state)[host.session.getActive().surface.state.selectedIndex] !== 'mouseInteraction') {
     configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
   }
+  // UI 鼠标交互默认开启：←/→ 与 Enter 都切到关闭。
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
-  assert.equal(host.session.getActive().surface.state.draft.mouseInteractionEnabled, true);
+  assert.equal(host.session.getActive().surface.state.draft.mouseControls, false);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
-  assert.equal(host.session.getActive().surface.state.draft.mouseInteractionEnabled, false);
+  assert.equal(host.session.getActive().surface.state.draft.mouseControls, true);
+  // 渲染模式与其它枚举行共享 ←/→ 切换语义，且只有重启后生效。
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
+  assert.equal(getGeneralConfigRowIds(host.session.getActive().surface.state)[host.session.getActive().surface.state.selectedIndex], 'renderMode');
+  configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
+  assert.equal(host.session.getActive().surface.state.draft.renderMode, 'inline');
+  configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
+  assert.equal(host.session.getActive().surface.state.draft.renderMode, 'fullscreen');
+  while (getGeneralConfigRowIds(host.session.getActive().surface.state)[host.session.getActive().surface.state.selectedIndex] !== 'defaultInteractionMode') {
+    configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
+  }
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   assert.equal(host.session.getActive().surface.state.draft.defaultInteractionMode, 'plan');
   assert.equal(calls.savedSettingsDrafts.length, 0);
-  configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
+  while (getGeneralConfigRowIds(host.session.getActive().surface.state)[host.session.getActive().surface.state.selectedIndex] !== 'autoCompressImages') {
+    configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
+  }
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   assert.equal(host.session.getActive().surface.state.draft.autoCompressImages, false);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
@@ -1638,7 +1887,9 @@ test('configCommandHandler opens general tab, saves independently, and lazily op
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
   assert.equal(host.session.getActive().surface.state.draft.autoCompressImages, false);
   // 新增的启动更新检查行与其它布尔行共享 ←/→ 与 Enter 切换语义。
-  configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
+  while (getGeneralConfigRowIds(host.session.getActive().surface.state)[host.session.getActive().surface.state.selectedIndex] !== 'checkUpdatesOnStartup') {
+    configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
+  }
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   assert.equal(host.session.getActive().surface.state.draft.checkUpdatesOnStartup, false);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
@@ -1659,7 +1910,7 @@ test('configCommandHandler opens general tab, saves independently, and lazily op
   assert.equal(calls.savedSettingsDrafts[0].defaultInteractionMode, 'plan');
   assert.equal(calls.savedSettingsDrafts[0].autoCompressImages, false);
   assert.equal(calls.savedSettingsDrafts[0].checkUpdatesOnStartup, true);
-  assert.equal(calls.savedSettingsDrafts[0].mouseInteractionEnabled, false);
+  assert.equal(calls.savedSettingsDrafts[0].mouseControls, true);
   assert.equal(Object.hasOwn(calls.savedSettingsDrafts[0], 'fileEditMode'), false);
   assert.equal(calls.savedSettingsDrafts[0].agentInstructionFileName, 'CLAUDE.md');
   assert.match(host.session.getActive().surface.state.feedback, /已保存/);
@@ -1685,7 +1936,7 @@ test('configCommandHandler message policy edits draft with Enter/Left/Right and 
     const {calls, host} = createFakeHost({
       appSettings: context.capture().getAppSettingsDraft(),
       saveSettings(draft) {
-        context.saveAppSettingsDraft(draft);
+        context.saveConfigDomains({settings: draft});
         return {ok: true};
       }
     });
@@ -1722,7 +1973,10 @@ test('configCommandHandler message policy edits draft with Enter/Left/Right and 
     assert.equal(calls.sessionCloses, 0);
     assert.equal(session.surface.view, 'general');
     assert.match(session.surface.state.feedback, /常规设置已保存/);
-    assert.equal(session.data.general.state.initialDraftFingerprint, JSON.stringify(session.data.general.state.draft));
+    assert.equal(
+      session.data.general.state.initialDraftFingerprint,
+      JSON.stringify({draft: session.data.general.state.draft, sandbox: session.data.general.state.sandbox})
+    );
     assert.equal(session.surface.tabs.find((tab) => tab.id === 'general').status, undefined);
     assert.equal(context.capture().getAppSettings().activeTurnMessagePolicy, 'steer');
     const saved = JSON.parse(contents);
@@ -1733,6 +1987,82 @@ test('configCommandHandler message policy edits draft with Enter/Left/Right and 
   } finally {
     context.close();
   }
+});
+
+test('configCommandHandler toggles render mode with Enter and hints restart after saving', async () => {
+  const handler = new ConfigCommandHandler();
+  const {calls, host} = createFakeHost({appSettings: DEFAULT_APP_SETTINGS});
+  startCommand(handler, '/config', host);
+
+  const general = () => host.session.getActive().data.general.state;
+  const moveTo = async (rowId) => {
+    const target = getGeneralConfigRowIds(general()).indexOf(rowId);
+    while (general().selectedIndex !== target) {
+      const type = general().selectedIndex < target ? INPUT_EVENTS.MOVE_DOWN : INPUT_EVENTS.MOVE_UP;
+      await handler.handleEvent(host.session.getActive(), {type}, host);
+    }
+  };
+
+  await moveTo('renderMode');
+  assert.equal(general().draft.renderMode, 'fullscreen');
+
+  // Enter 是双向切换：到边界后继续按 Enter 必须回到另一个模式。
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  assert.equal(general().draft.renderMode, 'inline');
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  assert.equal(general().draft.renderMode, 'fullscreen');
+
+  // 左右键与 Enter 同义：两个取值之间切换，不受方向限制。
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
+  assert.equal(general().draft.renderMode, 'inline');
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
+  assert.equal(general().draft.renderMode, 'fullscreen');
+
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  await moveTo('save');
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  assert.equal(calls.savedSettingsDrafts.length, 1);
+  assert.equal(calls.savedSettingsDrafts[0].renderMode, 'inline');
+  assert.match(host.session.getActive().surface.state.feedback, /渲染模式需重启/);
+
+  // 渲染模式未变化时保存不提示重启。
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  const feedback = host.session.getActive().surface.state.feedback;
+  assert.match(feedback, /常规设置已保存/);
+  assert.doesNotMatch(feedback, /重启/);
+});
+
+test('configCommandHandler shares restart hint with the status line subpanel save', async () => {
+  const handler = new ConfigCommandHandler();
+  const {calls, host} = createFakeHost({appSettings: DEFAULT_APP_SETTINGS});
+  startCommand(handler, '/config', host);
+
+  const general = () => host.session.getActive().data.general.state;
+  const moveTo = async (rowId) => {
+    const target = getGeneralConfigRowIds(general()).indexOf(rowId);
+    while (general().selectedIndex !== target) {
+      const type = general().selectedIndex < target ? INPUT_EVENTS.MOVE_DOWN : INPUT_EVENTS.MOVE_UP;
+      await handler.handleEvent(host.session.getActive(), {type}, host);
+    }
+  };
+
+  // 在常规页改渲染模式但不保存，再从状态栏子面板保存整份常规草稿。
+  await moveTo('renderMode');
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  assert.equal(general().draft.renderMode, 'inline');
+
+  await moveTo('statusLine');
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  const statusLineRowIds = getStatusLineConfigRowIds();
+  while (host.session.getActive().data.statusLine.selectedIndex < statusLineRowIds.indexOf('save')) {
+    await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
+  }
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+
+  assert.equal(calls.savedSettingsDrafts.length, 1);
+  assert.equal(calls.savedSettingsDrafts[0].renderMode, 'inline');
+  // 子面板保存同样要提示重启：两个入口共用同一套反馈。
+  assert.match(host.session.getActive().data.statusLine.feedback, /渲染模式需重启/);
 });
 
 test('configCommandHandler discards message policy draft without saving', async () => {
@@ -1819,7 +2149,10 @@ test('configCommandHandler dynamically shows auto approval model and cycles save
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   session = host.session.getActive();
   assert.equal(session.data.general.state.draft.toolApprovalModelProfileId, 'review-deep');
-  assert.notEqual(session.data.general.state.initialDraftFingerprint, JSON.stringify(session.data.general.state.draft));
+  assert.notEqual(
+    session.data.general.state.initialDraftFingerprint,
+    JSON.stringify({draft: session.data.general.state.draft, sandbox: session.data.general.state.sandbox})
+  );
 
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_UP}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
@@ -1904,13 +2237,8 @@ test('configCommandHandler edits sandbox draft, saves, and reaches discard confi
   const {calls, host} = createFakeHost();
   let session = startCommand(configCommandHandler, '/config', host);
 
-  // Tab 循环覆盖五个 Tab:general → models → tools → sandbox。
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
+  // 沙箱折叠进常规 Tab：定位入口行并进入子面板。
+  session = openSandboxPanel(configCommandHandler, host);
   assert.equal(session.surface.view, 'sandbox');
   assert.deepEqual(session.surface.state.draft, {mode: 'workspace-write', network: true, extraWritablePaths: []});
 
@@ -1918,7 +2246,10 @@ test('configCommandHandler edits sandbox draft, saves, and reaches discard confi
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   session = host.session.getActive();
   assert.equal(session.surface.state.draft.mode, 'off');
-  assert.notEqual(session.surface.state.initialDraftFingerprint, JSON.stringify(session.surface.state.draft));
+  assert.notEqual(
+    session.surface.state.initialDraftFingerprint,
+    JSON.stringify({draft: session.surface.state.draft, sandbox: session.surface.state.sandbox})
+  );
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   session = host.session.getActive();
   assert.equal(session.surface.state.draft.mode, 'read-only');
@@ -1982,7 +2313,7 @@ test('configCommandHandler edits sandbox draft, saves, and reaches discard confi
   assert.deepEqual(calls.savedSandboxDrafts[0], {mode: 'workspace-write', network: true, extraWritablePaths: ['/Users/me/code']});
   assert.match(session.surface.state.feedback, /已保存/);
 
-  // 未保存修改 → Esc 触发统一放弃确认,仅列出沙箱。
+  // 未保存修改 → 第一次 Esc 退出子面板，第二次 Esc 触发统一放弃确认。
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_UP}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_UP}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_UP}, host);
@@ -1992,13 +2323,16 @@ test('configCommandHandler edits sandbox draft, saves, and reaches discard confi
   assert.equal(session.surface.state.draft.network, false);
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, host);
   session = host.session.getActive();
+  assert.equal(session.surface.view, 'general');
+  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, host);
+  session = host.session.getActive();
   assert.equal(session.surface.view, 'discardConfirm');
   assert.deepEqual(session.surface.dirtyTabs, ['沙箱']);
 
   // Esc 返回继续编辑,再次 Esc 后选择放弃并关闭。
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, host);
   session = host.session.getActive();
-  assert.equal(session.surface.view, 'sandbox');
+  assert.equal(session.surface.view, 'general');
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, host);
   session = host.session.getActive();
   assert.equal(session.surface.view, 'discardConfirm');
@@ -2013,13 +2347,8 @@ test('configCommandHandler rejects sandbox path input beyond the limit without d
   const {host} = createFakeHost();
   let session = startCommand(configCommandHandler, '/config', host);
 
-  // Tab 三次进入沙箱面板,再两次下移进入添加目录输入模式(空列表时无标题行)。
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
-  configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.TAB}, host);
-  session = host.session.getActive();
+  // 从常规 Tab 进入沙箱面板,再两次下移进入添加目录输入模式(空列表时无标题行)。
+  session = openSandboxPanel(configCommandHandler, host);
   configCommandHandler.handleEvent(session, {type: INPUT_EVENTS.MOVE_DOWN}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
@@ -2200,7 +2529,9 @@ test('configCommandHandler shows unsupported and redacted list models errors', a
 });
 
 test('createSlashCommandDescriptors derives display metadata from handlers', () => {
-  const descriptors = createSlashCommandDescriptors(createDefaultHandlersForTest());
+  // descriptor 可能携带参数候选函数；这里只验证展示元数据，函数由命令自己的测试覆盖。
+  const descriptors = createSlashCommandDescriptors(createDefaultHandlersForTest())
+    .map(({suggestArguments: _suggestArguments, ...descriptor}) => descriptor);
 
   assert.equal(descriptors.some((descriptor) => descriptor.name === 'skill'), false);
   assert.deepEqual(descriptors, [
@@ -2220,6 +2551,7 @@ test('createSlashCommandDescriptors derives display metadata from handlers', () 
     { name: 'diff', description: '查看当前文件差异' },
     { name: 'undo', description: '回退上一轮文件修改和会话记录' },
     { name: 'fork', description: '分叉当前会话' },
+    { name: 'cd', description: '切换目录并迁移当前会话' },
     { name: 'resume', description: '恢复历史会话' },
     { name: 'reference', description: '引用历史对话' },
     { name: 'mcp', description: '查看和管理 MCP servers' },
@@ -2227,6 +2559,7 @@ test('createSlashCommandDescriptors derives display metadata from handlers', () 
     { name: 'agents', description: '查看和管理自定义与内置 Agents' },
     { name: 'hooks', description: '查看、管理和测试 lifecycle hooks' },
     { name: 'skills', description: '查看和管理 skills' },
+    { name: 'prompts', description: '查看和管理预设提示词' },
     { name: 'init', description: '分析项目并生成或评审当前指令文件' },
     { name: 'review', description: '审查当前代码变更' }
   ]);
@@ -2619,7 +2952,7 @@ test('effortCommandHandler shows selectable efforts, confirms, cancels, and repo
   assert.deepEqual(session.surface.options.map((option) => option.label), ['none', 'low', 'medium', 'high', 'xhigh', 'max']);
   assert.deepEqual(session.surface.options.map((option) => option.description), ['NONE', 'LOW', 'MED', 'HIGH', 'XHIGH', 'MAX']);
 
-  assert.match(renderSurfaceText(session.surface), /Enter 选择 · ←\/→ 移动/u);
+  assert.match(renderSurfaceText(session.surface), /Enter 应用 · ←\/→ 调整/u);
 
   effortCommandHandler.handleEvent(session, { type: INPUT_EVENTS.MOVE_RIGHT }, host);
   assert.equal(calls.sessionUpdates[0].surface.selectedIndex, 3);
@@ -3166,6 +3499,10 @@ test('hooksCommandHandler opens, edits, saves, and cancels draft state', () => {
   hooksCommandHandler.handleEvent(cancelSession, {type: INPUT_EVENTS.MOVE_DOWN}, cancel.host);
   hooksCommandHandler.handleEvent(cancel.host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, cancel.host);
   hooksCommandHandler.handleEvent(cancel.host.session.getActive(), {type: INPUT_EVENTS.TEXT, value: ' '}, cancel.host);
+  // 条目列表是二级菜单：第一次 Esc 只退回事件总览，第二次才放弃草稿并关闭面板。
+  hooksCommandHandler.handleEvent(cancel.host.session.getActive(), {type: INPUT_EVENTS.ESCAPE}, cancel.host);
+  assert.equal(cancel.calls.sessionCloses, 0);
+  assert.equal(cancel.host.session.getActive().surface.mode, 'events');
   hooksCommandHandler.handleEvent(cancel.host.session.getActive(), {type: INPUT_EVENTS.ESCAPE}, cancel.host);
   assert.equal(cancel.calls.sessionCloses, 1);
   assert.equal(cancel.calls.savedHookDrafts.length, 0);
@@ -3469,7 +3806,7 @@ test('pointer-enabled command handlers preserve their command-specific selection
     ]
   });
   session = startCommand(copyHandler, '/copy', copy.host);
-  copyHandler.handlePointer(session, {kind: 'command_copy_message', id: 'message-0'}, false, copy.host);
+  copyHandler.handlePointer(session, {kind: 'command_copy_message', id: 'message-0'}, true, copy.host);
   assert.equal(copy.view.focusedPane(), 'list');
   assert.equal(copy.host.session.getActive().data.selectedId, 'message-0');
   assert.deepEqual(copy.host.session.getActive().data.selectedIds, ['message-1']);
@@ -3499,12 +3836,16 @@ test('pointer-enabled command handlers preserve their command-specific selection
   assert.equal(diff.host.session.getActive().data.selectedId, 'b.ts');
   assert.equal(diff.view.scrollOf('content'), 0);
   assert.equal(diff.calls.sessionCloses, 0);
+  // 二级点击：同一文件已选中，焦点交给详情栏，且不关闭面板。
+  diffHandler.handlePointer(diff.host.session.getActive(), {kind: 'command_diff_file', id: 'b.ts'}, true, diff.host);
+  assert.equal(diff.view.focusedPane(), 'content');
+  assert.equal(diff.calls.sessionCloses, 0);
 
   const resumeHandler = new ResumeCommandHandler();
   const resumeSessions = createSessionSummarys(2);
   const resume = createFakeHost({sessions: resumeSessions});
   session = startCommand(resumeHandler, '/resume', resume.host);
-  resumeHandler.handlePointer(session, {kind: 'command_resume_session', id: resumeSessions[1].sessionId}, false, resume.host);
+  resumeHandler.handlePointer(session, {kind: 'command_resume_session', id: resumeSessions[1].sessionId}, true, resume.host);
   assert.equal(resume.host.session.getActive().data.selectedId, resumeSessions[1].sessionId);
   assert.deepEqual(resume.calls.loadedSessionIds, []);
   resumeHandler.handlePointer(resume.host.session.getActive(), {kind: 'command_resume_session', id: resumeSessions[1].sessionId}, true, resume.host);
@@ -3608,7 +3949,24 @@ test('resume wheel scrolls preview from list focus, ignores left list and does n
   handler.handleEvent(resume.host.session.getActive(), {type: INPUT_EVENTS.ESCAPE}, resume.host);
 });
 
-test('resume hover returns from scrolled preview to list and click still resumes the hit session', async () => {
+test('list wheel at the boundary leaves the copy notice alone', () => {
+  const copy = createFakeHost({copyableRecords: [{id: 'only', role: 'assistant', text: 'row'}]});
+  const handler = new CopyCommandHandler();
+  let session = startCommand(handler, '/copy', copy.host);
+
+  // 空勾选后按 Enter 会留下提示；边界滚轮此前会顺手清掉提示并写一次 session。
+  const notice = '请先选择至少一条消息。';
+  copy.host.session.update({data: {...session.data, notice}, surface: {...session.surface, notice}});
+  session = copy.host.session.getActive();
+  const updates = copy.calls.sessionUpdates.length;
+
+  handler.handleWheel(session, 'list', 'down', copy.host);
+
+  assert.equal(copy.calls.sessionUpdates.length, updates);
+  assert.equal(copy.host.session.getActive().surface.notice, notice);
+});
+
+test('resume list wheel returns from scrolled preview to list and click resumes the selected session', async () => {
   const sessions = createSessionSummarys(2);
   const resume = createFakeHost({sessions, statusViewport: {width: 80, maxLines: 10}, loadSessionPreview(candidate) {
     return Promise.resolve({sessionId: candidate.sessionId, previewRecords: Array.from({length: 9}, (_v, i) => ({role: 'assistant', text: `row ${i}`}))});
@@ -3622,18 +3980,145 @@ test('resume hover returns from scrolled preview to list and click still resumes
   assert.equal(resume.view.focusedPane(), 'content');
   assert.equal(resume.view.scrollOf('content'), 1);
   const previewLoads = resume.calls.resumePreviewLoads.length;
-  handler.handlePointer(session, {kind: 'command_resume_session', id: sessions[0].sessionId}, false, resume.host);
+
+  // 列表滚轮：把焦点交回列表、换到相邻会话并重置预览偏移。
+  handler.handleWheel(session, 'list', 'down', resume.host);
   session = resume.host.session.getActive();
   assert.equal(resume.view.focusedPane(), 'list');
   assert.equal(resume.view.scrollOf('content'), 0);
-  assert.equal(resume.calls.resumePreviewLoads.length, previewLoads);
+  assert.equal(session.data.selectedId, sessions[1].sessionId);
+  // 预览仍走既有防抖：换项后先进入 loading，真正的加载在防抖窗口之后。
+  assert.equal(session.data.previewState?.sessionId, sessions[1].sessionId);
   assert.deepEqual(resume.calls.loadedSessionIds, []);
 
-  handler.handleWheel(session, 'secondary', 'down', resume.host);
-  session = resume.host.session.getActive();
+  // 已选中的会话再次点击才恢复。
   handler.handlePointer(session, {kind: 'command_resume_session', id: sessions[1].sessionId}, true, resume.host);
   assert.deepEqual(resume.calls.loadedSessionIds, [sessions[1].sessionId]);
   assert.equal(resume.host.session.getActive(), null);
+});
+
+test('list wheels are inert at the list boundary', async () => {
+  // /copy：单条消息，预览已滚动，边界滚轮不得切焦点或重置偏移。
+  const copy = createFakeHost({copyableRecords: [{id: 'only', role: 'assistant', text: Array.from({length: 30}, (_v, i) => `row${i}`).join('\n')}]});
+  const copyHandler = new CopyCommandHandler();
+  let session = startCommand(copyHandler, '/copy', copy.host);
+  copyHandler.handleWheel(session, 'secondary', 'down', copy.host);
+  session = copy.host.session.getActive();
+  const copyScroll = copy.view.scrollOf('content');
+  assert.ok(copyScroll > 0);
+  const copyUpdates = copy.calls.sessionUpdates.length;
+  copyHandler.handleWheel(session, 'list', 'down', copy.host);
+  assert.equal(copy.view.focusedPane(), 'content', '边界不切焦点');
+  assert.equal(copy.view.scrollOf('content'), copyScroll, '边界不重置预览偏移');
+  assert.equal(copy.calls.sessionUpdates.length, copyUpdates, '边界不写 session');
+
+  // /resume：单条会话，同样在边界保持焦点与偏移。
+  const resume = createFakeHost({sessions: createSessionSummarys(1), statusViewport: {width: 80, maxLines: 10}, loadSessionPreview(candidate) {
+    return Promise.resolve({sessionId: candidate.sessionId, previewRecords: Array.from({length: 9}, (_v, i) => ({role: 'assistant', text: `row ${i}`}))});
+  }});
+  const resumeHandler = new ResumeCommandHandler();
+  startCommand(resumeHandler, '/resume', resume.host);
+  // 预览走既有防抖：等一次，让右栏真的有可滚动内容。
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  resumeHandler.handleWheel(resume.host.session.getActive(), 'secondary', 'down', resume.host);
+  session = resume.host.session.getActive();
+  const resumeScroll = resume.view.scrollOf('content');
+  const resumeUpdates = resume.calls.sessionUpdates.length;
+  resumeHandler.handleWheel(session, 'list', 'down', resume.host);
+  assert.equal(resume.view.focusedPane(), 'content', '边界不切焦点');
+  assert.equal(resume.view.scrollOf('content'), resumeScroll, '边界不重置预览偏移');
+  assert.equal(resume.calls.sessionUpdates.length, resumeUpdates, '边界不写 session');
+
+  // /diff：单个文件，详情焦点下边界滚轮不重置详情偏移。
+  const diff = createFakeHost({diffViewport: {width: 100, maxLines: 9}, diffSource: {
+    status: 'ready', source: {kind: 'history', label: 'history'}, notices: [], files: [
+      {path: 'long.ts', kind: 'modified', added: 25, removed: 0, hunks: [{oldStart: 0, newStart: 1, lines: Array.from({length: 25}, (_v, i) => ({kind: 'added', text: `line ${i}`, oldLine: null, newLine: i + 1}))}]}
+    ]
+  }});
+  const diffHandler = new DiffCommandHandler();
+  session = startCommand(diffHandler, '/diff', diff.host);
+  diffHandler.handleWheel(session, 'secondary', 'down', diff.host);
+  session = diff.host.session.getActive();
+  const diffScroll = diff.view.scrollOf('content');
+  assert.ok(diffScroll > 0);
+  const diffUpdates = diff.calls.sessionUpdates.length;
+  diffHandler.handleWheel(session, 'list', 'up', diff.host);
+  assert.equal(diff.view.focusedPane(), 'content', '边界不切焦点');
+  assert.equal(diff.view.scrollOf('content'), diffScroll, '边界不重置详情偏移');
+  assert.equal(diff.calls.sessionUpdates.length, diffUpdates, '边界不写 session');
+});
+
+test('clicking the current message toggles it without resetting the preview', () => {
+  const copy = createFakeHost({copyableRecords: [{id: 'only', role: 'assistant', text: Array.from({length: 30}, (_v, i) => `row${i}`).join('\n')}]});
+  const handler = new CopyCommandHandler();
+  let session = startCommand(handler, '/copy', copy.host);
+  handler.handleWheel(session, 'secondary', 'down', copy.host);
+  session = copy.host.session.getActive();
+  const scroll = copy.view.scrollOf('content');
+  const checked = session.data.selectedIds.slice();
+  assert.ok(scroll > 0);
+
+  handler.handlePointer(session, {kind: 'command_copy_message', id: session.data.selectedId}, true, copy.host);
+  session = copy.host.session.getActive();
+
+  assert.notDeepEqual(session.data.selectedIds, checked, '点击当前消息执行勾选切换');
+  assert.equal(copy.view.scrollOf('content'), scroll, '勾选不重置预览阅读位置');
+  assert.deepEqual(copy.calls.clipboardWrites, []);
+});
+
+test('page list wheels move the current item like the arrow keys', () => {
+  const resumeHandler = new ResumeCommandHandler();
+  const resumeSessions = createSessionSummarys(3);
+  const resume = createFakeHost({sessions: resumeSessions});
+  let session = startCommand(resumeHandler, '/resume', resume.host);
+  const resumeStart = session.data.selectedId;
+
+  resumeHandler.handleWheel(session, 'list', 'down', resume.host);
+  session = resume.host.session.getActive();
+  assert.notEqual(session.data.selectedId, resumeStart, '列表滚轮必须移动当前会话');
+  assert.equal(resume.view.focusedPane(), 'list');
+  assert.equal(resume.view.scrollOf('content'), 0, '换会话后预览回到首行');
+  assert.deepEqual(resume.calls.loadedSessionIds, [], '预览仍按既有防抖规则延迟加载');
+
+  const copyHandler = new CopyCommandHandler();
+  const copy = createFakeHost({
+    copyableRecords: [
+      {id: 'message-0', role: 'user', text: 'question'},
+      {id: 'message-1', role: 'assistant', text: 'answer'}
+    ]
+  });
+  session = startCommand(copyHandler, '/copy', copy.host);
+  const copyChecked = session.data.selectedIds.slice();
+  const copyStart = session.data.selectedId;
+
+  // /copy 打开时停在最后一条消息，向上滚才可能换项。
+  copyHandler.handleWheel(session, 'list', 'up', copy.host);
+  session = copy.host.session.getActive();
+  assert.notEqual(session.data.selectedId, copyStart, '列表滚轮必须移动当前消息');
+  assert.deepEqual(session.data.selectedIds, copyChecked, '滚轮不得改变勾选');
+  assert.equal(copy.view.focusedPane(), 'list');
+  assert.deepEqual(copy.calls.clipboardWrites, []);
+
+  const diffHandler = new DiffCommandHandler();
+  const diff = createFakeHost({
+    diffSource: {
+      status: 'ready',
+      source: {kind: 'history', label: 'history'},
+      notices: [],
+      files: [
+        {path: 'a.ts', kind: 'modified', added: 1, removed: 1, hunks: []},
+        {path: 'b.ts', kind: 'added', added: 2, removed: 0, hunks: []}
+      ]
+    }
+  });
+  session = startCommand(diffHandler, '/diff', diff.host);
+  const diffStart = session.data.selectedId;
+
+  diffHandler.handleWheel(session, 'list', 'down', diff.host);
+  session = diff.host.session.getActive();
+  assert.notEqual(session.data.selectedId, diffStart, '列表滚轮必须移动当前文件');
+  assert.equal(diff.view.focusedPane(), 'list');
+  assert.equal(diff.calls.sessionCloses, 0);
 });
 
 test('diff wheel uses current file detail scroll limit and leaves boundary focus unchanged', () => {
@@ -3650,16 +4135,17 @@ test('diff wheel uses current file detail scroll limit and leaves boundary focus
   session = diff.host.session.getActive();
   assert.equal(session.data.selectedId, 'short.ts');
   const updates = diff.calls.sessionUpdates.length;
-  handler.handlePointer(session, {kind: 'command_diff_file', id: 'long.ts'}, false, diff.host);
+  handler.handlePointer(session, {kind: 'command_diff_file', id: 'long.ts'}, true, diff.host);
   session = diff.host.session.getActive();
   assert.equal(session.data.selectedId, 'long.ts');
-  const afterHover = diff.calls.sessionUpdates.length;
-  assert.equal(diff.calls.sessionUpdates.length, afterHover);
+  const afterSelect = diff.calls.sessionUpdates.length;
+  assert.equal(afterSelect, updates + 1, '点击选中写一次 session');
   handler.handleWheel(session, 'secondary', 'down', diff.host);
   session = diff.host.session.getActive();
   assert.equal(diff.view.focusedPane(), 'content');
   assert.equal(diff.view.scrollOf('content'), 1);
   assert.equal(session.data.selectedId, 'long.ts');
+  assert.equal(diff.calls.sessionUpdates.length, afterSelect, '右栏滚轮不写 session');
   assert.equal(diff.calls.sessionCloses, 0);
 });
 
@@ -3873,6 +4359,61 @@ test('resumeCommandHandler switches focus and scrolls preview without moving ses
   assert.notEqual(session.data.selectedId, readingSelection, '回到列表焦点后方向键移动选中项');
   assert.equal(selectable.view.scrollOf('content'), 0);
   resumeCommandHandler.handleEvent(session, {type: INPUT_EVENTS.ESCAPE}, selectable.host);
+});
+
+test('resumeCommandHandler pages and jumps in both panes through the view port', async () => {
+  const sessions = createSessionSummarys(30);
+  const selectable = createFakeHost({
+    sessions,
+    statusViewport: {width: 100, maxLines: 8},
+    loadSessionPreview(candidate) {
+      return Promise.resolve({
+        sessionId: candidate.sessionId,
+        previewRecords: Array.from({length: 40}, (_value, index) => ({role: 'assistant', text: `preview ${index}`}))
+      });
+    }
+  });
+  const handler = new ResumeCommandHandler();
+  let session = startCommand(handler, '/resume', selectable.host);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  session = selectable.host.session.getActive();
+  const initialId = session.data.selectedId;
+
+  // 列表焦点：翻页按固定步长移动选中项，首尾键直达两端。
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_DOWN}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(session.data.selectedId, sessions[10].sessionId);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_END}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(session.data.selectedId, sessions[29].sessionId);
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_UP}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(session.data.selectedId, sessions[19].sessionId);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_HOME}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(session.data.selectedId, initialId);
+  // 翻页不改变列表焦点：选中项变化只重置预览偏移。
+  assert.equal(selectable.view.focusedPane(), 'list');
+
+  await new Promise((resolve) => setTimeout(resolve, 140));
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_RIGHT}, selectable.host);
+  session = selectable.host.session.getActive();
+  assert.equal(selectable.view.focusedPane(), 'content');
+  assert.equal(selectable.view.scrollOf('content'), 0);
+
+  // 预览焦点：翻页按一屏滚动，首尾键落在 0 与上界，且不移动选中项。
+  handler.handleEvent(session, {type: INPUT_EVENTS.PAGE_DOWN}, selectable.host);
+  const afterPage = selectable.view.scrollOf('content');
+  assert.ok(afterPage > 0);
+  assert.equal(session.data.selectedId, initialId);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_END}, selectable.host);
+  const atEdge = selectable.view.scrollOf('content');
+  assert.ok(atEdge > afterPage);
+  handler.handleEvent(session, {type: INPUT_EVENTS.MOVE_HOME}, selectable.host);
+  assert.equal(selectable.view.scrollOf('content'), 0);
+  handler.handleEvent(selectable.host.session.getActive(), {type: INPUT_EVENTS.PAGE_UP}, selectable.host);
+  assert.equal(selectable.view.scrollOf('content'), 0);
+  handler.handleEvent(selectable.host.session.getActive(), {type: INPUT_EVENTS.ESCAPE}, selectable.host);
 });
 
 test('resumeCommandHandler debounces rapid selection and isolates out-of-order previews', async () => {

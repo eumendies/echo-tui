@@ -143,7 +143,7 @@ TBD - created by archiving change session-title-generation. Update Purpose after
 ### Requirement: statusline 展示当前会话标题
 系统 SHALL 在普通输入状态下的 statusline 中展示当前会话标题。该标题 SHALL 位于左侧分段中 model 与 effort 之后、工具标记与项目目录之前，并 SHALL 按固定字符预算截断。当可用宽度不足时，系统 SHALL 沿用现有从右截断策略：model 与 effort 优先保留，标题与项目目录允许被裁掉。
 
-在命令 surface、模型调节或 shell 交互模式占据 footer 时，系统 SHALL NOT 额外渲染该标题分段。
+在命令 surface 或 shell 交互模式占据 footer 时，系统 SHALL NOT 额外渲染该标题分段。
 
 #### Scenario: 宽终端展示标题
 - **WHEN** statusline 有足够水平空间
@@ -154,10 +154,6 @@ TBD - created by archiving change session-title-generation. Update Purpose after
 - **THEN** 系统 SHALL 按现有从右截断策略处理
 - **THEN** model 与 effort SHALL 优先保留
 - **THEN** 标题与项目目录 SHALL 允许被截断
-
-#### Scenario: 模型调节期间隐藏标题
-- **WHEN** statusline 处于模型调节状态
-- **THEN** 系统 SHALL NOT 渲染标题分段
 
 #### Scenario: 标题切换会话后刷新
 - **WHEN** 用户通过 `/resume` 或 `/fork` 切换当前 session

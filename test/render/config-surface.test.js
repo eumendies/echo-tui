@@ -8,6 +8,7 @@ const {DEFAULT_APP_SETTINGS, HISTORY_RENDER_LINE_LIMIT_OPTIONS} = require('../..
 const { handleConfigPanelEvent } = require('../../src/commands/config/panel-state');
 const { listProviderPresets } = require('../../src/config/provider-presets');
 const { renderConfigSurface } = require('../../src/render/footer/config-surface');
+const { resolveFooterTheme, tokenText } = require('../../src/render/colors');
 
 function renderConfigPanel(state, width, options = {}) {
   return renderConfigSurface({
@@ -28,11 +29,11 @@ function renderSandboxPanel(state, width, options = {}) {
   return renderConfigSurface({
     kind: 'config',
     view: 'sandbox',
-    activeTab: 'sandbox',
+    activeTab: 'general',
     tabs: [
-      {id: 'general', label: '常规'},
+      {id: 'general', label: '常规', status: 'dirty'},
       {id: 'models', label: '模型与 Provider'},
-      {id: 'sandbox', label: '沙箱', status: 'dirty'},
+      {id: 'tools', label: '工具'},
       {id: 'appearance', label: '外观'}
     ],
     state
@@ -48,7 +49,8 @@ test('renderConfigSurface projects sandbox tab rows, selection, and dirty tab ma
   }, 100).map((line) => stripAnsi(line));
   const text = lines.join('\n');
 
-  assert.match(text, /\[● 沙箱\]/);
+  assert.match(text, /\[● 常规\]/);
+  assert.doesNotMatch(text, /\[沙箱\]/);
   assert.match(text, /沙箱档位\s+工作区可写/);
   assert.match(text, /允许网络访问\s+开/);
   assert.match(text, /\/Users\/me\/code/);
@@ -175,7 +177,7 @@ test('config center renders general tabs, settings, and constrained width', () =
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'plan',
-    mouseInteractionEnabled: false,
+    mouseControls: false,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,
@@ -201,12 +203,12 @@ test('config center renders general tabs, settings, and constrained width', () =
   assert.match(text, /技能列表上下文占比上限/);
   assert.match(text, /2%/);
   assert.match(text, /UI 鼠标交互\s+关/);
+  assert.match(text, /渲染模式\s+全屏渲染/);
   assert.match(text, /默认启动模式/);
   assert.match(text, /plan/);
-  assert.match(text, /启动时检查更新\s+开/);
+  assert.match(text, /超限图片自动压缩\s+开/);
   assert.doesNotMatch(text, /文件编辑工具|edit_file|apply_patch/);
-  assert.match(text, /超限图片自动压缩/);
-  assert.match(text, /↓ 6 更多/);
+  assert.match(text, /↓ 8 更多/);
   assert.ok(layout.lines.every((line) => displayWidth(line) <= 38));
 });
 
@@ -261,10 +263,12 @@ test('general config windows preserve every selected row at tiny heights with hi
     slashSuggestionLimit: 'Slash 建议最多显示', reasoningSummary: '显示推理摘要',
     statusLine: '状态栏显示项',
     historyRenderLineLimit: '历史重绘预算', mouseInteraction: 'UI 鼠标交互',
+    renderMode: '渲染模式',
     defaultInteractionMode: '默认启动模式', autoCompressImages: '超限图片自动压缩',
     checkUpdatesOnStartup: '启动时检查更新', toolApprovalMode: '工具审批模式',
     toolApprovalModel: '自动审批模型', titleModel: '标题生成模型', instructionFile: '项目指令文件',
-    activeTurnMessagePolicy: '响应期间发送消息', save: '保存常规设置', systemPrompt: '系统提示词'
+    activeTurnMessagePolicy: '响应期间发送消息', save: '保存常规设置', systemPrompt: '系统提示词',
+    sandbox: '沙箱设置'
   };
   for (const toolApprovalMode of ['manual', 'auto']) {
     const state = createInitialGeneralConfigState({...DEFAULT_APP_SETTINGS, historyRenderLineLimit: 0, toolApprovalMode});
@@ -280,14 +284,14 @@ test('general config windows preserve every selected row at tiny heights with hi
           assert.equal(focusLines.filter((line) => line.includes(labels[rowId])).length, 1, `${rowId}, height=${maxLines}`);
           assert.ok(layout.lines.length <= maxLines);
           assert.ok(layout.lines.every((line) => displayWidth(line) <= 66));
-          assert.equal(layout.hitRegions, undefined);
+          assert.equal(layout.regions, undefined);
           const feedbackText = state.error || state.feedback;
           if (feedbackText) {
             assert.equal(layout.lines.some((line) => stripAnsi(line).includes(feedbackText)), maxLines >= 6);
           }
-          const hasHint = rowId === 'historyRenderLineLimit' || rowId === 'activeTurnMessagePolicy';
+          const hasHint = rowId === 'historyRenderLineLimit' || rowId === 'activeTurnMessagePolicy' || rowId === 'renderMode';
           const minimumHintHeight = state.error || state.feedback ? 7 : 6;
-          const hintLines = layout.lines.map(stripAnsi).filter((line) => /控制恢复会话时|下一轮生效/.test(line));
+          const hintLines = layout.lines.map(stripAnsi).filter((line) => /控制恢复会话时|下一轮生效|全屏渲染使用/.test(line));
           assert.equal(hintLines.length, hasHint && maxLines >= minimumHintHeight ? 1 : 0, `${rowId}, height=${maxLines}`);
         }
       }
@@ -316,7 +320,7 @@ test('config center highlights active tab with foreground color only', () => {
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'normal',
-    mouseInteractionEnabled: false,
+    mouseControls: false,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,
@@ -348,7 +352,7 @@ test('config center only renders approval model for auto draft', () => {
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'normal',
-    mouseInteractionEnabled: true,
+    mouseControls: true,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,
@@ -398,7 +402,7 @@ test('config center renders approval API model name and provider without the pro
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'normal',
-    mouseInteractionEnabled: true,
+    mouseControls: true,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,
@@ -427,7 +431,7 @@ test('config center separates a selected approval model from its label at constr
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'normal',
-    mouseInteractionEnabled: true,
+    mouseControls: true,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,
@@ -741,6 +745,12 @@ test('tools surface shows compact Chinese choices, one Todo, independent editors
   assert.match(text, /○ mcp__offline__search.*暂不可用/);
   assert.match(text, /Space\/Enter 切换/);
   assert.match(text, /保存主 Agent 工具/);
+  // 开关圆点与 /skills、/mcp 同一套标记色：开启绿实心，停用弱化空心，标签仍走双列行原语的颜色。
+  const footerTheme = resolveFooterTheme(undefined);
+  const enabledRow = lines.find((line) => stripAnsi(line).includes(' apply_patch '));
+  assert.ok(enabledRow.includes(tokenText(footerTheme, 'success', '●')), enabledRow);
+  const disabledRow = lines.find((line) => stripAnsi(line).includes(' edit_file '));
+  assert.ok(disabledRow.includes(tokenText(footerTheme, 'off', '○')), disabledRow);
   assertUniformLineWidths(lines);
 });
 

@@ -2,6 +2,7 @@ import * as ansi from '../../terminal/ansi';
 import {displayWidth, safeRenderWidth, splitGraphemes} from '../layout';
 import {activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme} from '../colors';
 import {wrapTextToWidth} from '../layout';
+import {normalizeBlockText} from './cells';
 import {clampPlainText, padVisibleText} from './text';
 import {clampIndex, createSelectedWindowRows} from './window';
 import {surfaceHint} from './surface-hints';
@@ -16,6 +17,15 @@ const HOOKS_MAX_VISIBLE = 8;
 const HOOKS_BODY_INDENT = '  ';
 /** entryDetail 中除命令正文外的固定行：标题、#N、命令标签、超时、启用、分隔线与三个动作。 */
 const HOOKS_DETAIL_FIXED_ROWS = 9;
+/** 页面 entryDetail 里属于命令正文之外的固定行：命令标签、超时、启用与三个动作。 */
+const HOOKS_PAGE_DETAIL_FIELD_ROWS = 7;
+const HOOKS_PAGE_COMMAND_INDENT = '  ';
+const HOOKS_PAGE_COMMAND_INDENT_WIDTH = 2;
+
+type HooksPageDetailLayout = {
+  commandRows: number; // 命令正文可见行数。
+  separatorVisible: boolean; // 是否还有余量画字段区与动作区之间的分隔线。
+};
 
 /**
  * 渲染 lifecycle hooks 管理面板；renderer 只展示 command session 快照，不读写配置或执行命令。
@@ -91,6 +101,29 @@ function countCommandBodyLines(command: string, contentWidth: number): number {
 }
 
 /**
+ * 页面 entryDetail 的命令正文投影：按正文宽度折行并保留原始换行。
+ *
+ * 页面渲染与滚动上界共用这一份，行数、缩进与折行位置因此只有一个出处；
+ * inline 卡片仍走 {@link projectCommandText} 的单行投影，两处输出各按各的宽度生成。
+ */
+export function projectHooksCommandRows(command: string, contentWidth: number): string[] {
+  const width = Math.max(1, Math.floor(contentWidth) - HOOKS_PAGE_COMMAND_INDENT_WIDTH);
+  return wrapTextToWidth(normalizeBlockText(command) || '<空命令>', width, HOOKS_PAGE_COMMAND_INDENT);
+}
+
+/**
+ * 页面 entryDetail 的命令正文行数与分隔线可见性。
+ *
+ * 剩余行先让出分隔线，但只在还能留下正文时才让：矮屏宁可少一行分隔线，
+ * 也不把正文挤成零行（inline 的 tight 策略同理）。两个值必须同时给出——
+ * 页面若自己再算一遍「余量是否够画分隔线」，两处迟早会分叉。
+ */
+export function hooksPageDetailLayout(bodyHeight: number): HooksPageDetailLayout {
+  const free = Math.max(0, Math.floor(bodyHeight) - HOOKS_PAGE_DETAIL_FIELD_ROWS);
+  return {commandRows: free >= 2 ? free - 1 : free, separatorVisible: free >= 2};
+}
+
+/**
  * 返回 entryDetail 命令正文的最大滚动偏移。
  * 编辑态使用单行光标窗口，不参与内容滚动；其余模式没有可滚动正文。
  * 预算行数只与消息条数有关，与主题无关，因此内部按默认主题取同一份行数。
@@ -153,7 +186,7 @@ function renderBottomMessageRows(commandSurface: HooksCommandSurface, contentWid
     rows.push(renderFeedbackLine(commandSurface.error, 'danger', contentWidth, theme));
   }
 
-  const testMessage = createTestStatusMessage(commandSurface);
+  const testMessage = hooksTestStatus(commandSurface);
   if (testMessage) {
     rows.push(renderFeedbackLine(testMessage.text, testMessage.token, contentWidth, theme));
   }
@@ -247,17 +280,26 @@ function renderEntryDetailRows(commandSurface: HooksCommandSurface, contentWidth
 }
 
 function renderEntryRow(entry: LifecycleHookDraftEntry, index: number, active: boolean, contentWidth: number, theme: FooterTheme): string {
-  const pill = entry.enabled ? tokenText(theme, 'success', '● 启用') : tokenText(theme, 'off', '○ 禁用');
+  const pill = entry.enabled ? tokenText(theme, 'success', `● ${hookEntryStateLabel(true)}`) : tokenText(theme, 'off', `○ ${hookEntryStateLabel(false)}`);
   const label = `#${index + 1} ${pill} ${entry.timeoutMs}ms`;
-  const commandWidth = Math.max(1, contentWidth - displayWidth(stripAnsiForWidth(label)) - 6);
+  const commandWidth = Math.max(1, contentWidth - displayWidth(label) - 6);
   const description = clampPlainText(entry.command || '<empty command>', commandWidth);
   return renderSelectableRow(label, description, active, contentWidth, theme);
 }
 
 /**
- * 生成 synthetic test 的短状态文案；详细 stdout/stderr 只保留在命令结果数据里，不进入主面板。
+ * entry 启停文案：inline 卡片的 pill 与页面列表共用同一组词，避免「启用 / 已启用」两套说法。
  */
-function createTestStatusMessage(commandSurface: HooksCommandSurface): {text: string; token: 'success' | 'warning' | 'danger'} | null {
+export function hookEntryStateLabel(enabled: boolean): string {
+  return enabled ? '启用' : '禁用';
+}
+
+/**
+ * 生成 synthetic test 的短状态文案；详细 stdout/stderr 只保留在命令结果数据里，不进入主面板。
+ *
+ * 卡片把它拼进底部消息区，页面把它放进状态行：两份呈现读同一句话，状态机只有一处。
+ */
+export function hooksTestStatus(commandSurface: HooksCommandSurface): {text: string; token: 'success' | 'warning' | 'danger'} | null {
   const test = commandSurface.test;
 
   if (!test) {
@@ -498,8 +540,4 @@ function getIndentedContentWidth(width: number): number {
 
 function renderRail(width: number, theme: FooterTheme): string {
   return tokenText(theme, 'accentDeep', '─'.repeat(Math.max(0, width)));
-}
-
-function stripAnsiForWidth(text: string): string {
-  return text.replace(/\u001b\[[0-9;]*m/g, '');
 }

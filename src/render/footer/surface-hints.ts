@@ -1,3 +1,5 @@
+import { displayWidth } from '../layout';
+
 import type {
   AgentsCommandSurface,
   ChoiceCommandSurface,
@@ -6,6 +8,7 @@ import type {
   InfoCommandSurface,
   McpCommandSurface,
   MemoryCommandSurface,
+  PromptsCommandSurface,
   ResumeCommandSurface,
   SkillsCommandSurface,
   StatusCommandSurface,
@@ -28,7 +31,9 @@ export type HintedCommandSurface = Exclude<CommandSurface, {kind: 'config'}>;
  * 无法从 surface 读出，因此由 renderer 在排版阶段补充。
  */
 export type SurfaceHintContext = {
+  diffViewSwitch?: boolean; // 详情是否允许切换 unified/split；只有 `/diff` 使用。
   pannable?: boolean; // 内容是否超出可见窗口；true 时提示需列出翻页与跳转键。
+  width?: number; // 提示可用列数，调用方已扣除渲染层保留的末端一列；缺省视为不限宽。
 };
 
 /**
@@ -44,18 +49,19 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'select':
       return 'Enter 选择 · Up/Down 移动 · Esc 取消';
     case 'scale':
-      return 'Enter 选择 · ←/→ 移动 · Esc 取消';
+    case 'effort':
+      return 'Enter 应用 · ←/→ 调整 · Esc 取消';
     case 'confirm':
       // confirm 的可见操作行由 renderConfirmSurface 着色拼装；此处提供等价纯文本以保持入口完备。
       return `Enter ${surface.confirmLabel} · Esc ${surface.cancelLabel}`;
     case 'resume':
       return resumeHint(surface);
     case 'copy':
-      return '↑↓ 移动/滚动 · →/Tab 预览 · ← 列表 · Space 选择 · Enter 复制 · Esc 取消';
+      return copyHint(context.pannable === true, context.width);
     case 'file_picker':
       return '鼠标悬停/点击 · ↑↓ 移动 · → 预览/进入目录 · ← 返回 · Space 选择 · Enter 插入 · Esc 取消';
     case 'diff':
-      return '↑↓ 选择/滚动 · ←→ 切换焦点 · Enter/Esc 关闭';
+      return diffHint(context.diffViewSwitch === true, context.width);
     case 'btw':
       return 'Esc 返回主会话';
     case 'choice':
@@ -63,22 +69,57 @@ export function surfaceHint(surface: HintedCommandSurface, context: SurfaceHintC
     case 'context':
       return '上下文占用详情 · 按任意键关闭';
     case 'memory':
-      return memoryHint(surface);
+      return memoryHint(surface, context.pannable === true);
     case 'mcp':
       return mcpHint(surface);
     case 'agents':
       return agentsHint(surface);
     case 'hooks':
-      return hooksHint(surface);
+      return hooksHint(surface, context.width);
     case 'tasks':
-      return tasksHint(surface);
+      return tasksHint(surface, context.width);
     case 'skills':
-      return skillsHint(surface);
+      return skillsHint(surface, context.width);
+    case 'prompts':
+      return promptsHint(surface, context.width);
     case 'status':
       return statusHint(surface);
     case 'usage':
       return usageHintFor(surface.view, context.pannable === true);
   }
+}
+
+/**
+ * copy 面板的提示：分页只在内容溢出时出现，窄终端按列数逐级收起次要动作。
+ *
+ * 候选串从「全量」排到「只留主操作」，取第一条放得下的；最窄一档仍保留退出键。
+ */
+function copyHint(pannable: boolean, width = Number.POSITIVE_INFINITY): string {
+  const candidates = pannable
+    ? [
+      '↑↓ 移动/滚动 · →/Tab 预览 · ← 列表 · Space 选择 · Enter 复制 · PgUp/PgDn 翻页 · Esc 取消',
+      '↑↓ 移动/滚动 · Space 选择 · Enter 复制 · PgUp/PgDn 翻页 · Tab 预览 · Esc 取消',
+      '↑↓ 移动/滚动 · Space 选择 · Enter 复制 · PgUp/PgDn 翻页 · Esc 取消'
+    ]
+    : ['↑↓ 移动/滚动 · →/Tab 预览 · ← 列表 · Space 选择 · Enter 复制 · Esc 取消'];
+
+  // 共用的逐级降级尾巴：先收起换栏，再收起选择说明，最后只留四个主操作键。
+  return [...candidates,
+    '↑↓ 移动/滚动 · Space 选择 · Enter 复制 · Tab 预览 · Esc 取消',
+    '↑↓ 移动/滚动 · Space 选择 · Enter 复制 · Esc 取消',
+    '↑↓ 移动 · Space · Enter · Esc'
+  ].find((hint) => displayWidth(hint) <= width) ?? 'Esc 取消';
+}
+
+/**
+ * `/diff` 的提示：视图切换只在详情能并排时出现，窄终端按列数收起切换说明。
+ */
+function diffHint(canSwitch: boolean, width = Number.POSITIVE_INFINITY): string {
+  const candidates = canSwitch
+    ? ['↑↓ 选择/滚动 · ←→ 切换焦点 · v 视图 · Enter/Esc 关闭', '↑↓ 选择/滚动 · v 视图 · Enter/Esc 关闭']
+    : ['↑↓ 选择/滚动 · ←→ 切换焦点 · Enter/Esc 关闭'];
+
+  return [...candidates, '↑↓ 滚动 · Enter/Esc 关闭', 'Enter/Esc 关闭'].find((hint) => displayWidth(hint) <= width) ?? 'Enter/Esc 关闭';
 }
 
 /**
@@ -136,15 +177,19 @@ function baseChoiceHint(surface: ChoiceCommandSurface): string {
         : `鼠标悬停/点击 · ${tabHint}Enter 确认 · Up/Down 选择 · Esc 取消`;
     }
     case undefined:
-    case 'confirm':
       return '鼠标悬停/点击 · ↑/↓ 移动 · Enter 确认 · Esc 取消';
+    case 'confirm':
+      // `i` 只属于审批的全宽面板；按 variant 判断，避免其他 confirm 卡片误提示。
+      return surface.variant === 'permission-surface'
+        ? '鼠标悬停/点击 · ↑/↓ 移动 · Enter 确认 · i 查看完整 · Esc 取消'
+        : '鼠标悬停/点击 · ↑/↓ 移动 · Enter 确认 · Esc 取消';
   }
 }
 
 /**
  * memory 面板：编辑态与确认态是模态，其余按 section 区分可用动作。
  */
-function memoryHint(surface: MemoryCommandSurface): string {
+function memoryHint(surface: MemoryCommandSurface, pannable = false): string {
   if (surface.mode === 'edit') {
     return surface.catalogForm
       ? '↑/↓ 切换字段 · Enter 保存 · Ctrl+J 换行 · Esc 取消'
@@ -160,7 +205,7 @@ function memoryHint(surface: MemoryCommandSurface): string {
   }
 
   if (surface.section === 'user-detail' || surface.section === 'item-detail') {
-    return '↑/↓ 选择 · Enter/Space 激活 · Esc 返回';
+    return `↑/↓ 选择 · Enter/Space 激活${pannable ? ' · PgUp/PgDn 正文' : ''} · Esc 返回`;
   }
 
   return '↑/↓ 选择 · Enter 打开 · Space 启停 · Esc 返回';
@@ -220,59 +265,135 @@ function agentsHint(surface: AgentsCommandSurface): string {
 
 /**
  * hooks 面板：行内编辑优先于层级；事件列表只能查看 Hook。
+ *
+ * 整屏页面把可用列数传进来，此时按宽度逐级收起次要动作；inline 卡片不给宽度，
+ * 仍得到完整提示（卡片自己按内宽裁剪），因此两处的可见输出都不会被对方约束。
  */
-function hooksHint(surface: HooksCommandSurface): string {
+function hooksHint(surface: HooksCommandSurface, width = Number.POSITIVE_INFINITY): string {
+  const candidates = candidatesFor(surface);
+  return candidates.find((hint) => displayWidth(hint) <= width) ?? candidates[candidates.length - 1];
+}
+
+/** 提示候选串：从全量排到只留主操作，取第一条放得下的。 */
+function candidatesFor(surface: HooksCommandSurface): string[] {
   if (surface.mode === 'events') {
-    return '↑/↓ 选择事件 · Enter 查看 Hook · Esc 取消';
+    return [
+      '↑/↓ 选择事件 · Enter 查看 Hook · Esc 关闭',
+      '↑/↓ 选择 · Enter 查看 · Esc 关闭',
+      '↑/↓ 选择 · Enter 查看',
+      'Esc 关闭'
+    ];
   }
 
   if (surface.editTarget === 'command') {
-    return '编辑命令 · ←/→ 移动光标 · Enter 确认 · Esc 返回';
+    return [
+      '编辑命令 · ←/→ 移动光标 · Enter 确认 · Esc 返回',
+      '编辑命令 · Enter 确认 · Esc 返回',
+      'Enter 确认 · Esc 取消'
+    ];
   }
 
   if (surface.editTarget === 'timeoutMs') {
-    return '编辑超时时间 · Enter 确认 · Esc 返回';
+    return ['编辑超时时间 · Enter 确认 · Esc 返回', 'Enter 确认 · Esc 取消'];
   }
 
   if (surface.mode === 'entryDetail') {
     // 命令正文折行后靠左右键纵向滚动阅读，首行才宣传该键位。
     return surface.detailIndex === 0
-      ? '↑/↓ 移动 · ←/→ 查看命令 · Enter 编辑 · Esc 返回'
-      : '↑/↓ 移动 · Enter 编辑/执行/保存 · Esc 返回';
+      ? [
+          '↑/↓ 移动 · ←/→ 查看命令 · Enter 编辑 · Esc 返回',
+          '↑/↓ 移动 · ←/→ 滚动 · Enter 编辑 · Esc',
+          '↑/↓ 移动 · Enter 编辑 · Esc 返回',
+          'Enter 编辑 · Esc 返回'
+        ]
+      : [
+          '↑/↓ 移动 · Enter 编辑/执行/保存 · Esc 返回',
+          '↑/↓ 移动 · Enter 执行 · Esc 返回',
+          'Enter 执行 · Esc 返回'
+        ];
   }
 
-  return '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 取消';
+  return [
+    '↑/↓ 选择 · Enter 查看/执行 · d 删除 · t 测试 · Esc 返回',
+    '↑/↓ 选择 · Enter 执行 · d 删除 · t 测试 · Esc',
+    'Enter 执行 · d 删除 · t 测试 · Esc',
+    'd 删除 · t 测试 · Esc',
+    'Esc 返回'
+  ];
 }
 
 /**
  * tasks 面板：列表、详情与停止确认三层键位互不相同。
+ *
+ * 整屏页面把可用列数传进来，此时按宽度逐级收起说明与次要动作；inline 卡片不给宽度，
+ * 仍得到完整提示（卡片自己按内宽裁剪）。
  */
-function tasksHint(surface: TasksCommandSurface): string {
-  switch (surface.mode) {
-    case 'list':
-      return '↑↓ 选择 · Enter 查看 · r 刷新 · Esc 关闭';
-    case 'detail':
-      return 'r 刷新 · s 停止(仅运行中) · Esc 返回';
-    case 'confirmStop':
-      return 'Enter 确认停止 · Esc 取消';
-  }
+function tasksHint(surface: TasksCommandSurface, width = Number.POSITIVE_INFINITY): string {
+  const candidates = surface.mode === 'list'
+    ? ['↑↓ 选择 · Enter 查看 · r 刷新 · Esc 关闭', '↑↓ 选择 · Enter 查看 · Esc 关闭', 'Enter 查看 · Esc 关闭', 'Esc 关闭']
+    : surface.mode === 'detail'
+      ? ['r 刷新 · s 停止(仅运行中) · Esc 返回', 'r 刷新 · s 停止 · Esc 返回', 's 停止 · Esc 返回', 'Esc 返回']
+      : ['Enter 确认停止 · Esc 取消', 'Enter 确认 · Esc 取消', 'Esc 取消'];
+
+  return candidates.find((hint) => displayWidth(hint) <= width) ?? candidates[candidates.length - 1];
 }
 
 /**
  * skills 面板：提示需说明当前字段，因为左右键语义随字段切换。
+ *
+ * 整屏页面把可用列数传进来，此时按宽度逐级收起说明与次要动作；inline 卡片不给宽度，
+ * 仍得到完整提示（卡片自己按内宽裁剪），因此两处的可见输出都不会被对方约束。
  */
-function skillsHint(surface: SkillsCommandSurface): string {
+function skillsHint(surface: SkillsCommandSurface, width = Number.POSITIVE_INFINITY): string {
   const field = surface.activeField === 'model' ? '模型' : 'effort';
-  return `当前字段 ${field} · Tab 切换 · ←/→ 调整 (仅限slash调用) · Space 启停 · Enter 保存 · Esc 取消`;
+  const candidates = [
+    `当前字段 ${field} · Tab 切换 · ←/→ 调整 (仅限slash调用) · Space 启停 · Enter 保存 · Esc 取消`,
+    `当前字段 ${field} · Tab 切换 · ←/→ 调整 · Space 启停 · Enter 保存 · Esc 取消`,
+    `Tab 切换 · ←/→ 调整 · Space 启停 · Enter 保存 · Esc 取消`,
+    `Tab 切换 · Space 启停 · Enter 保存 · Esc 取消`,
+    `Space 启停 · Enter 保存 · Esc 取消`,
+    `Enter 保存 · Esc 取消`
+  ];
+
+  return candidates.find((hint) => displayWidth(hint) <= width) ?? 'Esc 取消';
 }
 
 /**
- * status 面板：概览页无滚动，详情页才有上下滚动。
+ * status 面板：Tab 切页；详情页与 fullscreen 概览页都可滚动。
+ */
+function promptsHint(surface: PromptsCommandSurface, width = Number.POSITIVE_INFINITY): string {
+  if (surface.mode === 'list') {
+    const candidates = ['↑/↓ 选择 · Enter 打开 · Esc 关闭', '↑/↓ 选择 · Enter 打开 · Esc', 'Enter 打开 · Esc'];
+    return candidates.find((hint) => displayWidth(hint) <= width) ?? 'Esc';
+  }
+
+  if (surface.mode === 'deleteConfirm') {
+    const candidates = ['↑/↓ 选择 · Enter 确认 · Esc 返回', '↑/↓ 选择 · Enter 确认 · Esc', 'Enter · Esc'];
+    return candidates.find((hint) => displayWidth(hint) <= width) ?? 'Esc';
+  }
+
+  if (surface.draft?.editField) {
+    const candidates = [
+      ...(surface.draft.editField === 'body' ? [['Ctrl+J', '换行']] : []),
+      ['Enter', '应用'],
+      ['Esc', '取消编辑']
+    ];
+    const full = candidates.map(([name, label]) => `${name} ${label}`).join(' · ');
+    const short = candidates.map(([name]) => name).join(' · ');
+    return [full, short, 'Esc'].find((hint) => displayWidth(hint) <= width) ?? 'Esc';
+  }
+
+  const candidates = ['↑/↓ 选择 · Enter 编辑/激活 · Esc 返回', '↑/↓ 选择 · Enter 激活 · Esc', 'Enter · Esc'];
+  return candidates.find((hint) => displayWidth(hint) <= width) ?? 'Esc';
+}
+
+/**
+ * status 面板：Tab 切页；详情页与 fullscreen 概览页都可滚动。
  */
 function statusHint(surface: StatusCommandSurface): string {
   return surface.page === 'overview'
-    ? '←/→ 切页 · r 刷新 · Esc / Enter / q 关闭'
-    : '←/→ 切页 · ↑/↓ 滚动 · r 刷新 · Esc / Enter / q 关闭';
+    ? 'Tab / Shift+Tab 切页 · r 刷新 · Esc / Enter / q 关闭'
+    : 'Tab / Shift+Tab 切页 · ↑/↓ 滚动 · r 刷新 · Esc / Enter / q 关闭';
 }
 
 /**

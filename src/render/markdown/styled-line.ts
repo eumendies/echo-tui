@@ -1,6 +1,7 @@
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
+import * as ansi from '../../terminal/ansi';
 import {markdownStyle} from '../colors';
-import {charWidth, displayWidth, safeRenderWidth, splitGraphemes, stripAnsi} from '../layout';
+import {displayWidth, safeRenderWidth, splitGraphemes, stripAnsi, tabCell} from '../layout';
 import {mergeAdjacentSpans, type StyledSpan, type TextStyle} from './markdown-inline';
 
 type RenderStyledLineOptions = {
@@ -28,6 +29,8 @@ function renderStyledLine(options: RenderStyledLineOptions): string[] {
   const lines: string[] = [];
   let currentSpans: StyledSpan[] = [];
   let currentWidth = firstPrefixWidth;
+  // 当前行的起始列：首行含 role 与内容前缀，续行只含续行前缀。折行判断只读这一份基准。
+  let lineBaseWidth = firstPrefixWidth;
   let lineIndex = 0;
 
   function flushLine(): void {
@@ -37,18 +40,23 @@ function renderStyledLine(options: RenderStyledLineOptions): string[] {
     lines.push(renderPhysicalLine(rolePrefix, contentPrefix, currentSpans, theme, options.lineStyle));
     currentSpans = [];
     currentWidth = continuationPrefixWidth;
+    lineBaseWidth = continuationPrefixWidth;
     lineIndex += 1;
   }
 
   for (const span of options.spans) {
     for (const char of splitGraphemes(span.text)) {
-      const widthOfChar = charWidth(char);
-      if (currentWidth + widthOfChar > safeWidth && currentWidth > (lineIndex === 0 ? firstPrefixWidth : continuationPrefixWidth)) {
+      // TAB 在这里就展开成空格：渲染行不能留裸 TAB，否则终端展开后列数大于模型。
+      let cell = tabCell(char, currentWidth);
+
+      if (currentWidth + cell.width > safeWidth && currentWidth > lineBaseWidth) {
         flushLine();
+        // 折行后列号回到新行，制表位要按新列重算。
+        cell = tabCell(char, currentWidth);
       }
 
-      currentSpans.push({text: char, style: span.style});
-      currentWidth += widthOfChar;
+      currentSpans.push({text: cell.text, style: span.style, link: span.link});
+      currentWidth += cell.width;
     }
   }
 
@@ -61,7 +69,10 @@ function renderStyledLine(options: RenderStyledLineOptions): string[] {
  */
 function renderPhysicalLine(prefix: string, contentPrefix: string, spans: StyledSpan[], theme: TuiTheme, lineStyle?: TextStyle): string {
   const renderedSpans = mergeAdjacentSpans(spans)
-    .map((span) => (span.style ? span.style(span.text) : span.text))
+    .map((span) => {
+      const rendered = span.style ? span.style(span.text) : span.text;
+      return span.link ? ansi.hyperlink(span.link, rendered) : rendered;
+    })
     .join('');
   const content = `${contentPrefix}${renderedSpans}`;
   return `${styleRolePrefix(prefix, theme)}${lineStyle ? lineStyle(content) : content}`;

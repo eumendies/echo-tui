@@ -9,12 +9,14 @@ import type {InputEvent} from '../types/input';
 import type {PendingMessageRenderState, PendingState, RenderState, StatusLineState, WorkingState} from '../types/render';
 import type {CompactionState, TodoState, TranscriptRecord} from '../types/transcript';
 import type {ToolCall} from '../types/tool';
+import type {TransientNotice} from '../types/notice';
 
 const BTW_BOUNDARY = [
   '[BTW SIDE CONVERSATION]',
   '',
   'This is a temporary side conversation. The preceding primary conversation is frozen reference context only.',
   'Do not continue the primary task, unfinished plans, todos, or intended tool calls.',
+  'Do not delegate to subagents; delegation is not available in this conversation.',
   'Answer only this BTW question. Only read-only tools may be used.',
   '',
   '[BTW QUESTION]',
@@ -40,7 +42,7 @@ type BtwConversationState = {
   streamingDraft: string; // 当前 provider segment 的完整 assistant 草稿。
   reasoningDraft: string; // 当前 side provider turn 的完整可读 reasoning 草稿。
   modelLabel?: string; // provider 解析后的 side model 标签。
-  agentOptions: Omit<AgentSessionInput, 'records' | 'baseRecordIndex' | 'recordsOwnership' | 'compaction' | 'todoState' | 'sessionJournalPath' | 'abortSignal' | 'interactionMode' | 'toolPolicy' | 'conversationKind' | 'userConfigSnapshot'>; // 打开时冻结的模型与压缩阈值选择。
+  agentOptions: Omit<AgentSessionInput, 'records' | 'baseRecordIndex' | 'recordsOwnership' | 'compaction' | 'todoState' | 'sessionJournalPath' | 'abortSignal' | 'interactionMode' | 'toolPolicy' | 'sandboxModeOverride' | 'conversationKind' | 'userConfigSnapshot'>; // 打开时冻结的模型与压缩阈值选择；沙箱边界由 BTW 自己决定，不从父级继承。
   interactionMode: 'normal' | 'plan'; // BTW 仅继承 normal/plan 回答语义，不继承 shell 提交模式。
 };
 
@@ -56,6 +58,7 @@ type BtwConversationDependencies = {
   getParentTurnState(): BtwParentTurnState; // 读取主 turn 的最小活动状态，不把 BTW 展示文案放进 main 编排层。
   renderRecords(records: TranscriptRecord[]): void; // 成组渲染已经写入 side 会话状态的普通 records。
   render(finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>): void; // 提交流式稳定前缀、按需完成流式 record 并重绘 footer。
+  notifyNotice(notice: TransientNotice): void; // 瞬时反馈出口；side turn 的一次性状态不进 transcript。
   repaint(): void; // 进入、退出和终端尺寸变化时清屏重绘。
 };
 
@@ -104,7 +107,7 @@ class BtwConversationController {
     if (this.state) return;
     const parent = this.dependencies.getParentSession();
     // 后台任务能力属于主会话进程,BTW 不能继承:缺省即表示该旁路运行拒绝 background 启动。
-    const {records, baseRecordIndex = 0, recordsOwnership: _recordsOwnership, compaction, todoState: _todoState, sessionJournalPath: _journalPath, abortSignal: _abortSignal, interactionMode, toolPolicy: _toolPolicy, conversationKind: _conversationKind, userConfigSnapshot: _userConfigSnapshot, backgroundTaskManager: _backgroundTaskManager, ...agentOptions} = parent;
+    const {records, baseRecordIndex = 0, recordsOwnership: _recordsOwnership, compaction, todoState: _todoState, sessionJournalPath: _journalPath, abortSignal: _abortSignal, interactionMode, toolPolicy: _toolPolicy, sandboxModeOverride: _sandboxModeOverride, conversationKind: _conversationKind, userConfigSnapshot: _userConfigSnapshot, backgroundTaskManager: _backgroundTaskManager, ...agentOptions} = parent;
     this.state = {
       conversationId: this.nextConversationId++,
       baseRecords: records,
@@ -182,7 +185,7 @@ class BtwConversationController {
     const working = state.working ? {elapsedMs} : null;
     const statusLine: StatusLineState | undefined = base.commandSurface ? undefined : {
       projectName: base.statusLine?.projectName || '',
-      model: state.modelLabel ? {kind: 'default', label: state.modelLabel} : base.statusLine?.model || {kind: 'default', label: 'model unavailable'},
+      model: state.modelLabel ? {label: state.modelLabel} : base.statusLine?.model || {label: 'model unavailable'},
       mode: 'btw',
       detail: `readonly · ${this.getParentActivity()}`,
       ...(state.activeTurnId === null ? {} : {outputRatePerSecond: this.outputRateTracker.getRate()}),
@@ -313,8 +316,8 @@ class BtwConversationController {
       },
       onProviderRetry: (retry) => {
         if (!isCurrent()) return;
-        this.dependencies.render();
-        append([{role: 'local_notice', text: retry.message}]);
+        // 重试是 side turn 内的瞬时状态：只提示、不落 record，避免污染旁路会话与压缩边界。
+        this.dependencies.notifyNotice({level: 'warning', text: retry.message});
       },
       onProviderRecords: (records) => append(records),
       onAssistantSegment: (text) => {
@@ -380,6 +383,9 @@ class BtwConversationController {
         abortSignal: state.abortController.signal,
         interactionMode: state.interactionMode,
         toolPolicy: 'readonly',
+        // BTW 永远是只读运行,直接声明运行级收紧:配置非 off 且沙箱可用时 bash 交内核边界,
+        // 否则 resolver 会保持显式关闭并由严格只读白名单兜底。
+        sandboxModeOverride: 'read-only',
         conversationKind: 'btw'
       }, callbacks);
     } catch (error: unknown) {

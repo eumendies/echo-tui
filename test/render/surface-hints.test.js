@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {surfaceHint, usageHintFor} = require('../../src/render/footer/surface-hints');
+const {displayWidth} = require('../../src/render/layout');
 
 test('info 提示由退出键位语义决定，不依赖面板正文', () => {
   const hint = (dismissal) => surfaceHint({kind: 'info', title: 't', lines: [], ...(dismissal ? {dismissal} : {})});
@@ -138,6 +139,8 @@ test('tasks 与 status 的提示随当前层级或页面变化', () => {
   const status = (page) => surfaceHint({kind: 'status', title: 't', page, snapshot: {}, usage: {}, deepseekBalance: {}, opencodeUsage: {}});
   assert.doesNotMatch(status('overview'), /滚动/u, '概览页没有可滚动内容');
   assert.match(status('compaction'), /↑\/↓ 滚动/u);
+  assert.match(status('overview'), /Tab \/ Shift\+Tab/u);
+  assert.doesNotMatch(status('overview'), /←\/→/u);
 });
 
 test('skills 提示说明当前字段，左右键语义随之变化', () => {
@@ -145,6 +148,19 @@ test('skills 提示说明当前字段，左右键语义随之变化', () => {
 
   assert.match(surface('model'), /当前字段 模型/u);
   assert.match(surface('effort'), /当前字段 effort/u);
+});
+
+test('skills 提示只在给出列数时降级，inline 卡片仍拿到完整文案', () => {
+  const surface = {kind: 'skills', activeField: 'model', title: 't', skills: [], selectedIndex: 0, emptyLines: []};
+
+  assert.match(surfaceHint(surface), /仅限slash调用/u, '缺省不限宽');
+  assert.match(surfaceHint(surface, {width: 100}), /仅限slash调用/u);
+  assert.doesNotMatch(surfaceHint(surface, {width: 60}), /仅限slash调用/u);
+  assert.match(surfaceHint(surface, {width: 60}), /Tab 切换 · ←\/→ 调整 · Space 启停 · Enter 保存 · Esc 取消/u);
+  assert.match(surfaceHint(surface, {width: 40}), /Space 启停 · Enter 保存 · Esc 取消/u);
+  // 最后两档按可见宽度排：`Enter 保存 · Esc 取消` 占 21 列，再窄就只剩退出键。
+  assert.match(surfaceHint(surface, {width: 24}), /Enter 保存 · Esc 取消/u);
+  assert.equal(surfaceHint(surface, {width: 20}), 'Esc 取消');
 });
 
 test('usage 提示只在内容超出窗口时列出翻页与跳转键', () => {
@@ -161,9 +177,50 @@ test('usage 提示只在内容超出窗口时列出翻页与跳转键', () => {
   assert.match(usageHintFor('dayModels', false), /Esc\/Backspace 返回日期/u);
 });
 
+test('copy 提示只在内容溢出时列出翻页键，并按可用宽度收起次要动作', () => {
+  const surface = {kind: 'copy', title: 't', messages: [], selectedIds: [], selectedId: ''};
+  const full = surfaceHint(surface, {pannable: true});
+  const still = surfaceHint(surface, {pannable: false});
+
+  assert.match(full, /PgUp\/PgDn 翻页/u);
+  assert.match(full, /Esc 取消$/u);
+  assert.doesNotMatch(still, /PgUp/u);
+
+  // 80 列表格内宽 71：保留分页与退出，收起换栏动作。
+  const medium = surfaceHint(surface, {pannable: true, width: 71});
+  assert.match(medium, /PgUp\/PgDn 翻页/u);
+  assert.match(medium, /Esc 取消$/u);
+  assert.doesNotMatch(medium, /→\/Tab 预览/u);
+
+  // 48 列表格内宽 41：只留主操作，退出键仍然可见。
+  const narrow = surfaceHint(surface, {pannable: true, width: 41});
+  assert.equal(narrow, '↑↓ 移动 · Space · Enter · Esc');
+  assert.ok(displayWidth(narrow) <= 41);
+
+  // 无溢出时同样按宽度降级，换栏提示优先于分页保留。
+  const stillMedium = surfaceHint(surface, {pannable: false, width: 60});
+  assert.match(stillMedium, /Tab 预览/u);
+  assert.match(stillMedium, /Esc 取消$/u);
+});
+
+test('diff 提示只在详情可并排时列出视图切换，并按宽度保留退出键', () => {
+  const surface = {kind: 'diff', title: '/diff', files: [], selectedId: '', source: {kind: 'git', label: 'Git'}, notices: []};
+  const switchable = surfaceHint(surface, {diffViewSwitch: true});
+  const fixed = surfaceHint(surface, {diffViewSwitch: false});
+
+  assert.match(switchable, /v 视图/u);
+  assert.doesNotMatch(fixed, /v 视图/u);
+  assert.match(fixed, /Enter\/Esc 关闭$/u);
+
+  const narrow = surfaceHint(surface, {diffViewSwitch: true, width: 20});
+  assert.equal(narrow, 'Enter/Esc 关闭');
+});
+
 test('单列与双栏 surface 的提示只描述该 kind 实际可用的键', () => {
   assert.match(surfaceHint({kind: 'select', title: 't', options: [], selectedIndex: 0}), /Enter 选择/u);
-  assert.match(surfaceHint({kind: 'scale', title: 't', leftLabel: '', rightLabel: '', options: [], selectedIndex: 0}), /←\/→ 移动/u);
+  const scaleHint = surfaceHint({kind: 'scale', title: 't', leftLabel: '', rightLabel: '', options: [], selectedIndex: 0});
+  assert.equal(scaleHint, 'Enter 应用 · ←/→ 调整 · Esc 取消');
+  assert.equal(surfaceHint({kind: 'effort', modelLabel: 'gpt-5', appliedIndex: 0, selectedIndex: 0, options: []}), scaleHint);
   assert.match(surfaceHint({kind: 'copy', title: 't', messages: [], selectedIds: [], selectedIndex: 0}), /Space 选择/u);
   assert.match(surfaceHint({kind: 'file_picker', title: 't', currentDir: '/', entries: [], previewLines: [], query: '', selectedIndex: 0, selectedPaths: []}), /Enter 插入/u);
   assert.match(surfaceHint({kind: 'diff', title: 't', files: [], selectedIndex: 0, source: {}}), /Enter\/Esc 关闭/u);

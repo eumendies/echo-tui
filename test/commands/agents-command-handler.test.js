@@ -199,6 +199,37 @@ test('/agents summarizes an invalid physical item without duplicating diagnostic
   assert.equal(surface.summary.status, 'invalid');
 });
 
+test('/agents summary carries the definition body only for parseable custom agents', () => {
+  const handler = new AgentsCommandHandler();
+  const {host} = createHost();
+  handler.start('/agents', host);
+  // 总览首项是内置 Agent：prompt 由代码拥有，摘要不携带正文。
+  assert.equal(host.session.getActive().surface.summary.title, 'explorer');
+  assert.equal(host.session.getActive().surface.summary.instructionsPreview, undefined);
+
+  down(handler, host, 2);
+  const summary = host.session.getActive().surface.summary;
+  assert.equal(summary.title, 'reviewer');
+  assert.equal(summary.instructionsPreview, '# Role\n\nInspect files.');
+});
+
+test('/agents summary carries a bounded preview instead of the whole definition body', () => {
+  const handler = new AgentsCommandHandler();
+  const longBody = Array.from({length: 400}, (_value, index) => `第 ${index} 行：只读检查，不修改生产代码。`).join('\n');
+  const snapshot = createSnapshot();
+  snapshot.items = snapshot.items.map((item) => item.status === 'active' && item.draft
+    ? {...item, draft: {...item.draft, instructions: longBody}}
+    : item);
+  const {host} = createHost({snapshot});
+  handler.start('/agents', host);
+  down(handler, host, 2);
+  const preview = host.session.getActive().surface.summary.instructionsPreview;
+
+  // 整篇正文可能有几十 KB：摘要只带预览，并标注还有多少字符没进预览。
+  assert.ok(preview.length < longBody.length);
+  assert.match(preview, /… 其余 \d+ 字符未预览$/u);
+});
+
 test('/agents create uses instructions composer and default-cancel confirmation while preserving draft', () => {
   const handler = new AgentsCommandHandler();
   const {calls, host} = createHost();
@@ -208,6 +239,9 @@ test('/agents create uses instructions composer and default-cancel confirmation 
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'new-agent'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'description');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'Review changes.'});
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   activateRow(handler, host, 'instructions');
   send(handler, host, {type: INPUT_EVENTS.TEXT, value: '# Role'});
@@ -572,11 +606,100 @@ test('/agents create only creates a definition, with no enablement fields', () =
   activateRow(handler, host, 'name');
   send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'new-agent'});
   send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'description');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'Review changes.'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'instructions');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: '# Role'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
   activateRow(handler, host, 'save');
   assert.equal(host.session.getActive().surface.mode, 'confirm');
   activateRow(handler, host, 'confirm:execute');
   assert.equal(calls.created[0].name, 'new-agent');
   assert.deepEqual(calls.enablement, []);
+});
+
+test('/agents reports missing required fields instead of the generic manifest error', () => {
+  const handler = new AgentsCommandHandler();
+  const {calls, host} = createHost();
+  handler.start('/agents', host);
+  send(handler, host, {type: INPUT_EVENTS.TAB});
+  activateRow(handler, host, 'create:project');
+  activateRow(handler, host, 'name');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'reviewer-2'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+
+  // 空 description：停在表单并点名字段，不进入确认页，也不调用写入端口。
+  activateRow(handler, host, 'save');
+  let session = host.session.getActive();
+  assert.equal(session.surface.mode, 'form');
+  assert.match(session.surface.error, /^description 必填/);
+  assert.deepEqual(calls.created, []);
+
+  // 空 instructions：这里的提示才是过去折成 `invalid_manifest` 的那条路径。
+  activateRow(handler, host, 'description');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'Review changes.'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'save');
+  session = host.session.getActive();
+  assert.equal(session.surface.mode, 'form');
+  assert.match(session.surface.error, /^instructions 必填/);
+  assert.deepEqual(calls.created, []);
+
+  // 补齐后照常进入二次确认，说明校验没有改变正常路径。
+  activateRow(handler, host, 'instructions');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: '# Role'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'save');
+  assert.equal(host.session.getActive().surface.mode, 'confirm');
+  activateRow(handler, host, 'confirm:execute');
+  assert.equal(calls.created[0].name, 'reviewer-2');
+});
+
+test('/agents rejects reserved names and tools above the capability ceiling before writing', () => {
+  const handler = new AgentsCommandHandler();
+  const {calls, host} = createHost();
+  handler.start('/agents', host);
+  send(handler, host, {type: INPUT_EVENTS.TAB});
+  activateRow(handler, host, 'create:project');
+  activateRow(handler, host, 'name');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'explorer'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'description');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'Reserved name.'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'instructions');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: '# Role'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'save');
+  assert.match(host.session.getActive().surface.error, /内置 Agent 保留名/);
+  assert.deepEqual(calls.created, []);
+});
+
+test('/agents rejects tools outside the current capability ceiling before writing', () => {
+  const handler = new AgentsCommandHandler();
+  const {calls, host} = createHost();
+  handler.start('/agents', host);
+  send(handler, host, {type: INPUT_EVENTS.TAB});
+  activateRow(handler, host, 'create:project');
+  activateRow(handler, host, 'name');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'scout'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'description');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: 'Scout files.'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'instructions');
+  send(handler, host, {type: INPUT_EVENTS.TEXT, value: '# Role'});
+  send(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  activateRow(handler, host, 'capability');
+  activateRow(handler, host, 'tools');
+  // 多选行的 Enter 就是切换，激活一次即选中。
+  activateRow(handler, host, 'tool:file_edit');
+  send(handler, host, {type: INPUT_EVENTS.ESCAPE});
+  activateRow(handler, host, 'capability');
+  activateRow(handler, host, 'save');
+  assert.match(host.session.getActive().surface.error, /只读能力不允许这些工具：file_edit/);
+  assert.deepEqual(calls.created, []);
 });
 
 test('/agents saving either policy scope retains global draft and only global policy advances its fingerprint', () => {

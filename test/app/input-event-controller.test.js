@@ -13,21 +13,21 @@ function createHarness(overrides = {}) {
   const calls = [];
   let localSurfaceActive = Boolean(overrides.localSurfaceActive);
   const userQuestion = overrides.userQuestion || {
-    hasActiveRequest: () => false,
+    isActive: () => false,
     handleEvent: () => calls.push('question')
   };
   const toolApproval = overrides.toolApproval || {
-    hasActiveRequest: () => false,
+    isActive: () => false,
     handleEvent: () => calls.push('approval'),
     toggleAllowAllForSession: () => calls.push('toggle-approval')
   };
   const filePicker = overrides.filePicker || {
-    hasActiveRequest: () => false,
+    isActive: () => false,
     handleEvent: () => calls.push('picker-event'),
     open: (index) => calls.push(`picker-open:${index}`)
   };
   const autoUpdate = overrides.autoUpdate || {
-    hasActiveRequest: () => false,
+    isActive: () => false,
     handleEvent: () => calls.push('auto-update-event')
   };
   const subagentView = overrides.subagentView || {
@@ -47,10 +47,10 @@ function createHarness(overrides = {}) {
     }
   };
   const resolver = new ActiveInputResolver([
-    {id: 'question', isActive: userQuestion.hasActiveRequest, handleEvent(event) { userQuestion.handleEvent(event); return true; }},
-    {id: 'approval', isActive: toolApproval.hasActiveRequest, handleEvent(event) { toolApproval.handleEvent(event); return true; }},
-    {id: 'picker', isActive: filePicker.hasActiveRequest, handleEvent(event) { filePicker.handleEvent(event); return true; }},
-    {id: 'auto-update', isActive: autoUpdate.hasActiveRequest, handleEvent(event) { autoUpdate.handleEvent(event); return true; }},
+    {id: 'question', isActive: userQuestion.isActive, handleEvent(event) { userQuestion.handleEvent(event); return true; }},
+    {id: 'approval', isActive: toolApproval.isActive, handleEvent(event) { toolApproval.handleEvent(event); return true; }},
+    {id: 'picker', isActive: filePicker.isActive, handleEvent(event) { filePicker.handleEvent(event); return true; }},
+    {id: 'auto-update', isActive: autoUpdate.isActive, handleEvent(event) { autoUpdate.handleEvent(event); return true; }},
     {id: 'subagent-view', isActive: subagentView.isActive, handleEvent: subagentView.handleEvent},
     {
       id: 'command',
@@ -90,41 +90,37 @@ function createHarness(overrides = {}) {
       }
     },
     {
-      id: 'model-tuning',
-      isActive: () => appContext.modelTuningContext.isActive(),
-      handleEvent(event) {
-        const handled = appContext.handleModelTuningEvent(event);
-        if (handled) calls.push('render');
-        return handled;
-      }
-    },
-    {
       id: 'slash',
-      isActive: () => appContext.getSlashSuggestionState() !== null,
+      isActive: () => appContext.slashSuggestionContext.isVisible(),
       handleEvent(event) {
-        const handled = appContext.handleSlashSuggestionEvent(event);
+        const handled = appContext.slashSuggestionContext.handleEvent(event);
         if (handled) calls.push('render');
         return handled;
       }
     }
   ]);
   const controller = new InputEventController({
-    appContext,
-    resolver,
-    openFilePicker: (index) => filePicker.open(index),
-    openSubagentView: () => subagentView.toggle(),
-    submitComposer: overrides.submitComposer || (async () => { calls.push('submit'); }),
-    interruptActiveShellCommand: overrides.interruptActiveShellCommand || (() => {
-      calls.push('interrupt-shell');
-      return false;
-    }),
-    interruptActiveTurn: overrides.interruptActiveTurn || (() => {
-      calls.push('interrupt-turn');
-      return false;
-    }),
     exit: () => calls.push('exit'),
-    render: () => calls.push('render'),
-    toggleAllowAllForSession: () => toolApproval.toggleAllowAllForSession()
+    overlay: overrides.overlay,
+    // 端口按标签提供：控制器只保存取值函数，标签切换不需要重建 key parser。
+    ports: () => ({
+      appContext,
+      resolver,
+      openFilePicker: (index) => filePicker.open(index),
+      openSubagentView: () => subagentView.toggle(),
+      submitComposer: overrides.submitComposer || (async () => { calls.push('submit'); }),
+      interruptActiveShellCommand: overrides.interruptActiveShellCommand || (() => {
+        calls.push('interrupt-shell');
+        return false;
+      }),
+      interruptActiveTurn: overrides.interruptActiveTurn || (() => {
+        calls.push('interrupt-turn');
+        return false;
+      }),
+      render: () => calls.push('render'),
+      toggleAllowAllForSession: () => toolApproval.toggleAllowAllForSession(),
+      clearTranscriptSelection: overrides.clearTranscriptSelection || (() => false)
+    })
   });
 
   return {appContext, calls, controller};
@@ -133,7 +129,7 @@ function createHarness(overrides = {}) {
 test('InputEventController gives active modals and command sessions priority', async () => {
   const question = createHarness({
     userQuestion: {
-      hasActiveRequest: () => true,
+      isActive: () => true,
       handleEvent: () => question.calls.push('question')
     }
   });
@@ -159,24 +155,27 @@ test('InputEventController consumes terminal pointer reports before modal or com
   const appContext = createAppContext();
   appContext.setMcpBootstrapStatus('ready');
   const controller = new InputEventController({
-    appContext,
-    resolver: new ActiveInputResolver([{
-      id: 'question',
-      isActive: () => true,
-      handleEvent: () => {
-        pointerEvents.push('question');
-        return true;
-      }
-    }]),
-    openFilePicker() {},
-    openSubagentView() {},
-    submitComposer: async () => {},
-    interruptActiveShellCommand: () => false,
-    interruptActiveTurn: () => false,
     exit() {},
-    render() {},
-    toggleAllowAllForSession() {},
-    pointer: {handleEvent(event) { pointerEvents.push(event.type); return true; }}
+    pointer: {handleEvent(event) { pointerEvents.push(event.type); return true; }},
+    ports: () => ({
+      appContext,
+      resolver: new ActiveInputResolver([{
+        id: 'question',
+        isActive: () => true,
+        handleEvent: () => {
+          pointerEvents.push('question');
+          return true;
+        }
+      }]),
+      openFilePicker() {},
+      openSubagentView() {},
+      submitComposer: async () => {},
+      interruptActiveShellCommand: () => false,
+      interruptActiveTurn: () => false,
+      render() {},
+      toggleAllowAllForSession() {},
+      clearTranscriptSelection: () => false
+    })
   });
 
   controller.handleEvent({type: INPUT_EVENTS.MOUSE, phase: 'move', button: 'left', row: 1, column: 1, shift: false, alt: false, ctrl: false});
@@ -186,15 +185,18 @@ test('InputEventController consumes terminal pointer reports before modal or com
 test('AppContext completes a hovered slash suggestion without submitting it', () => {
   const appContext = createAppContext();
   appContext.setMcpBootstrapStatus('ready');
-  appContext.configureSlashSuggestions([
+  appContext.configureSlashSuggestions({
+    commands: [
     {name: 'help', description: '帮助'},
     {name: 'history', description: '历史'}
-  ], () => false);
+  ],
+    hasActiveCommandSession: () => false
+  });
   appContext.composerContext.setText('/h');
 
-  assert.equal(appContext.handleSlashSuggestionPointer(1, false), true);
-  assert.equal(appContext.getSlashSuggestionState().selectedIndex, 1);
-  assert.equal(appContext.handleSlashSuggestionPointer(1, true), true);
+  assert.equal(appContext.slashSuggestionContext.handlePointer(1, false), true);
+  assert.equal(appContext.slashSuggestionContext.getState().selectedIndex, 1);
+  assert.equal(appContext.slashSuggestionContext.handlePointer(1, true), true);
   assert.equal(composerOps.getText(appContext.composerContext.composer), '/history ');
 });
 
@@ -202,7 +204,7 @@ test('InputEventController keeps the auto update prompt below other modals and c
   let pickerActive = true;
   const harness = createHarness({
     filePicker: {
-      hasActiveRequest: () => pickerActive,
+      isActive: () => pickerActive,
       handleEvent() {
         harness.calls.push('picker-event');
         pickerActive = false;
@@ -210,7 +212,7 @@ test('InputEventController keeps the auto update prompt below other modals and c
       open: () => harness.calls.push('picker-open')
     },
     autoUpdate: {
-      hasActiveRequest: () => true,
+      isActive: () => true,
       handleEvent: (event) => harness.calls.push(`auto-update:${event.type}`)
     }
   });
@@ -236,11 +238,56 @@ test('InputEventController records the latest input timestamp for idle gating', 
   assert.ok(harness.controller.getLastInputAt() >= afterEvent);
 });
 
+test('InputEventController keeps tab shortcuts out of composer and interaction mode without a tab boundary', async () => {
+  const harness = createHarness();
+  const composer = harness.appContext.composerContext.composer;
+  const mode = harness.appContext.getInteractionMode();
+
+  await harness.controller.handleEvent({type: INPUT_EVENTS.NEW_TAB});
+  await harness.controller.handleEvent({type: INPUT_EVENTS.PREVIOUS_TAB});
+  await harness.controller.handleEvent({type: INPUT_EVENTS.NEXT_TAB});
+  await harness.controller.handleEvent({type: INPUT_EVENTS.SELECT_TAB, index: 2});
+
+  // 没有标签外壳的后端（inline / headless 输入路径）不该把标签键退化成 composer 编辑或模式切换。
+  assert.equal(composerOps.getText(composer), '');
+  assert.equal(harness.appContext.getInteractionMode(), mode);
+  assert.deepEqual(harness.calls, []);
+});
+
+test('InputEventController withholds overlay-consumed tab shortcuts from the session chain', async () => {
+  const consumed = [];
+  const harness = createHarness({
+    // 外壳级标签边界：只认标签快捷键，其余按键必须原样下传。
+    overlay: (event) => {
+      const isTabShortcut = event.type === INPUT_EVENTS.NEW_TAB
+        || event.type === INPUT_EVENTS.PREVIOUS_TAB
+        || event.type === INPUT_EVENTS.NEXT_TAB
+        || event.type === INPUT_EVENTS.SELECT_TAB;
+      if (isTabShortcut) consumed.push(event.type);
+      return isTabShortcut;
+    },
+    userQuestion: {
+      isActive: () => true,
+      handleEvent: () => harness.calls.push('question')
+    }
+  });
+
+  await harness.controller.handleEvent({type: INPUT_EVENTS.NEXT_TAB});
+  await harness.controller.handleEvent({type: INPUT_EVENTS.SELECT_TAB, index: 2});
+  assert.deepEqual(consumed, [INPUT_EVENTS.NEXT_TAB, INPUT_EVENTS.SELECT_TAB]);
+  // 高优先级 modal 仍然拿不到这些事件：外壳边界在 resolver 之前。
+  assert.deepEqual(harness.calls, []);
+
+  // 未消费的普通按键继续按既有优先级交给会话输入链。
+  await harness.controller.handleEvent({type: INPUT_EVENTS.TEXT, value: 'x'});
+  assert.deepEqual(harness.calls, ['question']);
+});
+
 test('InputEventController lets a modal consume Esc before an active BTW command session', () => {
   let questionActive = true;
   const harness = createHarness({
     userQuestion: {
-      hasActiveRequest: () => questionActive,
+      isActive: () => questionActive,
       handleEvent() {
         harness.calls.push('question');
         questionActive = false;
@@ -312,6 +359,29 @@ test('InputEventController preserves pending, reference, shell, and assistant Es
   harness.controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
 
   assert.deepEqual(harness.calls, ['render', 'render', 'interrupt-shell']);
+});
+
+test('InputEventController clears a transcript selection before interrupting the turn', () => {
+  const harness = createHarness({
+    clearTranscriptSelection: () => {
+      harness.calls.push('clear-selection');
+      return true;
+    }
+  });
+
+  harness.controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
+
+  // 选区是最轻的可见状态：Esc 先撤掉它，assistant turn 不受影响。
+  assert.deepEqual(harness.calls, ['clear-selection', 'render']);
+});
+
+test('InputEventController ignores an empty transcript selection when routing Esc', () => {
+  const harness = createHarness();
+
+  harness.controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
+
+  // 没有选区时 Esc 继续走原有的中断链，不被选区拦住。
+  assert.deepEqual(harness.calls, ['interrupt-shell', 'interrupt-turn']);
 });
 
 test('InputEventController routes picker, composer editing, mode, submit, and exit', async () => {
@@ -475,7 +545,7 @@ test('InputEventController routes @ to active surfaces before considering a pick
   for (const surface of ['userQuestion', 'toolApproval', 'filePicker', 'autoUpdate', 'command', 'localSurfaceActive']) {
     const harness = createHarness(surface === 'localSurfaceActive' ? {[surface]: true} : {
       [surface]: {
-        hasActiveRequest: () => true,
+        isActive: () => true,
         hasActiveSession: () => true,
         handleEvent: () => { harness.calls.push('surface'); },
         open: () => harness.calls.push('picker-open')
@@ -487,16 +557,17 @@ test('InputEventController routes @ to active surfaces before considering a pick
   }
 });
 
-test('InputEventController handles tuning, approval shortcut, slash completion, and history browsing', () => {
+test('InputEventController handles the approval shortcut, slash completion, and history browsing', () => {
   const harness = createHarness();
-  harness.controller.handleEvent({type: INPUT_EVENTS.TOGGLE_MODEL_TUNING});
-  harness.controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
   harness.controller.handleEvent({type: INPUT_EVENTS.SHIFT_TAB});
-  assert.deepEqual(harness.calls, ['render', 'render', 'toggle-approval']);
+  assert.deepEqual(harness.calls, ['toggle-approval']);
 
-  harness.appContext.configureSlashSuggestions([
+  harness.appContext.configureSlashSuggestions({
+    commands: [
     {name: 'help', description: 'Show help'}
-  ], () => false);
+  ],
+    hasActiveCommandSession: () => false
+  });
   harness.appContext.composerContext.setText('/he');
   harness.controller.handleEvent({type: INPUT_EVENTS.TAB});
   assert.equal(composerOps.getText(harness.appContext.composerContext.composer), '/help ');
@@ -567,7 +638,7 @@ test('InputEventController keeps tool approval above the subagent view', () => {
   let viewEvents = 0;
   const harness = createHarness({
     toolApproval: {
-      hasActiveRequest: () => true,
+      isActive: () => true,
       handleEvent: () => harness.calls.push('approval'),
       toggleAllowAllForSession: () => harness.calls.push('toggle-approval')
     },

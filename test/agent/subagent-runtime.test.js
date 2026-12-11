@@ -138,13 +138,13 @@ async function withPatchedAgents(cwd, createAgent, callback) {
 }
 
 async function withPatchedSandboxEffectiveness(effective, callback) {
-  const original = sandboxProviderModule.isReadonlyBashSandboxEffective;
-  sandboxProviderModule.isReadonlyBashSandboxEffective = () => effective;
+  const original = sandboxProviderModule.resolveRunSandboxFacts;
+  sandboxProviderModule.resolveRunSandboxFacts = () => ({readonlyEffective: effective});
 
   try {
     return await callback();
   } finally {
-    sandboxProviderModule.isReadonlyBashSandboxEffective = original;
+    sandboxProviderModule.resolveRunSandboxFacts = original;
   }
 }
 

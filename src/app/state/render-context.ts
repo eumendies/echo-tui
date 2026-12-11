@@ -115,7 +115,7 @@ class RenderContext {
       : resolveStatusLineMode(pending, slashSuggestions, this.getInteractionMode());
     const normalizedModel: StatusLineModelRenderState = model
       ? {...model, label: model.label.trim() !== '' ? model.label : 'model unavailable'}
-      : {kind: 'default', label: 'model unavailable'};
+      : {label: 'model unavailable'};
     const keyHint = resolveStatusLineKeyHint(
       mode,
       this.turnContext.canInterruptAssistantTurn(),

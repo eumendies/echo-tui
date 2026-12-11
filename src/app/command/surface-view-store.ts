@@ -3,7 +3,7 @@
 
 import {DEFAULT_SURFACE_VIEW} from '../../types/command';
 
-import type {SurfacePane, SurfaceScrollDomain, SurfaceViewSnapshot} from '../../types/command';
+import type {DiffViewMode, SurfacePane, SurfaceScrollDomain, SurfaceViewSnapshot} from '../../types/command';
 
 /**
  * 按当前 active command session 持有视图态。
@@ -29,6 +29,21 @@ class SurfaceViewStore {
     }
 
     this.view = {...this.view, focusedPane: pane};
+    return true;
+  }
+
+  /** 返回 `/diff` 详情布局偏好；未设置时按 auto。 */
+  diffView(): DiffViewMode {
+    return this.view.diffView ?? 'auto';
+  }
+
+  /** 写入详情布局偏好；与当前值一致时返回 false。 */
+  setDiffView(mode: DiffViewMode): boolean {
+    if (this.diffView() === mode) {
+      return false;
+    }
+
+    this.view = {...this.view, diffView: mode};
     return true;
   }
 

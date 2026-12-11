@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 
-const {renderAgentsSurface} = require('../../src/render/footer/agents-surface');
+const {renderAgentsSurface} = require('../../src/render/footer/agents-surface/renderer');
 const {displayWidth, stripAnsi} = require('../../src/render/layout');
 
 /** 按 id 取条目；缺失时立即失败，避免断言读到 undefined。 */

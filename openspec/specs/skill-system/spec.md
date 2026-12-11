@@ -247,7 +247,7 @@
 - **THEN** 系统 SHALL 对对应来源的 discovered skills 使用默认 enabled 状态
 
 ### Requirement: skills 命令
-系统 SHALL 提供单一 `/skills` slash command 作为 skill 管理入口。`/skills` SHALL 展示所有有效 discovered skills 及其 enabled/disabled 状态、来源和描述，并 SHALL 允许用户在 command surface 中批量切换 skill 启用状态并保存。
+系统 SHALL 提供单一 `/skills` slash command 作为 skill 管理入口。`/skills` SHALL 展示所有有效 discovered skills 及其 enabled/disabled 状态、来源和描述，并 SHALL 允许用户在 command surface 中批量切换 skill 启用状态并保存。在 fullscreen 后端，`/skills` SHALL 以整屏页面呈现同一份 surface：宽终端 SHALL 以「表格 + 焦点 skill 预览」分栏展示启停、名称、来源、模型与 effort 以及显式的模型/effort 策略，窄终端 SHALL 退回单栏表格并在列表下方给出焦点 skill 的预览；呈现方式 SHALL NOT 改变 surface 字段、启用草稿语义或按键语义，inline 后端的可见输出 SHALL 保持不变。
 
 #### Scenario: /skills 打开管理面板
 - **WHEN** 用户提交纯 `/skills`
@@ -289,6 +289,13 @@
 - **WHEN** 用户提交以 `/skills` 开头但不精确等于 `/skills` 的输入，例如 `/skills list` 或 `/skills manage`
 - **THEN** `SkillsCommandHandler` SHALL NOT 命中该输入
 - **THEN** 该输入 SHALL 按通用 slash 解析后续规则处理，而不是打开 skills command surface
+
+#### Scenario: /skills 整屏页面呈现
+- **WHEN** fullscreen 后端打开 `/skills` 且存在 discovered skills
+- **THEN** 页面 SHALL 占满终端全部行数，并给出标题、启用计数、策略说明、表格栏头与键位提示
+- **THEN** 表格 SHALL 逐列展示启停、名称、来源、模型与 effort，活动字段的列头 SHALL 与其它列可区分
+- **THEN** 宽终端 SHALL 在右侧给出焦点 skill 的名称、来源与启停、折行描述以及显式的模型与 effort 策略
+- **THEN** 页面 SHALL NOT 推断未覆盖策略的有效值，SHALL NOT 新增按键语义，SHALL NOT 改写 surface 数据
 
 ### Requirement: slash 直接调用 skill
 系统 SHALL 支持用户通过 `/<skill-name> [arguments...]` 直接调用 enabled skill。该调用 SHALL 读取 skill 完整正文，并将 skill 内容与 arguments 作为一条 user message 追加到 transcript，然后沿用普通用户提交路径触发 agent。
@@ -562,3 +569,4 @@
 - **WHEN** 进行中的 agent turn 通过 `use_skill` 加载配置了固定 effort 的 skill
 - **THEN** 当前 turn SHALL 继续使用初始化时的 reasoning effort
 - **THEN** 系统 SHALL NOT 因该 tool call 重建 provider 或修改后续普通 turn 配置
+

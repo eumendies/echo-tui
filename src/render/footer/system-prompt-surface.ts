@@ -3,6 +3,7 @@ import {renderComposer, wrapTextToWidth} from '../layout';
 import {resolveFooterTheme, type FooterTheme, type TuiTheme} from '../colors';
 import {clampPlainText} from './text';
 import {actionRow, bottom, boxWidth, contentWidth, dimHint, errorLine, feedbackLine, kvRow, line, moreRow, renderTabsLine, sectionLine, splitRow, top} from './config-panel-rows';
+import {calculatePageColumns} from './page-columns';
 import {createSelectedWindowRows, normalizeLineLimit} from './window';
 
 import type {SystemPromptFileFact, SystemPromptSourceKind} from '../../types/agent';
@@ -10,6 +11,8 @@ import type {ConfigSurfaceTab, ConfigTabId, SystemPromptConfigState, SystemPromp
 import type {FooterLayout} from '../../types/render';
 
 const READ_CHROME_LINES = 5; // 阅读态的外框、Tab strip、空行、提示与底边总行数。
+const PAGE_READ_CHROME_LINES = 2; // 页面阅读态的只读标题与空行。
+const PAGE_READ_TEXT_INSET = 5; // 页面正文在页边距内为行号与分隔符预留的列数。
 const EDIT_BODY_OFFSET = 2; // 编辑区正文相对外框内沿的缩进列数。
 const MIN_COMPACT_MENU_LINES = 3; // 低于该高度时连状态行都放不下，只保留焦点按钮。
 
@@ -24,6 +27,11 @@ type SystemPromptReadProjection = {
   rows: SystemPromptReadRow[]; // 完整物理行列表，含折行续行。
   start: number; // 已夹取的物理起始行。
   viewport: number; // 可见物理行数。
+};
+
+type SystemPromptReadGeometry = {
+  textWidth: number; // 正文折行宽度，已扣除行号与分隔符。
+  visibleLines: number; // 一屏可见的物理行数。
 };
 
 type RenderSystemPromptOptions = {
@@ -174,14 +182,16 @@ function renderMenuRow(state: SystemPromptConfigState, row: SystemPromptMenuRow,
 
 /**
  * 把基础文本按终端宽度展开为物理行；逻辑行过长时折行，续行不重复行号。
- * handler 用同一次投影获取滚动上限，避免 handler 与 renderer 各自换算宽度。
+ * 面板与页面共用这一份投影，只由调用方提供各自的正文宽度与可见行数。
  */
-function projectSystemPromptRead(options: {columns: number; content: string; maxLines?: number; offset: number}): SystemPromptReadProjection {
+function projectSystemPromptRead(options: {columns: number; content: string; geometry?: SystemPromptReadGeometry; maxLines?: number; offset: number}): SystemPromptReadProjection {
   const width = boxWidth(options.columns);
   const limit = normalizeLineLimit(options.maxLines);
   const contentLines = options.content.split('\n');
   const gutter = String(contentLines.length).length;
-  const textWidth = Math.max(1, contentWidth(width) - gutter - 3);
+  const textWidth = options.geometry
+    ? Math.max(1, Math.floor(options.geometry.textWidth))
+    : Math.max(1, contentWidth(width) - gutter - 3);
   const rows: SystemPromptReadRow[] = [];
 
   contentLines.forEach((text, index) => {
@@ -190,11 +200,31 @@ function projectSystemPromptRead(options: {columns: number; content: string; max
     });
   });
 
-  const viewport = Number.isFinite(limit) ? Math.max(1, Math.floor(limit) - READ_CHROME_LINES) : Math.max(1, rows.length);
+  const viewport = options.geometry
+    ? Math.max(1, Math.floor(options.geometry.visibleLines))
+    : Number.isFinite(limit) ? Math.max(1, Math.floor(limit) - READ_CHROME_LINES) : Math.max(1, rows.length);
   const maxScroll = Math.max(0, rows.length - viewport);
   const offset = Number.isFinite(options.offset) ? Math.max(0, Math.floor(options.offset)) : 0;
 
   return {gutter, maxScroll, rows, start: Math.min(offset, maxScroll), viewport};
+}
+
+/**
+ * 页面阅读态的几何：正文宽度按页面栏宽扣除页边距，可见行数扣除只读标题与空行。
+ * `safeColumns` 必须与 `renderConfigPage` 传入的列数一致，避免页面与上界各算一套。
+ */
+function projectSystemPromptReadPage(options: {safeColumns: number; bodyHeight: number; content: string; offset: number}): SystemPromptReadProjection {
+  const {contentWidth: pageContentWidth} = calculatePageColumns(options.safeColumns);
+  return projectSystemPromptRead({
+    columns: options.safeColumns,
+    content: options.content,
+    geometry: {
+      textWidth: Math.max(1, pageContentWidth - PAGE_READ_TEXT_INSET),
+      visibleLines: Math.max(1, Math.floor(options.bodyHeight) - PAGE_READ_CHROME_LINES)
+    },
+    maxLines: options.bodyHeight,
+    offset: options.offset
+  });
 }
 
 /**
@@ -320,5 +350,6 @@ function withoutCursor(lines: string[]): FooterLayout {
 export {
   describeSystemPromptSourceKind,
   projectSystemPromptRead,
+  projectSystemPromptReadPage,
   renderSystemPromptSurface
 };

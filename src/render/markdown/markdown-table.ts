@@ -1,6 +1,7 @@
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
+import * as ansi from '../../terminal/ansi';
 import {markdownStyle} from '../colors';
-import { charWidth, displayWidth, safeRenderWidth, splitGraphemes, stripAnsi } from '../layout';
+import { displayWidth, safeRenderWidth, splitGraphemes, stripAnsi, tabCell } from '../layout';
 import { mergeAdjacentSpans, parseInlineSpans, type StyledSpan, type TextStyle } from './markdown-inline';
 
 export type TableAlignment = 'left' | 'right' | 'center';
@@ -120,6 +121,8 @@ export function isMarkdownTableRowCandidate(line: string | undefined): boolean {
 /**
  * 渲染 Markdown table 为无外框 Unicode 内部分隔线表格。
  *
+ * 分隔线出现在表头下方和每个逻辑行之间；逻辑行因换行产生的续行仍属于同一行，不会被横线切断，
+ * 因此表格高度随行数线性增长（b 行正文渲染为 2b + 1 行）。
  */
 export function renderMarkdownTable(table: MarkdownTable, width: number, prefix: string, theme: TuiTheme = DEFAULT_TUI_THEME): string[] {
   const safeWidth = safeRenderWidth(width);
@@ -136,7 +139,10 @@ export function renderMarkdownTable(table: MarkdownTable, width: number, prefix:
   const widths = computeColumnWidths(table, availableContentWidth);
   const headerLines = renderTableRow(table.header, table.alignments, widths, prefix, theme, (text) => markdownStyle(theme, 'tableHeader', text));
   const divider = renderDivider(widths, continuationPrefix, theme);
-  const bodyLines = table.rows.flatMap((row) => renderTableRow(row, table.alignments, widths, continuationPrefix, theme));
+  const bodyLines = table.rows.flatMap((row, rowIndex) => {
+    const rowLines = renderTableRow(row, table.alignments, widths, continuationPrefix, theme);
+    return rowIndex === 0 ? rowLines : [divider, ...rowLines];
+  });
 
   return [...headerLines, divider, ...bodyLines];
 }
@@ -369,13 +375,16 @@ function wrapCell(spans: StyledSpan[], width: number): CellLine[] {
 
   for (const span of spans) {
     for (const char of splitGraphemes(span.text)) {
-      const widthOfChar = charWidth(char);
-      if (currentWidth + widthOfChar > width && currentWidth > 0) {
+      // 单元格里的 TAB 同样展开成空格：表格按 `displayWidth` 的制表位口径算列宽。
+      let cell = tabCell(char, currentWidth);
+
+      if (currentWidth + cell.width > width && currentWidth > 0) {
         flush();
+        cell = tabCell(char, currentWidth);
       }
 
-      currentSpans.push({ text: char, style: span.style });
-      currentWidth += widthOfChar;
+      currentSpans.push({ text: cell.text, style: span.style, link: span.link });
+      currentWidth += cell.width;
     }
   }
 
@@ -388,7 +397,10 @@ function renderAlignedCellLine(line: CellLine, width: number, alignment: TableAl
   const leftPadding = alignment === 'right' ? padding : alignment === 'center' ? Math.floor(padding / 2) : 0;
   const rightPadding = padding - leftPadding;
   const rendered = mergeAdjacentSpans(line.spans)
-    .map((span) => (span.style ? span.style(span.text) : span.text))
+    .map((span) => {
+      const styled = span.style ? span.style(span.text) : span.text;
+      return span.link ? ansi.hyperlink(span.link, styled) : styled;
+    })
     .join('');
   return `${' '.repeat(leftPadding)}${rendered}${' '.repeat(rightPadding)}`;
 }
@@ -401,26 +413,29 @@ function renderDivider(widths: number[], prefix: string, theme: TuiTheme): strin
 function renderFallbackRows(sourceLines: string[], width: number, prefix: string, theme: TuiTheme): string[] {
   const safeWidth = safeRenderWidth(width);
   const lines: string[] = [];
+  const baseWidth = displayWidth(prefix);
 
   for (const sourceLine of sourceLines) {
     let current = styleRolePrefix(prefix, theme);
-    let currentWidth = displayWidth(prefix);
+    let currentWidth = baseWidth;
 
     for (const char of splitGraphemes(sourceLine)) {
-      const widthOfChar = charWidth(char);
-      if (currentWidth + widthOfChar > safeWidth && currentWidth > displayWidth(prefix)) {
+      let cell = tabCell(char, currentWidth);
+
+      if (currentWidth + cell.width > safeWidth && currentWidth > baseWidth) {
         lines.push(current);
-        prefix = ' '.repeat(displayWidth(prefix));
+        prefix = ' '.repeat(baseWidth);
         current = prefix;
-        currentWidth = displayWidth(prefix);
+        currentWidth = baseWidth;
+        cell = tabCell(char, currentWidth);
       }
 
-      current += char;
-      currentWidth += widthOfChar;
+      current += cell.text;
+      currentWidth += cell.width;
     }
 
     lines.push(current);
-    prefix = ' '.repeat(displayWidth(prefix));
+    prefix = ' '.repeat(baseWidth);
   }
 
   return lines.length > 0 ? lines : [prefix];

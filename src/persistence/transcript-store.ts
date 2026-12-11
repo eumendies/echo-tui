@@ -27,6 +27,7 @@ import type {
   TranscriptSessionPreview,
   TranscriptSessionJournalReference,
   TranscriptSessionDeleteResult,
+  TranscriptSessionRelocateResult,
   TranscriptStore
 } from '../types/transcript';
 
@@ -288,6 +289,101 @@ function createTranscriptStore(options: TranscriptStoreOptions = {}): Transcript
     return {ok: true, sessionId};
   }
 
+  /**
+   * 把已验证 session 搬到另一个 cwd 的项目分区。
+   *
+   * 只改写首行 session_start 的 cwd，其余行按原字节搬运：subagent 记录里的工作目录与项目归属
+   * 描述的是那次子运行的事实，改写会让历史失真。
+   *
+   * 搬迁分两步：先在原路径原子改写首行，再用一次 rename 把文件搬到目标分区。所有项目分区共用一个
+   * rootDir，同一文件系统内的 rename 是原子的，因此「源消失 + 目标出现」不可分割，
+   * 不存在两个分区同时可见该 journal 的窗口。
+   */
+  function relocateSession(fromCwd: string, toCwd: string, sessionId: string): TranscriptSessionRelocateResult {
+    const normalizedFrom = String(fromCwd);
+    const normalizedTo = String(toCwd);
+
+    // 先挡路径逃逸，再派生任何文件路径。
+    if (!isSafeSessionId(sessionId)) {
+      return {ok: false, reason: 'missing'};
+    }
+
+    const sourcePath = getSessionFilePath(normalizedFrom, sessionId);
+    const targetPath = getSessionFilePath(normalizedTo, sessionId);
+
+    if (!hasMatchingSessionStart(sourcePath, normalizedFrom, sessionId)) {
+      return {ok: false, reason: 'missing'};
+    }
+
+    // 同一分区内 rename 会把文件搬到自己身上，必须在触碰磁盘前短路。
+    if (normalizedFrom === normalizedTo) {
+      return {ok: true, sessionId, fromCwd: normalizedFrom, toCwd: normalizedTo};
+    }
+
+    if (fsImpl.existsSync(targetPath)) {
+      return {ok: false, reason: 'conflict'};
+    }
+
+    let journal: string;
+    try {
+      journal = fsImpl.readFileSync(sourcePath, 'utf8');
+    } catch {
+      return {ok: false, reason: 'failed', error: '无法读取会话记录'};
+    }
+
+    const lineEnd = journal.indexOf('\n');
+    const start = lineEnd < 0 ? null : parseTranscriptJournalStart(journal.slice(0, lineEnd));
+    // 首段身份已由 hasMatchingSessionStart 校验，这里重解析只为在同一个结构上替换 cwd。
+    if (!start || start.sessionId !== sessionId) {
+      return {ok: false, reason: 'missing'};
+    }
+
+    const relocatedJournal = `${serializeTranscriptJournalLine({...start, cwd: normalizedTo})}${journal.slice(lineEnd)}`;
+
+    if (!rewriteJournalInPlace(sourcePath, relocatedJournal)) {
+      return {ok: false, reason: 'failed', error: '无法改写会话记录'};
+    }
+
+    try {
+      fsImpl.mkdirSync(path.dirname(targetPath), {recursive: true});
+      ensureProjectMetadata(getProjectDir(normalizedTo), normalizedTo);
+      fsImpl.renameSync(sourcePath, targetPath);
+    } catch {
+      // 此时源文件已带新 cwd 停在旧分区：既不能从旧分区加载，也不会被旧分区枚举，
+      // 必须改回原身份，否则这个会话会从两侧同时消失。
+      if (!rewriteJournalInPlace(sourcePath, journal)) {
+        return {ok: false, reason: 'failed', error: '会话记录已改写但未能移动，请检查会话分区'};
+      }
+
+      return {ok: false, reason: 'failed', error: '无法移动到目标会话目录'};
+    }
+
+    relocateSessionIndex(normalizedFrom, normalizedTo, sessionId, targetPath);
+    return {ok: true, sessionId, fromCwd: normalizedFrom, toCwd: normalizedTo};
+  }
+
+  /**
+   * 用同目录临时文件原子替换一个 journal；失败时原文件保持调用前的字节内容。
+   * 迁移路径依赖这个语义：改写成功但搬迁失败时还要按原文回滚。
+   */
+  function rewriteJournalInPlace(filePath: string, text: string): boolean {
+    const tmpPath = `${filePath}.rewrite-${process.pid}-${Date.now()}`;
+
+    try {
+      fsImpl.writeFileSync(tmpPath, text, 'utf8');
+      fsImpl.renameSync(tmpPath, filePath);
+      return true;
+    } catch {
+      try {
+        fsImpl.rmSync(tmpPath, {force: true});
+      } catch {
+        // 清理临时文件失败不能覆盖原始写入错误。
+      }
+
+      return false;
+    }
+  }
+
   function ensureProjectMetadata(projectDir: string, cwd: string): void {
     const metadataPath = path.join(projectDir, 'project.json');
 
@@ -394,6 +490,37 @@ function createTranscriptStore(options: TranscriptStoreOptions = {}): Transcript
     }
   }
 
+  /**
+   * 尽力把 index 摘要在两个分区之间搬家：源分区摘除条目，目标分区写入带新 cwd 与指纹的同一摘要。
+   * 源摘要缺失时留给目标分区的惰性重建，因为标题来源只存在于摘要里，不能从 journal 反推。
+   */
+  function relocateSessionIndex(fromCwd: string, toCwd: string, sessionId: string, targetPath: string): void {
+    const sourceIndex = readSessionIndex(fromCwd);
+    const summary = sourceIndex?.sessions.find((session) => session.sessionId === sessionId);
+    const stat = safelyStatJournal(targetPath);
+
+    if (sourceIndex) {
+      safelyWriteSessionIndex(
+        fromCwd,
+        sourceIndex.sessions.filter((session) => session.sessionId !== sessionId)
+      );
+    }
+
+    if (!summary || !stat) {
+      return;
+    }
+
+    const targetIndex = readSessionIndex(toCwd);
+    const next = (targetIndex?.sessions || []).filter((session) => session.sessionId !== sessionId);
+    next.push({
+      ...cloneSessionSummary(summary),
+      cwd: toCwd,
+      fingerprint: {size: stat.size, mtimeMs: stat.mtimeMs}
+    });
+    next.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    safelyWriteSessionIndex(toCwd, next);
+  }
+
   function repairJournal(filePath: string, text: string): void {
     const tmpPath = `${filePath}.repair-${process.pid}-${Date.now()}`;
 
@@ -414,6 +541,7 @@ function createTranscriptStore(options: TranscriptStoreOptions = {}): Transcript
     loadSession,
     loadSessionReadOnly,
     loadSessionPreview,
+    relocateSession,
     updateSessionIndex
   };
 }
@@ -599,6 +727,9 @@ function normalizePreviewText(text: unknown): string {
 /**
  * 从第一条用户消息派生稳定标题；列表只需要可辨识摘要，不引入额外模型调用。
  */
+// 会话尚无标题时的占位值：会话列表、状态栏与终端标题都据此判断「还没有真标题」。
+const DEFAULT_SESSION_TITLE = '未命名对话';
+
 function createSessionTitle(records: TranscriptRecord[]): string {
   const firstUser = records.find((record) => record.role === 'user');
   const text = firstUser && firstUser.role === 'user'
@@ -607,7 +738,7 @@ function createSessionTitle(records: TranscriptRecord[]): string {
   const normalized = normalizePreviewText(text);
 
   if (normalized === '') {
-    return '未命名对话';
+    return DEFAULT_SESSION_TITLE;
   }
 
   const characters = splitGraphemes(normalized);
@@ -618,6 +749,7 @@ function createSessionTitle(records: TranscriptRecord[]): string {
 }
 
 export {
+  DEFAULT_SESSION_TITLE,
   STORE_SCHEMA_VERSION,
   SESSION_TITLE_MAX_CHARS,
   SESSION_PREVIEW_TEXT_LIMIT,

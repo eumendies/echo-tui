@@ -6,7 +6,7 @@ This repository is a Node.js terminal TUI prototype with a real LLM adapter.
 
 - `bin/echo-tui.ts`: source CLI entry shim; compiled output runs from `dist/bin/echo-tui.js`.
 - `src/cli/`: command-line argument parsing for `echo-tui`, user setup bootstrap, help/version output, TUI startup handoff, and the non-interactive `--once` runner.
-- `src/app/`: application orchestration, runtime state contexts, command host/runtime, tool approval, and user-question flows.
+- `src/app/`: application orchestration. Backend-neutral domain code lives at the root (`main.ts`, `session-runtime.ts`, `render-projection.ts`, turn runner, submission controller); `inline/` and `fullscreen/` each hold one backend's process shell (`app.ts`), view assembly (`ui.ts`), render coordinator, and mode-exclusive controllers (fullscreen also owns `tabs/`, its popovers and drag-selection autoscroll). Rule for placement: a module belongs in a mode directory only if that mode is its sole consumer; anything both modes use stays at the root. Runtime state contexts under `state/`; the shared runtime receives that backend's `UiComponents` assembly grouped by purpose (`renderer` coordinator contract, `surfaces`, `notices`, `interaction`) rather than a single everything-bag type; it is an assembly-time return value, not a layer above the coordinator; shared UI controllers (tool approval, user question, file picker, auto update, subagent session view) and their mode-neutral `UiController` contract under `ui-controller/`; fullscreen-only session overlays (status line popover, context usage card, session picker) and transient notices under `fullscreen/ui-controller/`, regardless of keyboard participation; the application-level tab bar and its overlay controller remain under `fullscreen/tabs/`; command host/runtime.
 - `src/commands/`: slash command handlers for `/help`, `/config`, `/model`, `/effort`, `/mode`, `/status`, `/context`, `/usage`, `/clear`, `/compact`, `/diff`, `/undo`, `/fork`, `/resume`, `/mcp`, `/skills`, `/init`, `/review`, and direct skill invocation.
 - `src/agent/`: provider-neutral agent loop, context compaction, AGENTS.md instruction loading, reasoning summaries, OpenAI Responses/OpenAI Chat/Anthropic adapters, and fake agent fixture.
 - `src/tools/`: built-in tool registry, executors, risk classification, local shell/file/web tools, web fetch/search, patching, skill loading, and user-question tool support.
@@ -15,7 +15,7 @@ This repository is a Node.js terminal TUI prototype with a real LLM adapter.
 - `src/mcp/`: MCP client, manager, and provider-neutral tool adapter.
 - `src/hooks/`: lifecycle hook configuration, dispatching, and subprocess execution.
 - `src/debug/`: optional debug context and redacted runtime diagnostics.
-- `src/persistence/`: cwd-partitioned transcript session storage.
+- `src/persistence/`: cwd-partitioned transcript session storage, per-session sidecars, usage records, and user prompt presets.
 - `src/input/`: key parsing, input event types, and composer state.
 - `src/render/`: transcript blocks, Markdown/table/code projection, tool rendering, footer/status-line redraw logic, and layout helpers.
 - `src/terminal/`: ANSI helpers and TTY raw-mode setup/cleanup.
@@ -69,7 +69,7 @@ For interactive TUI changes, also do targeted manual verification:
 3. Colored role prefixes, Markdown/table/code rendering, tool call/result rendering, footer status line, footer redraw, resize behavior, and `Ctrl+C` / `Ctrl+D` cleanup
 4. Slash commands and surfaces: `/help`, `/config`, `/model`, `/effort`, `/mode`, `/status`, `/context`, `/usage`, `/clear`, `/compact`, `/diff`, `/undo`, `/fork`, `/resume`, `/mcp`, `/skills`, `/init`, `/review`, slash suggestions, Tab completion, direct `/<skill-name>` invocation, and theme switching through `/config` → 外观；对 `/fork` 额外验证空会话提示、session id 切换、新旧分支独立恢复，以及共享工作目录边界
 5. Interaction modes and local flows: Tab mode cycling, `/mode normal|plan|shell|shell-local`, shell/shell-local execution, `@` file picker selection, and Esc cancellation/interruption where supported
-6. Tool/user interaction flows: apply-patch approval, high-risk bash approval, MCP approval where configured, `ask_user_questions` choice/inline input, `/skills` checkbox state changes, and Esc cancellation where supported
+6. Tool/user interaction flows: apply-patch approval, high-risk bash approval, MCP approval where configured, `ask_user_questions` choice/inline input, `/skills` checkbox state changes, fullscreen transcript drag selection with clipboard copy (including scroll-following, edge auto-scroll and Esc clearing), and Esc cancellation where supported
 7. Response lifecycle edges: response lock blocking Enter, Esc interrupting an active assistant turn, partial assistant persistence, local notices, and late callback isolation
 8. Headless CLI: `echo-tui --once "..."` with fake agent, non-TTY stdout, provider/config failure exit codes, default tool denial, and explicit `--full-access`
 
@@ -85,7 +85,9 @@ Footer state is transient and re-renderable: normal input shows composer, option
 
 The `--once` CLI path is separate from the TUI lifecycle: `src/cli/one-shot.ts` reuses the agent loop, MCP manager, hooks, debug context, and usage store without creating terminal raw mode, renderer, stdin listeners, or transcript sessions. Its per-run `executionMode` is headless with `approvalPolicy: 'deny'` by default and `full-access` only when explicitly requested; `ask_user_questions` returns cancellation instead of waiting for stdin.
 
-Normal redraw clears the previous app-owned region before writing the next snapshot. When terminal columns change, or terminal rows shrink, the app may perform destructive recovery by clearing the visible screen and scrollback, then repainting from the top-left. **The app must not switch to alternate screen.**
+Normal redraw clears the previous app-owned region before writing the next snapshot. When terminal columns change, or terminal rows shrink, the app may perform destructive recovery by clearing the visible screen and scrollback, then repainting from the top-left.
+
+**`ui.renderMode` decides the output backend.** The default `inline` mode renders in place and must not switch to alternate screen. The opt-in `fullscreen` mode owns the whole screen via alternate screen (`?1049h` / `?1049l`), paints an in-memory line buffer with a full-frame diff, and must restore the host terminal through the single `terminal.cleanup` path. `src/render/` is the frozen inline backend; `src/render-fullscreen/` is the second rendering layer where the fullscreen UI will diverge surface by surface. Name render-layer modules and types after the frame (`frame-layout`, `frame-diff`, `frame-painter`), never after the session: a session owning one renderer is an app-layer fact, and the render layer only receives what to draw and whether to draw it. Frame content state is a private field of that backend's renderer, not a module: only a pure algorithm with its own verification surface (like `diffFrame`) earns a separate file, while sequential state advancement does not.
 
 ## Commit, Pull Request & Release Workflow
 

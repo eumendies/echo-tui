@@ -9,6 +9,7 @@ import type {
   CommandSession,
   MemoryCatalogForm,
   MemoryCommandSection,
+  MemoryCommandPreview,
   MemoryCommandSurface,
   MemoryCommandSurfaceMode,
   MemoryItemCounts
@@ -246,6 +247,7 @@ function getDetailContent(data: MemoryData): string | undefined {
 
 function createMemorySurface(data: MemoryData): MemoryCommandSurface {
   const detailContent = getDetailContent(data);
+  const preview = createPreview(data);
 
   return {
     kind: 'memory',
@@ -255,11 +257,59 @@ function createMemorySurface(data: MemoryData): MemoryCommandSurface {
     scope: data.scope,
     content: getSurfaceContent(data),
     selectedId: data.selectedId,
+    itemCounts: data.itemCounts,
     ...(detailContent !== undefined ? {detailContent} : {}),
+    ...(preview ? {preview} : {}),
     ...(data.catalogDrafts ? {catalogForm: createCatalogForm(data)} : {}),
+    ...(data.editingId ? {editingId: data.editingId} : {}),
     ...(data.draft ? {editText: composer.getText(data.draft), editCursor: data.draft.cursor} : {}),
     ...(data.error ? {error: data.error} : {})
   };
+}
+
+/**
+ * 列表层焦点条目的完整内容：列表行本身只有截断预览，右栏要展示原文。
+ * 只有 `entry:` 行有实体；开关、字段与动作行不产生预览，右栏因此留白而不是沿用上一项。
+ */
+function createPreview(data: MemoryData): MemoryCommandPreview | undefined {
+  if (data.mode !== 'list') {
+    return undefined;
+  }
+
+  const entryId = entryIdOf(data.selectedId);
+
+  if (!entryId) {
+    return undefined;
+  }
+
+  if (data.section === 'user-list') {
+    const memory = data.memories.find((item) => item.id === entryId);
+    return memory
+      ? {text: memory.content, status: memory.enabled ? 'enabled' : 'disabled', scope: 'user'}
+      : undefined;
+  }
+
+  if (data.section === 'catalog-list') {
+    const catalog = data.catalogs.find((item) => item.id === entryId);
+    return catalog
+      ? {
+        title: catalog.name,
+        text: catalog.description,
+        status: catalog.enabled ? 'enabled' : 'disabled',
+        scope: catalog.scope.kind,
+        itemCount: data.cache.itemsByCatalogId[catalog.id]?.length ?? 0
+      }
+      : undefined;
+  }
+
+  if (data.section === 'catalog-detail') {
+    const item = data.agentItems.find((candidate) => candidate.id === entryId);
+    return item
+      ? {text: item.content, status: item.enabled ? 'enabled' : 'disabled', scope: data.selectedCatalog?.scope.kind}
+      : undefined;
+  }
+
+  return undefined;
 }
 
 function createTitle(data: MemoryData): string {
@@ -286,7 +336,9 @@ function createCatalogForm(data: MemoryData): MemoryCatalogForm {
         ? ['名称', '描述', '首个 item'][index]
         : ['名称', '描述'][index],
       text: composer.getText(draft),
-      cursor: draft.cursor
+      cursor: draft.cursor,
+      // 新建目录的第三个字段是首条记忆正文，按段落编辑；其余字段都是单行。
+      multiline: data.editTarget === 'catalog-new' && index === 2
     })),
     selectedIndex: data.formIndex || 0
   };
@@ -350,6 +402,10 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
       return;
     }
 
+    if (data.mode === 'list' && this.scrollDetail(session, event, host)) {
+      return;
+    }
+
     if (data.mode === 'edit') {
       this.handleEdit(data, event, host);
       return;
@@ -361,6 +417,28 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
     }
 
     this.handleRows(data, event, host);
+  }
+
+  /**
+   * 详情层正文按页滚动：偏移由视图端口持有，handler 不读终端尺寸。
+   * 只要当前是带正文的详情层就消费按键，避免到边界后继续把 PageUp/PageDown 交给行导航。
+   */
+  private scrollDetail(session: CommandSession<MemoryData>, event: InputEvent, host: CommandHost): boolean {
+    if (event.type !== INPUT_EVENTS.PAGE_UP && event.type !== INPUT_EVENTS.PAGE_DOWN) {
+      return false;
+    }
+
+    if (session.surface.kind !== 'memory' || session.surface.detailContent === undefined) {
+      return false;
+    }
+
+    const direction = event.type === INPUT_EVENTS.PAGE_UP ? -1 : 1;
+
+    if (host.view.scrollContentByPage(session.surface, direction)) {
+      host.ui.render();
+    }
+
+    return true;
   }
 
   /** Esc 逐级返回：确认层与编辑层先回进入前层级，行列表按 section 回上一层，types 关闭面板。 */
@@ -402,14 +480,17 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
   private returnTo(data: MemoryData, section: MemoryCommandSection, host: CommandHost): void {
     const leavingCatalogDetail = section === 'catalog-list';
 
-    this.update(host, {
+    const next: MemoryData = {
       ...data,
       section,
       mode: 'list',
       detailEntryId: undefined,
       error: undefined,
       ...(leavingCatalogDetail ? {selectedCatalog: undefined, agentItems: []} : {})
-    }, data.focusId);
+    };
+
+    // 离开正文详情时把阅读位置归零：下次进入另一条记忆应从首行开始。
+    this.updateWithScrollReset(host, next, data.focusId);
   }
 
   private cancelEdit(data: MemoryData, host: CommandHost): void {
@@ -552,14 +633,17 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
     }
 
     if (data.section === 'user-list') {
-      this.update(host, {
+      const next: MemoryData = {
         ...data,
         section: 'user-detail',
         detailEntryId: entryId,
         focusId: rowId,
         selectedId: '',
         error: undefined
-      });
+      };
+
+      // 进入正文详情前归零：上一条记忆的阅读位置不应带到这一条。
+      this.updateWithScrollReset(host, next);
       return;
     }
 
@@ -569,14 +653,17 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
     }
 
     if (data.section === 'catalog-detail') {
-      this.update(host, {
+      const next: MemoryData = {
         ...data,
         section: 'item-detail',
         detailEntryId: entryId,
         focusId: rowId,
         selectedId: '',
         error: undefined
-      });
+      };
+
+      // agent item 详情同样展示完整正文，进入前归零阅读位置。
+      this.updateWithScrollReset(host, next);
     }
   }
 
@@ -1150,6 +1237,15 @@ export class MemoryCommandHandler implements CommandHandler<MemoryData> {
     }
 
     host.session.update({surface: createMemorySurface(next), data: next});
+  }
+
+  /**
+   * 切换进入或离开正文详情：先把阅读位置归零，再更新 session。
+   * 归零需要一份 surface 来定位滚动域，这里统一构造，避免三处调用各自拼一次。
+   */
+  private updateWithScrollReset(host: CommandHost, data: MemoryData, focusId?: string): void {
+    host.view.resetContentScroll(createMemorySurface(data));
+    this.update(host, data, focusId);
   }
 
   /** 一级菜单需读取各 catalog 的 item，统计值不依赖未持久化的 session 列表。 */

@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const root = process.cwd();
+const {createPointerFrame} = require(path.join(root, 'dist/src/render/pointer-frame'));
 const {renderFooterLayout} = require(path.join(root, 'dist/src/render/footer'));
 const terminal = {
   cprRequests: 0,
@@ -14,6 +15,7 @@ const terminal = {
     this.cprRequests += 1;
     return true;
   },
+  writeSequence() { return false; },
   setMouseTracking(enabled) {
     this.mouse.push(enabled);
   }
@@ -32,25 +34,30 @@ function capture(kind, options) {
     const frame = {
       kind, interactionId: options.footerInteractionId || null, surfaceKind: 'copy',
       selectedId: surface.selectedId, focus: options.commandView?.focusedPane === 'content' ? 'preview' : (options.commandView?.focusedPane || null), previewScroll: options.commandView?.scroll?.content || 0,
-      selectedIds: surface.selectedIds, hitRegions: layout.hitRegions || [], wheelRegions: layout.wheelRegions || [], cursorRow: layout.cursorRow,
+      selectedIds: surface.selectedIds, clickCandidates: layout.clickCandidates || [], wheelCandidates: layout.wheelCandidates || [], cursorRow: layout.cursorRow,
       cursorColumn: layout.cursorColumn
     };
-    if (frame.wheelRegions.length > 0) lastCopyWheelRegions = frame.wheelRegions;
+    if (frame.wheelCandidates.length > 0) lastCopyWheelRegions = frame.wheelCandidates;
     frames.push(frame);
     return {
-      version: ++version, cursorRow: layout.cursorRow, cursorColumn: layout.cursorColumn,
-      originStable: kind === 'render' && previousCopy, hitRegions: layout.hitRegions || [], wheelRegions: layout.wheelRegions || []
+      ...createPointerFrame({
+        version: ++version,
+        footerCursorRow: layout.cursorRow,
+        footerCursorColumn: layout.cursorColumn,
+        footerTopStable: kind === 'render' && previousCopy,
+        regions: layout.regions || []
+      })
     };
   }
   frames.push({kind, interactionId, selectedIndex: surface?.kind === 'select' ? surface.selectedIndex : null, surfaceKind: surface?.kind || null});
   return {
     version: ++version,
-    cursorRow: 0,
-    cursorColumn: 0,
-    originStable: false,
-    hitRegions: interactionId
-      ? [{interactionId, owner: 'command-session', target: {kind: 'command_select_option', index: 2}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20}]
-      : []
+    footerCursorRow: 0,
+    footerCursorColumn: 0,
+    footerTopStable: false,
+    regions: interactionId
+      ? [{kind: 'click', space: 'footer', owner: interactionId, target: {kind: 'command', target: {kind: 'command_select_option', index: 2}}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20, hover: 'select'}]
+      : [],
   };
 }
 require(path.join(root, 'dist/src/render/app-renderer')).createAppRenderer = () => ({
@@ -69,7 +76,7 @@ const {INPUT_EVENTS} = require(path.join(root, 'dist/src/input/event-types'));
 
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
-fs.writeFileSync(configPath, JSON.stringify({ui: {mouseInteractionEnabled: false}}));
+fs.writeFileSync(configPath, JSON.stringify({ui: {mouseControls: false, renderMode: 'inline'}}));
 const userConfigContext = new UserConfigContext();
 const turns = [];
 const app = createApp(
@@ -101,7 +108,7 @@ function mouse(phase, row, column, button = 'left') {
 }
 
 async function wheel(pane, direction) {
-  const region = (frames.at(-1).wheelRegions.length ? frames.at(-1).wheelRegions : lastCopyWheelRegions)
+  const region = (frames.at(-1).wheelCandidates.length ? frames.at(-1).wheelCandidates : lastCopyWheelRegions)
     .find((candidate) => candidate.pane === pane);
   if (!region) throw new Error(`missing ${pane} wheel region`);
   await app.handleChunk(`\x1b[<${direction === 'down' ? 65 : 64};${region.columnStart};${region.rowStart + 1}M`);
@@ -121,11 +128,11 @@ async function calibrate() {
   const disabledInteractionId = frames.at(-1).interactionId;
   const disabledCprRequests = terminal.cprRequests;
 
-  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: true});
-  await waitFor(() => frames.at(-1)?.interactionId === 'command-session' && terminal.mouse.at(-1) === true, 'command pointer consumer did not activate');
+  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseControls: true});
+  await waitFor(() => frames.at(-1)?.interactionId === 'command-session' && terminal.mouse.at(-1) === 'move', 'command pointer consumer did not activate');
   const requestsBeforeHover = terminal.cprRequests;
   app.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
-  app.handleEvent(mouse('move', 12, 4, 'other'));
+  app.handleEvent(mouse('move', 12, 4, 'none'));
   await waitFor(() => frames.at(-1)?.selectedIndex === 2, 'command pointer hover did not select the semantic target');
   const requestsBeforeResize = terminal.cprRequests;
 
@@ -137,7 +144,7 @@ async function calibrate() {
   app.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
 
   app.handleEvent({type: INPUT_EVENTS.ESCAPE});
-  await waitFor(() => terminal.mouse.at(-1) === false && frames.at(-1)?.interactionId === null, 'command close did not disable pointer tracking');
+  await waitFor(() => terminal.mouse.at(-1) === 'off' && frames.at(-1)?.interactionId === null, 'command close did not disable pointer tracking');
   const requestsBeforeClosedMouse = terminal.cprRequests;
   app.handleEvent(mouse('down', 12, 4));
 
@@ -164,8 +171,8 @@ async function calibrate() {
   await wheel('secondary', 'down');
   const rightScroll = frames.at(-1).previewScroll;
   const rightFocus = frames.at(-1).focus;
-  const listRegion = frames.at(-1).hitRegions[0];
-  await app.handleChunk(`\x1b[<65;${listRegion.columnStart};${listRegion.rowStart + 1}M`);
+  const listRegion = frames.at(-1).wheelCandidates.find((candidate) => candidate.pane === 'list');
+  await app.handleChunk(`\x1b[<64;${listRegion.columnStart};${listRegion.rowStart + 1}M`);
   const selectedAfterListWheel = frames.at(-1).selectedId;
   const focusAfterListWheel = frames.at(-1).focus;
   const scrollAfterListWheel = frames.at(-1).previewScroll;
@@ -184,12 +191,12 @@ async function calibrate() {
   await question;
   await waitFor(() => frames.at(-1)?.surfaceKind === 'copy', 'copy surface did not return');
   await calibrate();
-  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: false});
+  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseControls: false});
   await waitFor(() => frames.at(-1)?.interactionId === null, 'copy pointer did not disable');
   const disabledScrollBefore = frames.at(-1).previewScroll;
   await wheel('secondary', 'down');
   const disabledScrollAfter = frames.at(-1).previewScroll;
-  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: true});
+  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseControls: true});
   await waitFor(() => frames.at(-1)?.interactionId === 'command-session', 'copy pointer did not re-enable');
   await calibrate();
   await wheel('secondary', 'down');
@@ -218,7 +225,7 @@ async function calibrate() {
     requestsBeforeClosedMouse,
     requestsBeforeHover,
     requestsBeforeResize,
-    trackingAfterClose: terminal.mouse.includes(false),
+    trackingAfterClose: terminal.mouse.includes('off'),
     copyWheel: {
       initialCopy: {focus: initialCopy.focus, selectedId: initialCopy.selectedId, previewScroll: initialCopy.previewScroll},
       requestsBeforeCopyCpr, requestsAfterCopyCpr, beforeCprScroll, afterStaleCopyCprScroll, rightScroll, rightFocus, selectedAfterListWheel, focusAfterListWheel, scrollAfterListWheel,

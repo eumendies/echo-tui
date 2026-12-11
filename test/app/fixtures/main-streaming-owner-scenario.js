@@ -6,20 +6,26 @@ terminalModule.setupTerminal = () => ({
   cleanup() {},
   getSize() { return {columns: 80, rows: 24}; },
   setMouseTracking() {},
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 });
 
 let streamingCommits = 0;
 let latestMainDraft = '';
 const destructiveFrames = [];
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 const renderer = {
   syncMainTranscript() {},
-  renderRecords() {},
+  renderRecords() {
+    return createEmptyFooterFrame();
+  },
   render(options) {
     if (options.streamingOwner === 'main' && options.pending?.kind === 'streaming' && options.pending.text !== latestMainDraft) {
       streamingCommits += 1;
       latestMainDraft = options.pending.text;
     }
+
+    return createEmptyFooterFrame();
   },
   clearFooter() {},
   renderDestructive(options) {
@@ -29,8 +35,12 @@ const renderer = {
         ? options.pending.text
         : ''
     });
+
+    return createEmptyFooterFrame();
   },
-  renderInitial() {}
+  renderInitial() {
+    return createEmptyFooterFrame();
+  }
 };
 require(path.join(root, 'dist/src/render/app-renderer')).createAppRenderer = () => renderer;
 
@@ -46,7 +56,18 @@ function runAgent(session, callbacks) {
 
 const app = createApp(
   runAgent,
-  {close: async () => {}, getDiagnostics: () => [], listTools: () => [], reload: async () => {}},
+  // 建议在参数阶段也会读取命令清单，因此 stub 需要补上 prompt 目录这些只读方法。
+  {
+    close: async () => {},
+    getDiagnostics: () => [],
+    listTools: () => [],
+    listPrompts: () => [],
+    listServerNames: () => [],
+    listReadonlyToolNames: () => [],
+    listResources: () => [],
+    listResourceTemplates: () => [],
+    reload: async () => {}
+  },
   {emit() {}, updateConfig() {}},
   disabledObservation,
   {appendEvent: () => null, listDailyUsage: () => []},

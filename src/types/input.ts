@@ -4,7 +4,7 @@ export type InputEventType = (typeof INPUT_EVENTS)[keyof typeof INPUT_EVENTS];
 
 export type ControlInputEventType = Exclude<
   InputEventType,
-  typeof INPUT_EVENTS.TEXT | typeof INPUT_EVENTS.UNKNOWN | typeof INPUT_EVENTS.MOUSE | typeof INPUT_EVENTS.MOUSE_WHEEL | typeof INPUT_EVENTS.CURSOR_POSITION
+  typeof INPUT_EVENTS.TEXT | typeof INPUT_EVENTS.UNKNOWN | typeof INPUT_EVENTS.MOUSE | typeof INPUT_EVENTS.MOUSE_WHEEL | typeof INPUT_EVENTS.CURSOR_POSITION | typeof INPUT_EVENTS.SELECT_TAB
 >;
 
 export type TextInputEvent = {
@@ -22,10 +22,15 @@ export type ControlInputEvent = {
   type: ControlInputEventType;
 };
 
+export type SelectTabInputEvent = {
+  type: typeof INPUT_EVENTS.SELECT_TAB; // 标签直跳：把 Alt+数字 翻译成「第 N 个标签」。
+  index: number; // 目标标签的 1-based 序号；越界判定属于外壳，parser 只负责取数。
+};
+
 export type MouseInputEvent = {
   type: typeof INPUT_EVENTS.MOUSE; // 标识该事件来自终端 SGR 鼠标报告。
   phase: 'move' | 'down' | 'up'; // 鼠标移动、按键按下或按键释放的报告阶段。
-  button: 'left' | 'middle' | 'right' | 'other'; // 报告对应的物理按键；未知按键归为 other。
+  button: 'left' | 'middle' | 'right' | 'none' | 'other'; // 仅无按键移动为 none；未知按键归为 other。
   column: number; // 终端屏幕 1-based 列坐标，解析器已拒绝非正数。
   row: number; // 终端屏幕 1-based 行坐标，解析器已拒绝非正数。
   shift: boolean; // 报告中是否包含 Shift 修饰键。
@@ -48,4 +53,4 @@ export type CursorPositionInputEvent = {
   row: number; // 终端屏幕 1-based 光标行坐标。
 };
 
-export type InputEvent = TextInputEvent | UnknownInputEvent | ControlInputEvent | MouseInputEvent | MouseWheelInputEvent | CursorPositionInputEvent;
+export type InputEvent = TextInputEvent | UnknownInputEvent | ControlInputEvent | SelectTabInputEvent | MouseInputEvent | MouseWheelInputEvent | CursorPositionInputEvent;

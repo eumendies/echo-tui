@@ -62,6 +62,7 @@ export {
 
 export type {
   CommandViewPort,
+  DiffViewMode,
   SurfaceContentView,
   SurfacePane,
   SurfaceScrollDomain,
@@ -74,6 +75,7 @@ export type {
   ClipboardWriteResult,
   CommandCompactionResult,
   CommandConfigSaveResult,
+  CommandConfigSaveChanges,
   CommandSystemPromptDeleteResult,
   CommandSystemPromptReadResult,
   CommandSystemPromptSaveResult,
@@ -81,14 +83,20 @@ export type {
   CommandHostApp,
   CommandMcpPromptReadResult,
   CommandMcpSaveResult,
+  CommandPromptSubmissionResult,
   CommandReferencePrepareResult,
   CommandReferenceSubmissionOptions,
   CommandReferenceSubmissionResult,
   CommandSelectEffortResult,
   CommandSelectModelResult,
   CommandSelectThemeResult,
-  CommandSkillInvocationResult
+  CommandSkillInvocationResult,
+  CommandWorkspaceBrowsePort,
+  CommandWorkspacePathResult,
+  CommandWorkspaceSwitchResult
 } from './host';
+
+export type {TranscriptSessionLoadOutcome} from './host';
 
 export type {
   CommandDeepseekBalanceInfo,
@@ -114,6 +122,7 @@ export type {
   HooksCommandSurface,
   HooksCommandSurfaceTest,
   MemoryCatalogForm,
+  MemoryCommandPreview,
   MemoryCommandSection,
   MemoryCommandSurface,
   MemoryCommandSurfaceMode,
@@ -127,6 +136,7 @@ export type {
   CommandMcpPromptInfo,
   CommandMcpServerFacts,
   CommandMcpServerInfo,
+  McpCommandServerSummary,
   McpCommandSurface,
   McpInventorySection,
   McpSurfaceView
@@ -143,6 +153,18 @@ export type {
   SkillsCommandActiveField,
   SkillsCommandSurface
 } from './model-skills-surface';
+
+export type {
+  CommandPromptEntry,
+  PromptsCommandDraft,
+  PromptsCommandMode,
+  PromptsCommandSurface
+} from './prompt-surface';
+
+export type {
+  EffortCommandOption,
+  EffortCommandSurface
+} from './effort-surface';
 
 export type {
   BtwCommandSurface,
@@ -168,6 +190,14 @@ export type {
   SelectCommandSurface,
   SlashCommandDescriptor
 } from './surface';
+
+export type {
+  CommandArgumentSuggestion,
+  CommandArgumentSuggestionInput,
+  CommandArgumentSuggestionResult,
+  CommandArgumentSuggestionWorkspace,
+  CommandArgumentSuggester
+} from './argument-suggestion';
 
 export type {
   CommandHandler,

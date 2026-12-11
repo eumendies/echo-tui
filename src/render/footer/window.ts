@@ -30,6 +30,16 @@ export function clampCursorRow(cursorRow: number, lineCount: number): number {
 }
 
 /**
+ * 计算包含选中项的窗口起点：先让选中项尽量居中，再钳制到合法范围。
+ * 调用方保证窗口大小为正；选中下标会被钳制到有效范围，无需自行预处理。
+ */
+export function calculateSelectedWindowStart(count: number, selectedIndex: number | undefined, windowSize: number): number {
+  const selected = clampIndex(selectedIndex, count);
+  const half = Math.floor(windowSize / 2);
+  return Math.min(Math.max(0, selected - half), Math.max(0, count - windowSize));
+}
+
+/**
  * 创建包含 selectedIndex 的可见窗口；用于 slash、select 等单行候选列表。
  */
 export function createSelectedWindow<T>(items: T[], selectedIndex: number | undefined, maxItems: number): {items: T[]; start: number} {
@@ -43,9 +53,7 @@ export function createSelectedWindow<T>(items: T[], selectedIndex: number | unde
     return {items, start: 0};
   }
 
-  const selected = clampIndex(selectedIndex, items.length);
-  const half = Math.floor(normalizedMaxItems / 2);
-  const start = Math.min(Math.max(0, selected - half), Math.max(0, items.length - normalizedMaxItems));
+  const start = calculateSelectedWindowStart(items.length, selectedIndex, normalizedMaxItems);
 
   return {
     items: items.slice(start, start + normalizedMaxItems),
@@ -111,7 +119,7 @@ export function createSelectedWindowRows<T>(items: T[], selectedIndex: number | 
 }
 
 /**
- * 从尾部裁剪 layout，并同步收敛 cursor row；用于最终兜底和非交互 card surface。
+ * 保留 layout 最后几行，同步裁剪光标、候选和 footer 相对区域；屏幕绝对坐标不受影响。
  */
 export function constrainLayoutTail(layout: FooterLayout, maxLines: number | undefined): FooterLayout {
   if (!Number.isFinite(maxLines) || layout.lines.length <= Number(maxLines)) {
@@ -125,20 +133,32 @@ export function constrainLayoutTail(layout: FooterLayout, maxLines: number | und
     ...layout,
     lines: layout.lines.slice(start),
     cursorRow: clampCursorRow(layout.cursorRow - start, normalizedMaxLines),
-    ...(layout.hitRegions ? {
-      hitRegions: layout.hitRegions
+    ...(layout.clickCandidates ? {
+      clickCandidates: layout.clickCandidates
         .filter((region) => region.rowStart >= start && region.rowEnd < start + normalizedMaxLines)
         .map((region) => ({...region, rowStart: region.rowStart - start, rowEnd: region.rowEnd - start}))
     } : {}),
-    ...(layout.wheelRegions ? {
+    ...(layout.wheelCandidates ? {
       // 滚轮区域可跨多行；尾部裁剪后只保留与可见行的交集。
-      wheelRegions: layout.wheelRegions
+      wheelCandidates: layout.wheelCandidates
         .filter((region) => region.rowEnd >= start && region.rowStart < start + normalizedMaxLines)
         .map((region) => ({
           ...region,
           rowStart: Math.max(region.rowStart, start) - start,
           rowEnd: Math.min(region.rowEnd, start + normalizedMaxLines - 1) - start
         }))
+    } : {}),
+    ...(layout.regions ? {
+      regions: layout.regions.flatMap((region) => {
+        if (region.space !== 'footer') return [region];
+        if (region.rowEnd < start || region.rowStart >= start + normalizedMaxLines) return [];
+        if (region.kind === 'click' && (region.rowStart < start || region.rowEnd >= start + normalizedMaxLines)) return [];
+        return [{
+          ...region,
+          rowStart: Math.max(region.rowStart, start) - start,
+          rowEnd: Math.min(region.rowEnd, start + normalizedMaxLines - 1) - start
+        }];
+      })
     } : {})
   };
 }

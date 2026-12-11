@@ -17,6 +17,8 @@ function createHost(initialMemories = [], options = {}) {
   const calls = {created: [], updated: [], deleted: []};
   let memories = initialMemories.map((memory) => ({...memory}));
   let activeSession = null;
+  // 详情正文的滚动偏移由视图端口持有；这里用固定一屏 5 行的桩，只断言 handler 的委托与消费语义。
+  const view = {scroll: 0, resets: 0, renders: 0};
   const host = {
     memory: {
       list() {
@@ -73,10 +75,28 @@ function createHost(initialMemories = [], options = {}) {
       getActive() {
         return activeSession;
       }
+    },
+    view: {
+      scrollContentByPage(_surface, direction) {
+        const next = Math.max(0, view.scroll + direction * 5);
+        if (next === view.scroll) return false;
+        view.scroll = next;
+        return true;
+      },
+      resetContentScroll() {
+        view.resets += 1;
+        view.scroll = 0;
+        return true;
+      }
+    },
+    ui: {
+      render() {
+        view.renders += 1;
+      }
     }
   };
 
-  return {calls, host};
+  return {calls, host, view};
 }
 
 function press(handler, host, event) {
@@ -483,4 +503,76 @@ test('/memory edits a new catalog through separate form fields', () => {
   assert.deepEqual(input, {catalog: 'rendering', description: 'Terminal rules', content: 'Use real cursors', scope: 'project'});
   assert.equal(session.surface.mode, 'list');
   assert.equal(session.surface.section, 'catalog-list');
+});
+
+test('/memory projects previews, counts and edit state onto the surface', () => {
+  const handler = new MemoryCommandHandler();
+  const {host} = createHost([createMemory('m1', '第一条内容'), createMemory('m2', '第二条内容')]);
+  let session = openUserList(handler, host);
+
+  // 列表层：canonical 计数 + 焦点条目的完整内容；动作行没有预览。
+  assert.deepEqual(session.surface.itemCounts, {user: 2, global: 0, project: 0});
+  assert.equal(session.surface.preview.text, '第一条内容');
+  assert.equal(session.surface.preview.title, undefined);
+  assert.equal(session.surface.preview.scope, 'user');
+  assert.equal(session.surface.preview.status, 'enabled');
+  assert.equal(session.surface.editingId, undefined);
+
+  session = focusRow(handler, host, 'action:add-user');
+  assert.equal(session.surface.preview, undefined);
+
+  // 详情层用 detailContent，不再重复投 preview。
+  session = focusRow(handler, host, 'entry:m1');
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(session.surface.detailContent, '第一条内容');
+  assert.equal(session.surface.preview, undefined);
+
+  // 编辑既有内容时带上稳定 id，页面据此区分新增与编辑。
+  session = focusRow(handler, host, 'action:edit-user');
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(session.surface.mode, 'edit');
+  assert.equal(session.surface.editingId, 'm1');
+
+  session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
+  session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
+  session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
+  assert.equal(session.surface.section, 'types');
+
+  // 新建目录的第三个字段按段落编辑，前两个字段仍是单行。
+  session = focusRow(handler, host, 'type:project');
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(session.surface.mode, 'edit');
+  assert.equal(session.surface.editingId, undefined);
+  assert.deepEqual(session.surface.catalogForm.fields.map((field) => field.multiline), [false, false, true]);
+});
+
+test('/memory scrolls the detail body and resets it between entries', () => {
+  const handler = new MemoryCommandHandler();
+  const {host, view} = createHost([createMemory('m1', '内容'.repeat(40)), createMemory('m2', '另一段'.repeat(40))]);
+  let session = openUserList(handler, host);
+  session = focusRow(handler, host, 'entry:m1');
+
+  const resets = view.resets;
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(session.surface.section, 'user-detail');
+  // 进入正文详情前归零，避免沿用上一条记忆的阅读位置。
+  assert.equal(view.resets, resets + 1);
+  assert.equal(view.scroll, 0);
+
+  const focused = session.surface.selectedId;
+  session = press(handler, host, {type: INPUT_EVENTS.PAGE_DOWN});
+  assert.equal(view.scroll, 5);
+  assert.ok(view.renders > 0);
+
+  // 翻页只改阅读位置，不移动焦点；到边界后按键仍被消费。
+  session = press(handler, host, {type: INPUT_EVENTS.PAGE_UP});
+  session = press(handler, host, {type: INPUT_EVENTS.PAGE_UP});
+  assert.equal(view.scroll, 0);
+  assert.equal(session.surface.selectedId, focused);
+
+  session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
+  session = focusRow(handler, host, 'entry:m2');
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(view.scroll, 0);
 });

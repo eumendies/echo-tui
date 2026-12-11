@@ -19,6 +19,9 @@ type CopyCommandData = {
   selectedId: string; // 光标所在消息 id；多选状态由 selectedIds 独立表达。
 };
 
+// 列表分页步长：handler 不读终端尺寸，真实窗口高度由渲染层决定，与 /resume 同策略。
+const COPY_LIST_PAGE_STEP = 10;
+
 function createEmptyCopySurface(): InfoCommandSurface {
   return {
     kind: 'info',
@@ -65,17 +68,60 @@ function updateCopySession(data: CopyCommandData, host: CommandHost): void {
   host.session.update({data, surface: createCopySurface(data)});
 }
 
-function moveSelection(session: CommandSession<CopyCommandData>, direction: number, host: CommandHost): void {
+/** 移动当前消息；返回是否真的换了选中项，边界上只清理过期提示。 */
+function moveSelection(session: CommandSession<CopyCommandData>, direction: number, host: CommandHost): boolean {
   const data = session.data;
 
   if (!data) {
-    return;
+    return false;
   }
 
   const currentIndex = resolveSelectionIndex(data.messages, (message) => message.id, data.selectedId);
   const nextIndex = Math.min(Math.max(0, currentIndex + direction), data.messages.length - 1);
   const selectedId = data.messages[nextIndex]?.id ?? data.selectedId;
+
+  if (selectedId === data.selectedId) {
+    // 边界：不写 session、不清提示、不重置预览偏移。
+    return false;
+  }
+
+  // 预览展示的是当前消息：换一条就回到首行，与指针选择同一口径。
+  host.view.resetContentScroll(session.surface);
   updateCopySession({...data, notice: undefined, selectedId}, host);
+  return true;
+}
+
+/**
+ * 分页与首尾：内容焦点滚动原文，列表焦点移动当前消息。
+ * 预览按一屏或首尾滚动；列表按固定步长移动，边界与未变化路径不写 session。
+ */
+function handlePaging(session: CommandSession<CopyCommandData>, event: InputEvent, host: CommandHost): void {
+  const data = session.data;
+
+  if (!data || data.messages.length === 0) {
+    return;
+  }
+
+  if (host.view.focusedPane() === 'content') {
+    const changed = event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+      ? host.view.scrollContentByPage(session.surface, event.type === INPUT_EVENTS.PAGE_UP ? -1 : 1)
+      : host.view.scrollContentToEdge(session.surface, event.type === INPUT_EVENTS.MOVE_HOME ? 'start' : 'end');
+
+    if (changed) {
+      host.ui.render();
+    }
+    return;
+  }
+
+  const currentIndex = resolveSelectionIndex(data.messages, (message) => message.id, data.selectedId);
+  const lastIndex = data.messages.length - 1;
+  const target = event.type === INPUT_EVENTS.MOVE_HOME
+    ? 0
+    : event.type === INPUT_EVENTS.MOVE_END
+      ? lastIndex
+      : currentIndex + (event.type === INPUT_EVENTS.PAGE_UP ? -COPY_LIST_PAGE_STEP : COPY_LIST_PAGE_STEP);
+
+  moveSelection(session, Math.min(Math.max(0, target), lastIndex) - currentIndex, host);
 }
 
 function toggleCurrent(session: CommandSession<CopyCommandData>, host: CommandHost): void {
@@ -93,7 +139,7 @@ function toggleCurrent(session: CommandSession<CopyCommandData>, host: CommandHo
   updateCopySession({...data, notice: undefined, selectedIds}, host);
 }
 
-function selectCopyMessage(session: CommandSession<CopyCommandData>, id: string, activate: boolean, host: CommandHost): void {
+function selectCopyMessage(session: CommandSession<CopyCommandData>, id: string, host: CommandHost): void {
   const data = session.data;
   const message = data?.messages.find((candidate) => candidate.id === id);
 
@@ -101,33 +147,16 @@ function selectCopyMessage(session: CommandSession<CopyCommandData>, id: string,
     return;
   }
 
-  const selectedIds = activate
-    ? data.selectedIds.includes(message.id)
-      ? data.selectedIds.filter((id) => id !== message.id)
-      : [...data.selectedIds, message.id]
-    : data.selectedIds;
-  const nextData = {
-    ...data,
-    notice: undefined,
-    selectedId: message.id,
-    selectedIds
-  };
-
-  const focusChanged = host.view.focusPane('list');
-  const scrollChanged = host.view.resetContentScroll(session.surface);
-  const dataChanged = nextData.selectedId !== data.selectedId
-    || nextData.notice !== data.notice
-    || nextData.selectedIds !== data.selectedIds;
-
-  if (dataChanged) {
-    updateCopySession(nextData, host);
+  // 命中当前消息：执行与 Space 相同的勾选切换，保留预览阅读位置。
+  if (data.selectedId === message.id) {
+    toggleCurrent(session, host);
     return;
   }
 
-  // 悬停当前项只改视图态：不写 session，但仍要把焦点条和偏移的变化画出来。
-  if (focusChanged || scrollChanged) {
-    host.ui.render();
-  }
+  // 未选中：只切换当前消息与预览，不改勾选。
+  host.view.focusPane('list');
+  host.view.resetContentScroll(session.surface);
+  updateCopySession({...data, notice: undefined, selectedId: message.id}, host);
 }
 
 function formatCopyText(messages: CopyableMessageRecord[], selectedIds: string[]): string {
@@ -167,10 +196,8 @@ async function confirmCopy(session: CommandSession<CopyCommandData>, host: Comma
   }
 
   host.session.close();
-  host.transcript.append({
-    role: 'local_notice',
-    text: `已复制 ${selectedCount} 条消息到剪贴板。`
-  });
+  // 复制结果是「刚才那一下」的反馈：不进 transcript，避免污染会话与 resume 后的历史。
+  host.notice.notify({level: 'success', text: `已复制 ${selectedCount} 条消息`});
 }
 
 function findLastIndex<T>(items: T[], predicate: (item: T) => boolean): number {
@@ -241,6 +268,12 @@ export class CopyCommandHandler implements CommandHandler<CopyCommandData> {
       return;
     }
 
+    if (event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+      || event.type === INPUT_EVENTS.MOVE_HOME || event.type === INPUT_EVENTS.MOVE_END) {
+      handlePaging(session, event, host);
+      return;
+    }
+
     if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
       const direction = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
 
@@ -284,18 +317,33 @@ export class CopyCommandHandler implements CommandHandler<CopyCommandData> {
   }
 
   handlePointer(session: CommandSession<CopyCommandData>, target: FooterMouseTarget, activate: boolean, host: CommandHost): void {
-    if (target.kind === 'command_copy_message' && session.surface.kind === 'copy') {
-      selectCopyMessage(session, target.id, activate, host);
+    // hover 只做视觉（区域声明 highlight），这里只接收点击。
+    if (!activate || target.kind !== 'command_copy_message' || session.surface.kind !== 'copy') {
+      return;
     }
+
+    selectCopyMessage(session, target.id, host);
   }
 
-  /** 仅滚动当前消息的右侧预览，不改变消息选择或剪贴板状态。 */
-  handleWheel(session: CommandSession<CopyCommandData>, _pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
+  /**
+   * 左侧列表列逐项移动当前消息；右侧滚轮只滚动原文。
+   * 两者都不改变勾选，也不写剪贴板。
+   */
+  handleWheel(session: CommandSession<CopyCommandData>, pane: FooterWheelPane, direction: MouseWheelDirection, host: CommandHost): void {
     const data = session.data;
     if (session.surface.kind !== 'copy' || !data || data.messages.length === 0) {
       return;
     }
     const step = direction === 'up' ? -1 : 1;
+
+    if (pane === 'list') {
+      // 边界上不切焦点、不重置预览、不写 session。
+      if (moveSelection(session, step, host)) {
+        host.view.focusPane('list');
+      }
+      return;
+    }
+
     if (host.view.scrollContent(session.surface, step)) {
       host.view.focusPane('content');
       host.ui.render();

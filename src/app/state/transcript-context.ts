@@ -10,7 +10,7 @@ import {
 } from '../../persistence/transcript-journal';
 import {createCompactionNoticeRecord} from '../../agent/context/context-compaction';
 import {cloneChangeHistory, createUndoContinuation} from './change-history-context';
-import {createSessionTitle} from '../../persistence/transcript-store';
+import {DEFAULT_SESSION_TITLE, createSessionTitle} from '../../persistence/transcript-store';
 
 import type {ChangeCheckpoint, ChangeHistoryDelta} from '../../types/change-history';
 import type {
@@ -36,12 +36,13 @@ class TranscriptContext {
   getCurrentCwd: () => string;
   private records: TranscriptRecord[]; // 完整有效历史的连续驻留后缀；完整历史只在显式历史操作中按需回读。
   baseRecordIndex = 0;
-  private sessionTitle = '未命名对话';
+  private sessionTitle = DEFAULT_SESSION_TITLE;
   private sessionTitleSource: 'derived' | 'generated' = 'derived'; // 标题来源；generated 不随 records 变化重算。
   private sessionTitlePending = false; // 首次生成结果到达前对外仍报未命名，避免派生标题跳变。
   private firstUserRecordIndex: number | null = null; // 普通 Undo 按此完整位置判断缓存标题是否仍有效，无需回读旧原文。
   currentSession: TranscriptSessionJournalReference | null;
   currentSessionId: string | null;
+  private sessionGeneration = 0; // 仅用于本实例内识别逻辑会话切换，不随首次落盘变化。
   private sessionPreviewCache = new Map<string, TranscriptSessionPreview>();
   private readonly sessionPreviewCacheLimit = 5;
   changeHistory: ChangeCheckpoint[];
@@ -99,12 +100,17 @@ class TranscriptContext {
     return this.currentSessionId;
   }
 
+  /** 返回本实例的逻辑会话代次，供调用方判断两次读取之间是否切换过会话。 */
+  getSessionGeneration(): number {
+    return this.sessionGeneration;
+  }
+
   /**
    * 返回当前会话的展示标题；尚未持久化或只有派生值时返回内存缓存。
    */
   getSessionTitle(): string {
     if (this.sessionTitlePending) {
-      return '未命名对话';
+      return DEFAULT_SESSION_TITLE;
     }
 
     return this.sessionTitle;
@@ -203,7 +209,7 @@ class TranscriptContext {
   }
 
   /**
-   * 将当前稳定会话保存为自包含快照，并在新 journal 原子创建成功后切换持久化指针。
+   * 将当前稳定会话保存为自包含快照，并在新 journal 原子创建成功后切换持久化指针和逻辑会话代次。
    */
   forkSession(): TranscriptForkResult {
     if (!this.currentSession || this.getRecordCount() === 0) {
@@ -230,6 +236,7 @@ class TranscriptContext {
     // 分支会话直接继承内存中的标题与来源，避免为读取来源再查一次 index。
     this.sessionTitlePending = false;
     this.updateSessionIndex(nextSession, this.getRecordCount(), this.sessionTitle, this.sessionTitleSource);
+    this.sessionGeneration += 1;
 
     return {
       ok: true,
@@ -239,7 +246,7 @@ class TranscriptContext {
   }
 
   /**
-   * 从持久化历史恢复状态，只安装活跃后缀并返回是否成功，不额外复制会话作为返回值。
+   * 从持久化历史恢复状态，只安装活跃后缀并返回是否成功；仅在恢复不同会话后推进逻辑会话代次。
    */
   loadSession(sessionId: string): boolean {
     const loaded = this.transcriptStore.loadSession(this.getCurrentCwd(), sessionId);
@@ -248,6 +255,7 @@ class TranscriptContext {
       return false;
     }
 
+    const changesSession = loaded.reference.sessionId !== this.currentSessionId;
     const session = loaded.session;
     // index 是标题与来源的权威缓存；缺失或过期时才退回派生值。
     const summary = this.transcriptStore.listSessionSummaries(this.getCurrentCwd())
@@ -266,6 +274,9 @@ class TranscriptContext {
     this.compaction = session.compaction ? {...session.compaction} : null;
     this.todoState = cloneTodoState(session.todoState);
     this.clearPendingState();
+    if (changesSession) {
+      this.sessionGeneration += 1;
+    }
 
     return true;
   }
@@ -287,12 +298,12 @@ class TranscriptContext {
   }
 
   /**
-   * 清空当前 transcript records，并把当前持久化 session 指针和压缩状态解绑。
+   * 清空当前 transcript records，解绑持久化指针和压缩状态，并为新的空白逻辑会话推进代次。
    */
   clearRecords(): void {
     this.records.length = 0;
     this.baseRecordIndex = 0;
-    this.sessionTitle = '未命名对话';
+    this.sessionTitle = DEFAULT_SESSION_TITLE;
     this.sessionTitleSource = 'derived';
     this.sessionTitlePending = false;
     this.firstUserRecordIndex = null;
@@ -302,6 +313,7 @@ class TranscriptContext {
     this.compaction = null;
     this.todoState = createEmptyTodoState();
     this.clearPendingState();
+    this.sessionGeneration += 1;
   }
 
   /**
@@ -336,7 +348,7 @@ class TranscriptContext {
     const nextTitle = this.sessionTitleSource === 'generated'
       ? this.sessionTitle
       : nextFirstUserIndex === null
-        ? '未命名对话'
+        ? DEFAULT_SESSION_TITLE
         : needsHistory
           ? createSessionTitle(sourceRecords)
           : this.sessionTitle;

@@ -4,11 +4,11 @@
 TBD - created by archiving change expand-command-surface-pointer-interaction. Update Purpose after archive.
 ## Requirements
 ### Requirement: 明确支持的 command session 可接收语义 pointer target
-系统 SHALL 允许 active command handler 显式声明其支持 footer pointer 语义。仅当当前 command session 的 handler 声明该能力、当前 surface 具有该 handler 支持的可见命中区域，且全局 UI 鼠标交互满足既有启用条件时，command session SHALL 成为 active pointer consumer。command runtime SHALL 将结构化 target 和 hover 或 activate 阶段转发给当前 handler，并负责与键盘事件相同的 session 更新后重绘及异步完成后重绘；runtime SHALL NOT 解释模型选择、会话恢复、复制或 diff 选择等业务 action。
+系统 SHALL 允许 active command handler 显式声明其支持 footer pointer 语义。仅当当前 command session 的 handler 声明该能力、当前 surface 具有该 handler 支持的可见区域，且全局 UI 鼠标交互满足既有启用条件时，该 session 的身份 SHALL 被写入其 command 区域的归属处理器身份，并由常驻适配器把结构化 target 与 hover 或 activate 阶段转交给当前 active pointer consumer。command runtime SHALL 在 session 更新后重绘及异步完成后重绘；runtime SHALL NOT 解释模型选择、会话恢复、复制或 diff 选择等业务 action。
 
 #### Scenario: 支持 pointer 的 command session 成为唯一消费者
 - **WHEN** 当前 active command handler 声明 pointer 处理能力
-- **AND** 当前可见 surface 包含与该 command session identity 绑定的可见 hit region
+- **AND** 当前可见 surface 包含与该 command session identity 绑定的可见区域
 - **AND** `ui.mouseInteractionEnabled` 为 true 且终端满足既有 TTY 条件
 - **THEN** resolver SHALL 将该 command session 作为当前 pointer consumer
 - **THEN** renderer SHALL 只为该 consumer identity 输出可执行 region
@@ -43,7 +43,7 @@ TBD - created by archiving change expand-command-surface-pointer-interaction. Up
 - **THEN** 目标实体已不存在时，系统 SHALL 忽略该次命中
 
 ### Requirement: `/model` 与 `/mode` 的通用 select surface 支持 hover 与确认点击
-当前 command session 的 surface 为通用 `select`，且由 `/model` 或 `/mode` 提供有效可选项时，hover 命中可见 option SHALL 将该 option 设为当前选择并保留 surface；左键 activate 命中 option SHALL 执行与先选择该 option 后按 Enter 相同的既有确认语义。无效、不可见或 stale target SHALL NOT 修改 session 或底层模型、interaction mode 设置。`/effort` 的 scale surface SHALL 保持键盘专用，且不得因本需求生成可执行 hit region。
+当前 command session 的 surface 为通用 `select`，且由 `/model` 或 `/mode` 提供有效可选项时，hover 命中可见 option SHALL 将该 option 设为当前选择并保留 surface；左键 activate 命中 option SHALL 执行与先选择该 option 后按 Enter 相同的既有确认语义。无效、不可见或 stale target SHALL NOT 修改 session 或底层模型、interaction mode 设置。inline 后端的 `/effort` scale surface SHALL 保持键盘专用，不得生成可执行 hit region；fullscreen 后端的 `effort` surface SHALL 为轨道与档位标签发布命中区域，但这些命中 SHALL 只移动预览档位，不得直接应用、关闭或写入配置。
 
 #### Scenario: hover 选择模型或 mode option
 - **WHEN** 用户将鼠标移动到当前可见的 `/model` 或 `/mode` select option
@@ -55,48 +55,76 @@ TBD - created by archiving change expand-command-surface-pointer-interaction. Up
 - **THEN** 系统 SHALL 执行该命令既有的 Enter 确认语义
 - **THEN** 选择成功或失败后的 session 关闭、反馈、保存及状态更新 SHALL 保持原有 handler 语义
 
-#### Scenario: `/effort` 保持键盘专用
-- **WHEN** 当前 active command session 展示 `/effort` scale surface
+#### Scenario: inline `/effort` scale 保持键盘专用
+- **WHEN** inline 后端 active command session 展示 `/effort` scale surface
 - **THEN** 系统 SHALL NOT 为该 surface 输出可执行 pointer hit region 或启用仅属于它的鼠标报告
 - **THEN** 用户 SHALL 继续通过既有 Left、Right、Enter 与 Esc 键盘语义操作 effort
 
+#### Scenario: fullscreen effort 轨道点击只预览
+- **WHEN** fullscreen 后端 active command session 展示 `effort` surface 且用户 hover 或点击轨道/档位标签
+- **THEN** 系统 SHALL 把预览档位移动到命中项
+- **THEN** 系统 SHALL NOT 调用 `selectEffort`、关闭 session 或写入配置
+- **THEN** 只有 Enter SHALL 提交当前预览档位
+
 ### Requirement: `/resume` 支持会话 hover 与恢复点击
-`/resume` 的当前可见会话无论处于 list 还是 preview focus，hover SHALL 返回列表焦点、选中该会话、清除过期 notice，并仅在选择变化时按既有防抖规则请求其 preview；左键 activate 当前可见会话 SHALL 执行与先选中该会话后按 Enter 相同的恢复语义。删除确认、空列表和当前会话删除保护 SHALL NOT 产生会话恢复 hit region 或改变既有键盘安全语义。右侧预览滚轮 SHALL NOT 触发会话恢复。
+`/resume` 的当前可见会话行 SHALL 声明 hover 高亮语义：hover SHALL 只改变该行的视觉表现并请求一次重绘，SHALL NOT 改变列表焦点、选中会话、预览内容或滚动偏移，也 SHALL NOT 请求 preview。列表列滚轮 SHALL 返回列表焦点、选中相邻会话、清除过期 notice、重置预览偏移并按既有防抖规则请求 preview，SHALL NOT 恢复会话。
 
-#### Scenario: hover 会话更新 preview
-- **WHEN** `/resume` 显示列表且用户 hover 一个当前可见会话（包括从右侧滚动后的 preview focus 返回）
-- **THEN** 系统 SHALL 回到 list focus、选中该会话并按既有 preview controller 规则加载需要更新的 preview
-- **THEN** hover SHALL NOT 恢复会话、删除会话或关闭 command session；同一会话 SHALL NOT 因回到列表重复加载 preview
+左键点击 SHALL 分两级：点击未选中会话 SHALL 执行与列表滚轮相同的选中与预览刷新，SHALL NOT 恢复会话；点击当前已选中会话 SHALL 执行与先选中该会话后按 `Enter` 相同的恢复语义。删除确认、空列表和当前会话删除保护 SHALL NOT 产生会话恢复 hit region 或改变既有键盘安全语义。右侧预览滚轮 SHALL NOT 触发选中或恢复。
 
-#### Scenario: 点击会话恢复命中 session
-- **WHEN** `/resume` 显示列表且用户左键点击一个当前可见会话（包括 preview focus）
+#### Scenario: hover 只高亮
+- **WHEN** 用户 hover 一个当前可见会话（包括从右侧滚动后的 preview focus 返回）
+- **THEN** 系统 SHALL 只高亮该行并重绘
+- **THEN** hover SHALL NOT 回到 list focus、改变选中会话、恢复或删除会话，也 SHALL NOT 请求 preview
+
+#### Scenario: 首次点击只选中并请求预览
+- **WHEN** 用户左键点击一个当前未选中的可见会话
+- **THEN** 系统 SHALL 回到 list focus、选中该会话、清除过期 notice 并按既有防抖规则请求其 preview
+- **THEN** 系统 SHALL NOT 恢复会话或关闭 command session
+
+#### Scenario: 再次点击恢复命中 session
+- **WHEN** 用户左键点击当前已选中的可见会话（包括 preview focus）
 - **THEN** 系统 SHALL 关闭 `/resume` command session 并恢复该命中会话
 - **THEN** 系统 SHALL NOT 恢复窗口外、preview pane 或 stale frame 对应的会话
 
 ### Requirement: `/copy` 支持消息 hover 与选择切换点击
-`/copy` 的列表条目 hover SHALL 切换为 list focus、选中命中消息并重置 preview scroll；左键 activate 当前可见消息 SHALL 执行与先选中该消息后按 Space 相同的选择切换语义。鼠标操作 SHALL NOT 直接写入剪贴板、关闭 `/copy` surface 或触发 Enter 的复制操作。
+`/copy` 的列表条目 SHALL 声明 hover 高亮语义：hover SHALL 只改变该行的视觉表现并请求一次重绘，SHALL NOT 切换 list focus、改变当前消息、勾选集合或预览内容。列表列滚轮 SHALL 逐项移动当前消息、把焦点交给列表并重置 preview scroll，SHALL NOT 改变勾选集合。
 
-#### Scenario: hover 消息切换 list 焦点
-- **WHEN** `/copy` 显示双栏面板且用户 hover 当前可见左侧消息
-- **THEN** 系统 SHALL 将 focus 切换为 list、选中该消息并显示其 preview
-- **THEN** 系统 SHALL NOT 改变该消息的 selected 状态
+左键点击 SHALL 分两级：点击未选中消息 SHALL 选中该消息、把焦点交给列表并重置 preview scroll，SHALL NOT 改变勾选；点击当前已选中消息 SHALL 执行与 `Space` 相同的选择切换。鼠标操作 SHALL NOT 直接写入剪贴板、关闭 `/copy` surface 或触发 Enter 的复制操作。
 
-#### Scenario: 点击消息只切换选择
-- **WHEN** 用户左键点击 `/copy` 当前可见左侧消息
+#### Scenario: hover 只高亮
+- **WHEN** 用户 hover 当前可见左侧消息
+- **THEN** 系统 SHALL 只高亮该行并重绘
+- **THEN** 系统 SHALL NOT 改变 list focus、当前消息或该消息的 selected 状态
+
+#### Scenario: 首次点击只选中
+- **WHEN** 用户左键点击当前未选中的可见消息
+- **THEN** 系统 SHALL 选中该消息、把焦点交给列表并重置 preview scroll
+- **THEN** 系统 SHALL NOT 改变该消息的勾选状态
+
+#### Scenario: 再次点击只切换选择
+- **WHEN** 用户左键点击当前已选中的可见消息
 - **THEN** 系统 SHALL 切换该消息是否包含在 selectedIds
 - **THEN** 系统 SHALL 保持 `/copy` surface 打开，且 SHALL NOT 调用 clipboard 写入
 
 ### Requirement: `/diff` 支持文件 hover 与选择点击
-`/diff` 的当前可见左侧文件条目 hover 或左键 activate SHALL 将该文件设为 selectedIndex、切换为 list focus 并重置 detail scroll。点击文件 SHALL NOT 关闭 `/diff`，因为既有 Enter 语义是关闭面板而不是确认文件操作。左侧文件区域的滚轮 SHALL NOT 改变选择或详情；仅右侧可见 detail 主体的垂直滚轮 SHALL 滚动当前文件详情。右栏 SHALL NOT 因滚轮区域变成可点击的文件列表。
+`/diff` 的当前可见左侧文件条目 SHALL 声明 hover 高亮语义：hover SHALL 只改变该行的视觉表现并请求一次重绘，SHALL NOT 改变当前文件、list focus 或 detail scroll。列表列滚轮 SHALL 逐项移动当前文件、把焦点交给列表并从 detail 顶部展示其内容。
 
-#### Scenario: hover 或点击文件更新 detail
-- **WHEN** 用户 hover 或左键点击 `/diff` 当前可见左侧文件
+左键点击 SHALL 分两级：点击未选中文件 SHALL 把该文件设为 selectedIndex、切换为 list focus 并重置 detail scroll；点击当前已选中文件 SHALL 把焦点交给 detail 栏，SHALL NOT 改变当前文件或 detail scroll。点击文件 SHALL NOT 关闭 `/diff`，因为既有 Enter 语义是关闭面板而不是确认文件操作。仅右侧可见 detail 主体的垂直滚轮 SHALL 滚动当前文件详情。右栏 SHALL NOT 因滚轮区域变成可点击的文件列表。
+
+#### Scenario: hover 只高亮
+- **WHEN** 用户 hover `/diff` 当前可见左侧文件
+- **THEN** 系统 SHALL 只高亮该行并重绘
+- **THEN** 系统 SHALL NOT 改变 selectedIndex、detailScroll 或 command session 状态
+
+#### Scenario: 首次点击文件更新 detail
+- **WHEN** 用户左键点击当前未选中的可见左侧文件
 - **THEN** 系统 SHALL 选择该文件并从 detail 顶部展示其内容
 - **THEN** 系统 SHALL 保持 `/diff` command session 打开
 
-#### Scenario: 左栏滚轮和点击 detail 不改变文件选择
-- **WHEN** 用户在 `/diff` 左侧文件区滚动，或者在右侧 detail 内容左键点击
-- **THEN** 系统 SHALL NOT 改变 selectedIndex、detailScroll 或 command session 状态
+#### Scenario: 再次点击把焦点交给 detail
+- **WHEN** 用户左键点击当前已选中的可见左侧文件
+- **THEN** 系统 SHALL 把焦点交给 detail 栏
+- **THEN** 系统 SHALL 保持 selectedIndex 与 detailScroll 不变
 
 #### Scenario: 右栏滚轮仅移动 detail
 - **WHEN** 用户在 `/diff` 当前可见右侧 detail 主体滚动

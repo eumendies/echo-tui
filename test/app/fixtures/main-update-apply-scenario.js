@@ -1,39 +1,73 @@
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const root = process.cwd();
+const mode = process.argv[2] || 'inline';
+// fullscreen 需要双端 TTY；终端本身由下方 stub 接管，这里只影响有效模式判定。
+if (mode === 'fullscreen') {
+  Object.defineProperty(process.stdin, 'isTTY', {value: true, configurable: true});
+  Object.defineProperty(process.stdout, 'isTTY', {value: true, configurable: true});
+}
+
+// 终端交还与前台更新的先后顺序即这个序列。
+const events = [];
 let terminalCleanedUp = false;
 const terminalModule = require(path.join(root, 'dist/src/terminal/tty'));
 terminalModule.setupTerminal = () => ({
   cleanup() {
     terminalCleanedUp = true;
+    events.push('terminal-cleanup');
   },
   getSize() {
     return {columns: 80, rows: 24};
   },
   setMouseTracking() {},
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 });
 
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 const snapshots = [];
 let footerCleared = false;
+const renderers = [];
 function capture(options) {
   snapshots.push({
     surfaceKind: options.commandSurface?.kind || null,
     surfaceTitle: options.commandSurface?.title || null
   });
+  return createEmptyFooterFrame();
 }
-const renderer = {
-  syncMainTranscript() {},
-  clearFooter() {
-    footerCleared = true;
-  },
-  render: capture,
-  renderDestructive: capture,
-  renderInitial: capture,
-  renderRecords: capture
-};
-const rendererModule = require(path.join(root, 'dist/src/render/app-renderer'));
-rendererModule.createAppRenderer = () => renderer;
+function createRenderer(kind) {
+  return () => {
+    renderers.push(kind);
+    return {
+      syncMainTranscript() {},
+      clearFooter() {
+        footerCleared = true;
+      },
+      render: capture,
+      renderDestructive: capture,
+      renderInitial: capture,
+      renderRecords: capture,
+      scrollViewport() {
+        return null;
+      },
+      scrollViewportToBottom() {
+        return null;
+      },
+      selection: {
+        beginSelection() {},
+        updateSelection() { return null; },
+        endSelection() { return null; },
+        clearSelection() {},
+        hasSelection() { return false; }
+      }
+    };
+  };
+}
+require(path.join(root, 'dist/src/render/app-renderer')).createAppRenderer = createRenderer('inline');
+require(path.join(root, 'dist/src/render-fullscreen/app-renderer')).createFullscreenAppRenderer = createRenderer('fullscreen');
 
 const {createApp} = require(path.join(root, 'dist/src/app/main'));
 const {disabledObservation} = require(path.join(root, 'dist/src/observation/observation'));
@@ -53,6 +87,11 @@ process.exit = (code) => {
   exitCodes.push(code);
 };
 
+// 有效模式来自用户配置：启动后就固定，运行中不再读取。
+const configPath = path.join(os.homedir(), '.echo', 'config.json');
+fs.mkdirSync(path.dirname(configPath), {recursive: true});
+fs.writeFileSync(configPath, JSON.stringify({ui: {renderMode: mode}}));
+
 const app = createApp(
   () => new Promise(() => {}),
   {bootstrap: async () => {}, close: async () => {}, getDiagnostics: () => [], listTools: () => [], reload: async () => {}},
@@ -63,6 +102,7 @@ const app = createApp(
   {
     checkUpdate: async () => ({status: 'available', currentVersion: '1.2.5', latestVersion: '1.4.5'}),
     applyUpdate: async (latestVersion) => {
+      events.push('update-apply');
       appliedUpdates.push(latestVersion);
       return 0;
     }
@@ -108,6 +148,8 @@ async function waitFor(predicate, message) {
   originalStdoutWrite(JSON.stringify({
     appliedUpdates,
     autoUpdateOutput: stdoutWrites.join(''),
+    backend: renderers[0] || null,
+    events,
     exitCodes,
     footerCleared,
     resizeListenerAttachedAtStart,
@@ -117,7 +159,9 @@ async function waitFor(predicate, message) {
     stdinDataListenersBefore,
     stdinListenersAttachedAtStart,
     stdinPausedAfterUpdate,
-    terminalCleanedUp
+    terminalCleanedUp,
+    // 只统计纯换行分块：fullscreen 收尾不写宿主屏幕，inline 补一行。
+    trailingNewlineWrites: stdoutWrites.filter((chunk) => chunk === '\n').length
   }), () => originalExit(0));
 })().catch((error) => {
   process.stderr.write(error.stack || String(error));

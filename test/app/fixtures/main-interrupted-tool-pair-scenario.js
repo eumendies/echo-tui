@@ -11,7 +11,8 @@ terminalModule.setupTerminal = () => ({
     return {columns: 80, rows: 24};
   },
   setMouseTracking() {},
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 });
 
 // 只记录 renderRecords 的批次边界：一次调用里的 records 代表一个稳定投影批次。
@@ -20,21 +21,26 @@ let lastPendingKind = null;
 function capturePending(options) {
   lastPendingKind = options.pending?.kind || null;
 }
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 const renderer = {
   syncMainTranscript() {},
   clearFooter() {},
   render(options) {
     capturePending(options);
+    return createEmptyFooterFrame();
   },
   renderRecords(options) {
     capturePending(options);
     batches.push(options.records);
+    return createEmptyFooterFrame();
   },
   renderDestructive(options) {
     capturePending(options);
+    return createEmptyFooterFrame();
   },
   renderInitial(options) {
     capturePending(options);
+    return createEmptyFooterFrame();
   }
 };
 const rendererModule = require(path.join(root, 'dist/src/render/app-renderer'));

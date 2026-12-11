@@ -22,6 +22,14 @@ const EFFORT_DISPLAY_LABELS: Record<ReasoningEffort, string> = {
   xhigh: 'XHIGH',
   max: 'MAX'
 };
+const EFFORT_DESCRIPTIONS: Record<ReasoningEffort, string> = {
+  none: '不使用额外推理预算',
+  low: '偏向速度，适合简单任务',
+  medium: '兼顾响应速度和推理深度',
+  high: '投入更多推理，适合复杂任务',
+  xhigh: '更深入地分析多步问题',
+  max: '使用最高推理档位'
+};
 
 type EffortCommandInfo = HostEffortInfo;
 type EffortCommandInfoResult = HostEffortInfoResult;
@@ -84,7 +92,7 @@ export function createEffortScaleSurface(data: EffortCommandInfo): ScaleCommandS
   };
 }
 
-function createEffortErrorSurface(error: string | undefined): InfoCommandSurface {
+export function createEffortErrorSurface(error: string | undefined): InfoCommandSurface {
   return {
     kind: 'info',
     title: '/effort',
@@ -231,4 +239,9 @@ export class EffortCommandHandler implements CommandHandler<EffortCommandInfo> {
   }
 }
 
-export {createEffortQuerySurface, parseEffortArgument};
+export {
+  EFFORT_DESCRIPTIONS,
+  EFFORT_DISPLAY_LABELS,
+  createEffortQuerySurface,
+  parseEffortArgument
+};

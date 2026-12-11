@@ -71,7 +71,7 @@ function createSystemPromptDriver(options = {}) {
         readToolsDraft: () => ({disabledTools: []}),
         listToolCatalog: () => [],
         readSandboxDraft: () => ({mode: 'off', network: false, extraWritablePaths: []}),
-        saveSettings: () => ({ok: true}),
+        saveConfigDomains: () => ({ok: true}),
         saveDraft: () => ({ok: true}),
         saveToolsDraft: () => ({ok: true}),
         saveSandboxDraft: () => ({ok: true}),
@@ -353,14 +353,12 @@ test('tab exits from menu and read but is ignored while editing', async () => {
   await driver.send(INPUT_EVENTS.TAB);
   await driver.send(INPUT_EVENTS.TAB);
   await driver.send(INPUT_EVENTS.TAB);
-  await driver.send(INPUT_EVENTS.TAB);
   await driver.openSystemPromptView();
   await driver.moveTo('view');
   await driver.send(INPUT_EVENTS.SUBMIT);
   await driver.send(INPUT_EVENTS.TAB);
   assert.equal(driver.surface().activeTab, 'models');
 
-  await driver.send(INPUT_EVENTS.TAB);
   await driver.send(INPUT_EVENTS.TAB);
   await driver.send(INPUT_EVENTS.TAB);
   await driver.send(INPUT_EVENTS.TAB);

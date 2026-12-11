@@ -74,7 +74,7 @@ type BuiltInSystemPromptContext = {
   agentInstructions?: AgentInstruction[]; // 当前 cwd 适用且已按层级排序的项目指令。
   basePrompt?: string; // 用户 system prompt override；缺省使用内置主 prompt。
   cwd: string; // 进入每次 provider 请求的运行工作目录。
-  sandboxNote?: string; // bash 沙箱生效时的边界说明;缺省表示本次运行未包装沙箱。
+  sandboxNote?: string; // 配置档位下的 bash 沙箱基线说明;运行级收紧不改变它。
   skillCatalog?: SkillCatalogEntry[]; // 当前 revision 的有界 enabled skill目录。
   memoryPrompts?: string[]; // 当前请求动态解析的 user/agent memory sections。
   rolePrompt?: string; // 子 Agent等隔离运行追加的明确角色边界 section。
@@ -114,6 +114,8 @@ ${formatRuntimeEnvironmentPrompt(context)}`];
 
 /**
  * 渲染 runtime environment 段；面板的动态段摘要复用同一文案，避免两处各写一份。
+ * 这里的沙箱说明只描述配置档位（含执行模式豁免），不随运行级收紧变化，
+ * 因此 normal、plan 与 BTW 共享同一段前导；收紧后的真实边界另由 runtime context suffix 覆盖。
  */
 function formatRuntimeEnvironmentPrompt(context: {cwd: string; sandboxNote?: string}): string {
   return [
