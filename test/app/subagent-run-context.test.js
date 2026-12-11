@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 
 const {SubagentRunContext} = require('../../src/app/state/subagent-run-context');
-const {ToolApprovalContext} = require('../../src/app/state/tool-approval-context');
+const {ToolApprovalPrompt} = require('../../src/app/ui-controller/tool-approval-prompt');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 
 function createRecord(event, overrides = {}) {
@@ -171,7 +171,7 @@ test('SubagentRunContext accepts one cancelled terminal per parent-cancelled run
 });
 
 test('explorer permission reuses allow-all session grants without opening a surface', () => {
-  const context = new ToolApprovalContext(() => {});
+  const context = new ToolApprovalPrompt(() => {});
   context.allowAllForSession = true;
   const call = {
     callId: 'inner-bash',
@@ -185,12 +185,12 @@ test('explorer permission reuses allow-all session grants without opening a surf
   });
 
   assert.deepEqual(decision, {kind: 'allow_all_for_session'});
-  assert.equal(context.getSurface(), null);
+  assert.equal(context.getView(), null);
   assert.equal(context.allowAllForSession, true);
 });
 
 test('explorer permission can cache and reuse the same Bash command grant as primary approval', async () => {
-  const context = new ToolApprovalContext(() => {});
+  const context = new ToolApprovalPrompt(() => {});
   const call = {
     callId: 'inner-bash-feedback',
     toolName: 'run_bash_command',
@@ -200,9 +200,10 @@ test('explorer permission can cache and reuse the same Bash command grant as pri
     preview: 'node inspect.js',
     origin: {kind: 'subagent', agentName: 'explorer', runId: 'run-1'}
   });
-  const surface = context.getSurface();
+  const surface = context.getView();
 
-  assert.equal(surface.title, 'PERMISSION · EXPLORER');
+  assert.equal(surface.title, 'PERMISSION');
+  assert.equal(surface.source, 'EXPLORER');
   assert.deepEqual(surface.options.map((option) => option.label), [
     'Allow once',
     'Allow this command for this session',
@@ -212,7 +213,7 @@ test('explorer permission can cache and reuse the same Bash command grant as pri
   ]);
   context.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
   context.handleEvent({type: INPUT_EVENTS.SUBMIT});
-  assert.equal(context.hasActiveRequest(), false);
+  assert.equal(context.isActive(), false);
 
   assert.deepEqual(await decision, {
     kind: 'allow_command_for_session',
@@ -224,43 +225,45 @@ test('explorer permission can cache and reuse the same Bash command grant as pri
     toolName: 'run_bash_command',
     command: 'node inspect.js'
   });
-  assert.equal(context.getSurface(), null);
+  assert.equal(context.getView(), null);
 });
 
 test('custom and malformed subagent permission titles use safe directory identities', () => {
   const call = {callId: 'custom-approval', toolName: 'apply_patch', argumentsText: '{}'};
-  const custom = new ToolApprovalContext(() => {});
+  const custom = new ToolApprovalPrompt(() => {});
   custom.request(call, {origin: {kind: 'subagent', agentName: 'security-reviewer', runId: 'custom-run'}});
-  assert.equal(custom.getSurface().title, 'PERMISSION · security-reviewer');
+  assert.equal(custom.getView().title, 'PERMISSION');
+  assert.equal(custom.getView().source, 'security-reviewer');
 
-  const malformed = new ToolApprovalContext(() => {});
+  const malformed = new ToolApprovalPrompt(() => {});
   malformed.request(call, {origin: {kind: 'subagent', agentName: 'safe\u001b[31m\nINJECTED', runId: 'bad-run'}});
-  assert.equal(malformed.getSurface().title, 'PERMISSION · Subagent');
+  assert.equal(malformed.getView().title, 'PERMISSION');
+  assert.equal(malformed.getView().source, 'Subagent');
 });
 
 test('tool approval queues concurrent subagent requests and promotes them in FIFO order', async () => {
-  const context = new ToolApprovalContext(() => {});
+  const context = new ToolApprovalPrompt(() => {});
   const callA = {callId: 'bash-a', toolName: 'run_bash_command', argumentsText: JSON.stringify({command: 'node a.js'})};
   const callB = {callId: 'bash-b', toolName: 'run_bash_command', argumentsText: JSON.stringify({command: 'node b.js'})};
   const decisionA = context.request(callA, {preview: 'node a.js', origin: {kind: 'subagent', agentName: 'explorer', runId: 'run-1'}});
   const decisionB = context.request(callB, {preview: 'node b.js', origin: {kind: 'subagent', agentName: 'explorer', runId: 'run-2'}});
 
   // 第一个请求打开 surface，第二个排队等待而不抢占
-  assert.equal(context.getSurface().message, 'node a.js');
+  assert.equal(context.getView().message, 'node a.js');
   context.handleEvent({type: INPUT_EVENTS.SUBMIT});
   assert.deepEqual(await decisionA, {kind: 'allow_once'});
 
   // 第一个决议后第二个自动提升
-  assert.equal(context.hasActiveRequest(), true);
-  assert.equal(context.getSurface().message, 'node b.js');
+  assert.equal(context.isActive(), true);
+  assert.equal(context.getView().message, 'node b.js');
   context.handleEvent({type: INPUT_EVENTS.ESCAPE});
   assert.deepEqual(await decisionB, {kind: 'deny'});
-  assert.equal(context.hasActiveRequest(), false);
-  assert.equal(context.getSurface(), null);
+  assert.equal(context.isActive(), false);
+  assert.equal(context.getView(), null);
 });
 
 test('tool approval resolves all active and queued requests on cancellation', async () => {
-  const context = new ToolApprovalContext(() => {});
+  const context = new ToolApprovalPrompt(() => {});
   const decisionA = context.request({callId: 'a', toolName: 'apply_patch', argumentsText: '{}'}, {preview: 'patch a'});
   const decisionB = context.request({callId: 'b', toolName: 'apply_patch', argumentsText: '{}'}, {preview: 'patch b'});
 
@@ -268,12 +271,12 @@ test('tool approval resolves all active and queued requests on cancellation', as
 
   assert.deepEqual(await decisionA, {kind: 'deny', message: 'Tool execution was interrupted.'});
   assert.deepEqual(await decisionB, {kind: 'deny', message: 'Tool execution was interrupted.'});
-  assert.equal(context.hasActiveRequest(), false);
-  assert.equal(context.getSurface(), null);
+  assert.equal(context.isActive(), false);
+  assert.equal(context.getView(), null);
 
   // 无待处理请求时清算为无操作
   context.cancelAllPending();
-  assert.equal(context.hasActiveRequest(), false);
+  assert.equal(context.isActive(), false);
 });
 
 test('SubagentRunContext getActivity exposes per-run snapshots and clears on terminal', () => {

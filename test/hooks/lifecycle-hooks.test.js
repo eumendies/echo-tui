@@ -524,3 +524,25 @@ test('executeLifecycleHookSubprocess ignores output and isolates timeout', {skip
   assert.equal(timeoutResult.ok, false);
   assert.equal(timeoutResult.timedOut, true);
 });
+
+test('事件自带 cwd 时以它为准，覆盖派发器的进程级目录', async () => {
+  const calls = [];
+  const dispatcher = createLifecycleHookDispatcher({
+    config: {tool_call_start: [{command: 'true'}]},
+    cwd: () => '/tmp/startup-dir',
+    executor: (input) => {
+      calls.push(input);
+      return {ok: true};
+    }
+  });
+
+  // 多标签下同一个进程可能同时开着不同 cwd 的会话：事件必须带自己的目录快照。
+  dispatcher.emit('tool_call_start', {cwd: '/tmp/tab-a', toolName: 'bash'});
+  dispatcher.emit('tool_call_start', {toolName: 'bash'});
+  await dispatcher.flush();
+
+  assert.deepEqual(calls.map((call) => call.cwd), ['/tmp/tab-a', '/tmp/startup-dir']);
+  assert.deepEqual(calls.map((call) => call.payload.cwd), ['/tmp/tab-a', '/tmp/startup-dir']);
+  // cwd 不重复出现在 payload 的业务字段里。
+  assert.equal(calls[0].payload.toolName, 'bash');
+});

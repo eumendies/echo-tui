@@ -2,10 +2,11 @@ import {INPUT_EVENTS} from '../../input/event-types';
 
 import type {InputEvent} from '../../types/input';
 import type {
+  ResumeBrowserAction,
   ResumeCommandSurface,
-  ResumeCommandSurfacePreviewRecord,
-  ResumeCommandSurfaceSession
+  ResumeCommandSurfacePreviewRecord
 } from '../../types/command';
+import {resolveSelectionIndex, selectionIdAt} from '../../types/command';
 import type {TranscriptSessionSummary} from '../../types/transcript';
 
 // /resume 与 /reference 共用该纯状态控制器，业务 handler 只保留文案和确认动作。
@@ -20,24 +21,23 @@ type SessionBrowserPreviewState = {
 };
 
 type SessionBrowserData<TSession extends SessionBrowserSession = TranscriptSessionSummary> = {
-  focus: 'list' | 'preview'; // 决定上下方向键操作候选列表还是右侧预览。
   notice?: string; // 当前浏览器的临时用户提示，随下一次主动导航或业务动作清除。
-  previewScroll: number; // 右侧预览相对首条渲染行的滚动偏移，仅保证非负，上界由渲染层钳制。
-  selectedIndex: number; // 当前候选在完整 sessions 数组中的绝对索引。
+  selectedId: string; // 当前候选的会话 id；候选刷新后不复用位置。
   sessions: TSession[]; // 当前 cwd 下可供业务 handler 选择的会话摘要。
   previewState?: SessionBrowserPreviewState; // 当前选中项的异步预览状态。
 };
 
 type SessionBrowserSurfaceOptions<TSession extends SessionBrowserSession> = {
-  createSessionItem: (session: TSession) => ResumeCommandSurfaceSession; // 把业务会话摘要转换为左侧列表标签。
-  dismissHint: string; // 展示在双栏 surface 底部的业务按键提示。
+  action: ResumeBrowserAction; // 该浏览器的确认语义，决定底部提示中的 Enter 动作名。
+  createSessionItem: (session: TSession) => string; // 把业务会话摘要转换为左侧列表标签。
   emptyPreviewHint: string; // 当前会话没有可见记录时的预览占位文案。
   title: string; // 双栏 surface 顶部展示的业务标题。
 };
 
 type SessionBrowserNavigationResult<TSession extends SessionBrowserSession = TranscriptSessionSummary> = {
-  changed: boolean; // 指示本次导航是否实际改变了可见状态。
+  changed: boolean; // 指示本次导航是否改变了列表选中项或预览来源。
   data: SessionBrowserData<TSession>; // 经过边界归一化后的下一份浏览状态。
+  focusPane?: 'list' | 'content'; // 本次导航要求切换的焦点区域；省略表示保持。
   handled: boolean; // 指示输入事件是否属于共享浏览器负责的导航事件。
 };
 
@@ -64,23 +64,37 @@ function formatSessionUpdatedAt(updatedAt: string): string {
 }
 
 /**
+ * 会话分组标签：只按本地自然日切「今天 / 昨天 / 更早」，用于页面左栏的分组标题。
+ * 渲染层不解析时间，分组语义完全由 command 层决定。
+ */
+function formatSessionGroup(updatedAt: string, now: Date): string {
+  const date = new Date(updatedAt);
+
+  if (Number.isNaN(date.getTime())) {
+    return '更早';
+  }
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const timestamp = date.getTime();
+
+  if (timestamp >= startOfToday) {
+    return '今天';
+  }
+
+  return timestamp >= startOfToday - 24 * 60 * 60 * 1000 ? '昨天' : '更早';
+}
+
+/**
  * 归一化会话浏览状态，统一选中项和预览滚动下界；可见窗口与预览上界由渲染层投影。
  */
 function normalizeSessionBrowserData<TSession extends SessionBrowserSession>(data: Partial<SessionBrowserData<TSession>> | null | undefined): SessionBrowserData<TSession> {
   const source = data || {};
   const sessions = Array.isArray(source.sessions) ? source.sessions : [];
-  const maxIndex = Math.max(0, sessions.length - 1);
-  const selectedIndex = sessions.length > 0
-    ? Math.min(Math.max(0, Number.isInteger(source.selectedIndex) ? Number(source.selectedIndex) : 0), maxIndex)
-    : 0;
-  const focus = source.focus === 'preview' ? 'preview' : 'list';
-  const previewScroll = Math.max(0, Number.isInteger(source.previewScroll) ? Number(source.previewScroll) : 0);
-
+  // 选中标识缺失或实体已消失时回落到首个候选，作为删除或重新列举后的稳定边界值。
+  const selectedIndex = resolveSelectionIndex(sessions, sessionIdOf, source.selectedId);
   return {
-    focus,
     ...(typeof source.notice === 'string' && source.notice.trim() !== '' ? {notice: source.notice} : {}),
-    previewScroll,
-    selectedIndex,
+    selectedId: sessions.length > 0 ? sessionIdOf(sessions[selectedIndex]) : '',
     sessions,
     ...(source.previewState ? {previewState: source.previewState} : {})
   };
@@ -92,30 +106,40 @@ function normalizeSessionBrowserData<TSession extends SessionBrowserSession>(dat
  */
 function createSessionBrowserSurface<TSession extends SessionBrowserSession>(data: SessionBrowserData<TSession>, options: SessionBrowserSurfaceOptions<TSession>): ResumeCommandSurface {
   const normalized = normalizeSessionBrowserData(data);
+  // 一次构建只取一次「现在」，避免跨零点时同一份 surface 里出现两种分组基准。
+  const now = new Date();
 
-  const selectedSession = normalized.sessions[normalized.selectedIndex];
+  const selectedIndex = resolveSelectionIndex(normalized.sessions, sessionIdOf, normalized.selectedId);
+  const selectedSession = normalized.sessions[selectedIndex];
   const asyncPreview = normalized.previewState?.sessionId === selectedSession?.sessionId
     ? normalized.previewState
     : undefined;
 
   return {
     kind: 'resume',
-    focus: normalized.focus,
+    action: options.action,
     title: options.title,
-    sessions: normalized.sessions.map(options.createSessionItem),
+    sessions: normalized.sessions.map((session) => ({
+      id: sessionIdOf(session),
+      label: options.createSessionItem(session),
+      group: formatSessionGroup(session.updatedAt, now)
+    })),
     // 左栏只保留会话标题；选中项的更新时间与消息数移到右栏标题，避免挤占标题宽度。
     ...(selectedSession
       ? {selectedMeta: `${formatSessionUpdatedAt(selectedSession.updatedAt)} · ${selectedSession.messageCount} 条`}
       : {}),
-    selectedIndex: normalized.selectedIndex,
-    previewScroll: normalized.previewScroll,
+    selectedId: normalized.selectedId,
     previewStatus: asyncPreview?.status || 'ready',
     previewRecords: asyncPreview?.records || [],
     ...(asyncPreview?.error ? {previewError: asyncPreview.error} : {}),
     ...(normalized.notice ? {notice: normalized.notice} : {}),
-    emptyPreviewHint: options.emptyPreviewHint,
-    dismissHint: options.dismissHint
+    emptyPreviewHint: options.emptyPreviewHint
   };
+}
+
+/** 双栏会话浏览器统一以 sessionId 作为领域选中标识。 */
+function sessionIdOf(session: SessionBrowserSession): string {
+  return session.sessionId;
 }
 
 /**
@@ -127,41 +151,45 @@ function navigateSessionBrowser<TSession extends SessionBrowserSession>(data: Se
 
   if (event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN) {
     const direction = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
-    next = current.focus === 'preview'
-      ? normalizeSessionBrowserData({...current, previewScroll: current.previewScroll + direction})
-      : normalizeSessionBrowserData({...current, selectedIndex: current.selectedIndex + direction, previewScroll: 0});
-  } else if (event.type === INPUT_EVENTS.MOVE_RIGHT || event.type === INPUT_EVENTS.TAB) {
-    next = normalizeSessionBrowserData({...current, focus: 'preview'});
-  } else if (event.type === INPUT_EVENTS.MOVE_LEFT) {
-    next = normalizeSessionBrowserData({...current, focus: 'list'});
-  } else {
-    return {changed: false, data: current, handled: false};
-  }
+    const currentIndex = resolveSelectionIndex(current.sessions, sessionIdOf, current.selectedId);
+    next = normalizeSessionBrowserData({
+      ...current,
+      selectedId: selectionIdAt(current.sessions, sessionIdOf, currentIndex + direction) ?? current.selectedId
+    });
 
-  if (next.selectedIndex !== current.selectedIndex) {
-    const selected = next.sessions[next.selectedIndex];
+    if (next.selectedId === current.selectedId) {
+      // 列表已到边界：事件仍属浏览器导航，但不产生可见变化。
+      return {changed: false, data: current, handled: true};
+    }
+
+    const selected = next.sessions[resolveSelectionIndex(next.sessions, sessionIdOf, next.selectedId)];
     next = normalizeSessionBrowserData({
       ...next,
-      previewScroll: 0,
       previewState: createLoadingSessionPreviewState(selected?.sessionId)
     });
+
+    return {changed: true, data: next, handled: true};
   }
 
-  return {
-    changed: next.focus !== current.focus
-      || next.previewScroll !== current.previewScroll
-      || next.selectedIndex !== current.selectedIndex,
-    data: next,
-    handled: true
-  };
+  if (event.type === INPUT_EVENTS.MOVE_RIGHT || event.type === INPUT_EVENTS.TAB) {
+    return {changed: false, data: current, focusPane: 'content', handled: true};
+  }
+
+  if (event.type === INPUT_EVENTS.MOVE_LEFT) {
+    return {changed: false, data: current, focusPane: 'list', handled: true};
+  }
+
+  return {changed: false, data: current, handled: false};
 }
 
 export {
   createLoadingSessionPreviewState,
   createSessionBrowserSurface,
   formatSessionUpdatedAt,
+  formatSessionGroup,
   navigateSessionBrowser,
-  normalizeSessionBrowserData
+  normalizeSessionBrowserData,
+  sessionIdOf
 };
 
 export type {SessionBrowserData, SessionBrowserPreviewState, SessionBrowserSession};

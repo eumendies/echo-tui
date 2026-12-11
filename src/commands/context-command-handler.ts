@@ -9,8 +9,7 @@ function createContextUnavailableSurface(): InfoCommandSurface {
     title: '/context',
     lines: [
       '请先完成一次模型请求；/context不使用本地实时估算。'
-    ],
-    dismissHint: 'Esc 关闭'
+    ]
   };
 }
 
@@ -24,8 +23,7 @@ function createContextUsageSurface(host: CommandHost): ContextUsageCommandSurfac
   return {
     kind: 'context',
     title: 'Context',
-    usage,
-    dismissHint: '上下文占用详情 · 按任意键关闭'
+    usage
   };
 }
 

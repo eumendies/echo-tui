@@ -171,7 +171,7 @@ Built-in 范围 SHALL 保持 `explorer` 与 `worker` 的名称、description、p
 - **THEN** 创建表单 SHALL 保留用户草稿
 
 ### Requirement: Agent 列表与选中项摘要使用响应式信息层级
-`/agents` 的列表模式 SHALL 从同一 command surface 投影 Agent 列表、当前选中项摘要和范围统计。宽终端 SHALL 使用列表与摘要左右分栏；窄终端 SHALL 使用列表在上、摘要在下的堆叠布局。两种布局 SHALL 使用相同的 rows、selectedIndex 和摘要数据，并 SHALL 在终端 resize 后保持当前焦点、草稿和命令层级。所有布局 SHALL 遵守 footer 的 `maxLines` 与安全渲染宽度，不得写入终端最后一列或切换 alternate screen。
+`/agents` 的列表模式 SHALL 从同一 command surface 投影 Agent 条目集合、当前选中项摘要和范围统计。摘要 MAY 额外携带当前选中定义的有界正文预览：长度上限 SHALL 由 command 层限制，被截断时 SHALL 标注未预览的字符数；内置 prompt 由代码拥有时 SHALL NOT 虚构该字段，无正文时 SHALL 省略。宽终端 SHALL 使用列表与摘要左右分栏；窄终端 SHALL 使用列表在上、摘要在下的堆叠布局。inline 后端 SHALL 在 footer 面板内呈现这两种布局；fullscreen 后端 SHALL 以整屏页面呈现同一份分栏与堆叠投影，SHALL NOT 改变条目集合、领域选中标识或摘要数据。两种布局 SHALL 使用相同的条目集合、领域选中标识和摘要数据，并 SHALL 在终端 resize 后保持当前焦点、草稿和命令层级。inline 布局 SHALL 遵守 footer 的可用行数与安全渲染宽度，不得写入终端最后一列或切换 alternate screen；fullscreen 整屏页面 SHALL 遵守终端行数与安全渲染宽度，屏幕模式仍由渲染后端统一管理，SHALL NOT 由 surface 渲染层切换。
 
 #### Scenario: 宽终端显示主从分栏
 - **WHEN** `/agents` 列表运行在满足宽屏断点的终端中
@@ -182,19 +182,34 @@ Built-in 范围 SHALL 保持 `explorer` 与 `worker` 的名称、description、p
 #### Scenario: 窄终端显示上下布局
 - **WHEN** `/agents` 列表运行在低于宽屏断点的终端中
 - **THEN** 系统 SHALL 在 Agent 窗口下方显示带有明确分隔标题的当前选中项摘要
-- **THEN** 列表行 SHALL NOT 重新拼接 model、effort、工具、Skills、MCP 与 description 的完整长串
-- **THEN** 当前选中行和至少包含名称、状态的核心摘要 SHALL 保持可见
+- **THEN** 列表项 SHALL NOT 重新拼接 model、effort、工具、Skills、MCP 与 description 的完整长串
+- **THEN** 当前选中项和至少包含名称、状态的核心摘要 SHALL 保持可见
 
 #### Scenario: resize 保持选择
 - **WHEN** 用户选中一个 Agent 后把终端从宽屏调整为窄屏或从窄屏调整为宽屏
 - **THEN** renderer SHALL 切换分栏或堆叠投影
-- **THEN** command session 的 activeTab、selectedIndex、编辑草稿和当前层级 SHALL 保持不变
+- **THEN** command session 的 activeTab、领域选中标识、编辑草稿和当前层级 SHALL 保持不变
 
 #### Scenario: 高度不足时优先保留焦点
 - **WHEN** footer 可用行数不足以同时展示完整列表窗口和全部摘要文本
-- **THEN** surface SHALL 保留当前选中行与核心摘要
-- **THEN** description、路径或附加诊断 SHALL 被安全裁剪或使用更多提示，而不是突破 `maxLines`
+- **THEN** surface SHALL 保留当前选中项与核心摘要
+- **THEN** description、路径或附加诊断 SHALL 被安全裁剪或使用更多提示，而不是突破可用高度
 - **THEN** 用户 SHALL 仍可按 Enter 进入既有详情层级查看可用完整信息
+
+#### Scenario: Agent 集合刷新后焦点不错位
+- **WHEN** 用户新建、删除 Agent 或修改其启停状态后列表被重新扫描
+- **THEN** 焦点 SHALL 继续指向同一 Agent，或在该 Agent 消失时回落到已定义边界
+- **THEN** 系统 SHALL NOT 因条目位置变化把焦点移到相邻 Agent
+
+#### Scenario: fullscreen 整屏页面复用同一份投影
+- **WHEN** fullscreen 后端以整屏页面呈现 `/agents` 列表
+- **THEN** 页面 SHALL 使用与 inline 面板相同的条目集合、选中标识与摘要数据
+- **THEN** 页面 SHALL 只改变呈现方式与可用高度，SHALL NOT 改变分栏与堆叠的判定语义
+
+#### Scenario: 摘要携带定义正文
+- **WHEN** 选中的是带合法 Markdown 正文的自定义 Agent
+- **THEN** surface SHALL 在摘要中提供该正文的有界预览供渲染层决定是否折行
+- **THEN** inline 面板 SHALL 保持既有单行摘要输出，不因该字段变化
 
 ### Requirement: Agent 状态与范围统计具有一致的可见语义
 `/agents` SHALL 为生效、被覆盖、无效、保留和未配置等状态提供稳定的短文本标签，并 MAY 使用符号和主题颜色作为冗余提示，但 SHALL NOT 仅依赖颜色表达状态。启用/停用 SHALL 作为独立于定义有效性和覆盖状态的维度展示，不得用 `active` 代替启用。列表 SHALL 显示当前范围的有界统计摘要，区分启用且有效的候选、停用与异常数量，不将正常停用计为异常；候选数量 SHALL NOT 被称为当前可调用数量，主工具配置关闭 `run_subagent` 时 SHALL 额外提示“委派工具已关闭”。全局 settings 来源异常时，所有范围、详情和编辑表单 SHALL 将全局启停结果显示为不可用，不报告已启用或已停用的有效数量，改为展示异常说明与诊断数量；未知状态 SHALL 显示经过终端控制字符清理的原始状态文本，而不得被误报为已知状态。诊断行、Agent 行和动作行 SHALL 保持可辨识的视觉角色。
@@ -293,4 +308,37 @@ Enter、Space 或左右键 SHALL 只改详情草稿，同层保存 SHALL 仅写�
 #### Scenario: 布局和焦点保持
 - **WHEN** 用户在宽窄屏或高度受限详情操作全局开关或 resize
 - **THEN** 焦点、草稿及同层保存/取消 SHALL 可访问，遵守行宽预算且不切换 alternate screen
+
+### Requirement: 表单草稿在落盘前做字段级校验
+`/agents` 自定义 Agent 表单 SHALL 在调用受控写入端口前校验草稿的可保存性。校验失败时 SHALL 停留在当前表单层级、保留草稿与焦点、SHALL NOT 写入任何文件，并以可定位到字段的提示说明原因；SHALL NOT 把必填项缺失、名称不合法、工具超出能力上限这类可字段级定位的问题交给存储层折成通用 manifest 错误。校验 SHALL 至少覆盖创建时的名称与内置保留名、`description` 必填与长度上限、`instructions` 必填与体积上限，以及 `tools` 是否落在当前 `capability` 上限内。校验上限 SHALL 复用 manifest 与名称模块导出的常量，SHALL NOT 在界面层另行维护一份数值。进入二次确认前 SHALL 先通过同一份校验，因此无效草稿 SHALL NOT 打开确认页。存储层对文件级问题（外部修改、路径不安全、字段解析失败）的兜底诊断 SHALL 保持不变。
+
+#### Scenario: 缺少必填 instructions
+- **WHEN** 用户在新建表单中保留 `instructions` 为空并按保存
+- **THEN** 系统 SHALL 停留在表单并显示指出 `instructions` 必填的提示
+- **THEN** 系统 SHALL NOT 打开确认页、SHALL NOT 调用写入端口
+- **THEN** 已填写的内容 SHALL 保留
+
+#### Scenario: 缺少 description
+- **WHEN** 用户只填写名称与 instructions 后保存
+- **THEN** 系统 SHALL 提示 `description` 必填
+- **THEN** 系统 SHALL NOT 写入文件
+
+#### Scenario: 名称不合法或撞保留名
+- **WHEN** 新建时名称不满足稳定名称规则，或使用了内置名称（`explorer`、`worker`）
+- **THEN** 系统 SHALL 在保存前提示名称问题与可用的命名规则
+- **THEN** 系统 SHALL NOT 因该问题调用写入端口
+
+#### Scenario: 工具超出当前能力上限
+- **WHEN** 草稿中的工具不在当前 `capability` 允许的集合内
+- **THEN** 系统 SHALL 指出冲突的工具名并提示先在 Tools 取消勾选
+- **THEN** 系统 SHALL NOT 以英文解析码作为唯一提示
+
+#### Scenario: 校验通过后照常写入
+- **WHEN** 用户补齐全部必填项后保存
+- **THEN** 创建流程 SHALL 进入默认取消的二次确认
+- **THEN** 确认后 SHALL 只在文件级校验也通过时写入
+
+#### Scenario: 文件级错误仍由存储层报告
+- **WHEN** 草稿通过字段级校验但磁盘内容已被外部修改
+- **THEN** 系统 SHALL 继续使用存储层的冲突结果与既有提示
 

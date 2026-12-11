@@ -230,16 +230,17 @@ function createHookObservation(hooks: LifecycleHookDispatcher): Observation {
   return {
     ...disabledObservation,
     assistantTurnStarted({scope}) {
-      hooks.emit('assistant_turn_start', {interactionMode: scope.interactionMode, status: 'started'});
+      hooks.emit('assistant_turn_start', {cwd: scope.cwd, interactionMode: scope.interactionMode, status: 'started'});
     },
     assistantTurnCompleted({scope}) {
-      hooks.emit('assistant_turn_end', {interactionMode: scope.interactionMode, status: 'completed'});
+      hooks.emit('assistant_turn_end', {cwd: scope.cwd, interactionMode: scope.interactionMode, status: 'completed'});
     },
     assistantTurnCancelled({scope}) {
-      hooks.emit('assistant_turn_cancelled', {interactionMode: scope.interactionMode, status: 'cancelled'});
+      hooks.emit('assistant_turn_cancelled', {cwd: scope.cwd, interactionMode: scope.interactionMode, status: 'cancelled'});
     },
     assistantTurnFailed({scope, error}) {
       hooks.emit('assistant_turn_error', {
+        cwd: scope.cwd,
         interactionMode: scope.interactionMode,
         status: 'error',
         errorName: error instanceof Error ? error.name : undefined,
@@ -249,6 +250,7 @@ function createHookObservation(hooks: LifecycleHookDispatcher): Observation {
     manualApprovalRequested({scope, call, request}) {
       emitToolApprovalRequestHook(hooks, {
         ...createManualApprovalHookScope(request),
+        cwd: scope.cwd,
         interactionMode: scope.interactionMode,
         toolCall: call,
         approval: request
@@ -257,6 +259,7 @@ function createHookObservation(hooks: LifecycleHookDispatcher): Observation {
     manualApprovalCompleted({scope, call, decision, request}) {
       emitToolApprovalResponseHook(hooks, {
         ...createManualApprovalHookScope(request),
+        cwd: scope.cwd,
         interactionMode: scope.interactionMode,
         toolCall: call,
         decision
@@ -318,9 +321,10 @@ function createDebugScopePayload(scope: AgentRunScope): Record<string, unknown> 
   };
 }
 
-function createHookLoopScope(scope: AgentRunScope): {agentName?: string; conversationKind: AgentRunScope['conversationKind']; interactionMode: AgentRunScope['interactionMode']} {
+function createHookLoopScope(scope: AgentRunScope): {agentName?: string; conversationKind: AgentRunScope['conversationKind']; cwd: string; interactionMode: AgentRunScope['interactionMode']} {
   return {
     conversationKind: scope.conversationKind,
+    cwd: scope.cwd,
     interactionMode: scope.interactionMode,
     ...(scope.subagent ? {agentName: scope.subagent.agentName} : {})
   };

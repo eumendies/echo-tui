@@ -1,18 +1,18 @@
 ## Purpose
-定义 `/config` 配置中心的外部行为，包括五 Tab 导航、常规设置读写、slash suggestion 可见窗口、reasoning summary 显隐、状态栏显示项和设置刷新语义。
+定义 `/config` 配置中心的外部行为，包括四 Tab 导航、常规设置读写、沙箱分组、slash suggestion 可见窗口、reasoning summary 显隐、状态栏显示项和设置刷新语义。
 ## Requirements
 ### Requirement: Tab 配置中心
-系统 SHALL 将纯 `/config` 命令投影为带“常规”“模型与 Provider”“工具”“沙箱”“外观”五个 Tab 的配置中心。配置中心 SHALL 使用现有 command runtime 和 footer command surface，不得写入 transcript、启动 agent loop、进入 tool approval flow 或切换 terminal alternate screen。纯 `/config` SHALL 默认打开“常规”Tab。
+系统 SHALL 将纯 `/config` 命令投影为带“常规”“模型与 Provider”“工具”“外观”四个 Tab 的配置中心。fullscreen 后端 SHALL 以整屏页面呈现配置中心，inline 后端 SHALL 继续使用 footer command surface；沙箱设置 SHALL 作为“常规”Tab 内的沙箱子面板，不占用独立 Tab。配置中心 SHALL 使用现有 command runtime，不得写入 transcript、启动 agent loop 或进入 tool approval flow；alternate screen 的生命周期 SHALL 由渲染后端统一管理，配置 surface 自身 SHALL NOT 切换。纯 `/config` SHALL 默认打开“常规”Tab。
 
 #### Scenario: 打开配置中心
 - **WHEN** 用户在主 UI composer 中提交纯 `/config`
 - **THEN** 系统 SHALL 清空 composer 并打开 active command session
-- **THEN** 配置中心 SHALL 显示五个 Tab 并激活“常规”
+- **THEN** 配置中心 SHALL 显示四个 Tab 并激活“常规”
 - **THEN** 系统 SHALL NOT 追加 transcript record 或启动 agent loop
 
 #### Scenario: 循环切换 Tab
 - **WHEN** 配置中心处于活跃状态且用户按 Tab
-- **THEN** 系统 SHALL 在五个 Tab 间单向循环切换
+- **THEN** 系统 SHALL 在四个 Tab 间单向循环切换
 - **THEN** Tab strip SHALL 在常规页面和模型的 provider、header、model 子页面中保持可见
 
 #### Scenario: 切换 Tab 保留现场
@@ -26,9 +26,9 @@
 - **THEN** 系统 SHALL 允许用户查看和选择主题
 - **THEN** `config.json` 错误 SHALL NOT 阻断外观 Tab
 
-#### Scenario: 沙箱 Tab 读取错误隔离
+#### Scenario: 沙箱子面板读取错误隔离
 - **WHEN** `~/.echo/config.json` 无法用于沙箱草稿读取
-- **THEN** 沙箱 Tab SHALL 以错误态展示且不影响其他 Tab
+- **THEN** 常规 Tab 内的沙箱子面板 SHALL 以错误态展示且不影响其他 Tab
 - **THEN** 用户 SHALL 仍能切换到其他 Tab 继续操作
 
 #### Scenario: 工具 Tab 与常规设置分工
@@ -42,16 +42,16 @@
 - **THEN** 工具 Tab SHALL 显示错误，且用户 SHALL 能继续切换并使用其他可读 Tab
 
 ### Requirement: 常规设置草稿与持久化
-“常规”Tab SHALL 管理自动压缩阈值、技能列表上下文占比上限、slash suggestion 最大同时可见条目数、reasoning summary 显示开关、状态栏显示项（6 个 status line segment 开关）和启动更新检查开关。系统 SHALL 使用默认值 0.8、0.02、8、true（reasoning summary）、6 项全部显示（状态栏显示项）和 true（启动更新检查）；压缩阈值有效范围 SHALL 为 0.5 至 0.95，技能列表上下文占比上限有效范围 SHALL 为 0.01 至 0.10，slash suggestion 上限有效范围 SHALL 为 1 至 20。运行时读取缺失、类型错误、非有限或越界字段时 SHALL 回退对应默认值；状态栏显示项的每个 segment 字段 SHALL 独立回退为 `true`。
+“常规”Tab SHALL 管理自动压缩阈值、技能列表上下文占比上限、slash suggestion 最大同时可见条目数、reasoning summary 显示开关、状态栏显示项（6 个 status line segment 开关）、渲染模式和启动更新检查开关。系统 SHALL 使用默认值 0.8、0.02、8、true（reasoning summary）、6 项全部显示（状态栏显示项）、`inline`（渲染模式）和 true（启动更新检查）；压缩阈值有效范围 SHALL 为 0.5 至 0.95，技能列表上下文占比上限有效范围 SHALL 为 0.01 至 0.10，slash suggestion 上限有效范围 SHALL 为 1 至 20。运行时读取缺失、类型错误、非有限或越界字段时 SHALL 回退对应默认值；状态栏显示项的每个 segment 字段 SHALL 独立回退为 `true`。
 
 #### Scenario: 读取有效常规设置
-- **WHEN** `~/.echo/config.json` 包含有效的 `compaction.thresholdRatio`、`skills.catalogContextRatio`、`ui.slashSuggestionMaxVisible`、`ui.showReasoningSummary`、`ui.statusLine` 和 `updates.checkOnStartup`
-- **THEN** “常规”Tab SHALL 以百分比、百分比、条目数、开关状态、状态栏显示项摘要和开关状态展示这些值
+- **WHEN** `~/.echo/config.json` 包含有效的 `compaction.thresholdRatio`、`skills.catalogContextRatio`、`ui.slashSuggestionMaxVisible`、`ui.showReasoningSummary`、`ui.statusLine`、`ui.renderMode` 和 `updates.checkOnStartup`
+- **THEN** “常规”Tab SHALL 以百分比、百分比、条目数、开关状态、状态栏显示项摘要、渲染模式标签和开关状态展示这些值
 - **THEN** TUI 与 headless runtime SHALL 使用相同的归一化设置
 
 #### Scenario: 缺失常规设置使用默认值
 - **WHEN** `compaction`、`skills`、`ui` 或 `updates` 节点或其字段缺失
-- **THEN** 系统 SHALL 使用 0.8 的自动压缩阈值、0.02 的技能列表上下文占比上限、8 条 slash suggestion 上限、开启的 reasoning summary 显示、6 项全部显示的状态栏显示项和开启的启动更新检查
+- **THEN** 系统 SHALL 使用 0.8 的自动压缩阈值、0.02 的技能列表上下文占比上限、8 条 slash suggestion 上限、开启的 reasoning summary 显示、6 项全部显示的状态栏显示项、`inline` 渲染模式和开启的启动更新检查
 - **THEN** 系统 SHALL NOT 因可选设置缺失阻断 TUI 或 headless assistant run
 
 #### Scenario: 无效运行时设置回退默认值
@@ -77,6 +77,7 @@
 - **THEN** 系统 SHALL 将技能列表上下文占比上限写入 `skills.catalogContextRatio`
 - **THEN** 系统 SHALL 将 slash suggestion 上限和 reasoning summary 开关写入 `ui` 节点
 - **THEN** 系统 SHALL 将 6 个状态栏 segment 开关写入 `ui.statusLine` 节点
+- **THEN** 系统 SHALL 将渲染模式写入 `ui.renderMode`
 - **THEN** 系统 SHALL 将启动更新检查开关写入 `updates.checkOnStartup`
 
 #### Scenario: 保存保留其他配置节点
@@ -86,12 +87,12 @@
 - **THEN** 系统 SHALL 使用同目录临时文件加 rename 替换目标文件
 
 #### Scenario: 保存无效草稿
-- **WHEN** 常规设置草稿包含越界压缩阈值、越界技能列表上下文占比上限、越界 slash suggestion 上限或非布尔的状态栏 segment 开关
+- **WHEN** 常规设置草稿包含越界压缩阈值、越界技能列表上下文占比上限、越界 slash suggestion 上限、非法渲染模式或非布尔的状态栏 segment 开关
 - **THEN** 配置中心 SHALL 显示可理解错误
 - **THEN** 系统 SHALL NOT 写入 `~/.echo/config.json`
 
 ### Requirement: 分域保存和统一草稿保护
-“常规”、“模型与 Provider”、“工具”和“沙箱”Tab SHALL 分别提供显式保存动作，并只提交各自所有的配置字段；成功保存 SHALL 重置该 Tab 的 dirty fingerprint 且 SHALL NOT 自动关闭配置中心。“外观”主题选择 SHALL 立即持久化，不形成未保存主题草稿。配置中心在关闭顶层页面时 SHALL 检查所有已初始化 Tab 的未保存草稿。
+“常规”、“模型与 Provider”、“工具”Tab 以及“常规”Tab 内的沙箱分组 SHALL 分别提供显式保存动作，并只提交各自所有的配置字段；成功保存 SHALL 重置对应草稿的 dirty fingerprint 且 SHALL NOT 自动关闭配置中心。“外观”主题选择 SHALL 立即持久化，不形成未保存主题草稿。配置中心在关闭顶层页面时 SHALL 检查所有已初始化草稿的未保存修改。
 
 #### Scenario: 保存一个 Tab 不提交另一个 Tab 草稿
 - **WHEN** 常规和模型 Tab 都包含未保存修改，且用户只保存常规 Tab
@@ -99,19 +100,19 @@
 - **THEN** 模型 Tab SHALL 继续保持未保存状态和原草稿
 
 #### Scenario: 保存后保持配置中心打开
-- **WHEN** 常规、模型、工具或沙箱 Tab 保存成功
+- **WHEN** 常规、模型、工具 Tab 或沙箱分组保存成功
 - **THEN** 配置中心 SHALL 保持 active command session
-- **THEN** 当前 Tab SHALL 显示成功反馈并把已保存草稿作为新的 dirty 比较基线
+- **THEN** 当前页面 SHALL 显示成功反馈并把已保存草稿作为新的 dirty 比较基线
 
 #### Scenario: 从其他 Tab 关闭时保护草稿
-- **WHEN** 任一可保存 Tab 包含未保存修改，且用户在另一个 Tab 的顶层按 Esc 尝试关闭配置中心
+- **WHEN** 任一可保存草稿包含未保存修改，且用户在另一个 Tab 的顶层按 Esc 尝试关闭配置中心
 - **THEN** 系统 SHALL 显示统一放弃确认并指出存在未保存修改的 Tab
 - **THEN** 只有用户确认放弃后系统 SHALL 关闭配置中心且不写入这些草稿
 
 #### Scenario: 模型子页面 Esc 先返回
 - **WHEN** 用户在“模型与 Provider”Tab 的 provider、header 或 model 子页面按 Esc，且未处于文本编辑
 - **THEN** 系统 SHALL 先返回该模型编辑器的上一级页面
-- **THEN** 系统 SHALL 保留所有 Tab 草稿且不打开全局放弃确认
+- **THEN** 系统 SHALL 保留所有草稿且不打开全局放弃确认
 
 #### Scenario: 工具保存与其他草稿隔离
 - **WHEN** 工具和常规 Tab 都存在未保存修改，且用户只保存工具 Tab
@@ -315,19 +316,36 @@ TUI SHALL 在 app 创建时从实例级用户配置 snapshot 读取一次归一�
 - **THEN** 成功保存 SHALL 更新常规 Tab 的 dirty fingerprint 和成功反馈
 
 ### Requirement: UI 鼠标交互设置在当前 TUI 即时生效
-TUI SHALL 在 app 创建、配置中心成功保存或 `config.json` watcher 安装新 App settings snapshot 后使用归一化的 `ui.mouseInteractionEnabled`。设置变化 SHALL 通过普通 footer 重绘即时更新鼠标交互投影；系统 SHALL NOT 为此 destructive replay transcript、追加 transcript record、改变 active assistant turn 或改变键盘输入语义。
+TUI SHALL 在 app 创建、配置中心成功保存或 `config.json` watcher 安装新 App settings snapshot 后使用归一化的 `ui.mouseInteractionEnabled`。设置变化 SHALL 通过普通重绘即时更新可选鼠标交互投影；系统 SHALL NOT 为此 destructive replay transcript、追加 transcript record、改变 active assistant turn 或改变键盘输入语义。关闭设置 SHALL 移除通知卡片等可选交互区域，但 fullscreen 的标签栏、标签浮层、会话窗口滚轮与文本选区 SHALL 继续按既有基础交互规则工作；inline SHALL 保持关闭设置时原有的终端鼠标行为。
 
 #### Scenario: 开启设置后激活当前可操作 UI
 - **WHEN** 当前 TUI 实例安装 `ui.mouseInteractionEnabled: true` 的新 App settings snapshot
 - **AND** 当前可见 footer 存在既有可操作的 pointer consumer
-- **THEN** 下一次 footer 重绘 SHALL 按终端鼠标交互规范启用该 consumer 的鼠标能力
+- **THEN** 下一次重绘 SHALL 按终端鼠标交互规范启用该 consumer 的鼠标能力
 - **THEN** 既有键盘焦点和业务 surface 状态 SHALL 保持不变
 
-#### Scenario: 关闭设置时立即恢复普通终端鼠标行为
-- **WHEN** 当前可见 footer 正在启用 UI 鼠标交互
+#### Scenario: inline 关闭设置时恢复普通终端鼠标行为
+- **WHEN** inline 当前可见 footer 正在启用 UI 鼠标交互
 - **AND** 配置中心保存或 watcher 将 `ui.mouseInteractionEnabled` 更新为 `false`
 - **THEN** 下一次 footer 重绘 SHALL 移除可执行 hit region 并停用终端鼠标报告
 - **THEN** 系统 SHALL 清理当前鼠标 frame 与未完成的坐标校准，且不得执行迟到鼠标事件的业务动作
+
+#### Scenario: fullscreen 关闭设置只移除可选区域
+- **WHEN** fullscreen 将 `ui.mouseInteractionEnabled` 更新为 `false`
+- **THEN** 下一帧 SHALL NOT 发布通知卡片或状态栏等可选点击区域
+- **THEN** 标签栏和标签浮层 SHALL 继续可用；没有独占浮层时会话窗口滚轮和文本选区 SHALL 继续可用，并按现有区域规则维持终端鼠标报告
+- **THEN** 设置关闭后的旧可选区域 SHALL NOT 继续执行业务动作
+
+#### Scenario: 关闭设置时会话菜单已打开
+- **WHEN** 状态栏菜单、会话切换菜单或 context 用量卡打开期间关闭鼠标设置
+- **THEN** 会话浮层 SHALL 保持可见并继续接管键盘，但 SHALL NOT 发布可选点击或滚轮区域
+- **THEN** 旧浮层区域与旧状态栏区域 SHALL NOT 再执行点击或滚轮动作
+
+#### Scenario: 后台标签重建不吞掉活动标签刷新
+- **WHEN** fullscreen 同一次配置变更关闭鼠标交互并更改历史渲染预算
+- **AND** 活动标签只需刷新 footer，而后台标签需要重建
+- **THEN** 系统 SHALL 在重建后台标签后刷新活动标签，并发布移除可选交互区域的新帧
+- **THEN** 配置关闭后命中旧审批、问题或文件选择区域的点击与滚轮 SHALL NOT 执行对应动作，也 SHALL NOT 穿透到其他控件
 
 ### Requirement: 响应期间消息策略设置
 系统 SHALL 在 `/config` 的“常规”Tab 提供“响应期间发送消息”设置，展示“排队”和“即时引导”两种选择，分别持久化为 `ui.activeTurnMessagePolicy` 的 `pending` 和 `steer`。默认值 SHALL 为 `pending`；字段缺失、类型错误或值不属于枚举时 SHALL 单独回退默认值，不阻断 TUI 或 headless 启动。界面 SHALL 说明即时引导不强制停止已启动工具。
@@ -426,17 +444,18 @@ TUI SHALL 在 app 创建、配置中心成功保存或 `config.json` watcher 安
 - **THEN** 系统 SHALL NOT 自动创建新字段或修改旧字段
 
 ### Requirement: 历史重绘预算配置
-系统 SHALL 在 `/config` 的“常规”Tab 提供“历史重绘预算”设置，持久化字段 SHALL 为 `ui.historyRenderLineLimit`，默认值 SHALL 为 `1000`。有效值 SHALL 仅为 `500`、`1000`、`2000`、`5000`、`10000` 和 `0`，其中 `0` SHALL 显示为“不限”；缺失、非数值、非整数或不在档位集合内的值 SHALL 独立回退默认值。该设置 SHALL 只影响主会话历史重绘，不影响模型上下文。
+系统 SHALL 在 `/config` 的“常规”Tab 提供“历史重绘预算”设置，持久化字段 SHALL 为 `ui.historyRenderLineLimit`，默认值 SHALL 为 `1000`。有效值 SHALL 仅为 `500`、`1000`、`2000`、`5000`、`10000` 和 `0`，其中 `0` SHALL 显示为“不限”；缺失、非数值、非整数或不在档位集合内的值 SHALL 独立回退默认值。该设置 SHALL 只影响主会话历史重绘，不影响模型上下文。inline 模式下实际可回看范围 SHALL 由宿主终端 scrollback 上限决定；fullscreen 模式下 SHALL 由行缓冲上限决定。
 
 #### Scenario: 显示与调节预算档位
 - **WHEN** 用户在常规页选中历史重绘预算并按 Left 或 Right
 - **THEN** 草稿 SHALL 在 500、1,000、2,000、5,000、10,000 行和不限的有序档位间移动，到两端时保持当前值
-- **THEN** 页面 SHALL 展示当前行数或“不限”，并用单行 hint 说明控制恢复会话时渲染的消息行数、不影响模型上下文，实际回看范围仍受终端滚动历史上限限制
+- **THEN** 页面 SHALL 展示当前行数或“不限”，并用单行 hint 说明控制恢复会话时渲染的消息行数、不影响模型上下文，实际回看范围仍受当前渲染模式的上限限制
 - **THEN** hint SHALL NOT 展开软预算、完整块或超限等实现细节
 
-#### Scenario: 终端滚动历史上限与渲染预算独立
-- **WHEN** 应用输出的历史超过终端自身的滚动历史（scrollback）上限，包括用户选择不限预算的情况
-- **THEN** 实际可回看的范围 SHALL 仍受终端滚动历史配置限制，应用 SHALL NOT 因预算设置而修改该配置
+#### Scenario: 可回看上限与渲染预算独立
+- **WHEN** 应用输出的历史超过当前渲染模式的可回看上限，包括用户选择不限预算的情况
+- **THEN** inline 模式下实际可回看的范围 SHALL 仍受终端滚动历史配置限制，应用 SHALL NOT 因预算设置而修改该配置
+- **THEN** fullscreen 模式下实际可回看的范围 SHALL 受行缓冲上限限制
 - **THEN** 该上限 SHALL NOT 与窗口高度混淆，窗口高度只决定一屏可见行数
 
 #### Scenario: 草稿与运行时隔离
@@ -622,3 +641,34 @@ Up 与 Down SHALL 在 7 行之间移动焦点并停在边界；Enter、Left 或 
 - **WHEN** footer 可用高度不足以容纳外框、Tab strip 与全部 7 行
 - **THEN** 子面板 SHALL 保留包含当前焦点的行窗口
 - **THEN** 配置行 SHALL 被省略而不是挤掉当前焦点行
+
+### Requirement: 渲染模式设置
+“常规”Tab SHALL 提供可见、可编辑和可持久化的“渲染模式”设置行，持久化字段 SHALL 为 `ui.renderMode`，可选值 SHALL 为 `inline` 与 `fullscreen`，默认值 SHALL 为 `inline`。界面 SHALL 以中文展示两种模式（就地渲染 / 全屏渲染）并说明全屏模式使用 alternate screen、需要重启后生效。该设置 SHALL NOT 在保存时切换当前进程的后端，也 SHALL NOT 追加 transcript record、触发 agent run 或改动会话状态。
+
+#### Scenario: 常规页面展示渲染模式
+- **WHEN** 用户打开 `/config` 的“常规”Tab
+- **THEN** 页面 SHALL 显示“渲染模式”行
+- **THEN** 该行 SHALL 展示当前归一化值对应的中文标签
+- **THEN** 该行处于焦点时 SHALL 显示说明：全屏模式使用 alternate screen，切换后需要重启生效
+
+#### Scenario: 调节渲染模式只修改草稿
+- **WHEN** 用户选中“渲染模式”并按 Enter、Left 或 Right
+- **THEN** 常规设置草稿 SHALL 在 `inline` 与 `fullscreen` 之间切换，三个键均为双向切换且不受方向限制
+- **THEN** 系统 SHALL NOT 在显式保存前修改配置文件、切换后端或进入 alternate screen
+
+#### Scenario: 保存渲染模式
+- **WHEN** 用户调整渲染模式并激活“保存常规设置”
+- **THEN** 系统 SHALL 把值写入 `ui.renderMode`
+- **THEN** 系统 SHALL 保留 `ui` 节点的其他字段、其他已知配置节点和未知根节点
+- **THEN** 系统 SHALL 提示该设置需要重启后生效
+
+#### Scenario: 从状态栏显示项子面板保存
+- **WHEN** 用户在常规页修改渲染模式但未保存，随后进入“状态栏显示项”子面板并保存
+- **THEN** 系统 SHALL 写入整份常规草稿（含渲染模式）
+- **THEN** 保存反馈 SHALL 与常规页保存一致，包含“渲染模式需重启生效”的提示
+
+#### Scenario: 非法配置回退默认
+- **WHEN** `ui.renderMode` 缺失、不是字符串或不属于枚举
+- **THEN** 系统 SHALL 只把该字段归一化为 `inline`
+- **THEN** 其他有效常规设置与 TUI 启动 SHALL 不受影响
+

@@ -5,6 +5,19 @@ const path = require('node:path');
 const {test} = require('node:test');
 
 const {createAgentsCommandPort} = require('../../src/app/command/agents-command-port');
+const {surfaceFocusIds} = require('../../src/types/command');
+
+/** 当前层级的条目 id 序列；id 即领域身份。 */
+function rowIds(surface) {
+  return surfaceFocusIds(surface.content);
+}
+
+/** 按 id 取条目；缺失时立即失败，避免断言读到 undefined。 */
+function rowOf(surface, id) {
+  const found = surface.content.entries.find((focus) => focus.entry.id === id);
+  assert.ok(found, `entry missing: ${id}`);
+  return found.entry;
+}
 
 function createDraft(overrides = {}) {
   return {
@@ -53,9 +66,14 @@ function createDetailSession(port, name, sourceKind = 'builtin') {
   }};
   const send = (event) => handler.handleEvent(active, event, host);
   const activate = (id) => {
-    const target = active.surface.rows.findIndex((row) => row.id === id);
-    assert.notEqual(target, -1, `Missing row ${id}`);
-    while (active.surface.selectedIndex !== target) send({type: target > active.surface.selectedIndex ? INPUT_EVENTS.MOVE_DOWN : INPUT_EVENTS.MOVE_UP});
+    assert.ok(rowIds(active.surface).includes(id), `Missing row ${id}`);
+    // 按行 id 走位，并给循环上界：选中标识异常时快速失败而不是挂住测试进程。
+    for (let step = 0; step <= rowIds(active.surface).length * 2 && active.surface.selectedId !== id; step += 1) {
+      const current = rowIds(active.surface).indexOf(active.surface.selectedId);
+      const goal = rowIds(active.surface).indexOf(id);
+      send({type: current < goal ? INPUT_EVENTS.MOVE_DOWN : INPUT_EVENTS.MOVE_UP});
+    }
+    assert.equal(active.surface.selectedId, id);
     send({type: INPUT_EVENTS.SUBMIT});
   };
   handler.start('/agents', host);
@@ -85,7 +103,7 @@ test('global detail draft survives policy cancel but detail cancel never creates
   const detail = createDetailSession(port, 'explorer');
   detail.activate('enablement:toggle');
   detail.activate('builtin:project');
-  assert.equal(detail.current().surface.rows.some((row) => row.id.startsWith('enablement:')), false);
+  assert.equal(rowIds(detail.current().surface).some((id) => id.startsWith('enablement:')), false);
   detail.send({type: detail.events.ESCAPE});
   assert.equal(detail.current().data.enablement.value, false);
   detail.activate('enablement:cancel');
@@ -140,10 +158,10 @@ test('constructor detail uses a boolean default and reverting its toggle does no
   const detail = createDetailSession(port, 'constructor', 'project');
   assert.equal(detail.current().data.enablement.value, true);
   assert.equal(detail.current().data.enablement.original, true);
-  assert.equal(detail.current().surface.rows.find((row) => row.id === 'enablement:toggle').selected, true);
+  assert.equal(rowOf(detail.current().surface, 'enablement:toggle').selected, true);
   detail.activate('enablement:toggle');
   detail.activate('enablement:toggle');
-  assert.doesNotMatch(detail.current().surface.dismissHint, /未保存/);
+  assert.equal(detail.current().surface.unsavedEnablement, false, '回退到原值后不得再标记未保存');
   detail.activate('enablement:save');
   assert.deepEqual(fs.readFileSync(settingsPath('user')), original);
   detail.activate('enablement:toggle');
@@ -258,10 +276,10 @@ test('external global corruption remains unavailable after a project policy save
   fs.writeFileSync(settingsPath('user'), '{invalid');
   detail.activate('model');
   detail.activate('save');
-  const rows = detail.current().surface.rows;
-  assert.equal(rows.find((row) => row.id === 'enablement:toggle').readonly, true);
-  assert.match(rows.find((row) => row.id === 'enablement:toggle').description, /不可用/);
-  assert.equal(rows.some((row) => row.id === 'enablement:effective'), false);
+  const surface = detail.current().surface;
+  assert.equal(rowOf(surface, 'enablement:toggle').readonly, true);
+  assert.match(rowOf(surface, 'enablement:toggle').value, /不可用/);
+  assert.equal(rowIds(surface).includes('enablement:effective'), false);
   detail.activate('enablement:save');
   assert.match(detail.current().surface.error, /冲突/);
   assert.equal(fs.readFileSync(settingsPath('user'), 'utf8'), '{invalid');

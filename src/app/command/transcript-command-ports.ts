@@ -1,4 +1,4 @@
-import type {CommandHostApp, CopyableMessageRecord} from '../../types/command';
+import type {CommandHostApp, CopyableMessageRecord, TranscriptSessionLoadOutcome} from '../../types/command';
 import type {TranscriptRecord} from '../../types/transcript';
 import type {AppContext} from '../state/app-context';
 
@@ -14,6 +14,8 @@ type TranscriptCommandContext = Pick<AppContext,
 
 type TranscriptCommandPortOptions = {
   appContext: TranscriptCommandContext;
+  claimSession?: (sessionId: string) => boolean; // 已打开的 session 不再加载第二份；返回 true 表示入口已完成。
+  isSessionHeldByOther?: (sessionId: string) => boolean; // 目标是否被另一个标签持有；持有期间不允许删除它的 journal。
   renderRecords: (records: TranscriptRecord[]) => void;
   renderResizeRecovery: () => void;
 };
@@ -45,20 +47,30 @@ function createTranscriptCommandPort(options: TranscriptCommandPortOptions): Com
     getCurrentSessionId() {
       return appContext.transcriptContext.getCurrentSessionId();
     },
-    loadSession(sessionId: string): boolean {
-      const didLoad = appContext.loadTranscriptSession(sessionId);
-
-      if (didLoad) {
-        appContext.clearContextUsage();
-        renderResizeRecovery();
+    loadSession(sessionId: string): TranscriptSessionLoadOutcome {
+      // 去重优先于加载：目标已由某个标签持有时只切换焦点，不重放 journal。
+      if (options.claimSession?.(sessionId)) {
+        return 'claimed';
       }
 
-      return didLoad;
+      if (!appContext.loadTranscriptSession(sessionId)) {
+        return 'failed';
+      }
+
+      appContext.clearContextUsage();
+      renderResizeRecovery();
+      return 'loaded';
     },
     stopSessionTasks(sessionId: string | null) {
       return stopLeavingSessionTasks(appContext, sessionId);
     },
     deleteSession(sessionId: string) {
+      // 删除与恢复对称：被其他标签持有的 journal 一旦删掉，持有方后续 append 会重建出
+      // 没有 session_start 头的文件，整段历史因此无法恢复。
+      if (options.isSessionHeldByOther?.(sessionId)) {
+        return {ok: false, reason: 'in-use'};
+      }
+
       return appContext.deleteTranscriptSession(sessionId);
     },
     append(record: TranscriptRecord) {

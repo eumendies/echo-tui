@@ -1,7 +1,6 @@
 import {isAbsolute} from 'node:path';
 
 import {BUILT_IN_SYSTEM_PROMPT} from '../../agent/context/system-prompt';
-import {projectSystemPromptRead} from '../../render/footer/system-prompt-surface';
 import {INPUT_EVENTS} from '../../input/event-types';
 import * as composer from '../../input/composer';
 import {HISTORY_RENDER_LINE_LIMIT_OPTIONS} from '../../config/app-settings-config';
@@ -24,11 +23,11 @@ import {
   isGeneralConfigDirty,
   isModelConfigDirty,
   isSandboxConfigDirty,
-  markGeneralConfigSaved,
+  saveGeneralConfigDraft,
   markModelConfigSaved,
   markSandboxConfigSaved,
   withSystemPromptSnapshot,
-  SANDBOX_MODE_CYCLE
+  cycleSandboxMode
 } from './state';
 import {handleConfigPanelEvent} from './panel-state';
 
@@ -70,6 +69,15 @@ function createModelListState(requestId: number, result: CommandConfigListModels
   };
 }
 
+/** 启动时读取一次沙箱草稿，供常规页入口行摘要与后续子面板共用；失败只影响沙箱入口。 */
+function readSandboxSlot(host: CommandHost): {error?: string; state?: SandboxConfigState} {
+  try {
+    return {state: createInitialSandboxConfigState(host.config.readSandboxDraft())};
+  } catch (error: unknown) {
+    return {error: toErrorMessage(error)};
+  }
+}
+
 
 /**
  * 管理带 Tab 的配置中心；子面板只处理领域状态，文件和重绘副作用经 CommandHost 执行。
@@ -83,7 +91,7 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
   }
 
   start(_text: string, host: CommandHost): void {
-    const data = initializeTab({activeTab: 'general'}, 'general', host);
+    const data = {...initializeTab({activeTab: 'general'}, 'general', host), sandbox: readSandboxSlot(host)};
     host.session.open({
       commandName: 'config',
       handler: this,
@@ -113,10 +121,25 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
       return;
     }
 
+    if (data.sandboxOpen) {
+      if (data.sandbox?.state) {
+        this.handleSandboxEvent(data, data.sandbox.state, event, host);
+        return;
+      }
+
+      if (event.type === INPUT_EVENTS.ESCAPE) {
+        this.update({...data, sandboxOpen: false}, host);
+        return;
+      }
+
+      if (event.type === INPUT_EVENTS.TAB) {
+        this.cycleTab(data, host);
+      }
+      return;
+    }
+
     if (event.type === INPUT_EVENTS.TAB) {
-      const currentIndex = CONFIG_TABS.findIndex((tab) => tab.id === data.activeTab);
-      const nextTab = CONFIG_TABS[(currentIndex + 1) % CONFIG_TABS.length].id;
-      this.update(initializeTab({...data, activeTab: nextTab}, nextTab, host), host);
+      this.cycleTab(data, host);
       return;
     }
 
@@ -135,11 +158,6 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
 
     if (data.activeTab === 'tools' && data.tools?.state) {
       this.handleToolsEvent(data, data.tools.state, event, host);
-      return;
-    }
-
-    if (data.activeTab === 'sandbox' && data.sandbox?.state) {
-      this.handleSandboxEvent(data, data.sandbox.state, event, host);
       return;
     }
 
@@ -170,19 +188,23 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
       const delta = event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1;
       nextState.selectedIndex = clamp(nextState.selectedIndex + delta, 0, getGeneralConfigRowIds(nextState).length - 1);
     } else if (event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT) {
-      nextState = adjustGeneralValue(nextState, event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1);
+      const rows = getGeneralConfigRowIds(nextState);
+      nextState = adjustGeneralValue(nextState, rows[nextState.selectedIndex], event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1);
     } else if (event.type === INPUT_EVENTS.SUBMIT) {
       const selectedRow = getGeneralConfigRowIds(nextState)[nextState.selectedIndex];
       if (selectedRow === 'reasoningSummary') {
         nextState.draft.showReasoningSummary = !nextState.draft.showReasoningSummary;
       } else if (selectedRow === 'mouseInteraction') {
-        nextState.draft.mouseInteractionEnabled = !nextState.draft.mouseInteractionEnabled;
+        nextState.draft.mouseControls = !nextState.draft.mouseControls;
+      } else if (selectedRow === 'renderMode') {
+        // Enter 是双向切换：到边界后继续按 Enter 必须回到另一个模式，而不是停在原地。
+        nextState.draft.renderMode = nextState.draft.renderMode === 'inline' ? 'fullscreen' : 'inline';
       } else if (selectedRow === 'autoCompressImages') {
         nextState.draft.autoCompressImages = !nextState.draft.autoCompressImages;
       } else if (selectedRow === 'checkUpdatesOnStartup') {
         nextState.draft.checkUpdatesOnStartup = !nextState.draft.checkUpdatesOnStartup;
       } else if (selectedRow === 'activeTurnMessagePolicy') {
-        nextState = adjustGeneralValue(nextState, 1);
+        nextState = adjustGeneralValue(nextState, selectedRow, 1);
       } else if (selectedRow === 'statusLine') {
         // 入口行只负责导航：进入子面板时不修改任何 segment，焦点从第一个开关开始。
         this.update({...data, general: {state: nextState}, statusLine: createInitialStatusLineConfigState()}, host);
@@ -199,11 +221,13 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
           }, host);
           return;
         }
+      } else if (selectedRow === 'sandbox') {
+        // 沙箱是常规 Tab 的子面板：入口行只负责导航，草稿已在启动时读取。
+        this.update({...data, general: {state: nextState}, sandboxOpen: true}, host);
+        return;
       } else if (selectedRow === 'save') {
-        const result = host.config.saveSettings(nextState.draft);
-        nextState = result.ok
-          ? markGeneralConfigSaved(nextState)
-          : {...nextState, error: result.error || '无法保存常规设置'};
+        const outcome = saveGeneralConfigDraft(nextState, host.config.saveConfigDomains);
+        nextState = outcome.ok ? outcome.state : {...nextState, error: outcome.error};
       }
     }
 
@@ -269,17 +293,17 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
         return;
       }
 
-      const result = host.config.saveSettings(general.draft);
+      const outcome = saveGeneralConfigDraft(general, host.config.saveConfigDomains);
 
-      if (!result.ok) {
-        this.update({...data, statusLine: {...nextState, error: result.error || '无法保存常规设置'}}, host);
+      if (!outcome.ok) {
+        this.update({...data, statusLine: {...nextState, error: outcome.error}}, host);
         return;
       }
 
       this.update({
         ...data,
-        general: {state: markGeneralConfigSaved(general)},
-        statusLine: {...nextState, feedback: '✓ 常规设置已保存'}
+        general: {state: outcome.state},
+        statusLine: {...nextState, feedback: outcome.feedback}
       }, host);
       return;
     }
@@ -362,7 +386,8 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
     }
 
     if (row.id === 'view') {
-      this.update({...data, systemPrompt: {...next, mode: 'read', readScroll: 0}}, host);
+      this.update({...data, systemPrompt: {...next, mode: 'read'}}, host);
+      host.view.resetContentScroll(createConfigSurface({...data, systemPrompt: {...next, mode: 'read'}}));
       return;
     }
 
@@ -398,47 +423,29 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
     }, host);
   }
 
-  /** 阅读态只移动滚动偏移；不写盘、不改草稿。 */
+  /** 阅读态只通过受控视图端口移动内容偏移；不写盘、不改草稿。 */
   private handleSystemPromptRead(data: ConfigCommandData, state: SystemPromptConfigState, event: InputEvent, host: CommandHost): void {
     if (event.type === INPUT_EVENTS.ESCAPE) {
-      this.update({...data, systemPrompt: {...structuredClone(state), mode: 'menu', readScroll: 0}}, host);
+      // 退出阅读态时归还偏移，下次进入仍从首行开始。
+      host.view.resetContentScroll(createConfigSurface(data));
+      this.update({...data, systemPrompt: {...structuredClone(state), mode: 'menu'}}, host);
       return;
     }
 
-    const viewport = host.status.getViewport();
-    // 折行后一屏覆盖的逻辑行数取决于终端宽度，滚动上限必须与 renderer 共用同一次投影。
-    const projection = projectSystemPromptRead({
-      columns: viewport.width,
-      content: state.baseContent,
-      maxLines: viewport.maxLines,
-      offset: state.readScroll
-    });
-    const page = Math.max(1, projection.viewport);
-    const delta = event.type === INPUT_EVENTS.MOVE_UP
-      ? -1
-      : event.type === INPUT_EVENTS.MOVE_DOWN
-        ? 1
-        : event.type === INPUT_EVENTS.PAGE_UP
-          ? -page
-          : event.type === INPUT_EVENTS.PAGE_DOWN
-            ? page
-            : 0;
+    const surface = createConfigSurface(data);
+    const changed = event.type === INPUT_EVENTS.MOVE_UP || event.type === INPUT_EVENTS.MOVE_DOWN
+      ? host.view.scrollContent(surface, event.type === INPUT_EVENTS.MOVE_UP ? -1 : 1)
+      : event.type === INPUT_EVENTS.PAGE_UP || event.type === INPUT_EVENTS.PAGE_DOWN
+        ? host.view.scrollContentByPage(surface, event.type === INPUT_EVENTS.PAGE_UP ? -1 : 1)
+        : event.type === INPUT_EVENTS.MOVE_HOME
+          ? host.view.scrollContentToEdge(surface, 'start')
+          : event.type === INPUT_EVENTS.MOVE_END
+            ? host.view.scrollContentToEdge(surface, 'end')
+            : false;
 
-    if (delta === 0) {
-      return;
+    if (changed) {
+      host.ui.render();
     }
-
-    const next = projectSystemPromptRead({
-      columns: viewport.width,
-      content: state.baseContent,
-      maxLines: viewport.maxLines,
-      offset: state.readScroll + delta
-    });
-
-    this.update({
-      ...data,
-      systemPrompt: {...state, readScroll: next.start}
-    }, host);
   }
 
   /** 编辑态使用多行 composer；Enter 只进入确认，不直接写盘。 */
@@ -661,8 +668,14 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
       return;
     }
 
+    if (event.type === INPUT_EVENTS.TAB) {
+      this.cycleTab(data, host);
+      return;
+    }
+
+    // 子面板属于配置中心内部层级：Esc 先退回常规 Tab，不触发顶层关闭。
     if (event.type === INPUT_EVENTS.ESCAPE) {
-      this.requestClose(data, host);
+      this.update({...data, sandboxOpen: false}, host);
       return;
     }
 
@@ -862,6 +875,11 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
       return;
     }
 
+    if (data.sandboxOpen) {
+      this.update({...data, sandboxOpen: false}, host);
+      return;
+    }
+
     const dirtyTabs = [
       ...(isGeneralConfigDirty(data.general?.state) ? ['常规'] : []),
       ...(isModelConfigDirty(data.models?.state) ? ['模型与 Provider'] : []),
@@ -906,6 +924,13 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
   private update(data: ConfigCommandData, host: CommandHost): void {
     host.session.update({surface: createConfigSurface(data), data});
   }
+
+  /** Tab 循环：关闭常规子面板并初始化目标 Tab，保留各 Tab 既有草稿。 */
+  private cycleTab(data: ConfigCommandData, host: CommandHost): void {
+    const currentIndex = CONFIG_TABS.findIndex((tab) => tab.id === data.activeTab);
+    const nextTab = CONFIG_TABS[(currentIndex + 1) % CONFIG_TABS.length].id;
+    this.update(initializeTab({...data, activeTab: nextTab, sandboxOpen: false}, nextTab, host), host);
+  }
 }
 
 function initializeTab(data: ConfigCommandData, tab: ConfigTabId, host: CommandHost): ConfigCommandData {
@@ -943,14 +968,6 @@ function initializeTab(data: ConfigCommandData, tab: ConfigTabId, host: CommandH
     }
   }
 
-  if (tab === 'sandbox' && !data.sandbox) {
-    try {
-      return {...data, sandbox: {state: createInitialSandboxConfigState(host.config.readSandboxDraft())}};
-    } catch (error: unknown) {
-      return {...data, sandbox: {error: toErrorMessage(error)}};
-    }
-  }
-
   if (tab === 'appearance' && !data.appearance) {
     try {
       return {...data, appearance: {state: createInitialAppearanceConfigState(host.theme.listThemes())}};
@@ -962,9 +979,11 @@ function initializeTab(data: ConfigCommandData, tab: ConfigTabId, host: CommandH
   return data;
 }
 
-/** 按选中行调整常规草稿；二选一策略在任一方向上切换，不触发持久化。 */
-function adjustGeneralValue(state: GeneralConfigState, direction: number): GeneralConfigState {
-  const selectedRow = getGeneralConfigRowIds(state)[state.selectedIndex];
+/**
+ * 按行调整常规草稿；二选一策略在任一方向上切换，不触发持久化。
+ * 行由调用方给出：inline 用常规行集合，fullscreen 用展开后的行集合。
+ */
+function adjustGeneralValue(state: GeneralConfigState, selectedRow: string | undefined, direction: number): GeneralConfigState {
   if (selectedRow === 'compactionThreshold') {
     const next = Math.round((state.draft.compactionThresholdRatio + direction * 0.05) * 100) / 100;
     state.draft.compactionThresholdRatio = clamp(next, 0.5, 0.95);
@@ -980,7 +999,10 @@ function adjustGeneralValue(state: GeneralConfigState, direction: number): Gener
     const next = clamp(current + direction, 0, HISTORY_RENDER_LINE_LIMIT_OPTIONS.length - 1);
     state.draft.historyRenderLineLimit = HISTORY_RENDER_LINE_LIMIT_OPTIONS[next];
   } else if (selectedRow === 'mouseInteraction') {
-    state.draft.mouseInteractionEnabled = !state.draft.mouseInteractionEnabled;
+    state.draft.mouseControls = !state.draft.mouseControls;
+  } else if (selectedRow === 'renderMode') {
+    // 只有两个取值，左右方向语义相同：任意方向都切换到另一个模式。
+    state.draft.renderMode = state.draft.renderMode === 'inline' ? 'fullscreen' : 'inline';
   } else if (selectedRow === 'defaultInteractionMode') {
     state.draft.defaultInteractionMode = state.draft.defaultInteractionMode === 'normal' ? 'plan' : 'normal';
   } else if (selectedRow === 'activeTurnMessagePolicy') {
@@ -1025,9 +1047,7 @@ function adjustSandboxValue(state: SandboxConfigState, direction: number): void 
   const selectedRow = getSandboxConfigRowIds(state)[state.selectedIndex];
 
   if (selectedRow === 'mode') {
-    const currentIndex = SANDBOX_MODE_CYCLE.indexOf(state.draft.mode);
-    const next = (Math.max(0, currentIndex) + direction + SANDBOX_MODE_CYCLE.length) % SANDBOX_MODE_CYCLE.length;
-    state.draft.mode = SANDBOX_MODE_CYCLE[next];
+    cycleSandboxMode(state.draft, direction);
   } else if (selectedRow === 'network') {
     state.draft.network = !state.draft.network;
   }
@@ -1042,5 +1062,7 @@ function toErrorMessage(error: unknown): string {
 }
 
 export {
-  ConfigCommandHandler
+  ConfigCommandHandler,
+  adjustGeneralValue,
+  SANDBOX_PATH_INPUT_MAX
 };

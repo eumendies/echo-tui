@@ -1,4 +1,5 @@
-import {normalizeSessionBrowserData} from './session-browser';
+import {normalizeSessionBrowserData, sessionIdOf} from './session-browser';
+import {resolveSelectionIndex} from '../../types/command';
 
 import type {CommandHost, CommandSession, ResumeCommandSurface} from '../../types/command';
 import type {TranscriptSessionPreview} from '../../types/transcript';
@@ -24,7 +25,7 @@ class SessionBrowserPreviewController<TSession extends SessionBrowserSession> {
   /** 调度当前稳定选中项；只有 generation、command 和 sessionId 都匹配时才更新界面。 */
   schedule(options: SessionBrowserPreviewScheduleOptions<TSession>): void {
     if (this.timer) clearTimeout(this.timer);
-    const selected = options.data.sessions[options.data.selectedIndex];
+    const selected = options.data.sessions[resolveSelectionIndex(options.data.sessions, sessionIdOf, options.data.selectedId)];
     const generation = ++this.generation;
     if (!selected) return;
 
@@ -58,7 +59,7 @@ class SessionBrowserPreviewController<TSession extends SessionBrowserSession> {
     const active = options.host.session.getActive() as CommandSession<SessionBrowserData<TSession>> | null;
     if (!active || active.commandName !== options.commandName) return;
     const current = normalizeSessionBrowserData(active.data);
-    const currentSelected = current.sessions[current.selectedIndex];
+    const currentSelected = current.sessions[resolveSelectionIndex(current.sessions, sessionIdOf, current.selectedId)];
     if (!currentSelected || currentSelected.sessionId !== selected.sessionId) return;
 
     const next = normalizeSessionBrowserData({

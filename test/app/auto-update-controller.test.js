@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const {AutoUpdateController} = require('../../src/app/auto-update-controller');
+const {AutoUpdateController} = require('../../src/app/ui-controller/auto-update-controller');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 
 const AVAILABLE_RESULT = {status: 'available', currentVersion: '1.2.5', latestVersion: '1.4.5'};
@@ -43,20 +43,21 @@ test('AutoUpdateController waits for the gate before presenting the choice surfa
   await settle();
 
   harness.controller.tick();
-  assert.equal(harness.controller.getSurface(), null);
+  assert.equal(harness.controller.getView(), null);
   assert.equal(harness.calls.filter((call) => call === 'render').length, 0);
 
   harness.setCanPresent(true);
   harness.controller.tick();
-  const surface = harness.controller.getSurface();
+  const surface = harness.controller.getView();
 
-  assert.equal(harness.controller.hasActiveRequest(), true);
+  assert.equal(harness.controller.isActive(), true);
   assert.equal(surface.kind, 'choice');
   assert.equal(surface.title, '更新可用');
   assert.match(surface.message, /发现新版本 v1\.4\.5（当前 v1\.2\.5）/);
   assert.deepEqual(surface.options.map((option) => option.label), ['立即更新', '稍后提醒', '忽略此版本']);
   assert.equal(surface.focusedIndex, 1);
-  assert.match(surface.dismissHint, /Esc 稍后提醒/);
+  // Esc 语义是「稍后提醒」而非关闭；键位文案由 render 生成，此处断言该交互形态。
+  assert.equal(surface.keymap, 'snooze');
   assert.equal(harness.calls.filter((call) => call === 'render').length, 1);
 });
 
@@ -67,15 +68,15 @@ test('AutoUpdateController maps navigation and Enter to the focused decision', a
   harness.controller.tick();
 
   harness.controller.handleEvent({type: INPUT_EVENTS.MOVE_UP});
-  assert.equal(harness.controller.getSurface().focusedIndex, 0);
+  assert.equal(harness.controller.getView().focusedIndex, 0);
   harness.controller.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
   harness.controller.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
-  assert.equal(harness.controller.getSurface().focusedIndex, 2);
+  assert.equal(harness.controller.getView().focusedIndex, 2);
 
   harness.controller.handleEvent({type: INPUT_EVENTS.SUBMIT});
 
-  assert.equal(harness.controller.hasActiveRequest(), false);
-  assert.equal(harness.controller.getSurface(), null);
+  assert.equal(harness.controller.isActive(), false);
+  assert.equal(harness.controller.getView(), null);
   assert.ok(harness.calls.includes('ignore:1.4.5'));
 });
 
@@ -88,14 +89,14 @@ test('AutoUpdateController treats Esc as later and snoozes further presentations
   harness.controller.handleEvent({type: INPUT_EVENTS.TEXT, value: 'x'});
   harness.controller.handleEvent({type: INPUT_EVENTS.ESCAPE});
 
-  assert.equal(harness.controller.hasActiveRequest(), false);
+  assert.equal(harness.controller.isActive(), false);
   assert.equal(harness.calls.filter((call) => call.startsWith('ignore:')).length, 0);
 
   // 已进入会话级抑制：再次发现新版本也不再呈现。
   harness.controller.start();
   await settle();
   harness.controller.tick();
-  assert.equal(harness.controller.getSurface(), null);
+  assert.equal(harness.controller.getView(), null);
 });
 
 test('AutoUpdateController tears down before applying an update and exits with its code', async () => {
@@ -137,11 +138,11 @@ test('AutoUpdateController ignores failed or idle update checks', async () => {
   failing.controller.start();
   await settle();
   failing.controller.tick();
-  assert.equal(failing.controller.getSurface(), null);
+  assert.equal(failing.controller.getView(), null);
 
   const idle = createHarness({checkResult: {status: 'none', reason: 'up-to-date'}});
   idle.controller.start();
   await settle();
   idle.controller.tick();
-  assert.equal(idle.controller.getSurface(), null);
+  assert.equal(idle.controller.getView(), null);
 });

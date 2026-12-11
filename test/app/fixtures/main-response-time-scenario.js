@@ -8,14 +8,16 @@ terminalModule.setupTerminal = () => ({
     return {columns: 80, rows: 24};
   },
   setMouseTracking() {},
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 });
 
 const snapshots = [];
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 const renderer = {
   syncMainTranscript() {},
   renderRecords(options) {
-    capture(options);
+    return capture(options);
   },
   clearFooter() {},
   render: capture,
@@ -29,6 +31,7 @@ function capture(options) {
     surfaceKind: options.commandSurface?.kind || null,
     surfaceTitle: options.commandSurface?.title || null
   });
+  return createEmptyFooterFrame();
 }
 
 const rendererModule = require(path.join(root, 'dist/src/render/app-renderer'));

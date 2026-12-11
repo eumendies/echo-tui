@@ -15,7 +15,7 @@ function createUndoInfoSurface(title: string, lines: string[]): InfoCommandSurfa
     kind: 'info',
     title,
     lines,
-    dismissHint: 'Enter/Esc 关闭'
+    dismissal: 'enter-or-esc'
   };
 }
 
@@ -113,7 +113,7 @@ class UndoCommandHandler implements CommandHandler<UndoCommandData> {
         kind: 'info',
         title: '/undo 正在回退',
         lines: [],
-        dismissHint: '请稍候'
+        dismissal: 'pending'
       },
       data: session.data
     });

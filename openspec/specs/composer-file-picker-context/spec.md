@@ -134,13 +134,18 @@ file picker SHALL 展示当前目录的直接子文件和子目录，支持目�
 - **THEN** file picker SHALL 显示读取失败或目录不可读的说明
 
 ### Requirement: 文件选择器预览与可见布局
-file picker SHALL 使用 footer transient surface 呈现两栏布局。左栏 SHALL 展示文件和目录列表，右栏 SHALL 展示当前项 preview。列表 SHALL NOT 显示文件大小。surface SHALL 显示当前路径、已选文件摘要和操作提示，并 SHALL 遵循现有 footer 高度与安全宽度约束。
+**inline 后端**的 file picker SHALL 使用 footer transient surface 呈现两栏布局；**fullscreen 后端**的整屏页面版式由 `fullscreen-file-picker` 规定，SHALL NOT 复用本节的 box 宽度、面板高度预算与两栏外壳。两种呈现共用同一份内容约束：左栏 SHALL 展示文件和目录列表，右栏 SHALL 展示当前项 preview；列表 SHALL NOT 显示文件大小；surface SHALL 提供当前目录、已选路径集合、查询与 notice，由呈现方式自行排版。surface 与 command 层 SHALL NOT 携带呈现方式字段。
 
 #### Scenario: 渲染两栏文件选择器
-- **WHEN** file picker surface 可见
+- **WHEN** inline 后端的 file picker surface 可见
 - **THEN** TUI SHALL 渲染包含当前路径、已选文件摘要、文件列表、preview 和操作提示的 footer surface
 - **THEN** 文件列表 SHALL 不显示文件大小
 - **THEN** 文件列表 SHALL 使用不同 marker 区分已选、可选未选和不可选文件
+
+#### Scenario: fullscreen 页面不套用面板规则
+- **WHEN** fullscreen 后端呈现 file picker
+- **THEN** 系统 SHALL 使用页面自己的外壳行数、页边距与主体高度
+- **THEN** 系统 SHALL NOT 为页面套用面板的可用行数预算、box 宽度或固定外壳行数
 
 #### Scenario: 已选文件摘要
 - **WHEN** file picker 已选择一个或多个文件
@@ -169,6 +174,11 @@ file picker SHALL 使用 footer transient surface 呈现两栏布局。左栏 SH
 - **WHEN** file picker 当前项是不支持文件
 - **THEN** preview SHALL 显示无法预览
 - **THEN** preview SHALL 说明当前仅支持选择文本、PDF 和受支持图片文件
+
+#### Scenario: 两种呈现共用预览投影
+- **WHEN** 面板与页面分别渲染同一份 preview 正文
+- **THEN** 两者的「正文 → 物理行」折行结果 SHALL 来自同一份实现
+- **THEN** 系统 SHALL NOT 在页面渲染器中另写一套折行或行号处理
 
 ### Requirement: composer 文件 mention 高亮
 composer SHALL 仅根据草稿中的已确认引用范围，对 `@path` 和 `@"path with spaces"` 的显示文本使用强调色；外观相同但未确认的普通文本 SHALL NOT 高亮。高亮范围 SHALL 使用与 composer 一致的 grapheme cluster 下标，SHALL NOT 依赖空白结束或按文本重新解析路径。高亮 SHALL NOT 改变 composer 内部文本、光标位置、提交文本或输入历史，且 SHALL NOT 执行实时文件系统校验。
@@ -310,7 +320,6 @@ composer SHALL 仅根据草稿中的已确认引用范围，对 `@path` 和 `@"p
 #### Scenario: 无图片附件保持原有文本转换
 - **WHEN** user transcript record 不包含有效图片附件
 - **THEN** provider converters SHALL 保持既有纯文本 user message 转换语义
-
 
 ### Requirement: 已确认引用随文本编辑维护
 

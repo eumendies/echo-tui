@@ -1,35 +1,31 @@
 import {INPUT_EVENTS} from '../input/event-types';
 
 import type {CommandSurface} from '../types/command';
+import type {ActiveFullscreenPopover, FullscreenPopoverSnapshot} from '../types/fullscreen-popover';
 import type {InputEvent, MouseWheelDirection} from '../types/input';
+import type {PointerHandler} from '../types/pointer';
 import type {FooterMouseTarget, FooterWheelPane} from '../types/render';
-import type {AutoUpdateController} from './auto-update-controller';
-import type {FilePickerContext} from './state/file-picker-context';
+import type {SubagentViewSnapshot} from '../types/subagent-view';
 import type {AppContext} from './state/app-context';
-import type {ToolApprovalContext} from './state/tool-approval-context';
-import type {UserQuestionContext} from './state/user-question-context';
-import type {SubagentViewController} from './subagent-view-controller';
+import type {UiInputController} from './ui-controller/ui-controller';
 
 type FooterRenderOwner = 'view' | 'btw' | 'main';
 
-type InputConsumerResult = boolean | void | Promise<boolean | void>;
-
-type InputConsumer = {
-  id: string; // 在一次 footer frame 与当前输入仲裁之间关联的稳定身份。
-  isActive(): boolean; // 返回该消费者此刻是否应优先接收语义输入。
-  handleEvent(event: InputEvent): InputConsumerResult; // 处理键盘语义事件；仅 false 表示继续交给低优先级 fallback。
-  getSurface?(owner: FooterRenderOwner): CommandSurface | null; // 按当前可见 owner 返回可投影的 footer surface；无 surface 时省略。
-  isModal?: boolean; // 标识全局 modal 层，供更新提示门控和静态 footer 重绘判断。
-  canHandlePointer?(): boolean; // 返回当前 surface 是否实际支持 pointer，false 时不得因候选 region 启用鼠标协议。
-  handlePointer?(target: FooterMouseTarget, activate: boolean): InputConsumerResult; // 处理已校准命中的鼠标语义 target；省略表示只支持键盘。
-  canHandleWheel?(): boolean; // 当前 surface 是否明确支持滚轮；与点击能力独立。
-  handleWheel?(pane: FooterWheelPane, direction: MouseWheelDirection): InputConsumerResult; // 处理已校准的栏位与方向。
-};
-
-type PointerInputConsumer = InputConsumer & {
-  handlePointer?(target: FooterMouseTarget, activate: boolean): InputConsumerResult; // 已验证 identity 的 hover 或左键激活语义入口。
-  handleWheel?(pane: FooterWheelPane, direction: MouseWheelDirection): InputConsumerResult; // 已验证 identity 的滚轮入口。
-};
+/** 输入链复用共同控制器能力，但允许纯键盘消费者没有视图。 */
+type InputConsumer = Omit<UiInputController<unknown>, 'getView'> & (
+  | {
+    readonly viewKind: 'popover'; // fullscreen 浮层走独立的帧投影路径。
+    getView(owner: FooterRenderOwner): FullscreenPopoverSnapshot | null; // 当前浮层的候选快照。
+  }
+  | {
+    readonly viewKind: 'session-view'; // 会话窗口由正文投影消费，不属于 footer 或浮层。
+    getView(): SubagentViewSnapshot | null; // 当前窗口的语义快照。
+  }
+  | {
+    readonly viewKind?: undefined; // 未标记浮层时保持 footer surface 路径。
+    getView?(owner: FooterRenderOwner): CommandSurface | null; // 仅键盘消费者不必伪造 surface。
+  }
+);
 
 type CommandInputPort = {
   getSurface(): CommandSurface | null; // 返回当前 command session 的瞬时 footer surface。
@@ -47,18 +43,19 @@ type LocalInputSurfacePort = {
 };
 
 type ActiveInputRoutingOptions = {
-  appContext: AppContext; // 提供 reference、model tuning、slash suggestion 与普通 app 瞬时状态。
-  autoUpdate: Pick<AutoUpdateController, 'getSurface' | 'handleEvent' | 'hasActiveRequest'>; // 最低优先级更新 modal。
+  appContext: AppContext; // 提供 reference、slash suggestion 与普通 app 瞬时状态。
+  autoUpdate: UiInputController<CommandSurface>; // 最低优先级更新 modal。
   cancelReferencePreparation(): void; // 取消仍在准备中的会话引用总结。
   command: CommandInputPort; // 活跃 slash command session 的输入与 surface 端口。
   dispatchPendingMessage(): Promise<void>; // command session 关闭后重新尝试 queued message。
   exit(): void; // 保留 reference/local surface 对 Exit 的全局退出语义。
-  filePicker: Pick<FilePickerContext, 'getSurface' | 'handleEvent' | 'handlePointerEntry' | 'handleWheel' | 'hasActiveRequest'>; // composer @ 文件选择 surface。
+  filePicker: UiInputController<CommandSurface>; // composer @ 文件选择 surface。
   localSurface: LocalInputSurfacePort; // main 持有的 reference error 与 MCP diagnostic surface。
-  render(): void; // 需要主动重绘的 model/slash/local 语义入口。
-  subagentView: Pick<SubagentViewController, 'handleEvent' | 'isActive'>; // 只读子 Agent窗口输入端口。
-  toolApproval: Pick<ToolApprovalContext, 'getSurface' | 'handleEvent' | 'handlePointerOption' | 'hasActiveRequest'>; // 工具审批 modal。
-  userQuestion: Pick<UserQuestionContext, 'getSurface' | 'handleEvent' | 'handlePointerOption' | 'handlePointerTab' | 'hasActiveRequest'>; // 用户问题 modal。
+  popoverConsumers?: readonly InputConsumer[]; // 模式装配提供的浮层消费者；固定插在更新提示之后、子 Agent 视图之前。
+  render(): void; // 需要主动重绘的 slash/local 语义入口。
+  subagentView: UiInputController<SubagentViewSnapshot> & {readonly viewKind: 'session-view'}; // 直接参与仲裁的只读窗口。
+  toolApproval: UiInputController<CommandSurface>; // 工具审批 modal。
+  userQuestion: UiInputController<CommandSurface>; // 用户问题 modal。
 };
 
 /**
@@ -78,14 +75,43 @@ class ActiveInputResolver {
 
   /** 返回当前有效消费者可展示的 footer surface；owner 边界由消费者自身保持。 */
   getSurface(owner: FooterRenderOwner): CommandSurface | null {
-    return this.resolve()?.getSurface?.(owner) || null;
+    const consumer = this.resolve();
+    return consumer?.viewKind === undefined ? consumer?.getView?.(owner) ?? null : null;
+  }
+
+  /** 只投影当前接管输入的浮层；更高层接管时不向下找仍打开的菜单。 */
+  getActivePopover(): ActiveFullscreenPopover | null {
+    const consumer = this.resolve();
+    const snapshot = consumer?.viewKind === 'popover' ? consumer.getView('main') : null;
+    return consumer && snapshot ? {owner: consumer.id, snapshot} : null;
+  }
+
+  /** 绑定帧区域的固定 owner；派发时同时校验模式交互开关与当前消费者。 */
+  createPopoverPointerHandlers(canRoute: (owner: string) => boolean): PointerHandler[] {
+    return this.consumers.flatMap<PointerHandler>((consumer) => {
+      if (consumer.viewKind !== 'popover' || (!consumer.handlePointer && !consumer.handleWheel)) return [];
+
+      return [{
+        id: consumer.id,
+        ...(consumer.handlePointer ? {handlePointer: (target, phase) => {
+          if (phase === 'activate' && target.kind === 'popover' && canRoute(consumer.id) && this.resolve() === consumer && consumer.canHandlePointer?.() !== false) {
+            return consumer.handlePointer?.(target, phase);
+          }
+        }} : {}),
+        ...(consumer.handleWheel ? {handleWheel: (target, direction) => {
+          if (target.pane === 'popover' && canRoute(consumer.id) && this.resolve() === consumer && consumer.canHandleWheel?.() !== false) {
+            return consumer.handleWheel?.(target, direction);
+          }
+        }} : {})
+      }];
+    });
   }
 
   /** 返回当前 active modal 的 surface，供不应周期重绘静态卡片的调用点判断。 */
   getActiveModalSurface(): CommandSurface | null {
     for (const consumer of this.consumers) {
-      if (consumer.isModal && consumer.isActive()) {
-        return consumer.getSurface?.('main') || null;
+      if (consumer.isModal && consumer.isActive() && consumer.viewKind === undefined) {
+        return consumer.getView?.('main') ?? null;
       }
     }
     return null;
@@ -96,13 +122,13 @@ class ActiveInputResolver {
     return this.consumers.some((consumer) => consumer.id !== excludedId && consumer.isActive());
   }
 
-  /** 仅暴露当前消费者已声明的点击/滚轮能力，避免一种区域替另一种能力开启路由。 */
-  getPointerConsumer(): PointerInputConsumer | null {
+  /** 返回具有可用点击或滚轮能力的当前消费者；具体能力在派发时再次校验。 */
+  getPointerConsumer(): InputConsumer | null {
     const consumer = this.resolve();
-    if (!consumer) return null;
+    if (!consumer || consumer.viewKind !== undefined) return null;
     const handlePointer = consumer.canHandlePointer?.() !== false ? consumer.handlePointer : undefined;
     const handleWheel = consumer.canHandleWheel?.() !== false ? consumer.handleWheel : undefined;
-    return handlePointer || handleWheel ? {...consumer, handlePointer, handleWheel} : null;
+    return handlePointer || handleWheel ? consumer : null;
   }
 }
 
@@ -111,59 +137,13 @@ class ActiveInputResolver {
  */
 function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInputResolver {
   return new ActiveInputResolver([
-    {
-      id: 'user-question',
-      isActive: () => options.userQuestion.hasActiveRequest(),
-      handleEvent: (event) => options.userQuestion.handleEvent(event),
-      getSurface: () => options.userQuestion.getSurface(),
-      isModal: true,
-      handlePointer(target, activate) {
-        if (target.kind === 'choice_option') {
-          return options.userQuestion.handlePointerOption(target.index, activate && !target.inlineInput);
-        }
-        return target.kind === 'choice_tab' ? options.userQuestion.handlePointerTab(target.index) : false;
-      }
-    },
-    {
-      id: 'tool-approval',
-      isActive: () => options.toolApproval.hasActiveRequest(),
-      handleEvent: (event) => options.toolApproval.handleEvent(event),
-      getSurface: () => options.toolApproval.getSurface(),
-      isModal: true,
-      handlePointer(target, activate) {
-        return target.kind === 'choice_option'
-          ? options.toolApproval.handlePointerOption(target.index, activate && !target.inlineInput)
-          : false;
-      }
-    },
-    {
-      id: 'file-picker',
-      isActive: () => options.filePicker.hasActiveRequest(),
-      handleEvent(event) {
-        options.filePicker.handleEvent(event);
-        return true;
-      },
-      getSurface: () => options.filePicker.getSurface(),
-      isModal: true,
-      handlePointer(target, activate) {
-        return target.kind === 'file_picker_entry'
-          ? options.filePicker.handlePointerEntry(target.index, activate)
-          : false;
-      },
-      handleWheel: (pane, direction) => options.filePicker.handleWheel(pane, direction)
-    },
-    {
-      id: 'auto-update',
-      isActive: () => options.autoUpdate.hasActiveRequest(),
-      handleEvent: (event) => options.autoUpdate.handleEvent(event),
-      getSurface: () => options.autoUpdate.getSurface(),
-      isModal: true
-    },
-    {
-      id: 'subagent-view',
-      isActive: () => options.subagentView.isActive(),
-      handleEvent: (event) => options.subagentView.handleEvent(event)
-    },
+    options.userQuestion,
+    options.toolApproval,
+    options.filePicker,
+    options.autoUpdate,
+    // 模式装配提供的浮层消费者：只有 fullscreen 会注入，位置固定在更新提示之后。
+    ...(options.popoverConsumers ?? []),
+    options.subagentView,
     {
       id: 'command-session',
       isActive: () => options.command.hasActiveSession(),
@@ -186,11 +166,14 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
         dispatchAfterClose();
         return true;
       },
-      getSurface: (owner) => owner === 'main' ? options.command.getSurface() : null,
+      getView: (owner) => owner === 'main' ? options.command.getSurface() : null,
       canHandlePointer: () => options.command.hasPointerHandler(),
-      handlePointer: (target, activate) => options.command.handlePointer(target, activate),
+      handlePointer: (target, phase) => target.kind === 'command' ? options.command.handlePointer(target.target, phase === 'activate') : undefined,
       canHandleWheel: () => options.command.hasWheelHandler(),
-      handleWheel: (pane, direction) => options.command.handleWheel(pane, direction)
+      // 只有两侧的列表栏位属于 command 语义；会话窗口与浮层由各自后端处理。
+      handleWheel: (target, direction) => target.pane === 'secondary' || target.pane === 'list'
+        ? options.command.handleWheel(target.pane, direction)
+        : undefined
     },
     {
       id: 'reference-preparation',
@@ -216,34 +199,23 @@ function createActiveInputRouting(options: ActiveInputRoutingOptions): ActiveInp
         }
         return true;
       },
-      getSurface: (owner) => owner === 'main' ? options.localSurface.getSurface() : null
-    },
-    {
-      id: 'model-tuning',
-      isActive: () => options.appContext.modelTuningContext.isActive(),
-      handleEvent(event) {
-        const handled = options.appContext.handleModelTuningEvent(event);
-        if (handled) {
-          options.render();
-        }
-        return handled;
-      }
+      getView: (owner) => owner === 'main' ? options.localSurface.getSurface() : null
     },
     {
       id: 'slash-suggestion',
-      isActive: () => options.appContext.getMcpBootstrapStatus() !== 'initializing' && options.appContext.getSlashSuggestionState() !== null,
+      isActive: () => options.appContext.getMcpBootstrapStatus() !== 'initializing' && options.appContext.slashSuggestionContext.isVisible(),
       handleEvent(event) {
-        const handled = options.appContext.handleSlashSuggestionEvent(event);
+        const handled = options.appContext.slashSuggestionContext.handleEvent(event);
         if (handled) {
           options.render();
         }
         return handled;
       },
-      handlePointer(target, activate) {
-        if (target.kind !== 'slash_suggestion') {
+      handlePointer(target, phase) {
+        if (target.kind !== 'command' || target.target.kind !== 'slash_suggestion') {
           return false;
         }
-        const handled = options.appContext.handleSlashSuggestionPointer(target.index, activate);
+        const handled = options.appContext.slashSuggestionContext.handlePointer(target.target.index, phase === 'activate');
         if (handled) {
           options.render();
         }
@@ -261,7 +233,5 @@ export {
 export type {
   ActiveInputRoutingOptions,
   FooterRenderOwner,
-  InputConsumer,
-  InputConsumerResult,
-  PointerInputConsumer
+  InputConsumer
 };

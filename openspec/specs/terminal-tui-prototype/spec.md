@@ -65,22 +65,28 @@
 - **THEN** 项目 SHALL 使用 Node.js 内置 test runner 运行编译后的测试文件
 
 ### Requirement: 当前终端执行
-系统 SHALL 在当前终端中运行，不切换到 alternate screen。系统在启动时仍应追加到已有终端内容之后，但在列宽变化或行数压缩的 destructive recovery 中 MAY 清可见屏幕和 scrollback。
+系统 SHALL 在默认 `inline` 模式下就地于当前终端运行，不切换到 alternate screen：应用在启动时追加到已有终端内容之后，只在列宽变化或行数压缩的 destructive recovery 中 MAY 清可见屏幕和 scrollback。当 `ui.renderMode` 为 `fullscreen` 时，系统 SHALL 在启动时进入 alternate screen 并遵守 `fullscreen-render-mode` 定义的整帧绘制、垂直预算与清理约定。两种模式 SHALL 共享同一 transcript 记录、命令语义、输入处理与持久化格式。
 
 #### Scenario: 应用启动在已有输出之后
-- **WHEN** 应用启动
+- **WHEN** inline 模式启动应用
 - **THEN** 应用 SHALL 在已有 terminal scrollback 之后追加 banner 和 UI，而不是清空屏幕
 
-#### Scenario: 不使用 alternate screen
-- **WHEN** 应用运行
+#### Scenario: 默认模式不进入 alternate screen
+- **WHEN** `ui.renderMode` 缺失、为 `inline` 或为非法值
 - **THEN** 应用 SHALL NOT 输出进入或离开 alternate screen 的 ANSI 序列
+- **THEN** 既有 inline 渲染行为 SHALL 保持不变
+
+#### Scenario: fullscreen 模式进入 alternate screen
+- **WHEN** `ui.renderMode` 为 `fullscreen` 且终端为 TTY
+- **THEN** 应用 SHALL 在首帧绘制前进入 alternate screen
+- **THEN** 应用 SHALL 在交还终端前退出 alternate screen 并恢复宿主屏幕
 
 #### Scenario: 列宽变化时允许清 screen 和 scrollback
-- **WHEN** terminal columns 变化触发 destructive recovery
+- **WHEN** inline 模式下 terminal columns 变化触发 destructive recovery
 - **THEN** 应用 MAY 清当前 visible screen 和 scrollback，以保证后续完整重绘的布局稳定性
 
 #### Scenario: 行数压缩时允许清 screen 和 scrollback
-- **WHEN** terminal rows 变小触发 destructive recovery
+- **WHEN** inline 模式下 terminal rows 变小触发 destructive recovery
 - **THEN** 应用 MAY 清当前 visible screen 和 scrollback，以避免旧 footer 或 pending preview 残留在 scrollback
 
 ### Requirement: 启动 banner
@@ -106,7 +112,7 @@
 - **THEN** 应用 SHALL 基于已有 transcript records、当前 terminal size 和 footer state 重新生成当前 app snapshot 的渲染输出
 
 ### Requirement: destructive resize recovery
-系统 SHALL 在终端列宽变化或终端行数压缩时允许 destructive recovery：清可见屏幕、清 scrollback、回到左上角，并从当前状态完整重绘 app snapshot。主会话 snapshot 的稳定历史部分 SHALL 遵循历史重绘预算；“完整快照”不要求展开全部活跃历史，但 SHALL 包含所选历史、必要的瞬时提示和完整的当前实时/footer 状态。当 streaming 进行中触发 recovery 时，完整快照 SHALL 按当前 width/theme 重投影尚未成为 transcript record 的 选定 replay boundary 之前的 in-flight source 与其后的 pending 尾部，不得复用旧宽度下的 rendered line count。
+系统 SHALL 在终端列宽变化或终端行数压缩时允许 destructive recovery，并从当前状态完整重绘 app snapshot。inline 模式的 recovery 清可见屏幕、清 scrollback、回到左上角后重绘；fullscreen 模式 SHALL 按当前宽度与高度重建行缓冲并整帧重绘，且 SHALL NOT 输出清理 scrollback 的序列。主会话 snapshot 的稳定历史部分 SHALL 遵循历史重绘预算；“完整快照”不要求展开全部活跃历史，但 SHALL 包含所选历史、必要的瞬时提示和完整的当前实时/footer 状态。当 streaming 进行中触发 recovery 时，完整快照 SHALL 按当前 width/theme 重投影尚未成为 transcript record 的 选定 replay boundary 之前的 in-flight source 与其后的 pending 尾部，不得复用旧宽度下的 rendered line count。
 
 #### Scenario: 列宽变化时触发 destructive recovery
 - **WHEN** 最新 terminal columns 不等于上一次 render 时记录的 columns
@@ -122,9 +128,15 @@
 - **THEN** 应用 SHALL NOT 仅因为 rows 增大而执行 destructive recovery
 - **THEN** 应用 SHALL 记录新的 terminal rows 供后续 resize 判断使用
 
-#### Scenario: destructive recovery 清 screen 与 scrollback
-- **WHEN** terminal columns 发生变化或 terminal rows 变小并触发 destructive recovery
+#### Scenario: inline 模式 destructive recovery 清 screen 与 scrollback
+- **WHEN** inline 模式下 terminal columns 发生变化或 terminal rows 变小并触发 destructive recovery
 - **THEN** 应用 SHALL 重置滚动区域与文本样式，清可见屏幕，清 scrollback，并把光标移动到左上角后再开始重绘
+
+#### Scenario: fullscreen 模式 destructive recovery 重建行缓冲
+- **WHEN** fullscreen 模式下 terminal columns 发生变化或 terminal rows 变小并触发 destructive recovery
+- **THEN** 应用 SHALL 按新宽度重建行缓冲与帧
+- **THEN** 应用 SHALL NOT 输出清理 scrollback 的序列
+- **THEN** 会话窗口 SHALL 回到跟随尾部状态
 
 #### Scenario: destructive recovery 重绘完整快照
 - **WHEN** terminal columns 发生变化或 terminal rows 变小并触发 destructive recovery
@@ -591,19 +603,25 @@
 - **THEN** 提交后的用户消息前缀、背景和行尾填充 SHALL 不被制表符破坏
 
 ### Requirement: composer @ 文件选择器临时界面
-系统 SHALL 将 `@` 文件选择器作为 composer 编辑态的 transient footer surface 接入现有 TUI 输入和渲染机制。该 surface SHALL 在 user question、tool approval 等更高优先级交互之后处理输入，并 SHALL 在 slash suggestion 和普通 composer 编辑之前处理输入。文件选择器 SHALL 支持目录级懒加载，使大目录下打开 `@` 时仍能显示直接子文件和子目录，而不是因为完整目录树扫描过大而显示空白。
+系统 SHALL 将 `@` 文件选择器接入现有 TUI 输入与渲染机制：**inline 后端** SHALL 将其作为 composer 编辑态的 transient footer surface 渲染，**fullscreen 后端** SHALL 按整屏页面呈现（页面版式由 `fullscreen-file-picker` 规定）。两种后端 SHALL 共用同一份输入优先级：该 surface SHALL 在 user question、tool approval 等更高优先级交互之后处理输入，并 SHALL 在 slash suggestion 和普通 composer 编辑之前处理输入。文件选择器 SHALL 支持目录级懒加载，使大目录下打开 `@` 时仍能显示直接子文件和子目录，而不是因为完整目录树扫描过大而显示空白。
 
-#### Scenario: 文件选择器使用现有 footer 渲染机制
-- **WHEN** `@` 文件选择器打开、更新或关闭
+#### Scenario: 文件选择器使用现有渲染机制
+- **WHEN** inline 后端的 `@` 文件选择器打开、更新或关闭
 - **THEN** TUI SHALL 使用现有 footer 局部重绘机制渲染该 surface
 - **THEN** TUI SHALL NOT 切换到 alternate screen
 - **THEN** TUI SHALL NOT 引入第三方 TUI framework
+
+#### Scenario: fullscreen 下按页面渲染
+- **WHEN** fullscreen 后端的 `@` 文件选择器打开
+- **THEN** TUI SHALL 使用既有整帧页面机制渲染该 surface
+- **THEN** 选择器关闭后 SHALL 恢复打开前的会话窗口与 footer
+- **THEN** 输入处理、注入与关闭语义 SHALL 与 inline 完全一致
 
 #### Scenario: 大目录下打开文件选择器
 - **WHEN** 用户在包含大量后代文件的 cwd 中输入 `@`
 - **THEN** file picker surface SHALL 显示该 cwd 可读取的直接子文件和子目录
 - **THEN** file picker surface SHALL NOT 因完整目录树扫描输出过大而显示为空白列表
-- **THEN** footer SHALL 保持可重绘且不写入 transcript 历史区域
+- **THEN** footer 或页面 SHALL 保持可重绘且不写入 transcript 历史区域
 
 #### Scenario: 文件选择器输入优先级
 - **WHEN** file picker surface 已打开
@@ -618,8 +636,8 @@
 - **THEN** 系统 SHALL NOT 额外打开 file picker surface
 
 #### Scenario: resize 后文件选择器保持可重绘
-- **WHEN** file picker surface 可见且终端宽度变化
-- **THEN** destructive recovery 或 footer redraw SHALL 基于当前 file picker 状态重新生成可见布局
+- **WHEN** file picker surface 可见且终端宽度或行数变化
+- **THEN** destructive recovery、footer redraw 或整帧页面重绘 SHALL 基于当前 file picker 状态重新生成可见布局
 - **THEN** 重绘后 SHALL 保留当前目录、query、焦点、preview 滚动位置和已选文件集合
 
 ### Requirement: transcript/composer 空行分隔
@@ -631,13 +649,18 @@
 - **THEN** composer 上方 SHALL NOT 渲染额外实线边界
 
 ### Requirement: footer 临时区域高度受限
-系统 SHALL 在每次生成 footer layout 时遵守全局高度上限。当 terminal rows 已知时，footer layout 的总行数 SHALL 不超过 `rows - 2`，为屏幕顶部保留两行安全空间，避免 footer 内容进入 scrollback 后导致局部清理不完整。
+系统 SHALL 在每次生成 footer layout 时遵守全局高度上限。inline 模式下，当 terminal rows 已知时，footer layout 的总行数 SHALL 不超过 `rows - 2`，为屏幕顶部保留两行安全空间，避免 footer 内容进入 scrollback 后导致局部清理不完整。fullscreen 模式的 footer 高度 SHALL 由全屏垂直预算决定：会话窗口保留最小可见行数后，其余高度归 footer，fullscreen 后端 SHALL NOT 套用 `rows - 2` 规则。
 
 #### Scenario: 长 footer 不超过终端高度预算
-- **WHEN** render state 包含长 pending preview、transcript/composer spacer 和 command surface
+- **WHEN** inline 模式下 render state 包含长 pending preview、transcript/composer spacer 和 command surface
 - **AND** terminal rows 为 12
 - **THEN** footer layout SHALL 最多包含 10 行
 - **THEN** footer renderer 后续 SHALL 能通过局部 clear 清理上一帧 footer 可见内容
+
+#### Scenario: fullscreen 模式 footer 使用全屏预算
+- **WHEN** fullscreen 模式在 `rows = 12` 的终端上渲染高 command surface
+- **THEN** footer 高度 SHALL 为 `rows` 减去会话窗口保底行数
+- **THEN** 会话窗口 SHALL 仍保留至少 3 行可用内容
 
 #### Scenario: 未知 rows 使用稳定默认预算
 - **WHEN** render state 未提供 terminal rows
@@ -844,7 +867,7 @@ slash suggestion 列表 SHALL 在 footer 高度预算内渲染。当候选数量
 - **THEN** 系统 SHALL NOT 走完整 app snapshot 的 clear + replay 路径
 
 ### Requirement: composer 字符级编辑
-系统 SHALL 支持 printable input 的字符级 composer 编辑，包括中文字符，并且不使用 `string.length` 作为光标模型。系统同时 SHALL 支持多行 composer 下的垂直移动，readline 风格的 `Ctrl+A`、`Ctrl+E`、`Ctrl+U`、`Ctrl+K`、`Ctrl+W` 快捷编辑，以及按词移动光标和按词删除。
+系统 SHALL 支持 printable input 的字符级 composer 编辑，包括中文字符，并且不使用 `string.length` 作为光标模型。系统同时 SHALL 支持多行 composer 下的垂直移动，readline 风格的 `Ctrl+A`、`Ctrl+E`、`Ctrl+U`、`Ctrl+K` 快捷编辑，以及按词移动光标和按词删除。按词删除 SHALL 只由 ESC 前缀键位（`Alt+Backspace`、`Alt+Delete` 及其 CSI 变体）触达；`Ctrl+W` SHALL NOT 再作为词级编辑键，它属于标签关闭，见 `session-tabs`。
 
 系统 SHALL 把词边界定义为「连续空白」与「连续非空白」之间的切换点。系统 SHALL NOT 在该规则之外推导语言相关的词边界；由空格分隔的语言与无空格分隔的语言 SHALL 遵循同一套切分规则。
 
@@ -889,9 +912,14 @@ slash suggestion 列表 SHALL 在 footer 高度预算内渲染。当候选数量
 - **WHEN** 用户按下 Ctrl+K
 - **THEN** composer SHALL 删除从光标位置到当前逻辑行结尾的内容
 
-#### Scenario: Ctrl+W 删除前一个词
-- **WHEN** 用户按下 Ctrl+W
+#### Scenario: Alt+Backspace 删除前一个词
+- **WHEN** 用户按下 Alt+Backspace
 - **THEN** composer SHALL 先跳过光标前的连续空白，再删除前一个连续非空白片段
+
+#### Scenario: Ctrl+W 不再是词级编辑键
+- **WHEN** 用户按下 `Ctrl+W`
+- **THEN** composer SHALL NOT 删除任何内容
+- **THEN** 系统 SHALL 按 `session-tabs` 的标签快捷键语义处理该按键
 
 #### Scenario: Ctrl+J 插入换行
 - **WHEN** 用户按下 Ctrl+J
@@ -1707,12 +1735,12 @@ slash suggestion 列表 SHALL 在 footer 高度预算内渲染。当候选数量
 - **WHEN** footer 当前 command surface kind 为 checkbox
 - **THEN** renderer SHALL 显示 surface title
 - **THEN** renderer SHALL 为每个 option 显示 `[x]` 或 `[ ]` 状态标记
-- **THEN** renderer SHALL 高亮当前 selectedIndex 对应的行
-- **THEN** renderer SHALL 显示 surface 自身的 dismissHint 或等价操作提示
+- **THEN** renderer SHALL 高亮当前选中项
+- **THEN** renderer SHALL 显示该 surface 的操作提示
 
 #### Scenario: checkbox surface 使用 Space 切换
 - **WHEN** checkbox command session 处于活跃状态且用户按 Space
-- **THEN** 系统 SHALL 切换当前 selectedIndex 对应 option 的 checked 状态
+- **THEN** 系统 SHALL 切换当前选中 option 的 checked 状态
 - **THEN** 系统 SHALL 保持 command session 活跃并重绘 footer
 
 #### Scenario: checkbox surface 使用 Enter 确认
@@ -1727,7 +1755,7 @@ slash suggestion 列表 SHALL 在 footer 高度预算内渲染。当候选数量
 
 #### Scenario: command surfaces 保留自身提示
 - **WHEN** footer 当前显示 checkbox command surface
-- **THEN** 该 surface SHALL 使用自身的 `dismissHint` 或等价 surface 内提示
+- **THEN** 该 surface SHALL 由 renderer 生成并显示该 surface 内的操作提示
 - **THEN** 全局 composer status line SHALL NOT 覆盖该 surface 的交互提示
 
 ### Requirement: skills command surface
@@ -2267,3 +2295,4 @@ reasoning streaming preview SHALL 跟随当前 assistant turn 生命周期清理
 - **THEN** 系统 SHALL 从全部当前有效 transcript 中按历史预算选择完整块后缀；不限时投影全部可见内容
 - **THEN** 系统 SHALL NOT 显示压缩历史提示
 - **THEN** 若有限预算省略了可见历史，系统 SHALL 仅显示预算省略提示，不将其描述为压缩历史
+

@@ -541,3 +541,49 @@ test('a single append operation far beyond the spread argument limit replays wit
     fs.rmSync(directory, {recursive: true, force: true});
   }
 });
+
+test('replayTranscriptJournal keeps valid promptInvocation metadata', () => {
+  const journal = createJournalLines([
+    createAppendRecordsOperation([{
+      role: 'user',
+      text: '根据当前改动生成 PR 说明。',
+      displayText: '/pr-notes 这次只写风险',
+      metadata: {promptInvocation: {name: 'pr-notes', argumentsText: '这次只写风险'}}
+    }])
+  ]).join('\n');
+
+  const loaded = replayTranscriptJournal(`${journal}\n`);
+
+  assert.deepEqual(loaded.session.records, [{
+    role: 'user',
+    text: '根据当前改动生成 PR 说明。',
+    displayText: '/pr-notes 这次只写风险',
+    metadata: {promptInvocation: {name: 'pr-notes', argumentsText: '这次只写风险'}}
+  }]);
+});
+
+test('replayTranscriptJournal rejects a promptInvocation without a usable name', () => {
+  for (const promptInvocation of [{name: ''}, {name: 1}, {argumentsText: 'x'}]) {
+    const journal = createJournalLines([
+      createAppendRecordsOperation([{role: 'user', text: 'body', metadata: {promptInvocation}}]),
+      createAppendRecordsOperation([{role: 'assistant', text: 'later'}])
+    ]).join('\n');
+
+    // 名称不可用的元数据无法解释成一次真实调用：按不可恢复处理，而不是静默丢弃字段。
+    assert.equal(replayTranscriptJournal(`${journal}\n`), null, JSON.stringify(promptInvocation));
+  }
+});
+
+test('replayTranscriptJournal restores records that predate promptInvocation', () => {
+  const journal = createJournalLines([
+    createAppendRecordsOperation([{role: 'user', text: 'hello'}]),
+    createAppendRecordsOperation([{role: 'assistant', text: 'world'}])
+  ]).join('\n');
+
+  const loaded = replayTranscriptJournal(`${journal}\n`);
+
+  assert.deepEqual(loaded.session.records, [
+    {role: 'user', text: 'hello'},
+    {role: 'assistant', text: 'world'}
+  ]);
+});

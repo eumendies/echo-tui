@@ -8,7 +8,7 @@ const { displayWidth, safeRenderWidth, stripAnsi } = require('../../src/render/l
 
 const DEFAULT_STATUS_LINE = {
   projectName: 'echo_tui',
-  model: {kind: 'default', label: 'GPT-4o'},
+  model: {label: 'GPT-4o'},
   mode: 'idle'
 };
 const ASK_USER_QUESTIONS_TOOL_NAME = 'ask_user_questions';
@@ -394,7 +394,6 @@ test('createAppRenderer replays a response-time command surface while appending 
       kind: 'info',
       title: '/status',
       lines: ['当前状态'],
-      dismissHint: 'Esc 关闭'
     },
     pending: {kind: 'streaming', text: 'background draft'},
     working: {elapsedMs: 900},
@@ -464,6 +463,17 @@ test('renderTranscriptLines projects user, assistant, error, local notice, and r
   assert.ok(lines.some((line) => line.startsWith('✕ 模型响应失败：timeout')));
   assert.ok(lines.some((line) => line.startsWith('◇ 已中断模型回答')));
   assert.ok(lines.some((line) => line.startsWith('◇ 我会先检查上下文。')));
+});
+
+test('renderTranscriptLines validates hyperlink targets after display sanitization', () => {
+  const lines = renderTranscriptLines([
+    { role: 'assistant', text: '[docs](https://exa\u0007mple.com)' }
+  ], 80);
+  const rendered = lines.join('\n');
+
+  assert.match(stripAnsi(rendered), /docs \(https:\/\/example\.com\)/);
+  assert.ok(rendered.includes('\x1b]8;;https://example.com\x1b\\'));
+  assert.ok(!rendered.includes('\u0007'));
 });
 
 test('renderTranscriptLines projects an interrupted tool pair as a failed tool result', () => {

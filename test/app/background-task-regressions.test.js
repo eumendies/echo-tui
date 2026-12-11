@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { createBackgroundTaskManager, formatBackgroundTaskNotice } = require('../../src/tools/background-bash');
+const { createBackgroundTaskManager, createBackgroundTaskNotice } = require('../../src/tools/background-bash');
 const { createBackgroundCommandPort } = require('../../src/app/command/background-command-port');
 const { createTasksSurface } = require('../../src/commands/tasks-command-handler');
 const { renderTasksSurface } = require('../../src/render/footer/tasks-surface');
@@ -38,8 +38,7 @@ function createTaskView(overrides = {}) {
     exitCode: null,
     reason: null,
     elapsedMs: 1200,
-    outputTruncated: false,
-    ...overrides
+    outputTruncated: false, ...overrides
   };
 }
 
@@ -160,7 +159,7 @@ test('read-only runs do not receive the background capability', () => {
 test('task panel strips terminal control sequences from logs and commands', () => {
   const surface = createTasksSurface([createTaskView({ command: 'echo \u001b[2Jcleared' })], {
     mode: 'detail',
-    selectedIndex: 0,
+    selectedId: 'bash-1',
     logLines: ['ok', '\u001b[2Jmalicious', '\u001b[31mred']
   });
   const rendered = stripAnsi(renderTasksSurface(surface, 100, undefined).lines.join('\n'));
@@ -178,7 +177,7 @@ test('every rendered task-panel row occupies exactly one physical line', () => {
   // 宽屏主从与窄屏单栏都要满足同一条几何不变量。
   for (const mode of ['list', 'detail']) {
     for (const width of [72, 120]) {
-      const surface = createTasksSurface([view], { mode, selectedIndex: 0, logLines: ['line one', 'line two'] });
+      const surface = createTasksSurface([view], { mode, selectedId: 'bash-1', logLines: ['line one', 'line two'] });
 
       for (const line of renderTasksSurface(surface, width).lines) {
         assert.equal(line.includes('\n'), false, `${mode}@${width} row must not embed a newline`);
@@ -189,14 +188,14 @@ test('every rendered task-panel row occupies exactly one physical line', () => {
 
   // 窄屏仍是单行摘要:换行被折成空格。
   const short = createTaskView({ command: 'for i in 1; do\nprintf x\ndone', state: 'running' });
-  const listSurface = createTasksSurface([short], { mode: 'list', selectedIndex: 0 });
+  const listSurface = createTasksSurface([short], { mode: 'list', selectedId: 'bash-1' });
   assert.match(stripAnsi(renderTasksSurface(listSurface, 72).lines.join('\n')), /for i in 1; do printf x done/u);
 });
 
 test('panel error text with newlines stays on a single row', () => {
   const surface = createTasksSurface([createTaskView()], {
     mode: 'detail',
-    selectedIndex: 0,
+    selectedId: 'bash-1',
     error: '写入失败: EACCES\n/path/status.json'
   });
   const lines = renderTasksSurface(surface, 100).lines;
@@ -214,11 +213,11 @@ test('moving the focus marker does not shift row content', () => {
     command: 'npm run build'
   });
   const tasks = [first, second];
-  const render = (selectedIndex) => renderTasksSurface(createTasksSurface(tasks, { mode: 'list', selectedIndex }), 100).lines
+  const render = (selectedId) => renderTasksSurface(createTasksSurface(tasks, { mode: 'list', selectedId }), 100).lines
     .map((line) => stripAnsi(line));
 
-  const withFirst = render(0);
-  const withSecond = render(1);
+  const withFirst = render('bash-1');
+  const withSecond = render('bash-2');
 
   for (const command of ['npm run dev', 'npm run build']) {
     const before = withFirst.find((line) => line.includes(`● ${command}`));
@@ -242,7 +241,7 @@ test('wide terminals render the task list and the selected task side by side', (
   });
   const surface = createTasksSurface([createTaskView(), second], {
     mode: 'list',
-    selectedIndex: 0,
+    selectedId: 'bash-1',
     logLines: ['VITE ready in 423 ms']
   });
   const lines = renderTasksSurface(surface, 120).lines.map((line) => stripAnsi(line));
@@ -257,7 +256,7 @@ test('wide terminals render the task list and the selected task side by side', (
 });
 
 test('narrow terminals fall back to the single-column list', () => {
-  const surface = createTasksSurface([createTaskView()], { mode: 'list', selectedIndex: 0, logLines: ['VITE ready'] });
+  const surface = createTasksSurface([createTaskView()], { mode: 'list', selectedId: 'bash-1', logLines: ['VITE ready'] });
   const lines = renderTasksSurface(surface, 72).lines.map((line) => stripAnsi(line));
 
   assert.equal(lines.every((line) => countDividers(line) <= 2), true, 'narrow list must not split panes');
@@ -265,7 +264,7 @@ test('narrow terminals fall back to the single-column list', () => {
 });
 
 test('elapsed time switches to minutes for long-running tasks', () => {
-  const surface = createTasksSurface([createTaskView({ elapsedMs: 192_000 })], { mode: 'list', selectedIndex: 0 });
+  const surface = createTasksSurface([createTaskView({ elapsedMs: 192_000 })], { mode: 'list', selectedId: 'bash-1' });
   const rendered = stripAnsi(renderTasksSurface(surface, 120).lines.join('\n'));
 
   assert.match(rendered, /3m 12s/u);
@@ -273,7 +272,7 @@ test('elapsed time switches to minutes for long-running tasks', () => {
 });
 
 test('stop confirmation renders its own body instead of the list', () => {
-  const surface = createTasksSurface([createTaskView()], { mode: 'confirmStop', selectedIndex: 0 });
+  const surface = createTasksSurface([createTaskView()], { mode: 'confirmStop', selectedId: 'bash-1' });
   const rendered = stripAnsi(renderTasksSurface(surface, 100, undefined).lines.join('\n'));
 
   assert.match(rendered, /确认停止这个任务/u);
@@ -289,7 +288,7 @@ test('task panels hide internal ids while keeping commands and operation titles'
         taskId: 'private-task-id',
         outputPath: '/tmp/output.log'
       }});
-      const surface = createTasksSurface([task], {mode, selectedIndex: 0});
+      const surface = createTasksSurface([task], {mode, selectedId: 'bash-1'});
       const rendered = stripAnsi(renderTasksSurface(surface, width).lines.join('\n'));
 
       assert.match(rendered, /npm run dev/u);
@@ -299,23 +298,47 @@ test('task panels hide internal ids while keeping commands and operation titles'
   }
 });
 
+test('completion notices map terminal states to transient levels', () => {
+  const cases = [
+    [{state: 'exited', exitCode: 0}, 'success', /后台任务完成/u, /exit 0/u],
+    [{state: 'exited', exitCode: 1}, 'warning', /后台任务结束/u, /exit 1/u],
+    [{state: 'exited', exitCode: null}, 'warning', /后台任务结束/u, /exit unknown/u],
+    [{state: 'stopped', reason: 'user_stop'}, 'info', /后台任务已停止/u, /用户停止/u],
+    [{state: 'stopped', reason: 'timeout'}, 'warning', /后台任务已停止/u, /超时/u],
+    [{state: 'stopped', reason: 'output_limit'}, 'warning', /后台任务已停止/u, /日志上限/u],
+    [{state: 'failed', reason: 'runtime_error'}, 'error', /后台任务失败/u, /运行时故障/u],
+    [{state: 'failed', reason: 'cleanup_timeout'}, 'error', /后台任务失败/u, /未能确认停止/u]
+  ];
+
+  for (const [overrides, level, text, detail] of cases) {
+    const notice = createBackgroundTaskNotice(createTaskView(overrides));
+    assert.equal(notice.level, level);
+    assert.match(notice.text, text);
+    assert.match(notice.text, /npm run dev/u);
+    assert.match(notice.detail, detail);
+    assert.match(notice.detail, /\/tasks/u);
+  }
+});
+
 test('completion notices use a bounded single-line command instead of the task id', () => {
-  const notice = formatBackgroundTaskNotice(createTaskView({
+  const notice = createBackgroundTaskNotice(createTaskView({
     command: 'npm run\n dev', state: 'exited', exitCode: 0
   }));
-  assert.match(notice, /后台任务「npm run dev」已完成/u);
-  assert.equal(notice.includes('bash-1'), false);
-  assert.equal(notice.includes('\n'), false);
+  assert.match(notice.text, /后台任务完成 · npm run dev/u);
+  assert.equal(notice.text.includes('bash-1'), false);
+  assert.equal(notice.detail.includes('bash-1'), false);
+  assert.equal(notice.text.includes('\n'), false);
+  assert.equal(notice.detail.includes('\n'), false);
 
-  const longNotice = formatBackgroundTaskNotice(createTaskView({command: '构建'.repeat(200)}));
-  assert.match(longNotice, /…」/u);
-  assert.equal(longNotice.includes('\uFFFD'), false);
-  assert.ok(Buffer.byteLength(longNotice, 'utf8') < 300);
+  const longNotice = createBackgroundTaskNotice(createTaskView({command: '构建'.repeat(200)}));
+  assert.match(longNotice.text, /…/u);
+  assert.equal(`${longNotice.text}${longNotice.detail}`.includes('\uFFFD'), false);
+  assert.ok(Buffer.byteLength(`${longNotice.text}${longNotice.detail}`, 'utf8') < 300);
 });
 
 test('detail view keeps every line of a multi-line command', () => {
   const command = 'npm run build\n  && npm test\n  && echo done';
-  const surface = createTasksSurface([createTaskView({ command })], { mode: 'detail', selectedIndex: 0, logLines: [] });
+  const surface = createTasksSurface([createTaskView({ command })], { mode: 'detail', selectedId: 'bash-1', logLines: [] });
   const rendered = stripAnsi(renderTasksSurface(surface, 100).lines.join('\n'));
 
   assert.match(rendered, /npm run build/u);
@@ -325,7 +348,7 @@ test('detail view keeps every line of a multi-line command', () => {
 
 test('detail view wraps a long single-line command instead of truncating it', () => {
   const command = `echo ${'x'.repeat(200)}`;
-  const surface = createTasksSurface([createTaskView({ command })], { mode: 'detail', selectedIndex: 0, logLines: [] });
+  const surface = createTasksSurface([createTaskView({ command })], { mode: 'detail', selectedId: 'bash-1', logLines: [] });
   const rendered = stripAnsi(renderTasksSurface(surface, 60).lines.join('\n'));
   const commandRows = rendered.split('\n').filter((line) => line.includes('xxxx'));
 
@@ -335,7 +358,7 @@ test('detail view wraps a long single-line command instead of truncating it', ()
 
 test('an over-long command reports how many lines were dropped', () => {
   const command = Array.from({ length: 20 }, (_, index) => `step-${index + 1}`).join('\n');
-  const surface = createTasksSurface([createTaskView({ command })], { mode: 'detail', selectedIndex: 0, logLines: [] });
+  const surface = createTasksSurface([createTaskView({ command })], { mode: 'detail', selectedId: 'bash-1', logLines: [] });
   const rendered = stripAnsi(renderTasksSurface(surface, 100).lines.join('\n'));
 
   assert.match(rendered, /命令:/u);
@@ -373,7 +396,7 @@ test('a late stop result cannot overwrite another command surface', async () => 
   const pending = handler.handleEvent(tasksSession, { type: INPUT_EVENTS.SUBMIT }, host);
 
   // 等待期间用户打开了别的命令界面。
-  const helpSession = { commandName: 'help', handler: {}, surface: { kind: 'info', title: '/help', lines: [], dismissHint: '' }, data: null };
+  const helpSession = { commandName: 'help', handler: {}, surface: { kind: 'info', title: '/help', lines: [] }, data: null };
   host.session.open(helpSession);
   resolveStop(true);
   await pending;

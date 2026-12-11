@@ -23,26 +23,31 @@ function createSkillRegistry(catalog = []) {
   };
 }
 
-/** 沙箱可用性由运行平台决定；用桩替换 runtime note，断言调用口径而不是探测结果。 */
-function withPatchedSandboxNote(note, callback) {
-  const original = sandboxProviderModule.createSandboxRuntimeNote;
+/** 沙箱可用性由运行平台决定；用桩替换一次解析结果，断言材料映射而不是探测细节。 */
+function withPatchedSandboxFacts(facts, callback) {
+  const original = sandboxProviderModule.resolveRunSandboxFacts;
   const calls = [];
-  sandboxProviderModule.createSandboxRuntimeNote = (config, executionMode, options) => {
+  sandboxProviderModule.resolveRunSandboxFacts = (config, executionMode, options) => {
     calls.push({config, executionMode, options});
-    return note;
+    return facts;
   };
 
   try {
     return callback(calls);
   } finally {
-    sandboxProviderModule.createSandboxRuntimeNote = original;
+    sandboxProviderModule.resolveRunSandboxFacts = original;
   }
 }
 
 test('resolveRuntimeMaterials derives window, skill projection and sandbox note from run inputs', () => {
   const catalog = [{name: 'review', description: 'Review the current diff', sourceKind: 'builtin', sourcePath: '/tmp/skills/review'}];
 
-  withPatchedSandboxNote('filesystem writes are limited to temp directories', (calls) => {
+  // 基线描述配置档位；运行级收紧的差异单独记录为覆盖说明。
+  withPatchedSandboxFacts({
+    note: 'filesystem writes are limited to the workspace',
+    overrideNote: 'filesystem writes are limited to temp directories',
+    readonlyEffective: true
+  }, (calls) => {
     const materials = resolveRuntimeMaterials({
       config: {...RUN_CONFIG, tools: {...RUN_CONFIG.tools, sandbox: {mode: 'workspace-write', network: true, extraWritablePaths: []}}},
       executionMode: {kind: 'interactive'},
@@ -53,11 +58,13 @@ test('resolveRuntimeMaterials derives window, skill projection and sandbox note 
 
     assert.equal(materials.contextWindow, 200000);
     assert.deepEqual(materials.skillCatalog, catalog);
-    assert.equal(materials.sandboxNote, 'filesystem writes are limited to temp directories');
+    assert.equal(materials.sandboxNote, 'filesystem writes are limited to the workspace');
+    assert.equal(materials.sandboxOverrideNote, 'filesystem writes are limited to temp directories');
+    assert.equal(materials.sandboxReadonlyEffective, true);
     assert.equal(materials.skillCatalogProjection.budgetTokens, 4000);
     assert.equal(materials.skillCatalogProjection.mode, 'full');
     assert.ok(materials.skillCatalogTokens > 0);
-    // 运行级收紧与执行模式必须逐字传给沙箱判定，口径与主运行一致。
+    // 一次解析同时给出三个事实，不再分别探测基线、收紧与只读判定。
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].options, {modeOverride: 'read-only'});
     assert.deepEqual(calls[0].executionMode, {kind: 'interactive'});

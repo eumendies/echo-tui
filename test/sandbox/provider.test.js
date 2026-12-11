@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const {createSandboxRuntimeNote, isReadonlyBashSandboxEffective, resolveBashSandboxContext, resolveEffectiveSandbox, resolveSandboxProvider} = require('../../src/sandbox/provider');
+const {createSandboxRuntimeNote, resolveBashSandboxContext, resolveEffectiveSandbox, resolveRunSandboxFacts, resolveSandboxProvider} = require('../../src/sandbox/provider');
 
 const AVAILABLE_PROVIDER_OPTIONS = {
   exists: () => true,
@@ -78,19 +78,45 @@ test('run-level mode override keeps explicit off and full-access exemptions', ()
   assert.equal(resolveBashSandboxContext(SANDBOX_CONFIG, {kind: 'headless', approvalPolicy: 'full-access'}, options), null);
 });
 
-test('isReadonlyBashSandboxEffective requires an available provider tightened to read-only', () => {
+test('resolveRunSandboxFacts requires an available provider tightened to read-only', () => {
   const options = {platform: 'darwin', providerOptions: AVAILABLE_PROVIDER_OPTIONS};
   const readOnly = {...SANDBOX_CONFIG, mode: 'read-only'};
 
   // workspace-write 档即使可用也不构成只读边界,不得据此放行 bash。
-  assert.equal(isReadonlyBashSandboxEffective(SANDBOX_CONFIG, undefined, options), false);
-  assert.equal(isReadonlyBashSandboxEffective(readOnly, undefined, options), true);
+  assert.equal(resolveRunSandboxFacts(SANDBOX_CONFIG, undefined, options).readonlyEffective, false);
+  assert.equal(resolveRunSandboxFacts(readOnly, undefined, options).readonlyEffective, true);
   // 运行级收紧把 workspace-write 收紧为 read-only 后成立。
-  assert.equal(isReadonlyBashSandboxEffective(SANDBOX_CONFIG, undefined, {...options, modeOverride: 'read-only'}), true);
+  assert.equal(resolveRunSandboxFacts(SANDBOX_CONFIG, undefined, {...options, modeOverride: 'read-only'}).readonlyEffective, true);
   // 试运行失败、显式 off、headless full-access 都保持关闭。
-  assert.equal(isReadonlyBashSandboxEffective(readOnly, undefined, {platform: 'darwin', providerOptions: {...AVAILABLE_PROVIDER_OPTIONS, probe: () => false}}), false);
-  assert.equal(isReadonlyBashSandboxEffective({...SANDBOX_CONFIG, mode: 'off'}, undefined, options), false);
-  assert.equal(isReadonlyBashSandboxEffective(readOnly, {kind: 'headless', approvalPolicy: 'full-access'}, options), false);
+  assert.equal(resolveRunSandboxFacts(readOnly, undefined, {platform: 'darwin', providerOptions: {...AVAILABLE_PROVIDER_OPTIONS, probe: () => false}}).readonlyEffective, false);
+  assert.equal(resolveRunSandboxFacts({...SANDBOX_CONFIG, mode: 'off'}, undefined, options).readonlyEffective, false);
+  assert.equal(resolveRunSandboxFacts(readOnly, {kind: 'headless', approvalPolicy: 'full-access'}, options).readonlyEffective, false);
+});
+
+test('resolveRunSandboxFacts probes the provider once for all three facts', () => {
+  let probes = 0;
+  const facts = resolveRunSandboxFacts(SANDBOX_CONFIG, undefined, {
+    platform: 'darwin',
+    modeOverride: 'read-only',
+    providerOptions: {...AVAILABLE_PROVIDER_OPTIONS, probe: () => { probes += 1; return true; }}
+  });
+
+  // 基线、覆盖与只读判定必须共用同一次探测；探测是同步 spawnSync，重复调用会直接拖慢 run 初始化。
+  assert.equal(probes, 1);
+  assert.equal(facts.readonlyEffective, true);
+  assert.match(facts.note, /network access is allowed/);
+  assert.match(facts.overrideNote, /the workspace is read-only/);
+});
+
+test('resolveRunSandboxFacts skips the override when the effective mode matches the baseline', () => {
+  const facts = resolveRunSandboxFacts({...SANDBOX_CONFIG, mode: 'read-only'}, undefined, {
+    platform: 'darwin',
+    providerOptions: AVAILABLE_PROVIDER_OPTIONS,
+    modeOverride: 'read-only'
+  });
+
+  assert.equal(facts.overrideNote, undefined);
+  assert.match(facts.note, /the workspace is read-only/);
 });
 
 test('resolveEffectiveSandbox keeps the normalized policy visible without a platform provider', () => {

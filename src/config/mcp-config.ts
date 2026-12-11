@@ -66,10 +66,31 @@ function createMcpConfigEditDraft(rootConfig: ConfigSource): McpConfigEditDraft 
 
   return {
     enabled: model.enabled,
-    servers: model.servers.map((entry): McpServerEditDraft => entry.result.ok
-      ? createServerEditDraft(entry.name, entry.result.server)
-      : {name: entry.name, originalName: entry.name, editable: false, enabled: readRawEnabled(entry.rawServer), transport: 'stdio', args: [], env: [], headers: [], timeoutMs: DEFAULT_MCP_TIMEOUT_MS})
+    servers: model.servers.map((entry, index): McpServerEditDraft => {
+      // 身份按位置分配，保证同一份配置每次投影出的草稿 id 一致。
+      const id = `server-${index + 1}`;
+      return entry.result.ok
+        ? createServerEditDraft(id, entry.name, entry.result.server)
+        : {id, name: entry.name, originalName: entry.name, editable: false, enabled: readRawEnabled(entry.rawServer), transport: 'stdio', args: [], env: [], headers: [], timeoutMs: DEFAULT_MCP_TIMEOUT_MS};
+    })
   };
+}
+
+/**
+ * 草稿内唯一的 server 身份。
+ * 面板用它在增删、重命名之后继续指向同一个 server；该值不参与持久化，
+ * 保存时只写 name/transport 等配置字段。按现有最大序号 +1 递增，保证测试可预期。
+ */
+function nextDraftServerId(servers: readonly McpServerEditDraft[]): string {
+  const used = new Set(servers.map((server) => server.id));
+
+  for (let index = servers.length + 1; ; index += 1) {
+    const candidate = `server-${index}`;
+
+    if (!used.has(candidate)) {
+      return candidate;
+    }
+  }
 }
 
 /**
@@ -225,8 +246,9 @@ function validateSecretEntries(serverName: string, field: 'env' | 'headers', ent
   return issues;
 }
 
-function createServerEditDraft(name: string, server: McpServerConfig): McpServerEditDraft {
+function createServerEditDraft(id: string, name: string, server: McpServerConfig): McpServerEditDraft {
   return {
+    id,
     name,
     originalName: name,
     editable: true,
@@ -408,6 +430,7 @@ export {
   createMcpConfigEditDraft,
   createMcpConfig,
   createMcpConfigDraft,
+  nextDraftServerId,
   parseMcpConfigModel,
   validateMcpConfigEditDraft
 };

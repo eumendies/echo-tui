@@ -5,7 +5,6 @@
 export type {
   AgentsCommandDraft,
   AgentsCommandMode,
-  AgentsCommandRow,
   AgentsCommandSection,
   AgentsCommandStats,
   AgentsCommandSummary,
@@ -13,7 +12,6 @@ export type {
   AgentsCommandSurface,
   AgentsCommandTab,
   AgentsCommandTabInfo,
-  AgentsCommandTone,
   CommandAgentBuiltinInfo,
   CommandAgentBuiltinPolicy,
   CommandAgentSkillInfo,
@@ -58,10 +56,26 @@ export type {
   StatusLineConfigState
 } from './status-line-surface';
 
+export {
+  DEFAULT_SURFACE_VIEW
+} from './view';
+
+export type {
+  CommandViewPort,
+  DiffViewMode,
+  SurfaceContentView,
+  SurfacePane,
+  SurfaceScrollDomain,
+  SurfaceScrollMetrics,
+  SurfaceViewSnapshot,
+  SurfaceViewport
+} from './view';
+
 export type {
   ClipboardWriteResult,
   CommandCompactionResult,
   CommandConfigSaveResult,
+  CommandConfigSaveChanges,
   CommandSystemPromptDeleteResult,
   CommandSystemPromptReadResult,
   CommandSystemPromptSaveResult,
@@ -69,14 +83,20 @@ export type {
   CommandHostApp,
   CommandMcpPromptReadResult,
   CommandMcpSaveResult,
+  CommandPromptSubmissionResult,
   CommandReferencePrepareResult,
   CommandReferenceSubmissionOptions,
   CommandReferenceSubmissionResult,
   CommandSelectEffortResult,
   CommandSelectModelResult,
   CommandSelectThemeResult,
-  CommandSkillInvocationResult
+  CommandSkillInvocationResult,
+  CommandWorkspaceBrowsePort,
+  CommandWorkspacePathResult,
+  CommandWorkspaceSwitchResult
 } from './host';
+
+export type {TranscriptSessionLoadOutcome} from './host';
 
 export type {
   CommandDeepseekBalanceInfo,
@@ -102,8 +122,7 @@ export type {
   HooksCommandSurface,
   HooksCommandSurfaceTest,
   MemoryCatalogForm,
-  MemoryCommandRow,
-  MemoryCommandRowKind,
+  MemoryCommandPreview,
   MemoryCommandSection,
   MemoryCommandSurface,
   MemoryCommandSurfaceMode,
@@ -117,8 +136,7 @@ export type {
   CommandMcpPromptInfo,
   CommandMcpServerFacts,
   CommandMcpServerInfo,
-  McpCommandRow,
-  McpCommandRowTone,
+  McpCommandServerSummary,
   McpCommandSurface,
   McpInventorySection,
   McpSurfaceView
@@ -135,6 +153,18 @@ export type {
   SkillsCommandActiveField,
   SkillsCommandSurface
 } from './model-skills-surface';
+
+export type {
+  CommandPromptEntry,
+  PromptsCommandDraft,
+  PromptsCommandMode,
+  PromptsCommandSurface
+} from './prompt-surface';
+
+export type {
+  EffortCommandOption,
+  EffortCommandSurface
+} from './effort-surface';
 
 export type {
   BtwCommandSurface,
@@ -155,10 +185,19 @@ export type {
   ResumeCommandSurface,
   ResumeCommandSurfacePreviewRecord,
   ResumeCommandSurfaceSession,
+  ResumeBrowserAction,
   ScaleCommandSurface,
   SelectCommandSurface,
   SlashCommandDescriptor
 } from './surface';
+
+export type {
+  CommandArgumentSuggestion,
+  CommandArgumentSuggestionInput,
+  CommandArgumentSuggestionResult,
+  CommandArgumentSuggestionWorkspace,
+  CommandArgumentSuggester
+} from './argument-suggestion';
 
 export type {
   CommandHandler,
@@ -172,3 +211,18 @@ export type {
   MatchableCommandHandler,
   ResolveSlashCommand
 } from './runtime';
+
+export type {SurfaceEntityId} from './selection';
+export {moveFocusId, resolveFocusId, resolveSelectionId, resolveSelectionIndex, selectionIdAt} from './selection';
+
+export type {
+  SurfaceAction,
+  SurfaceBadge,
+  SurfaceContent,
+  SurfaceFact,
+  SurfaceFocusEntry,
+  SurfaceItem,
+  SurfaceStatus,
+  SurfaceToggle
+} from './item';
+export {surfaceFocusIds} from './item';

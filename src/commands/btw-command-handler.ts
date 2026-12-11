@@ -22,7 +22,7 @@ class BtwCommandHandler implements CommandHandler<BtwCommandData> {
     host.session.open({
       commandName: 'btw',
       handler: this,
-      surface: {kind: 'btw', title: 'BTW', dismissHint: 'Esc 返回主会话'},
+      surface: {kind: 'btw', title: 'BTW'},
       data: {opened: true}
     });
     host.btw.open(initialQuestion || undefined);

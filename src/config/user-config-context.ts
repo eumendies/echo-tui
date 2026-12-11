@@ -25,7 +25,7 @@ import type {JsonConfigFileOptions, JsonConfigObject, JsonConfigFileErrorKind} f
 import type {LlmModelConfigInfo, ParsedLlmConfiguration, ResolveLlmConfigOptions} from './llm-config';
 import type {LlmConfig, SandboxToolConfig, ToolRuntimeConfig} from '../types/agent';
 import type {LifecycleHookConfig, LifecycleHookConfigDraft} from '../types/hooks';
-import type {LlmConfigDraft, SandboxConfigDraft} from '../types/command';
+import type {CommandConfigSaveChanges, LlmConfigDraft, SandboxConfigDraft} from '../types/command';
 import type {McpConfig, McpConfigDraft, McpConfigEditDraft} from '../types/mcp';
 import type {UserConfigWatcher} from './user-config';
 
@@ -346,6 +346,20 @@ class UserConfigContext {
   /** 保存常规设置并立即发布安装后的 snapshot。 */
   saveAppSettingsDraft(draft: AppSettings): UserConfigRefreshResult {
     return this.updateRoot((root) => applyAppSettingsDraft(root, draft));
+  }
+
+  /**
+   * 一次事务内提交多个配置域：同一次读盘、同一次原子写回。
+   * 任一域校验失败都会在写入前抛出，整棵根保持原样。
+   */
+  saveConfigDomains(changes: CommandConfigSaveChanges): UserConfigRefreshResult {
+    return this.updateRoot((root) => {
+      if (changes.sandbox) {
+        applySandboxConfigDraft(root, changes.sandbox);
+      }
+
+      applyAppSettingsDraft(root, changes.settings);
+    });
   }
 
   /** 基于最新磁盘根保存主工具名单，不提交其他配置域的草稿。 */

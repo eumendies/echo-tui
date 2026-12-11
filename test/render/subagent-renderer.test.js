@@ -42,6 +42,27 @@ function assertSafe(lines, width) {
   }
 }
 
+test('窗口正文、嵌套工具和草稿在渲染边界净化控制字符而不修改历史', () => {
+  const injected = '\x1b]9;unsafe\x07';
+  const records = [
+    subagentRecord(`原任务${injected}`, {kind: 'start', task: `原任务${injected}\n下一行`}),
+    subagentRecord(`内部结果${injected}`, {kind: 'assistant'}),
+    subagentRecord('', {kind: 'tool_call', toolCallId: 'nested', toolName: 'grep', argumentsText: JSON.stringify({pattern: `needle${injected}`})}),
+    subagentRecord(`工具输出${injected}`, {kind: 'tool_result', toolCallId: 'nested', toolName: 'grep', ok: true, details: {kind: 'grep', truncated: false}})
+  ];
+  const original = structuredClone(records);
+  const body = renderSubagentRunBlock(records, 100);
+  const draft = renderSubagentPendingLines({kind: 'subagent', runId: 'run-1', agentName: 'explorer', task: 'task', phase: 'streaming', elapsedMs: 5, draft: `实时草稿${injected}`}, 100, 10).join('\n');
+  for (const result of [body, draft]) {
+    assert.doesNotMatch(result, /\x1b\]9;unsafe/u);
+    assert.doesNotMatch(result, /\x07/u);
+  }
+  assert.match(stripAnsi(body), /原任务/u);
+  assert.match(stripAnsi(body), /内部结果/u);
+  assert.match(stripAnsi(draft), /实时草稿/u);
+  assert.deepEqual(records, original);
+});
+
 test('Explorer title and outer rail use subagentRail while nested Bash work uses toolOutput', () => {
   const theme = createTuiTheme({
     blocks: {colors: {

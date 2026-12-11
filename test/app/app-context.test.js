@@ -7,8 +7,8 @@ const path = require('node:path');
 const composerOps = require('../../src/input/composer');
 const { AppContext } = require('../../src/app/state/app-context');
 const { ComposerContext } = require('../../src/app/state/composer-context');
-const { ToolApprovalContext } = require('../../src/app/state/tool-approval-context');
-const { UserQuestionContext } = require('../../src/app/state/user-question-context');
+const { ToolApprovalPrompt } = require('../../src/app/ui-controller/tool-approval-prompt');
+const { UserQuestionPrompt } = require('../../src/app/ui-controller/user-question-prompt');
 const { ModelContext } = require('../../src/app/state/model-context');
 const { RenderContext } = require('../../src/app/state/render-context');
 const { SlashSuggestionContext } = require('../../src/app/state/slash-suggestion-context');
@@ -18,6 +18,7 @@ const { INPUT_EVENTS } = require('../../src/input/event-types');
 const { DEFAULT_TUI_THEME, createTuiTheme } = require('../../src/config/theme-config');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {SESSION_PREVIEW_TEXT_LIMIT, createTranscriptStore} = require('../../src/persistence/transcript-store');
+const {createSessionModelSettingsStore} = require('../../src/persistence/session-model-settings-store');
 const {createEditFileToolHandler} = require('../../src/tools/edit-file-tool-handler');
 
 function createContext(overrides = {}) {
@@ -54,7 +55,7 @@ function createConfigRootFromAppSettings(settings) {
     },
     ui: {
       defaultInteractionMode: settings.defaultInteractionMode,
-      mouseInteractionEnabled: settings.mouseInteractionEnabled,
+      mouseControls: settings.mouseControls,
       historyRenderLineLimit: settings.historyRenderLineLimit,
       showReasoningSummary: settings.showReasoningSummary,
       slashSuggestionMaxVisible: settings.slashSuggestionMaxVisible
@@ -260,6 +261,20 @@ function createFakeTranscriptStore(initialSessions = []) {
     return {ok: true, sessionId};
   }
 
+  function relocateSession(fromCwd, toCwd, sessionId) {
+    const source = getSessions(fromCwd);
+    const index = source.findIndex((candidate) => candidate.reference.sessionId === sessionId);
+    if (index < 0) {
+      return {ok: false, reason: 'missing'};
+    }
+
+    const [entry] = source.splice(index, 1);
+    entry.session = {...entry.session, cwd: toCwd};
+    entry.reference = {...entry.reference, cwd: toCwd};
+    getSessions(toCwd).push(entry);
+    return {ok: true, sessionId, fromCwd, toCwd};
+  }
+
   function getSessionFilePath(cwd, sessionId) {
     return `/tmp/${sessionId}.jsonl`;
   }
@@ -270,6 +285,7 @@ function createFakeTranscriptStore(initialSessions = []) {
     getSessionFilePath,
     listSessionSummaries,
     deleteSession,
+    relocateSession,
     loadSession,
     loadSessionReadOnly,
     loadSessionPreview,
@@ -568,10 +584,13 @@ test('AppContext owns slash suggestion state and exposes it through render state
   let activeCommandSession = false;
   const context = createContext();
 
-  context.configureSlashSuggestions([
+  context.configureSlashSuggestions({
+    commands: [
     { name: 'help', description: '查看帮助' },
     { name: 'model', description: '切换模型' }
-  ], () => activeCommandSession);
+  ],
+    hasActiveCommandSession: () => activeCommandSession
+  });
 
   composerOps.setText(context.composerContext.composer, '/');
   assert.deepEqual(context.createRenderState().slashSuggestions, {
@@ -582,10 +601,10 @@ test('AppContext owns slash suggestion state and exposes it through render state
     ]
   });
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
   assert.equal(context.createRenderState().slashSuggestions.selectedIndex, 1);
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.ESCAPE }), false);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.ESCAPE }), false);
   assert.equal(context.createRenderState().slashSuggestions.selectedIndex, 1);
   composerOps.setText(context.composerContext.composer, '');
   assert.equal(context.createRenderState().slashSuggestions, null);
@@ -598,9 +617,9 @@ test('AppContext owns slash suggestion state and exposes it through render state
     ]
   });
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.TAB }), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.TAB }), true);
   assert.equal(composerOps.getText(context.composerContext.composer), '/model ');
 
   activeCommandSession = true;
@@ -610,27 +629,33 @@ test('AppContext owns slash suggestion state and exposes it through render state
 test('AppContext completes selected slash suggestion before submit', () => {
   const context = createContext();
 
-  context.configureSlashSuggestions([
+  context.configureSlashSuggestions({
+    commands: [
     { name: 'help', description: '查看帮助' },
     { name: 'model', description: '切换模型' }
-  ], () => false);
+  ],
+    hasActiveCommandSession: () => false
+  });
 
   composerOps.setText(context.composerContext.composer, '/');
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.MOVE_UP }), true);
 
-  assert.equal(context.handleSlashSuggestionEvent({ type: INPUT_EVENTS.SUBMIT }), false);
+  assert.equal(context.slashSuggestionContext.handleEvent({ type: INPUT_EVENTS.SUBMIT }), false);
   assert.equal(composerOps.getText(context.composerContext.composer), '/model');
 });
 
 test('AppContext filters slash suggestions by active assistant turn instead of broad response lock', () => {
   let activeCommandSession = false;
   const context = createContext();
-  context.configureSlashSuggestions([
+  context.configureSlashSuggestions({
+    commands: [
     {name: 'help', description: '查看帮助', allowDuringAssistantTurn: true},
     {name: 'status', description: '查看状态', allowDuringAssistantTurn: true},
     {name: 'model', description: '切换模型'},
     {name: 'review', description: '审查变更'}
-  ], () => activeCommandSession);
+  ],
+    hasActiveCommandSession: () => activeCommandSession
+  });
   context.beginUserTurn('question');
   context.beginAssistantTurn();
 
@@ -639,22 +664,25 @@ test('AppContext filters slash suggestions by active assistant turn instead of b
     {label: '/help', description: '查看帮助'},
     {label: '/status', description: '查看状态'}
   ]);
-  assert.equal(context.handleSlashSuggestionEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
-  assert.equal(context.handleSlashSuggestionEvent({type: INPUT_EVENTS.TAB}), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
+  assert.equal(context.slashSuggestionContext.handleEvent({type: INPUT_EVENTS.TAB}), true);
   assert.equal(composerOps.getText(context.composerContext.composer), '/status ');
 
   composerOps.setText(context.composerContext.composer, '/he');
-  assert.equal(context.handleSlashSuggestionEvent({type: INPUT_EVENTS.SUBMIT}), false);
+  assert.equal(context.slashSuggestionContext.handleEvent({type: INPUT_EVENTS.SUBMIT}), false);
   assert.equal(composerOps.getText(context.composerContext.composer), '/help');
 
   activeCommandSession = true;
   assert.equal(context.createRenderState().slashSuggestions, null);
 
   const nonAssistantBusy = createContext();
-  nonAssistantBusy.configureSlashSuggestions([
+  nonAssistantBusy.configureSlashSuggestions({
+    commands: [
     {name: 'help', description: '查看帮助', allowDuringAssistantTurn: true},
     {name: 'model', description: '切换模型'}
-  ], () => false);
+  ],
+    hasActiveCommandSession: () => false
+  });
   nonAssistantBusy.turnContext.beginManualCompaction();
   composerOps.setText(nonAssistantBusy.composerContext.composer, '/');
   assert.deepEqual(nonAssistantBusy.createRenderState().slashSuggestions.options.map((option) => option.label), ['/help', '/model']);
@@ -831,7 +859,7 @@ test('AppContext skips status-line model cache reads while command surface is op
 
 test('AppContext projects tool approval allow-all state into status line', () => {
   const context = createContext();
-  const toolApproval = new ToolApprovalContext(() => {});
+  const toolApproval = new ToolApprovalPrompt(() => {});
 
   assert.equal(context.createRenderState({ toolApproval }).statusLine.allowAllTools, undefined);
   assert.equal(toolApproval.toggleAllowAllForSession(), true);
@@ -848,7 +876,7 @@ test('AppContext snapshots app settings into render state and agent sessions', (
       compactionThresholdRatio: 0.65,
       defaultInteractionMode: 'plan',
       historyRenderLineLimit: 500,
-      mouseInteractionEnabled: true,
+      mouseControls: true,
       skillCatalogContextRatio: 0.04,
       showReasoningSummary: false,
       slashSuggestionMaxVisible: 3,
@@ -888,7 +916,7 @@ test('AppContext refreshes external app settings and classifies redraw impact', 
       instructions: {fileName: 'CLAUDE.md'},
       skills: {catalogContextRatio: 0.07},
       tools: {readFiles: {autoCompressImages: false}},
-      ui: {defaultInteractionMode: 'plan', mouseInteractionEnabled: true, showReasoningSummary: false, slashSuggestionMaxVisible: 4}
+      ui: {defaultInteractionMode: 'plan', mouseControls: false, showReasoningSummary: false, slashSuggestionMaxVisible: 4}
     }));
     const result = context.applyAppSettingsSnapshot(userConfigContext.refresh().snapshot);
 
@@ -906,7 +934,7 @@ test('AppContext refreshes external app settings and classifies redraw impact', 
     assert.equal(context.getAgentSession().skillCatalogContextRatio, 0.07);
     assert.equal(context.getInteractionMode(), 'normal');
     assert.equal(context.getAutoCompressImages(), false);
-    assert.equal(context.isMouseInteractionEnabled(), true);
+    assert.equal(context.isMouseInteractionEnabled(), false);
     assert.equal(context.getContextUsage(), null);
     assert.deepEqual(context.createRenderState().renderPreferences, {
       historyRenderLineLimit: 1000,
@@ -1703,7 +1731,8 @@ test('ModelContext merges skill fields over session settings and ignores stale s
     }
   }, () => {
     const context = createModelContext();
-    assert.deepEqual(context.selectModelAndEffort('deep', 'high'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.selectEffort('high'), {ok: true});
 
     assert.deepEqual(context.resolveAgentSelection(), {
       modelProfileId: 'deep',
@@ -1795,7 +1824,8 @@ test('AppContext falls back and retries persistence when config removes the curr
     const userConfigContext = new UserConfigContext();
     const settingsStore = createFakeSessionModelSettingsStore();
     const context = createContext({sessionModelSettingsStore: settingsStore, userConfigContext});
-    assert.deepEqual(context.modelContext.selectModelAndEffort('deep', 'high'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.modelContext.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.modelContext.selectEffort('high'), {ok: true});
     context.beginUserTurn('bind session');
     context.turnContext.finishAssistantTurn('bound');
     const sessionId = context.transcriptContext.getCurrentSessionId();
@@ -1813,149 +1843,6 @@ test('AppContext falls back and retries persistence when config removes the curr
     context.beginUserTurn('persist fallback');
     assert.equal(settingsStore.settings.get(sessionId).modelProfileId, 'fast');
     assert.equal(settingsStore.settings.get(sessionId).reasoningEffortOverride, undefined);
-  });
-});
-
-test('AppContext tunes model and effort without changing composer draft or history', () => {
-  const config = {
-    llm: {
-      selectedModel: 'fast',
-      providers: {
-        openai: {preset: 'openai-responses-api', apiKey: 'openai-api-key'}
-      },
-      models: [
-        {id: 'fast', provider: 'openai', model: 'gpt-fast'},
-        {id: 'deep', provider: 'openai', model: 'gpt-deep', reasoning: {effort: 'high'}}
-      ]
-    }
-  };
-
-  withTemporaryModelConfig(config, ({readConfig}) => {
-    const context = createContext();
-    context.configureSlashSuggestions([{name: 'model', description: '切换模型'}], () => false);
-    context.composerContext.setText('/mo');
-    context.composerContext.recordInput(composerOps.captureSnapshot(composerOps.createComposer('older prompt')));
-    context.setContextUsage({usedTokens: 10, contextWindow: 100, source: 'provider'});
-    const originalComposer = structuredClone(context.composerContext.composer);
-
-    assert.equal(context.openModelTuning(), true);
-    assert.equal(context.createRenderState().slashSuggestions, null);
-    assert.deepEqual(context.composerContext.composer, originalComposer);
-
-    assert.equal(context.handleModelTuningEvent({type: INPUT_EVENTS.MOVE_RIGHT}), true);
-    assert.deepEqual(context.createRenderState().statusLine.model, {
-      kind: 'tuning',
-      label: 'gpt-deep',
-      activeField: 'model',
-      effort: 'high'
-    });
-    context.handleModelTuningEvent({type: INPUT_EVENTS.TAB});
-    context.handleModelTuningEvent({type: INPUT_EVENTS.MOVE_RIGHT});
-    context.handleModelTuningEvent({type: INPUT_EVENTS.TEXT, value: 'ignored'});
-    assert.deepEqual(context.composerContext.composer, originalComposer);
-
-    context.handleModelTuningEvent({type: INPUT_EVENTS.SUBMIT});
-
-    assert.equal(context.modelTuningContext.isActive(), false);
-    assert.equal(readConfig().llm.selectedModel, 'fast');
-    assert.equal(readConfig().llm.models[1].reasoning.effort, 'high');
-    assert.deepEqual(context.modelContext.getAgentSelection(), {modelProfileId: 'deep', reasoningEffortOverride: 'xhigh'});
-    assert.deepEqual(context.composerContext.inputHistory, [composerOps.captureSnapshot(composerOps.createComposer('older prompt'))]);
-    assert.deepEqual(context.composerContext.composer, originalComposer);
-    assert.equal(context.getContextUsage(), null);
-    assert.equal(context.createRenderState().statusLine.model.label, 'gpt-deep');
-    assert.equal(context.createRenderState().statusLine.model.effort, 'xhigh');
-    assert.ok(context.createRenderState().slashSuggestions);
-  });
-});
-
-test('AppContext cancels model tuning with Esc or Ctrl+T without persisting changes', () => {
-  const config = {
-    llm: {
-      selectedModel: 'fast',
-      providers: {
-        openai: {preset: 'openai-responses-api', apiKey: 'openai-api-key'}
-      },
-      models: [
-        {id: 'fast', provider: 'openai', model: 'gpt-fast'},
-        {id: 'deep', provider: 'openai', model: 'gpt-deep'}
-      ]
-    }
-  };
-
-  withTemporaryModelConfig(config, ({readConfig}) => {
-    const context = createContext();
-    context.composerContext.setText('keep me');
-    context.openModelTuning();
-    context.handleModelTuningEvent({type: INPUT_EVENTS.MOVE_RIGHT});
-    context.handleModelTuningEvent({type: INPUT_EVENTS.ESCAPE});
-    assert.equal(context.modelTuningContext.isActive(), false);
-    assert.deepEqual(readConfig(), config);
-    assert.equal(context.composerContext.getText(), 'keep me');
-
-    context.openModelTuning();
-    context.handleModelTuningEvent({type: INPUT_EVENTS.TOGGLE_MODEL_TUNING});
-    assert.equal(context.modelTuningContext.isActive(), false);
-    assert.deepEqual(readConfig(), config);
-  });
-});
-
-test('AppContext blocks model tuning during bootstrap, response, and shell modes', () => {
-  withTemporaryModelConfig({
-    llm: {
-      selectedModel: 'fast',
-      providers: {
-        openai: {preset: 'openai-responses-api', apiKey: 'openai-api-key'}
-      },
-      models: [{id: 'fast', provider: 'openai', model: 'gpt-fast'}]
-    }
-  }, () => {
-    const context = createContext();
-    context.setMcpBootstrapStatus('initializing');
-    assert.equal(context.openModelTuning(), false);
-
-    context.setMcpBootstrapStatus('ready');
-    context.setInteractionMode('shell');
-    assert.equal(context.openModelTuning(), false);
-    context.setInteractionMode('shell-local');
-    assert.equal(context.openModelTuning(), false);
-
-    context.setInteractionMode('plan');
-    assert.equal(context.openModelTuning(), true);
-    context.modelTuningContext.cancel();
-
-    context.setInteractionMode('normal');
-    context.beginUserTurn('responding');
-    assert.equal(context.openModelTuning(), false);
-  });
-});
-
-test('AppContext applies model tuning when sidecar persistence fails', () => {
-  const fakeApiKey = 'sk-tuning-secret';
-  withTemporaryModelConfig({
-    llm: {
-      selectedModel: 'fast',
-      providers: {
-        openai: {preset: 'openai-responses-api', apiKey: fakeApiKey}
-      },
-      models: [
-        {id: 'fast', provider: 'openai', model: 'gpt-fast'},
-        {id: 'deep', provider: 'openai', model: 'gpt-deep'}
-      ]
-    }
-  }, () => {
-    const context = createContext({sessionModelSettingsStore: createFailingSessionModelSettingsStore(`cannot write ${fakeApiKey}`)});
-    context.transcriptContext.appendRecord({role: 'user', text: 'existing'});
-    context.composerContext.setText('draft');
-    context.openModelTuning();
-    context.handleModelTuningEvent({type: INPUT_EVENTS.MOVE_RIGHT});
-    context.handleModelTuningEvent({type: INPUT_EVENTS.SUBMIT});
-    const renderState = context.createRenderState();
-
-    assert.equal(context.modelTuningContext.isActive(), false);
-    assert.equal(renderState.statusLine.model.error, undefined);
-    assert.equal(context.composerContext.getText(), 'draft');
-    assert.equal(context.modelContext.getStatusLineModelState().modelLabel, 'gpt-deep');
   });
 });
 
@@ -2081,7 +1968,7 @@ test('ModelContext does not create profile reasoning when selecting session effo
   });
 });
 
-test('ModelContext atomically selects a session model and effort while preserving global config', () => {
+test('ModelContext keeps session model and effort selection out of global config', () => {
   withTemporaryModelConfig({
     unrelated: {keep: true},
     llm: {
@@ -2097,7 +1984,8 @@ test('ModelContext atomically selects a session model and effort while preservin
   }, ({readConfig}) => {
     const context = createModelContext();
 
-    assert.deepEqual(context.selectModelAndEffort('deep', 'xhigh'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.selectEffort('xhigh'), {ok: true});
     assert.equal(readConfig().llm.selectedModel, 'fast');
     assert.deepEqual(readConfig().llm.models[1].reasoning, {summary: 'auto', effort: 'low'});
     assert.deepEqual(context.getStatusLineModelState(), {modelLabel: 'gpt-deep', reasoningEffort: 'xhigh'});
@@ -2119,15 +2007,17 @@ test('ModelContext keeps explicit session effort outside previously unconfigured
   }, ({readConfig}) => {
     const context = createModelContext();
 
-    assert.deepEqual(context.selectModelAndEffort('deep', 'medium'), {ok: true, modelChanged: false});
+    assert.deepEqual(context.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.selectEffort('medium'), {ok: true});
     assert.deepEqual(readConfig().llm.models[0].reasoning, {summary: 'auto'});
-    assert.deepEqual(context.selectModelAndEffort('plain', 'none'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.selectModel('plain'), {ok: true});
+    assert.deepEqual(context.selectEffort('none'), {ok: true});
     assert.equal(readConfig().llm.models[1].reasoning, undefined);
     assert.deepEqual(context.getAgentSelection(), {modelProfileId: 'plain', reasoningEffortOverride: 'none'});
   });
 });
 
-test('ModelContext rejects invalid combined selection without changing config or cache', () => {
+test('ModelContext rejects an unknown session model selection without changing config or cache', () => {
   const config = {
     llm: {
       selectedModel: 'fast',
@@ -2140,7 +2030,7 @@ test('ModelContext rejects invalid combined selection without changing config or
 
   withTemporaryModelConfig(config, ({readConfig}) => {
     const context = createModelContext();
-    const result = context.selectModelAndEffort('missing', 'high');
+    const result = context.selectModel('missing');
 
     assert.equal(result.ok, false);
     assert.match(result.error, /不存在的模型/);
@@ -2149,8 +2039,8 @@ test('ModelContext rejects invalid combined selection without changing config or
   });
 });
 
-test('ModelContext keeps combined selection in memory when sidecar writes fail', () => {
-  const fakeApiKey = 'sk-combined-secret';
+test('ModelContext keeps session selection in memory when sidecar writes fail', () => {
+  const fakeApiKey = 'sk-selection-secret';
   withTemporaryModelConfig({
     llm: {
       selectedModel: 'fast',
@@ -2167,9 +2057,8 @@ test('ModelContext keeps combined selection in memory when sidecar writes fail',
       getCurrentSessionId: () => 'session-1',
       settingsStore: createFailingSessionModelSettingsStore(`cannot write ${fakeApiKey}`)
     });
-    const result = context.selectModelAndEffort('deep', 'high');
-
-    assert.deepEqual(result, {ok: true, modelChanged: true});
+    assert.deepEqual(context.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.selectEffort('high'), {ok: true});
     assert.deepEqual(context.getStatusLineModelState(), {modelLabel: 'gpt-deep', reasoningEffort: 'high'});
   });
 });
@@ -2609,7 +2498,8 @@ test('AppContext isolates session settings across clear and resume', () => {
     const settingsStore = createFakeSessionModelSettingsStore();
     const context = createContext({transcriptStore, sessionModelSettingsStore: settingsStore});
 
-    assert.deepEqual(context.modelContext.selectModelAndEffort('deep', 'high'), {ok: true, modelChanged: true});
+    assert.deepEqual(context.modelContext.selectModel('deep'), {ok: true});
+    assert.deepEqual(context.modelContext.selectEffort('high'), {ok: true});
     context.beginUserTurn('first session');
     context.turnContext.finishAssistantTurn('first reply');
     const firstSessionId = context.transcriptContext.getCurrentSessionId();
@@ -2618,6 +2508,8 @@ test('AppContext isolates session settings across clear and resume', () => {
     const {userConfigSnapshot, ...session} = context.getAgentSession();
     assert.equal(userConfigSnapshot.revision, 1);
     assert.deepEqual(session, {
+      // 运行快照带上该实例的工作目录：多标签下每个标签的 agent 运行按自己的目录解析。
+      cwd: '/tmp/echo_tui',
       records: [],
       baseRecordIndex: 0,
       recordsOwnership: 'transfer',
@@ -3034,9 +2926,9 @@ test('AppContext interrupts active assistant turn while waiting for provider wit
   assert.equal(result.interruptedToolRecords, undefined);
 });
 
-test('UserQuestionContext Esc closes surface without interrupting assistant turn, then second Esc can interrupt', async () => {
+test('UserQuestionPrompt Esc closes surface without interrupting assistant turn, then second Esc can interrupt', async () => {
   const context = createContext();
-  const userQuestion = new UserQuestionContext(() => {});
+  const userQuestion = new UserQuestionPrompt(() => {});
   const call = {
     callId: 'call_questions',
     toolName: 'ask_user_questions',
@@ -3056,7 +2948,7 @@ test('UserQuestionContext Esc closes surface without interrupting assistant turn
 
   assert.equal(cancelled.ok, false);
   assert.deepEqual(JSON.parse(cancelled.text), { cancelled: true, reason: 'User cancelled ask_user_questions' });
-  assert.equal(userQuestion.hasActiveRequest(), false);
+  assert.equal(userQuestion.isActive(), false);
   assert.equal(turn.abortSignal.aborted, false);
   assert.equal(context.turnContext.responding, true);
   assert.equal(context.turnContext.isCurrentAssistantTurn(turn), true);
@@ -3069,33 +2961,33 @@ test('UserQuestionContext Esc closes surface without interrupting assistant turn
   assert.deepEqual(interrupted.noticeRecord, { role: 'local_notice', text: '已中断模型回答' });
 });
 
-test('UserQuestionContext shows trusted Worker source and exposes one cancellation operation', async () => {
-  const userQuestion = new UserQuestionContext(() => {});
+test('UserQuestionPrompt shows trusted Worker source and exposes one cancellation operation', async () => {
+  const userQuestion = new UserQuestionPrompt(() => {});
   const call = {callId: 'worker-question', toolName: 'ask_user_questions', argumentsText: '{}'};
   const pending = userQuestion.request(call, {
     questions: [{question: 'Proceed?', options: [{label: 'Yes'}, {label: 'No'}]}]
   }, {agentName: 'worker'});
 
-  assert.equal(userQuestion.getSurface().title, 'QUESTION · WORKER');
+  assert.equal(userQuestion.getView().title, 'QUESTION · WORKER');
   userQuestion.cancelActiveRequest('parent turn ended');
   assert.deepEqual(JSON.parse((await pending).text), {cancelled: true, reason: 'parent turn ended'});
-  assert.equal(userQuestion.getSurface(), null);
+  assert.equal(userQuestion.getView(), null);
 });
 
-test('UserQuestionContext and status detail format custom and malformed subagent names defensively', () => {
+test('UserQuestionPrompt and status detail format custom and malformed subagent names defensively', () => {
   const call = {callId: 'custom-question', toolName: 'ask_user_questions', argumentsText: '{}'};
-  const customQuestion = new UserQuestionContext(() => {});
+  const customQuestion = new UserQuestionPrompt(() => {});
   customQuestion.request(call, {
     questions: [{question: 'Proceed?', options: [{label: 'Yes'}]}]
   }, {agentName: 'security-reviewer'});
-  assert.equal(customQuestion.getSurface().title, 'QUESTION · security-reviewer');
+  assert.equal(customQuestion.getView().title, 'QUESTION · security-reviewer');
 
   const invalidName = 'safe\u001b[31m\nINJECTED';
-  const invalidQuestion = new UserQuestionContext(() => {});
+  const invalidQuestion = new UserQuestionPrompt(() => {});
   invalidQuestion.request(call, {
     questions: [{question: 'Proceed?', options: [{label: 'Yes'}]}]
   }, {agentName: invalidName});
-  assert.equal(invalidQuestion.getSurface().title, 'QUESTION · Subagent');
+  assert.equal(invalidQuestion.getView().title, 'QUESTION · Subagent');
 
   const context = createContext();
   context.subagentRunContext.acceptRecords([{
@@ -3112,10 +3004,10 @@ test('UserQuestionContext and status detail format custom and malformed subagent
   assert.equal(context.createRenderState().statusLine.detail, 'Subagent · grep');
 });
 
-test('UserQuestionContext supports multi-select answers and submits them from the final tab', async () => {
+test('UserQuestionPrompt supports multi-select answers and submits them from the final tab', async () => {
   let userQuestion;
   const surfaces = [];
-  userQuestion = new UserQuestionContext(() => surfaces.push(userQuestion.getSurface()));
+  userQuestion = new UserQuestionPrompt(() => surfaces.push(userQuestion.getView()));
   const call = {
     callId: 'call_questions',
     toolName: 'ask_user_questions',
@@ -3146,52 +3038,52 @@ test('UserQuestionContext supports multi-select answers and submits them from th
     resolved = true;
   });
 
-  assert.equal(userQuestion.getSurface().selectionMode, 'multiple');
-  assert.equal(userQuestion.getSurface().optionsTitle, '答案（多选）');
-  assert.equal(userQuestion.getSurface().focusedIndex, 0);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [false, false, false, false]);
+  assert.equal(userQuestion.getView().selectionMode, 'multiple');
+  assert.equal(userQuestion.getView().optionsTitle, '答案（多选）');
+  assert.equal(userQuestion.getView().focusedIndex, 0);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [false, false, false, false]);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT}), true);
   await Promise.resolve();
 
   assert.equal(resolved, false);
-  assert.equal(userQuestion.hasActiveRequest(), true);
+  assert.equal(userQuestion.isActive(), true);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [true, false, false, false]);
-
-  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
-  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [true, true, false, false]);
-  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [true, false, false, false]);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [true, false, false, false]);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.checked), [true, false, true, false]);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [true, true, false, false]);
+  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [true, false, false, false]);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
-  assert.equal(userQuestion.getSurface().focusedIndex, 3);
+  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.checked), [true, false, true, false]);
+
+  assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
+  assert.equal(userQuestion.getView().focusedIndex, 3);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: 'custom'}), true);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: ' '}), true);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: 'answer'}), true);
-  assert.equal(userQuestion.getSurface().options.at(-1).checked, true);
-  assert.equal(userQuestion.getSurface().options.at(-1).inlineInput.text, 'custom answer');
+  assert.equal(userQuestion.getView().options.at(-1).checked, true);
+  assert.equal(userQuestion.getView().options.at(-1).inlineInput.text, 'custom answer');
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT}), true);
-  assert.equal(userQuestion.getSurface().title, 'Question 2/2');
-  assert.equal(userQuestion.getSurface().selectionMode, undefined);
-  assert.equal(userQuestion.getSurface().optionsTitle, '答案（单选）');
-  assert.equal(userQuestion.getSurface().focusedIndex, 0);
-  assert.equal(userQuestion.getSurface().options.at(-1).inlineInput.text, '');
+  assert.equal(userQuestion.getView().title, 'Question 2/2');
+  assert.equal(userQuestion.getView().selectionMode, undefined);
+  assert.equal(userQuestion.getView().optionsTitle, '答案（单选）');
+  assert.equal(userQuestion.getView().focusedIndex, 0);
+  assert.equal(userQuestion.getView().options.at(-1).inlineInput.text, '');
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN}), true);
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT}), true);
-  assert.equal(userQuestion.getSurface().title, '提交答案');
-  assert.match(userQuestion.getSurface().message, /Pick many\?/);
-  assert.match(userQuestion.getSurface().message, /A, C, Other：custom answer/);
-  assert.match(userQuestion.getSurface().message, /Pick one\?/);
-  assert.match(userQuestion.getSurface().message, /No/);
+  assert.equal(userQuestion.getView().title, '提交答案');
+  assert.match(userQuestion.getView().message, /Pick many\?/);
+  assert.match(userQuestion.getView().message, /A, C, Other：custom answer/);
+  assert.match(userQuestion.getView().message, /Pick one\?/);
+  assert.match(userQuestion.getView().message, /No/);
   assert.equal(resolved, false);
 
   assert.equal(userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT}), true);
@@ -3205,12 +3097,12 @@ test('UserQuestionContext supports multi-select answers and submits them from th
       {index: 1, selected: 'No'}
     ]
   });
-  assert.equal(userQuestion.hasActiveRequest(), false);
+  assert.equal(userQuestion.isActive(), false);
   assert.ok(surfaces.some((surface) => surface && surface.selectionMode === 'multiple'));
 });
 
-test('UserQuestionContext preserves question drafts across tabs and keeps Other arrow editing local', () => {
-  const userQuestion = new UserQuestionContext(() => {});
+test('UserQuestionPrompt preserves question drafts across tabs and keeps Other arrow editing local', () => {
+  const userQuestion = new UserQuestionPrompt(() => {});
   const call = {
     callId: 'call_questions_tabs',
     toolName: 'ask_user_questions',
@@ -3225,30 +3117,30 @@ test('UserQuestionContext preserves question drafts across tabs and keeps Other 
   });
 
   userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT});
-  assert.equal(userQuestion.getSurface().title, 'Question 2/2');
+  assert.equal(userQuestion.getView().title, 'Question 2/2');
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_LEFT});
-  assert.equal(userQuestion.getSurface().title, 'Question 1/2');
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.selected), [true, false, false]);
+  assert.equal(userQuestion.getView().title, 'Question 1/2');
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.selected), [true, false, false]);
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
-  assert.equal(userQuestion.getSurface().focusedIndex, 1);
-  assert.deepEqual(userQuestion.getSurface().options.map((option) => option.selected), [true, false, false]);
+  assert.equal(userQuestion.getView().focusedIndex, 1);
+  assert.deepEqual(userQuestion.getView().options.map((option) => option.selected), [true, false, false]);
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_DOWN});
-  assert.equal(userQuestion.getSurface().focusedIndex, 2);
+  assert.equal(userQuestion.getView().focusedIndex, 2);
   userQuestion.handleEvent({type: INPUT_EVENTS.TEXT, value: 'abc'});
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_LEFT});
-  assert.equal(userQuestion.getSurface().title, 'Question 1/2');
-  assert.equal(userQuestion.getSurface().options.at(-1).inlineInput.cursor, 2);
+  assert.equal(userQuestion.getView().title, 'Question 1/2');
+  assert.equal(userQuestion.getView().options.at(-1).inlineInput.cursor, 2);
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_UP});
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_RIGHT});
-  assert.equal(userQuestion.getSurface().title, 'Question 2/2');
+  assert.equal(userQuestion.getView().title, 'Question 2/2');
 });
 
-test('UserQuestionContext blocks incomplete submission and reports missing question tabs', () => {
-  const userQuestion = new UserQuestionContext(() => {});
+test('UserQuestionPrompt blocks incomplete submission and reports missing question tabs', () => {
+  const userQuestion = new UserQuestionPrompt(() => {});
   const call = {
     callId: 'call_questions_validation',
     toolName: 'ask_user_questions',
@@ -3263,18 +3155,18 @@ test('UserQuestionContext blocks incomplete submission and reports missing quest
   });
 
   userQuestion.handleEvent({type: INPUT_EVENTS.MOVE_LEFT});
-  assert.equal(userQuestion.getSurface().title, '提交答案');
-  assert.match(userQuestion.getSurface().message, /未选择/);
-  assert.deepEqual(userQuestion.getSurface().tabs.map((tab) => tab.status), ['missing', 'missing', 'blocked']);
+  assert.equal(userQuestion.getView().title, '提交答案');
+  assert.match(userQuestion.getView().message, /未选择/);
+  assert.deepEqual(userQuestion.getView().tabs.map((tab) => tab.status), ['missing', 'missing', 'blocked']);
 
   userQuestion.handleEvent({type: INPUT_EVENTS.SUBMIT});
-  assert.match(userQuestion.getSurface().message, /请先回答：Q1、Q2/);
-  assert.equal(userQuestion.hasActiveRequest(), true);
+  assert.match(userQuestion.getView().message, /请先回答：Q1、Q2/);
+  assert.equal(userQuestion.isActive(), true);
 });
 
-test('ToolApprovalContext Esc denies request without interrupting assistant turn, then next Esc can interrupt', async () => {
+test('ToolApprovalPrompt Esc denies request without interrupting assistant turn, then next Esc can interrupt', async () => {
   const context = createContext();
-  const toolApproval = new ToolApprovalContext(() => {});
+  const toolApproval = new ToolApprovalPrompt(() => {});
   const call = {
     callId: 'call_tool',
     toolName: 'grep',
@@ -3289,7 +3181,7 @@ test('ToolApprovalContext Esc denies request without interrupting assistant turn
   const decision = await pending;
 
   assert.deepEqual(decision, { kind: 'deny' });
-  assert.equal(toolApproval.hasActiveRequest(), false);
+  assert.equal(toolApproval.isActive(), false);
   assert.equal(turn.abortSignal.aborted, false);
   assert.equal(context.turnContext.responding, true);
 
@@ -3299,9 +3191,9 @@ test('ToolApprovalContext Esc denies request without interrupting assistant turn
   assert.equal(turn.abortSignal.aborted, true);
 });
 
-test('ToolApprovalContext toggles allow-all session state and returns cached decisions', async () => {
+test('ToolApprovalPrompt toggles allow-all session state and returns cached decisions', async () => {
   let updateCount = 0;
-  const toolApproval = new ToolApprovalContext(() => {
+  const toolApproval = new ToolApprovalPrompt(() => {
     updateCount += 1;
   });
   const call = {
@@ -3319,14 +3211,14 @@ test('ToolApprovalContext toggles allow-all session state and returns cached dec
 
   assert.deepEqual(decision, {kind: 'allow_all_for_session'});
   assert.equal(typeof decision.then, 'undefined');
-  assert.equal(toolApproval.hasActiveRequest(), false);
+  assert.equal(toolApproval.isActive(), false);
   assert.equal(toolApproval.toggleAllowAllForSession(), false);
   assert.equal(toolApproval.isAllowAllForSession(), false);
   assert.equal(updateCount, 2);
 });
 
-test('ToolApprovalContext returns synchronous cached tool and command decisions', async () => {
-  const toolApproval = new ToolApprovalContext(() => {});
+test('ToolApprovalPrompt returns synchronous cached tool and command decisions', async () => {
+  const toolApproval = new ToolApprovalPrompt(() => {});
   const toolCall = {
     callId: 'call_patch',
     toolName: 'apply_patch',
@@ -3342,9 +3234,9 @@ test('ToolApprovalContext returns synchronous cached tool and command decisions'
   const cachedToolDecision = toolApproval.request({...toolCall, callId: 'call_patch_cached'});
   assert.deepEqual(cachedToolDecision, {kind: 'allow_tool_for_session', toolName: 'apply_patch'});
   assert.equal(typeof cachedToolDecision.then, 'undefined');
-  assert.equal(toolApproval.hasActiveRequest(), false);
+  assert.equal(toolApproval.isActive(), false);
 
-  const commandApproval = new ToolApprovalContext(() => {});
+  const commandApproval = new ToolApprovalPrompt(() => {});
   const commandCall = {
     callId: 'call_bash',
     toolName: 'run_bash_command',
@@ -3368,7 +3260,7 @@ test('ToolApprovalContext returns synchronous cached tool and command decisions'
     command: 'rm --help'
   });
   assert.equal(typeof cachedCommandDecision.then, 'undefined');
-  assert.equal(commandApproval.hasActiveRequest(), false);
+  assert.equal(commandApproval.isActive(), false);
 });
 
 test('AppContext keeps stale assistant turn cleanup from clearing a newer turn', () => {
@@ -3520,4 +3412,185 @@ test('AppContext status line falls back to parallel subagent activity without a 
   assert.equal(renderState.pending.kind, 'subagents');
   assert.equal(renderState.statusLine.activity.kind, 'working');
   assert.equal(typeof renderState.statusLine.activity.elapsedMs, 'number');
+});
+
+/** 目录切换测试仍需真实进入源目录（按 cwd 分区），因此用 realpath 化的临时目录并在 finally 恢复。 */
+function createCwdSwitchHarness() {
+  const originalCwd = process.cwd();
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-cwd-switch-root-'));
+  const fromCwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'echo-cwd-switch-from-')));
+  const toCwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'echo-cwd-switch-to-')));
+  const transcriptStore = createTranscriptStore({rootDir});
+  const settingsStore = createSessionModelSettingsStore(transcriptStore);
+
+  process.chdir(fromCwd);
+
+  return {
+    fromCwd,
+    toCwd,
+    transcriptStore,
+    settingsStore,
+    restore() {
+      process.chdir(originalCwd);
+    }
+  };
+}
+
+test('switchCwd migrates the current session journal and keeps appending in the new directory', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.transcriptContext.appendRecord({role: 'user', text: 'hello'});
+    const sessionId = context.transcriptContext.getCurrentSessionId();
+    context.setContextUsage({usedTokens: 100, contextWindow: 1000, source: 'provider'});
+
+    const result = context.switchCwd(harness.toCwd);
+
+    assert.deepEqual(result, {ok: true, cwd: harness.toCwd, changed: true, migrated: true});
+    // /resume 走命令端口时会补一次 clearContextUsage；switchCwd 绕过了端口，必须自己清。
+    assert.equal(context.getContextUsage(), null);
+    // 工作目录只属于这个实例：切换不调用 process.chdir，其他标签与进程本身都不受影响。
+    assert.equal(process.cwd(), harness.fromCwd);
+    assert.equal(context.getCurrentCwd(), harness.toCwd);
+    assert.equal(context.transcriptContext.getCurrentSessionId(), sessionId);
+    assert.deepEqual(context.transcriptContext.getResidentRecords().map((record) => record.text), ['hello']);
+    assert.equal(fs.existsSync(harness.transcriptStore.getSessionFilePath(harness.fromCwd, sessionId)), false);
+    assert.equal(fs.existsSync(harness.transcriptStore.getSessionFilePath(harness.toCwd, sessionId)), true);
+
+    context.transcriptContext.appendRecord({role: 'assistant', text: 'next'});
+    assert.deepEqual(
+      harness.transcriptStore.loadSession(harness.toCwd, sessionId).session.records.map((record) => record.text),
+      ['hello', 'next']
+    );
+    assert.equal(harness.transcriptStore.loadSession(harness.fromCwd, sessionId), null);
+  } finally {
+    harness.restore();
+  }
+});
+
+test('switchCwd carries session sidecars and keeps the session usable after reload', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const relaunch = [];
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.attachToolApprovalPrompt({
+      clearForNewSession() {},
+      discardSession() {},
+      inheritToNewSession() {},
+      relocateSession(fromCwd, toCwd, sessionId) {
+        relaunch.push({fromCwd, toCwd, sessionId});
+      },
+      restoreForSession() {}
+    });
+    context.transcriptContext.appendRecord({role: 'user', text: 'hello'});
+    const sessionId = context.transcriptContext.getCurrentSessionId();
+    harness.settingsStore.write(harness.fromCwd, {
+      sessionId,
+      modelProfileId: 'profile-a',
+      reasoningEffortOverride: 'none'
+    });
+
+    assert.equal(context.switchCwd(harness.toCwd).ok, true);
+
+    assert.deepEqual(relaunch, [{fromCwd: harness.fromCwd, toCwd: harness.toCwd, sessionId}]);
+    const moved = harness.settingsStore.read(harness.toCwd, sessionId);
+    assert.equal(moved.kind, 'found');
+    assert.equal(moved.settings.modelProfileId, 'profile-a');
+    assert.equal(moved.settings.reasoningEffortOverride, 'none');
+    assert.deepEqual(harness.settingsStore.read(harness.fromCwd, sessionId), {kind: 'missing'});
+  } finally {
+    harness.restore();
+  }
+});
+
+test('switchCwd on an empty session only changes the working directory', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.setContextUsage({usedTokens: 42, contextWindow: 1000, source: 'provider'});
+
+    const result = context.switchCwd(harness.toCwd);
+
+    assert.deepEqual(result, {ok: true, cwd: harness.toCwd, changed: true, migrated: false});
+    assert.equal(context.getContextUsage(), null);
+    // 目录只属于本实例：进程本身仍停在源目录。
+    assert.equal(process.cwd(), harness.fromCwd);
+    assert.equal(context.transcriptContext.getCurrentSessionId(), null);
+    assert.deepEqual(fs.readdirSync(harness.toCwd), []);
+
+    // 首次提交必须落在新分区，而不是回填源目录。
+    context.transcriptContext.appendRecord({role: 'user', text: 'first'});
+    const sessionId = context.transcriptContext.getCurrentSessionId();
+    assert.equal(context.getCurrentCwd(), harness.toCwd);
+    assert.equal(harness.transcriptStore.loadSession(harness.fromCwd, sessionId), null);
+    assert.equal(harness.transcriptStore.loadSession(harness.toCwd, sessionId).session.records.length, 1);
+  } finally {
+    harness.restore();
+  }
+});
+
+test('switchCwd keeps the working directory and session when the journal cannot be relocated', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.transcriptContext.appendRecord({role: 'user', text: 'hello'});
+    const sessionId = context.transcriptContext.getCurrentSessionId();
+    fs.rmSync(harness.transcriptStore.getSessionFilePath(harness.fromCwd, sessionId));
+
+    const result = context.switchCwd(harness.toCwd);
+
+    assert.equal(result.ok, false);
+    assert.match(result.error, /已不存在/);
+    assert.equal(process.cwd(), harness.fromCwd);
+    assert.equal(context.getCurrentCwd(), harness.fromCwd);
+    assert.equal(context.transcriptContext.getCurrentSessionId(), sessionId);
+    assert.equal(fs.existsSync(harness.transcriptStore.getSessionFilePath(harness.toCwd, sessionId)), false);
+  } finally {
+    harness.restore();
+  }
+});
+
+test('switchCwd reports no change when the target is already the current directory', () => {
+  const harness = createCwdSwitchHarness();
+
+  try {
+    const context = createContext({
+      cwd: () => process.cwd(),
+      transcriptStore: harness.transcriptStore,
+      sessionModelSettingsStore: harness.settingsStore
+    });
+    context.transcriptContext.appendRecord({role: 'user', text: 'hello'});
+    const journalPath = context.transcriptContext.getCurrentSessionJournalPath();
+    const before = fs.readFileSync(journalPath, 'utf8');
+
+    assert.deepEqual(context.switchCwd(harness.fromCwd), {
+      ok: true,
+      cwd: harness.fromCwd,
+      changed: false,
+      migrated: false
+    });
+    assert.equal(fs.readFileSync(journalPath, 'utf8'), before);
+  } finally {
+    harness.restore();
+  }
 });

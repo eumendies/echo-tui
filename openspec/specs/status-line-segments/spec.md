@@ -2,7 +2,7 @@
 
 ## Purpose
 定义普通输入态 status line 可选 segment 的配置 schema、归一化与写入语义、渲染期过滤规则、输出速率 segment 的位置约束、
-模型调节期间强制显示、全关降级、变化即时生效，以及 BTW / subagent 视图和 headless 路径的适用范围。
+全关降级、变化即时生效，以及 BTW / subagent 视图和 headless 路径的适用范围。
 ## Requirements
 ### Requirement: status line 可选 segment 配置
 系统 SHALL 支持通过 `~/.echo/config.json` 的 `ui.statusLine` 节点配置普通输入态 status line 的 7 个可选 segment 是否渲染：`model`、`effort`、`title`、`dir`、`contextUsage`、`approval`、`rate`。每个字段 SHALL 为布尔值，默认值 SHALL 全部为 `true`。
@@ -68,20 +68,6 @@ segment 之间的相对顺序、各自文本格式、颜色语义与分隔符样
 - **WHEN** 用户在保留任意数量 segment 的情况下触发普通 footer 重绘
 - **THEN** status line SHALL 继续占用固定 1 行
 - **THEN** footer SHALL NOT 因关闭 segment 而产生额外空行或减少行数
-
-### Requirement: 模型调节期间强制显示 model 与 effort
-当 status line 处于 composer 模型调节态时，系统 SHALL 无条件渲染 `model` 与 `effort` segment，即使配置关闭了其中任一字段。调节结束后返回普通态时，系统 SHALL 恢复按配置过滤。
-
-该强制显示 SHALL 保留调节态的既有视觉语义：活动字段使用成对尖括号标出焦点，冻结字段保持普通着色。
-
-#### Scenario: 关闭后仍可见调节焦点
-- **WHEN** `ui.statusLine.model` 与 `ui.statusLine.effort` 均为 `false`，用户进入模型调节态
-- **THEN** status line SHALL 显示模型名与推理强度
-- **THEN** 当前活动字段 SHALL 继续使用 `‹value›` 形式标出焦点
-
-#### Scenario: 调节结束后恢复配置
-- **WHEN** 用户确认或取消模型调节返回普通态
-- **THEN** status line SHALL NOT 再显示被配置关闭的 model 或 effort segment
 
 ### Requirement: mode 与 key hint 固定不可配
 status line 的 mode segment 与 key hint segment SHALL NOT 受 `ui.statusLine` 控制，也 SHALL NOT 提供独立开关。二者 SHALL 保持既有渲染条件与文本语义。
@@ -180,7 +166,12 @@ TUI SHALL 在启动时从单次用户配置 snapshot 读取一次归一化 segme
 - **THEN** status line SHALL NOT 渲染速率 segment
 - **THEN** mode segment 的 spinner 与 elapsed SHALL 保持既有显示
 
-#### Scenario: 窄终端下的降级顺序
-- **WHEN** 终端宽度不足以同时容纳右侧全部 segment
-- **THEN** status line SHALL 继续按既有规则先丢弃右侧整体，再截断左侧
+#### Scenario: 窄终端按展示优先级逐段降级
+- **WHEN** 终端宽度不足以同时容纳左右两侧的全部 segment
+- **THEN** status line SHALL 按 `rate → title → approval → dir → ctx` 的顺序逐段放弃展示信息，并在每次放弃后重新尝试左右对齐
+- **THEN** `model`、`effort`、`mode` 与 key hint segment SHALL NOT 被该降级丢弃
+- **THEN** 每一行 SHALL 保留各 segment 的主题样式，SHALL NOT 把整行压成单一颜色或单一加粗区间
+- **THEN** 已被 `ui.statusLine` 关闭的 segment SHALL NOT 因降级重新出现
 - **THEN** 速率 segment SHALL NOT 改变既有的左右对齐判定条件
+- **THEN** 即使全部左侧 segment 都被关闭，status line SHALL 仍左对齐输出 mode 与 key hint
+

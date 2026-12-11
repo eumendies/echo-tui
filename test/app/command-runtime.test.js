@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const { INPUT_EVENTS } = require('../../src/input/event-types');
 const { createCommandRuntime } = require('../../src/app/command/command-runtime');
+const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
 
 function createConfirmSurface(title) {
   return {
@@ -15,7 +16,7 @@ function createConfirmSurface(title) {
 }
 
 function createInfoSurface(title) {
-  return {kind: 'info', title, lines: [], dismissHint: 'Esc 关闭'};
+  return {kind: 'info', title, lines: []};
 }
 
 function createHostAppHarness() {
@@ -127,7 +128,8 @@ function createRuntimeHarness(overrides = {}) {
   const hostHarness = createHostAppHarness();
   const runtime = createCommandRuntime({
     resolveSlashCommand: overrides.resolveSlashCommand || (() => null),
-    host: hostHarness.host
+    host: hostHarness.host,
+    viewStore: new SurfaceViewStore()
   });
 
   return {
@@ -275,7 +277,6 @@ test('createCommandRuntime routes events to active session and can update or clo
             title: '/local options',
             options: [{label: 'first'}, {label: 'second'}],
             selectedIndex: 1,
-            dismissHint: 'Esc 关闭'
           },
           data: { step: session.data.step + 1 }
         });

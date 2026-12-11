@@ -1,0 +1,177 @@
+## MODIFIED Requirements
+
+### Requirement: App 主流程保持粗粒度清晰
+
+系统 SHALL 将 `src/app/main.ts` 保持为进程入口：它 SHALL 只做一次有效渲染模式判定并据此分派到对应的 app 外壳，SHALL NOT 再自行装配终端、renderer、AppContext、命令运行时或任何模式专属交互。生产装配 SHALL 由两个粗粒度外壳承担：inline 外壳负责单标签就地追加，fullscreen 外壳负责多标签整帧绘制。系统 MUST NOT 为了降低行数而把 render 协调、surface 状态、shell execution、MCP/config lifecycle 或退出清理拆成大量细碎文件。
+
+#### Scenario: main 只做模式分派
+
+- **WHEN** 开发者阅读 `src/app/main.ts`
+- **THEN** 文件 SHALL 展示生效渲染模式的判定与其到两个外壳之一的分派
+- **THEN** 文件 SHALL NOT 包含 terminal 初始化、renderer 构造、AppContext 构造或模式专属控制器装配
+- **THEN** 分派 SHALL 发生在终端初始化之前，使每个外壳都能按自己的模式初始化终端
+
+#### Scenario: 外壳承担生产装配与跨流程生命周期
+
+- **WHEN** 有效模式为 `inline` 或 `fullscreen`
+- **THEN** 对应外壳 SHALL 展示 terminal、renderer、AppContext、command runtime、MCP manager、agent runtime 与该模式专属交互的生产装配关系
+- **THEN** 外壳 SHALL 保留 render/append、MCP bootstrap、config watcher、shell execution、assistant interruption、resize、start 与退出清理
+- **THEN** 两个外壳各自的装配 SHALL 收敛在该模式目录下的同一个 `app.ts` 内，SHALL NOT 为单个流程再拆出新的目录层级
+- **THEN** 允许按渲染模式建立目录（`src/app/inline/`、`src/app/fullscreen/`），但该目录 SHALL 只收纳仅被这一个模式引用的模块；两种模式共用的模块 SHALL 留在 `src/app/` 根
+
+#### Scenario: assistant turn 生命周期独立
+
+- **WHEN** 普通用户消息需要驱动一次 agent 响应
+- **THEN** assistant turn 的 `runAgent` callback 翻译、streaming pending、tool call/result、complete、abort/error 收尾 SHALL 位于独立的粗粒度 `assistant-turn-runner.ts` 模块
+- **THEN** 该模块 SHALL 作为 app 模块保留在 `src/app/` 根下，不为单个文件单独创建 lifecycle 目录
+- **THEN** composer submission controller SHALL 只准备最终 assistant submission，并通过外壳装配的真实运行边界调用该 runner
+
+#### Scenario: composer 提交状态机独立
+
+- **WHEN** 用户提交 live composer 或系统自动处理 pending message
+- **THEN** composer 消费、输入历史、pending enqueue/claim/dispatch、command/skill/shell/file mention/reference 路由 SHALL 由一个粗粒度 submission controller 协调
+- **THEN** 任意外壳 SHALL NOT 重复实现同一套提交状态机
+
+### Requirement: App 内部文件按少量职责子目录归类
+
+系统 SHALL 将 `src/app/` 内部模块按少量自然职责子目录组织，而不是继续平铺所有 app 运行文件。目录划分 MUST 表达真实职责边界，并保持文件数量克制。独占输入的交互实现 SHALL 按消费者归属分目录：两种模式共享的留在 `src/app/modal/`，仅一个模式装配的进入该模式目录下的 `modal/`。
+
+#### Scenario: state contexts 归类
+
+- **WHEN** 开发者查找 AppContext、ComposerContext、TranscriptContext、TurnContext、RenderContext、ModelContext、slash suggestion 这类渲染快照或跨 context 事务实现
+- **THEN** 这些 app 状态模块 SHALL 位于 app 内部 state 子目录中
+- **THEN** state 子目录 SHALL NOT 存放独占键盘、投影 surface 或持有挂起请求的交互控制器
+
+#### Scenario: command runtime 归类
+
+- **WHEN** 开发者查找 app 内部 command host 或 command runtime
+- **THEN** 这些模块 SHALL 位于 app 内部 command 子目录或等价粗粒度命令运行目录中
+- **THEN** 它们 SHALL 与仓库顶层 `src/commands/` 的具体 slash command handlers 保持职责区分
+
+#### Scenario: 共享的独占输入交互归类
+
+- **WHEN** 开发者查找工具审批、用户问题、文件选择或启动更新这类两种模式都会装配的独占键盘交互
+- **THEN** 这些模块 SHALL 位于 `src/app/modal/` 中
+- **THEN** 它们 SHALL 以提示面板或控制器的命名表达"有挂起请求、独占输入"的身份，SHALL NOT 继续使用状态 context 命名
+- **THEN** 系统 SHALL NOT 为每个面板单独创建子目录
+
+#### Scenario: 仅 fullscreen 装配的独占输入交互归类
+
+- **WHEN** 开发者查找 status line 浮层、context 用量卡或会话切换浮层这类只由 fullscreen 外壳注入到输入优先级链的交互
+- **THEN** 这些模块 SHALL 位于 `src/app/fullscreen/modal/` 中
+- **THEN** 它们 SHALL 与被两种模式共享的 `src/app/modal/` 分开存放，SHALL NOT 因为同名而迁回根目录
+- **THEN** 该划分 SHALL NOT 要求 inline 侧提供对应模块或占位实现
+
+#### Scenario: 不参与输入仲裁的浮层不进入 modal
+
+- **WHEN** 开发者查找由 activity tick 驱动、定时自动消失且不声明输入消费者身份的通知浮层
+- **THEN** 该模块 SHALL 留在其所属模式目录根部，SHALL NOT 放入 `modal/`
+- **THEN** `modal/` 与模式目录下的 `modal/` 都 SHALL NOT 收纳没有挂起请求、不参与输入优先级链的模块
+
+## ADDED Requirements
+
+### Requirement: 两种渲染模式各自拥有独立装配外壳
+
+TUI SHALL 在启动时按有效渲染模式选择唯一一个 app 外壳。两个外壳 SHALL 各自装配终端初始化、renderer、渲染协调器、输入控制器与退出收尾，SHALL NOT 通过一个共享的模式能力接口互相约束。任意外壳新增或修改自身能力时，SHALL NOT 要求另一个外壳同步改动类型、补齐字段或提供空实现。装配层允许出现重复代码，但重复 SHALL 限于装配顺序与进程级广播，SHALL NOT 扩展到会话领域逻辑。
+
+#### Scenario: fullscreen 扩展不波及 inline
+
+- **WHEN** 开发者给 fullscreen 外壳增加一个新的模式专属能力（例如新的浮层消费者或新的指针 owner）
+- **THEN** 该改动 SHALL 只落在 fullscreen 外壳及其专属模块
+- **THEN** inline 外壳 SHALL NOT 需要新增类型成员、可选字段或占位实现
+- **THEN** `npm run typecheck` SHALL 在未修改 inline 的情况下通过
+
+#### Scenario: inline 扩展不波及 fullscreen
+
+- **WHEN** 开发者调整 inline 的 footer 预算或收尾换行策略
+- **THEN** 该改动 SHALL 只落在 inline 外壳及其专属模块
+- **THEN** fullscreen 的绘制预算、命令表与退出行为 SHALL 保持不变
+
+#### Scenario: 非交互式终端仍然分派到 inline
+
+- **WHEN** `ui.renderMode` 为 `fullscreen` 但 stdin 或 stdout 任一不是 TTY
+- **THEN** 有效渲染模式 SHALL 判定为 `inline`，并分派到 inline 外壳
+- **THEN** 系统 SHALL NOT 进入 alternate screen，也 SHALL NOT 装配 fullscreen 专属交互
+
+#### Scenario: 启动后不重建外壳
+
+- **WHEN** 用户在运行中把 `ui.renderMode` 改为另一个值并保存
+- **THEN** 当前进程 SHALL 继续使用启动时选定的外壳
+- **THEN** 系统 SHALL NOT 在进程内构造第二个外壳或迁移现有会话状态
+
+### Requirement: 会话运行时保持唯一且模式中立
+
+系统 SHALL 只保留一份会话运行时装配，供两个外壳共同使用。会话运行时 SHALL NOT 接收渲染模式标识，SHALL NOT 自行创建任一模式专属的 UI 装配，也 SHALL NOT 按渲染模式分支。外壳 SHALL 通过一个 UI 装配端口（`ui: (ports: UiPorts) => UiComponents`）向会话运行时交出绘制入口、呈现与命令能力、瞬时通知与输入指针扩展；装配结果 SHALL 在装配期一次性交出，SHALL NOT 被当作运行时的一层；这些能力 SHALL 按用途分组（绘制入口 / 呈现与命令 / 通知 / 交互），SHALL NOT 合并成一个什么都装的会话视图端口，也 SHALL NOT 让 render 层的模块名或类型名承载「会话」这一 app 层概念。该后端没有的能力（浮层通知出口、会话选区、专属指针处理、通知计时、持续动作）SHALL 以「端口不存在」表达，会话运行时不调用它，SHALL NOT 要求任一后端提供空实现；运行时也 SHALL NOT 判定模式后降级。
+
+两个外壳 SHALL NOT 各自复制会话运行时，包括但不限于 agent turn 生命周期、工具审批、用户提问、文件选择、shell 执行、通知队列与后台任务收尾。
+
+#### Scenario: 会话运行时无模式参数
+
+- **WHEN** 开发者查看会话运行时的装配签名
+- **THEN** 该签名 SHALL NOT 包含渲染模式标识或任何等价的后端判别参数
+- **THEN** 该模块 SHALL NOT 导入任一模式的 UI 装配入口
+
+#### Scenario: 注入按用途分组
+
+- **WHEN** 开发者查看会话运行时的注入签名
+- **THEN** 绘制入口 SHALL 是一个只含绘制推进方法的协调器契约，由两种模式的协调器共同实现
+- **THEN** 呈现与命令、瞬时通知、输入与指针扩展 SHALL 各自成组，SHALL NOT 与绘制入口混进同一个类型
+- **THEN** 该后端没有的能力 SHALL 以「该组或该成员不存在」表达
+
+#### Scenario: render 层不承载 app 层概念
+
+- **WHEN** 开发者阅读 `src/render/` 或 `src/render-fullscreen/` 的模块名与类型名
+- **THEN** 它们 SHALL 以「帧」为结构单位（布局、差分、屏幕、绘制器）
+- **THEN** 它们 SHALL NOT 把「会话」作为自己的结构单位；会话身份只作为数据字段出现在渲染内容里
+- **THEN** 「一个会话对应一个渲染器」「哪个标签处于活动状态」SHALL 只由 app 层表达
+- **THEN** 帧内容状态 SHALL 是该后端渲染器的私有字段；只有当一段算法能脱离协作对象单独验证时，才允许它为它单独立文件
+
+#### Scenario: 外壳注入替代内部判定
+
+- **WHEN** 会话运行时需要绘制一帧、推导 surface 可用高度或决定退出时的收尾显示
+- **THEN** 这些行为 SHALL 来自外壳注入的端口
+- **THEN** 同一个会话运行时 SHALL 能由意图不同的注入方驱动，而不修改自身代码
+
+#### Scenario: 缺失能力以端口不存在表达
+
+- **WHEN** 某个后端没有会话选区、浮层通知出口或专属指针处理
+- **THEN** 对应端口 SHALL 为 `undefined`，会话运行时 SHALL NOT 调用它
+- **THEN** 会话运行时 SHALL NOT 要求该后端提供 `() => false` / `() => {}` 之类的占位实现
+- **THEN** 「退出后不再写终端」这类判定 SHALL 留在外壳自己的绘制实现里，运行时 SHALL NOT 叠加第二层守卫
+
+#### Scenario: 禁止复制会话领域逻辑
+
+- **WHEN** 两个外壳同时存在
+- **THEN** 会话领域的实现 SHALL 只有一份
+- **THEN** 修复会话领域缺陷 SHALL 只需要修改一个位置
+
+### Requirement: 后端专属契约互不共享
+
+两种渲染模式 SHALL 各自拥有自己的 renderer 契约、渲染协调器输入与渲染状态类型。fullscreen 专属的渲染状态字段（标签栏、标签浮层、hover 身份、鼠标交互开关）SHALL NOT 出现在 inline 的渲染状态类型上，SHALL 由 fullscreen 渲染状态类型单独表达。共享部分 SHALL 限于真正与后端无关的投影：composer、pending、主题、宽度与行数、命令 surface 投影与会话记录。inline 的绘制入口 SHALL 只描述 footer 自身的命中区域，SHALL NOT 出现屏幕绝对坐标、整帧几何或「本帧不可见」的空帧语义。
+
+#### Scenario: fullscreen 新增渲染字段不污染 inline
+
+- **WHEN** fullscreen 渲染状态新增一个只对该后端有意义的字段
+- **THEN** 该字段 SHALL 只出现在 fullscreen 的渲染状态类型上
+- **THEN** inline 的渲染状态类型与 inline 渲染路径 SHALL 保持不变
+
+#### Scenario: 两种后端的绘制契约互不引用
+
+- **WHEN** 开发者修改 fullscreen 的绘制入口签名或返回值语义
+- **THEN** 该改动 SHALL 只落在 fullscreen 的 contract 与实现上
+- **THEN** inline 的绘制契约 SHALL 保持不变，且 SHALL NOT 允许「本帧不可见」的 null
+- **THEN** 两者共用的部分 SHALL 只限于会话投影每帧都要做的驻留边界同步
+
+#### Scenario: inline 只发布 footer 自身的命中区域
+
+- **WHEN** inline 外壳完成一次绘制
+- **THEN** 其绘制入口 SHALL 每次调用都写出内容并返回一个 footer 帧，SHALL NOT 返回空帧
+- **THEN** 该帧的区域 SHALL 只覆盖 footer 内的 command/composer 候选，坐标空间为 footer 相对
+- **THEN** inline 路径 SHALL NOT 出现整帧几何、标签栏区域、会话视口区域或 hover 身份
+- **THEN** 关闭 `ui.mouseInteractionEnabled` 时 inline 的 footer 命中区域照常消失，鼠标语义 SHALL 与拆分前一致
+
+#### Scenario: 共享投影仍来自同一来源
+
+- **WHEN** 两种模式投影同一个会话的同一条记录
+- **THEN** 会话记录、composer 与 pending 的投影 SHALL 仍来自同一份共享实现
+- **THEN** 差异 SHALL 只出现在各自的后端外壳与专属渲染层

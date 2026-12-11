@@ -55,8 +55,7 @@ function createModelQuerySurface(data: ModelCommandInfo, query: string): InfoCom
       matched.length === 0 ? `无法匹配模型：${query}` : `匹配到 ${matched.length} 个模型：${query}`,
       '可用模型：',
       ...data.models.map((model, index) => `${index === data.selectedIndex ? '*' : ' '} ${model.model}  (${model.provider})`)
-    ],
-    dismissHint: 'Esc 关闭'
+    ]
   };
 }
 
@@ -74,8 +73,7 @@ export function createModelSurface(modelCommandInfo: ModelCommandInfoResult): In
   return {
     kind: 'info',
     title: '/model',
-    lines,
-    dismissHint: 'Esc 关闭'
+    lines
   };
 }
 
@@ -91,8 +89,7 @@ export function createModelSelectSurface(data: ModelCommandInfo): SelectCommandS
       label: model.model,
       description: model.provider
     })),
-    selectedIndex: data.selectedIndex,
-    dismissHint: 'Enter 选择 · Up/Down 移动 · Esc 取消'
+    selectedIndex: data.selectedIndex
   };
 }
 
@@ -103,8 +100,7 @@ function createModelErrorSurface(error: string | undefined): InfoCommandSurface 
     lines: [
       '无法保存当前模型选择。',
       error || `请检查 ${MODEL_CONFIG_PATH_HINT} 是否可写。`
-    ],
-    dismissHint: 'Esc 关闭'
+    ]
   };
 }
 

@@ -546,7 +546,11 @@ function isUserTranscriptMetadata(value: unknown): boolean {
   return (value.interactionMode === undefined || isInteractionMode(value.interactionMode)) &&
     (value.modeTransition === undefined || isModeTransition(value.modeTransition)) &&
     (value.agentWorkflow === undefined || (isRecord(value.agentWorkflow) && value.agentWorkflow.source === 'builtin' && isNonEmptyString(value.agentWorkflow.name))) &&
-    (value.skillInvocation === undefined || (isRecord(value.skillInvocation) && value.skillInvocation.source === 'slash' && isNonEmptyString(value.skillInvocation.skillName)));
+    (value.skillInvocation === undefined || (isRecord(value.skillInvocation) && value.skillInvocation.source === 'slash' && isNonEmptyString(value.skillInvocation.skillName))) &&
+    // 预设调用同样必须可溯源：名称缺失的 record 无法解释成任何一次真实调用，按不可恢复处理。
+    (value.promptInvocation === undefined || (isRecord(value.promptInvocation) &&
+      isNonEmptyString(value.promptInvocation.name) &&
+      (value.promptInvocation.argumentsText === undefined || typeof value.promptInvocation.argumentsText === 'string')));
 }
 
 function isModeTransition(value: unknown): boolean {

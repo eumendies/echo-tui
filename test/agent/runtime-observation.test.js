@@ -293,7 +293,8 @@ test('agent runtime exposes only allowlisted provider facts to observation', asy
   try {
     const runAgent = createAgentLoopRuntime('/tmp/observer-failure', {capture: () => snapshot}, undefined, observation);
     assert.equal(await runAgent({records: [{role: 'user', text: 'hello'}], userConfigSnapshot: snapshot}), 'done');
-    assert.deepEqual(providerRequests[0].scope, {conversationKind: 'primary', interactionMode: 'normal'});
+    // 观测 scope 随运行冻结 cwd：hooks 与诊断都据此判断事件属于哪个项目。
+    assert.deepEqual(providerRequests[0].scope, {conversationKind: 'primary', cwd: '/tmp/observer-failure', interactionMode: 'normal'});
     assert.deepEqual(providerRequests[0].request.provider, {
       agentType: 'fake', baseURL: 'https://example.com', contextWindow: 128000, model: 'fake'
     });

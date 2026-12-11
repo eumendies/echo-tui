@@ -4,13 +4,13 @@
 定义 `/hooks` slash command 的外部行为，包括 lifecycle hook 配置管理面板、entry 草稿编辑、保存 reload、synthetic test 入口，以及该命令与 transcript、provider、tool 和 runtime hook 流程的隔离。
 ## Requirements
 ### Requirement: /hooks command 展示 hooks 管理面板
-系统 SHALL 提供 `/hooks` slash command，用 transient command surface 展示 lifecycle hook 事件和当前用户配置中的 hook entries。该面板 SHALL 用于管理配置，不得内嵌完整配置示例或完整 payload 字段文档。
+系统 SHALL 提供 `/hooks` slash command，用 transient command surface 展示 lifecycle hook 事件和当前用户配置中的 hook entries。该面板 SHALL 用于管理配置，不得内嵌完整配置示例或完整 payload 字段文档。在 fullscreen 后端，`/hooks` SHALL 以整屏页面呈现同一份 surface：宽终端 SHALL 以「列表 + 焦点摘要」分栏展示事件与条目，entryDetail SHALL 单栏给出字段、动作与可滚动的命令正文；窄终端 SHALL 退回单栏并在列表下方给出条目摘要；呈现方式 SHALL NOT 改变 surface 字段、草稿语义或按键语义，inline 后端的可见输出 SHALL 保持不变。
 
 #### Scenario: 打开 hooks 管理面板
 - **WHEN** 用户提交 `/hooks`
 - **THEN** 系统 SHALL 打开 hooks command session
 - **THEN** composer SHALL 被清空并离开历史浏览状态
-- **THEN** footer SHALL 显示 hooks 管理面板而不是普通 composer
+- **THEN** fullscreen footer SHALL 显示 hooks 管理页面而不是普通 composer 或 inline 卡片
 
 #### Scenario: 展示支持的事件和配置状态
 - **WHEN** hooks 管理面板打开
@@ -28,6 +28,13 @@
 - **WHEN** 用户级 hooks 配置包含未知 event 或无效 hook entry
 - **THEN** hooks 管理面板 SHALL 以诊断形式展示被忽略的配置项摘要
 - **THEN** 系统 SHALL NOT 因诊断打开而追加 transcript record
+
+#### Scenario: fullscreen 整屏页面呈现
+- **WHEN** fullscreen 后端打开 `/hooks`
+- **THEN** 页面 SHALL 占满终端全部行数，并给出标题、副标题、栏头与键位提示
+- **THEN** events 与 entries 层 SHALL 在宽终端分栏给出列表与焦点项摘要
+- **THEN** entryDetail 的命令正文 SHALL 在页面余量内折行显示并可滚动到末行
+- **THEN** 页面 SHALL NOT 新增按键语义，SHALL NOT 改写 surface 数据
 
 ### Requirement: /hooks command 支持 hook entries 管理
 hooks 管理面板 SHALL 支持在 command session 草稿中添加、编辑、启用/停用和删除 hook entries。保存前的操作 SHALL 只修改当前 command session 草稿，不得立即写入 `~/.echo/config.json` 或 reload hooks dispatcher。
@@ -181,38 +188,3 @@ hooks 管理面板 SHALL 支持对单条 hook entry 执行 synthetic test。测�
 - **THEN** `/hooks` handler SHALL NOT 错误消费其它 slash command
 - **THEN** command runtime SHALL 继续按既有 slash command 解析顺序处理该输入
 
-### Requirement: /hooks command 支持长 command 横向查看
-/hooks entry detail SHALL allow users to inspect hook command values that exceed the visible cell width. When the command detail row is focused and not in edit mode, horizontal navigation SHALL change the visible command window instead of permanently truncating only the tail.
-
-#### Scenario: 长 command 可以向右查看
-- **WHEN** hooks 管理面板展示某个 entry 的详情
-- **AND** 该 entry 的 command 超过当前可见宽度
-- **AND** 当前焦点位于 command 行且未处于编辑态
-- **AND** 用户按 Right
-- **THEN** 面板 SHALL 向右移动 command 的可见窗口
-- **THEN** 面板 SHALL 显示 command 后续内容
-- **THEN** 系统 SHALL NOT 修改 hook entry 草稿中的 command 文本
-
-#### Scenario: 长 command 可以向左查看
-- **WHEN** command 行已经向右滚动显示中间或尾部内容
-- **AND** 用户按 Left
-- **THEN** 面板 SHALL 向左移动 command 的可见窗口
-- **THEN** 系统 SHALL NOT 修改 hook entry 草稿中的 command 文本
-
-#### Scenario: command 截断状态可识别
-- **WHEN** command 行只显示完整 command 的一部分
-- **THEN** 面板 SHALL 使用省略号或等价提示表达左侧或右侧仍有隐藏内容
-- **THEN** 面板 SHALL 保持右边框和当前 footer 宽度对齐
-
-#### Scenario: 编辑长 command 时可移动光标
-- **WHEN** 用户正在编辑超过可见宽度的 command
-- **AND** 用户按 Left、Right、Home 或 End
-- **THEN** 系统 SHALL 移动 command 编辑光标而不提交草稿
-- **THEN** command 可见窗口 SHALL 跟随光标并展示光标附近文本
-- **THEN** 用户输入、Backspace 或 Delete SHALL 在当前光标位置修改文本
-- **THEN** 面板 SHALL 使用左侧或右侧省略号表达窗口外仍有隐藏内容
-
-#### Scenario: 横向查看状态在切换上下文时重置
-- **WHEN** 用户切换 event、切换 entry、进入 command 编辑态或退出 entry detail
-- **THEN** 系统 SHALL 重置 command 横向查看位置
-- **THEN** 后续重新进入 entry detail 时 SHALL 从 command 开头显示

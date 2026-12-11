@@ -83,7 +83,7 @@ export class McpPromptCommandHandler implements CommandHandler<McpPromptCommandD
           kind: 'info',
           title: `/${prompt.commandName}`,
           lines: ['正在取回 MCP prompt…'],
-          dismissHint: 'Esc 取消'
+          dismissal: 'cancel'
         },
         data: null
       });
@@ -160,7 +160,7 @@ export class McpPromptCommandHandler implements CommandHandler<McpPromptCommandD
         kind: 'info',
         title: `/${prompt.commandName}`,
         lines: ['正在取回 MCP prompt…'],
-        dismissHint: 'Esc 取消'
+        dismissal: 'cancel'
       },
       data: null
     });
@@ -180,8 +180,7 @@ export class McpPromptCommandHandler implements CommandHandler<McpPromptCommandD
       surface: {
         kind: 'info',
         title: input.title,
-        lines: input.lines,
-        dismissHint: 'Esc 关闭'
+        lines: input.lines
       },
       data: null
     });
@@ -210,8 +209,7 @@ export class McpPromptCommandHandler implements CommandHandler<McpPromptCommandD
         surface: {
           kind: 'info',
           title: `/${prompt.commandName}`,
-          lines: [result.message, '', ...createAvailablePromptLines(this.listPrompts())],
-          dismissHint: 'Esc 关闭'
+          lines: [result.message, '', ...createAvailablePromptLines(this.listPrompts())]
         },
         data: null
       });
@@ -275,7 +273,7 @@ function createCollectionSurface(data: McpPromptCommandData): ChoiceCommandSurfa
       }
     }],
     focusedIndex: 0,
-    dismissHint: 'Enter 确认 · Backspace 删除 · Esc 取消'
+    keymap: 'prompt-input'
   };
 }
 

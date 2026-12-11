@@ -2,7 +2,7 @@ import {resolveContextWindow} from '../../config/llm-config';
 import {loadAgentInstructions} from '../agent-instructions';
 import {createBuiltInSystemPrompt, loadSystemPromptOverride} from './system-prompt';
 import {createSkillCatalogPromptProjection} from '../../skills/skill-catalog-prompt';
-import {createSandboxRuntimeNote} from '../../sandbox/provider';
+import {resolveRunSandboxFacts} from '../../sandbox/provider';
 import {USE_SKILL_TOOL_NAME} from '../../tools/use-skill-tool-handler';
 
 import type {AgentExecutionMode, AgentInstruction, AgentInstructionFileName, LlmConfig} from '../../types/agent';
@@ -16,7 +16,9 @@ import type {CompactionState, TranscriptRecord} from '../../types/transcript';
 // 供主/子 agent loop 与手动压缩路径共用同源口径，不持有运行状态或 provider 分支。
 type RuntimeMaterials = {
   contextWindow: number; // 本次运行生效模型的上下文窗口；skill 预算与压缩估算同源。
-  sandboxNote?: string; // bash 沙箱生效时的边界说明；缺省表示本次运行未包装沙箱。
+  sandboxNote?: string; // 配置档位下的沙箱基线说明；进入 system prompt，运行级收紧不改变它。
+  sandboxOverrideNote?: string; // 运行级收紧后的真实边界；仅在它与基线不同时存在，进入 runtime context suffix。
+  sandboxReadonlyEffective: boolean; // 生效档位是否为可用的 read-only；只读运行据此把 bash 交内核边界。
   skillCatalog: SkillCatalogEntry[]; // 本次请求可见的有界 enabled skill 目录。
   skillCatalogProjection: Pick<SkillCatalogPromptProjection, 'budgetTokens' | 'mode' | 'originalTokens'>; // 调试使用的 skill 预算事实。
   skillCatalogTokens: number; // 当前 skill 目录投影的估算 token 数。
@@ -47,7 +49,7 @@ type ProviderRequestPrefixOptions = {
   cwd: string; // 注入 runtime environment 的工作目录。
   memoryPrompts?: string[]; // 当前请求动态解析的 user/agent memory sections。
   rolePrompt?: string; // 子 Agent 等隔离运行追加的明确角色边界 section。
-  sandboxNote?: string; // bash 沙箱生效时的边界说明；缺省表示本次未包装沙箱。
+  sandboxNote?: string; // 配置档位下的沙箱基线说明；进入 system prompt，不随运行级收紧变化。
   sessionJournalPath?: string; // 会话 journal 路径；压缩摘要附带完整历史回读提示。
   skillCatalog?: SkillCatalogEntry[]; // 当前 revision 的有界 enabled skill 目录。
   workspaceNote?: string; // 受管 worktree 的工作区边界说明；缺省表示按父目录执行。
@@ -66,12 +68,18 @@ function resolveRuntimeMaterials(options: ResolveRuntimeMaterialsOptions): Runti
     contextWindow,
     skillCatalogContextRatio
   );
-  const sandboxResolutionOptions = sandboxModeOverride ? {modeOverride: sandboxModeOverride} : {};
-  const sandboxNote = createSandboxRuntimeNote(config.tools.sandbox, executionMode, sandboxResolutionOptions);
+  // 一次解析同时得到基线、覆盖与只读生效判定；provider 探测只发生一次。
+  const sandboxFacts = resolveRunSandboxFacts(
+    config.tools.sandbox,
+    executionMode,
+    sandboxModeOverride ? {modeOverride: sandboxModeOverride} : {}
+  );
 
   return {
     contextWindow,
-    ...(sandboxNote ? {sandboxNote} : {}),
+    ...(sandboxFacts.note ? {sandboxNote: sandboxFacts.note} : {}),
+    ...(sandboxFacts.overrideNote ? {sandboxOverrideNote: sandboxFacts.overrideNote} : {}),
+    sandboxReadonlyEffective: sandboxFacts.readonlyEffective,
     skillCatalog: skillCatalogProjection.catalog,
     skillCatalogTokens: skillCatalogProjection.estimatedTokens,
     skillCatalogProjection: {

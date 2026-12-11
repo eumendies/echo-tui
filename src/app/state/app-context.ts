@@ -1,6 +1,7 @@
+import fs from 'node:fs';
+
 import {ComposerContext} from './composer-context';
 import {ModelContext, type AgentModelSelectionOverride} from './model-context';
-import {ModelTuningContext} from './model-tuning-context';
 import {RenderContext} from './render-context';
 import {SlashSuggestionContext} from './slash-suggestion-context';
 import {TranscriptContext} from './transcript-context';
@@ -9,13 +10,11 @@ import {SubagentRunContext} from './subagent-run-context';
 import {ChangeHistoryContext} from './change-history-context';
 import {ConversationReferenceContext} from './conversation-reference-context';
 import {PendingMessageContext} from './pending-message-context';
-import {INPUT_EVENTS} from '../../input/event-types';
 import {createDiffSourceResult} from '../diff/source';
 import {DEFAULT_TUI_THEME, type TuiTheme} from '../../config/theme-config';
 import {STATUS_LINE_SEGMENT_KEYS} from '../../config/app-settings-config';
 import type {UserConfigContext, UserConfigSnapshot} from '../../config/user-config-context';
 import {createSessionModelSettingsStore} from '../../persistence/session-model-settings-store';
-import {isShellInteractionMode} from '../../types/agent';
 import {createModeTransitionUserMessage} from '../../agent/context/interaction-mode';
 import {hasUnconfirmedBashCommands, UNCONFIRMED_BASH_UNDO_REASON} from '../../tools/bash-command-runner';
 
@@ -25,23 +24,22 @@ import type {AgentToolPolicy} from '../../types/agent';
 import type {BackgroundTaskManager} from '../../types/background-task';
 import type {ToolApprovalSettings} from '../../config/app-settings-config';
 import type {DiffSourceResult} from '../../types/diff';
-import type {CommandSurface, SlashCommandDescriptor} from '../../types/command';
-import type {InputEvent} from '../../types/input';
-import type {RenderState, SlashSuggestionState, StatusLineModelRenderState} from '../../types/render';
+import type {CommandArgumentSuggestionWorkspace, CommandSurface, CommandWorkspaceSwitchResult, SlashCommandDescriptor} from '../../types/command';
+import type {RenderState, StatusLineModelRenderState} from '../../types/render';
 import type {ToolExecutionResult} from '../../types/tool';
 import type {TranscriptForkResult, TranscriptRecord, TranscriptSessionDeleteResult, TranscriptStore, UserTranscriptMetadata} from '../../types/transcript';
 import type {SessionModelSettingsStore} from '../../types/session-model-settings';
 import type {ChangeCheckpoint, UndoExecuteResult} from '../../types/change-history';
 
 const BACKGROUND_WRITE_UNDO_REASON = '仍有后台命令可能写入文件，请稍后重试。';
-import type {ToolApprovalContext} from './tool-approval-context';
 import type {AssistantTurnHandle, InterruptAssistantTurnResult} from './turn-context';
 
-/** AppContext 在会话生命周期节点需要触发的授权 sidecar 动作；由组合根绑定真实 ToolApprovalContext。 */
+/** AppContext 在会话生命周期节点需要触发的授权 sidecar 动作；由组合根绑定真实 ToolApprovalPrompt。 */
 type SessionApprovalsLifecycle = {
   clearForNewSession: () => void; // 新会话边界清空内存授权。
   discardSession: (sessionId: string) => void; // 尽力删除已删除历史会话的授权 sidecar。
   inheritToNewSession: () => void; // 把当前授权写入新会话 sidecar，用于 /fork 继承。
+  relocateSession: (fromCwd: string, toCwd: string, sessionId: string) => void; // 把授权 sidecar 搬到新项目分区，用于工作目录迁移。
   restoreForSession: () => void; // 从当前会话 sidecar 恢复授权，用于 /resume。
 };
 
@@ -60,18 +58,31 @@ function isInteractionMode(value: unknown): value is InteractionMode {
   return value === 'normal' || value === 'plan' || value === 'shell' || value === 'shell-local';
 }
 
+/** 只把受控失败原因映射成文案；store 已给出的具体原因（读取、改写、移动）由调用方优先透出。 */
+function createCwdSwitchFailureMessage(reason: 'missing' | 'conflict' | 'failed'): string {
+  if (reason === 'conflict') {
+    return '目标目录已存在同名会话记录';
+  }
+
+  if (reason === 'missing') {
+    return '当前会话记录已不存在';
+  }
+
+  return '无法迁移会话记录';
+}
+
 /**
- * 组合单个 createApp 实例需要的语义 context；状态由各子 context 自己持有。
+ * 组合单个会话需要的语义 context；状态由各子 context 自己持有。
  */
 class AppContext {
   /** 后台 bash 管理器;只有交互式主会话装配,headless 与测试可缺省。 */
   readonly backgroundTasks: BackgroundTaskManager | null;
-  private readonly getCurrentCwdValue: string | (() => string);
+  private readonly initialCwd: string | (() => string);
+  private currentCwdOverride: string | null = null;
   private readonly getNodeVersionValue: string | (() => string);
   readonly composerContext: ComposerContext;
   readonly transcriptContext: TranscriptContext;
   readonly modelContext: ModelContext;
-  readonly modelTuningContext: ModelTuningContext;
   readonly turnContext: TurnContext;
   readonly subagentRunContext: SubagentRunContext;
   readonly changeHistoryContext: ChangeHistoryContext;
@@ -80,7 +91,7 @@ class AppContext {
   readonly renderContext: RenderContext;
   private theme: TuiTheme;
   private appSettingsSnapshot: UserConfigSnapshot;
-  private slashSuggestionContext: SlashSuggestionContext;
+  private slashSuggestions: SlashSuggestionContext; // 建议状态；构造期给空清单，命令 runtime 就绪后由 configureSlashSuggestions 替换。
   private interactionMode: InteractionMode;
   private contextUsage: ContextUsage | null;
   private mcpBootstrapStatus: 'idle' | 'initializing' | 'ready';
@@ -102,7 +113,7 @@ class AppContext {
     if (!userConfigContext) {
       throw new Error('AppContext 必须注入共享的 UserConfigContext');
     }
-    this.getCurrentCwdValue = cwd;
+    this.initialCwd = cwd;
     this.getNodeVersionValue = nodeVersion;
     this.backgroundTasks = backgroundTasks;
     this.userConfigContext = userConfigContext;
@@ -122,7 +133,6 @@ class AppContext {
       getCurrentSessionId: () => this.transcriptContext.getCurrentSessionId(),
       settingsStore: sessionModelSettingsStore
     });
-    this.modelTuningContext = new ModelTuningContext();
     this.turnContext = new TurnContext(this.transcriptContext);
     this.subagentRunContext = new SubagentRunContext();
     this.changeHistoryContext = new ChangeHistoryContext();
@@ -132,7 +142,8 @@ class AppContext {
     this.interactionMode = initialAppSettings.defaultInteractionMode;
     this.contextUsage = null;
     this.mcpBootstrapStatus = 'idle';
-    this.slashSuggestionContext = new SlashSuggestionContext([], {
+    // 引导期还没有任何命令声明参数候选，参数阶段不可达，因此不注入工作目录能力。
+    this.slashSuggestions = new SlashSuggestionContext(this.composerContext, [], {
       hasActiveCommandSession: () => false,
       isAssistantTurnActive: () => this.turnContext.canInterruptAssistantTurn()
     });
@@ -165,7 +176,11 @@ class AppContext {
    * 返回当前 app 工作目录；持久化分区和 banner 展示共用同一来源。
    */
   getCurrentCwd(): string {
-    return String(typeof this.getCurrentCwdValue === 'function' ? this.getCurrentCwdValue() : this.getCurrentCwdValue);
+    if (this.currentCwdOverride !== null) {
+      return this.currentCwdOverride;
+    }
+
+    return String(typeof this.initialCwd === 'function' ? this.initialCwd() : this.initialCwd);
   }
 
   /**
@@ -177,7 +192,7 @@ class AppContext {
 
   /** 返回当前实例缓存的 UI 鼠标交互开关；main render 据此决定是否暴露可执行 hit region。 */
   isMouseInteractionEnabled(): boolean {
-    return this.appSettingsSnapshot.getAppSettings().mouseInteractionEnabled;
+    return this.appSettingsSnapshot.getAppSettings().mouseControls;
   }
 
   /**
@@ -252,24 +267,13 @@ class AppContext {
   /**
    * 组合渲染层需要的瞬时状态，避免 main.ts 反复散落访问实例字段。
    */
-  createRenderState(options: {commandSurface?: CommandSurface | null; footerInteractionId?: RenderState['footerInteractionId']; toolApproval?: Pick<ToolApprovalContext, 'isAllowAllForSession'> | null} = {}): RenderState {
+  createRenderState(options: {commandSurface?: CommandSurface | null; footerInteractionId?: RenderState['footerInteractionId']; toolApproval?: {isAllowAllForSession(): boolean} | null} = {}): RenderState {
     const appSettings = this.userConfigContext.capture().getAppSettings();
     const commandSurface = options.commandSurface ?? null;
-    const modelTuningSnapshot = commandSurface ? null : this.modelTuningContext.getRenderState();
-    const slashSuggestions = commandSurface || modelTuningSnapshot || this.mcpBootstrapStatus === 'initializing' ? null : this.getSlashSuggestionState();
-    const model = commandSurface
-      ? undefined
-      : modelTuningSnapshot
-        ? {
-            kind: 'tuning' as const,
-            label: modelTuningSnapshot.modelLabel,
-            effort: modelTuningSnapshot.effort,
-            activeField: modelTuningSnapshot.activeField,
-            ...(modelTuningSnapshot.error ? {error: modelTuningSnapshot.error} : {})
-          }
-        : this.createStatusLineModelRenderState();
+    const slashSuggestions = commandSurface || this.mcpBootstrapStatus === 'initializing' ? null : this.slashSuggestions.getState();
+    const model = commandSurface ? undefined : this.createStatusLineModelRenderState();
 
-    return this.renderContext.createRenderState({
+    const state = this.renderContext.createRenderState({
       commandSurface,
       conversationReference: this.conversationReferenceContext.getRenderState(),
       contextUsage: this.contextUsage,
@@ -286,71 +290,9 @@ class AppContext {
       sessionTitle: this.transcriptContext.getSessionTitle(),
       slashSuggestions
     });
-  }
 
-  /**
-   * 从当前模型快照启动 composer 调节；配置不可用时返回 false 且不创建瞬时状态。
-   */
-  openModelTuning(): boolean {
-    if (this.turnContext.responding || this.mcpBootstrapStatus === 'initializing' || isShellInteractionMode(this.interactionMode)) {
-      return false;
-    }
-
-    return this.modelTuningContext.open(this.modelContext.createModelCommandInfo());
-  }
-
-  /**
-   * 原子应用暂存 model/effort；失败时保留调节状态并显示脱敏错误。
-   */
-  applyModelTuning(): boolean {
-    const selection = this.modelTuningContext.getSelection();
-
-    if (!selection) {
-      return false;
-    }
-
-    const result = this.modelContext.selectModelAndEffort(selection.modelId, selection.effort);
-
-    if (!result.ok) {
-      this.modelTuningContext.setError(result.error || '无法保存模型调节选择');
-      return false;
-    }
-
-    this.clearContextUsage();
-
-    this.modelTuningContext.cancel();
-    return true;
-  }
-
-  /**
-   * 消费活跃调节模式的 modal 输入；Exit 留给 app 全局退出流程处理。
-   */
-  handleModelTuningEvent(event: InputEvent): boolean {
-    if (!this.modelTuningContext.isActive() || event.type === INPUT_EVENTS.EXIT) {
-      return false;
-    }
-
-    if (event.type === INPUT_EVENTS.ESCAPE || event.type === INPUT_EVENTS.TOGGLE_MODEL_TUNING) {
-      this.modelTuningContext.cancel();
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.TAB || event.type === INPUT_EVENTS.SHIFT_TAB) {
-      this.modelTuningContext.toggleField();
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.MOVE_LEFT || event.type === INPUT_EVENTS.MOVE_RIGHT) {
-      this.modelTuningContext.cycle(event.type === INPUT_EVENTS.MOVE_LEFT ? -1 : 1);
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.SUBMIT) {
-      this.applyModelTuning();
-      return true;
-    }
-
-    return true;
+    // 基础投影到这里为止：fullscreen 的鼠标开关、hover 身份与标签快照由该后端自己扩展。
+    return state;
   }
 
   /**
@@ -401,7 +343,7 @@ class AppContext {
     const reasoningVisibilityChanged = next.showReasoningSummary !== previous.showReasoningSummary;
     const skillCatalogContextRatioChanged = next.skillCatalogContextRatio !== previous.skillCatalogContextRatio;
     const slashSuggestionLimitChanged = next.slashSuggestionMaxVisible !== previous.slashSuggestionMaxVisible;
-    const mouseInteractionChanged = next.mouseInteractionEnabled !== previous.mouseInteractionEnabled;
+    const mouseInteractionChanged = next.mouseControls !== previous.mouseControls;
     // 逐项比较六个开关：快照每次刷新都会产生新对象，整对象引用比较会把同值通知误判成变化。
     const statusLineSegmentsChanged = STATUS_LINE_SEGMENT_KEYS.some(
       (segment) => next.statusLineSegments[segment] !== previous.statusLineSegments[segment]
@@ -423,7 +365,6 @@ class AppContext {
     const model = this.turnContext.getActiveStatusLineModelState() ?? this.modelContext.getStatusLineModelState();
 
     return {
-      kind: 'default',
       label: model.modelLabel,
       ...(model.reasoningEffort ? {effort: model.reasoningEffort} : {}),
       ...(model.skillOverride ? {skillOverride: true} : {})
@@ -431,83 +372,30 @@ class AppContext {
   }
 
   /**
-   * 配置 composer 编辑态 slash 命令提示；AppContext 仍是 main.ts 唯一直接持有的语义 context。
+   * 建议状态的只读入口。
+   *
+   * 渲染与输入仲裁链直接读取它，不再经过 AppContext 转发方法：
+   * 补全要写 composer，这段逻辑本来就属于建议 context 自己。
    */
-  configureSlashSuggestions(commands: SlashCommandDescriptor[] | (() => SlashCommandDescriptor[]), hasActiveCommandSession: () => boolean): void {
-    this.slashSuggestionContext = new SlashSuggestionContext(commands, {
-      hasActiveCommandSession,
-      isAssistantTurnActive: () => this.turnContext.canInterruptAssistantTurn()
+  get slashSuggestionContext(): SlashSuggestionContext {
+    return this.slashSuggestions;
+  }
+
+  /**
+   * 装配 composer 编辑态 slash 建议；命令清单与只读能力由组合根在运行时提供。
+   *
+   * 必须在 command runtime 就绪后调用，因此这里重建一次实例而不是构造期固定。
+   */
+  configureSlashSuggestions(options: {
+    commands: SlashCommandDescriptor[] | (() => SlashCommandDescriptor[]);
+    hasActiveCommandSession: () => boolean;
+    workspace?: CommandArgumentSuggestionWorkspace;
+  }): void {
+    this.slashSuggestions = new SlashSuggestionContext(this.composerContext, options.commands, {
+      hasActiveCommandSession: options.hasActiveCommandSession,
+      isAssistantTurnActive: () => this.turnContext.canInterruptAssistantTurn(),
+      workspace: options.workspace
     });
-  }
-
-  /**
-   * 返回当前 composer 对应的 slash suggestion 渲染状态。
-   */
-  getSlashSuggestionState(): SlashSuggestionState | null {
-    return this.slashSuggestionContext.getState(this.composerContext.getText());
-  }
-
-  /**
-   * 处理 composer 编辑态 slash suggestion 事件；返回事件是否已被消费。
-   */
-  handleSlashSuggestionEvent(event: InputEvent): boolean {
-    const composerText = this.composerContext.getText();
-
-    if (!this.slashSuggestionContext.isVisible(composerText)) {
-      return false;
-    }
-
-    if (event.type === INPUT_EVENTS.MOVE_UP) {
-      this.slashSuggestionContext.moveSelection(composerText, -1);
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.MOVE_DOWN) {
-      this.slashSuggestionContext.moveSelection(composerText, 1);
-      return true;
-    }
-
-    if (event.type === INPUT_EVENTS.TAB || event.type === INPUT_EVENTS.SUBMIT) {
-      const completedText = this.slashSuggestionContext.completeSelection(composerText, {appendSpace: event.type === INPUT_EVENTS.TAB});
-
-      if (completedText) {
-        this.composerContext.leaveHistoryBrowsing();
-        this.composerContext.setText(completedText);
-        this.slashSuggestionContext.resetSelection();
-      }
-
-      return event.type === INPUT_EVENTS.TAB;
-    }
-
-    return false;
-  }
-
-  /**
-   * 处理 slash 建议的鼠标命中；点击只完成命令文本，不复用 Enter 的提交语义。
-   */
-  handleSlashSuggestionPointer(index: number, activate: boolean): boolean {
-    const composerText = this.composerContext.getText();
-
-    if (!this.slashSuggestionContext.isVisible(composerText)) {
-      return false;
-    }
-
-    const focused = this.slashSuggestionContext.selectIndex(composerText, index);
-
-    if (!activate) {
-      return focused;
-    }
-
-    const completedText = this.slashSuggestionContext.completeSelection(composerText, {appendSpace: true});
-
-    if (!completedText) {
-      return focused;
-    }
-
-    this.composerContext.leaveHistoryBrowsing();
-    this.composerContext.setText(completedText);
-    this.slashSuggestionContext.resetSelection();
-    return true;
   }
 
   /**
@@ -529,6 +417,66 @@ class AppContext {
   }
 
   /**
+   * 切换会话工作目录，并把已落盘会话的持久化状态迁到目标分区。
+   *
+   * journal 迁移先于目录提交：迁移是最可能失败的步骤，它失败时工作目录完全没动过、无需回滚；
+   * 反过来提交前发现目录不可用则用一次反向迁移把 journal 搬回原分区。
+   * 工作目录只属于本实例（一个标签一份）：切换不调用 `process.chdir`，因此不会改变其他标签。
+   * 迁移成功后复用 `/resume` 的同一恢复事务，因此 journal、两个 sidecar、context usage 与重绘不会分叉。
+   */
+  switchCwd(toCwd: string): CommandWorkspaceSwitchResult {
+    const fromCwd = this.getCurrentCwd();
+
+    if (fromCwd === toCwd) {
+      return {ok: true, cwd: toCwd, changed: false, migrated: false};
+    }
+
+    const sessionId = this.transcriptContext.getCurrentSessionId();
+
+    if (sessionId) {
+      const relocated = this.transcriptContext.transcriptStore.relocateSession(fromCwd, toCwd, sessionId);
+
+      if (!relocated.ok) {
+        return {ok: false, error: relocated.error || createCwdSwitchFailureMessage(relocated.reason)};
+      }
+    }
+
+    try {
+      // 两次校验之间目录可能被删除或失去进入权限；这里做提交前检查，替代过去的 chdir 失败边界。
+      fs.accessSync(toCwd, fs.constants.X_OK);
+    } catch {
+      if (sessionId && !this.transcriptContext.transcriptStore.relocateSession(toCwd, fromCwd, sessionId).ok) {
+        // 反向迁移也失败：journal 留在目标分区而工作目录没变。继续持有旧指针会让后续写入落到错误分区，
+        // 因此解绑当前会话，让用户可以去目标目录用 /resume 找回它。
+        this.clearTranscriptRecords();
+        return {ok: false, error: `无法切换到该目录，会话已留在 ${toCwd} 分区，可在该目录用 /resume 恢复`};
+      }
+
+      return {ok: false, error: '无法切换到该目录'};
+    }
+
+    // 提交点：只有上面全部通过才改本实例的工作目录。
+    this.currentCwdOverride = toCwd;
+
+    if (sessionId) {
+      this.relocateSessionSidecars(fromCwd, toCwd, sessionId);
+
+      // journal 已经落到新分区：恢复失败时如实上报，不把已迁移的会话谎称留在原处。
+      if (!this.loadTranscriptSession(sessionId)) {
+        return {ok: false, error: '会话已迁移，但无法在新目录重新加载'};
+      }
+    } else {
+      this.conversationReferenceContext.clear();
+      this.pendingMessageContext.clear();
+    }
+
+    // 两条分支都要清：旧目录的 provider 用量与新的工作目录没有关系。
+    this.clearContextUsage();
+
+    return {ok: true, cwd: toCwd, changed: true, migrated: Boolean(sessionId)};
+  }
+
+  /**
    * 删除非当前的历史 transcript，并在 journal 提交后尽力回收对应 sidecar。
    */
   deleteTranscriptSession(sessionId: string): TranscriptSessionDeleteResult {
@@ -543,7 +491,7 @@ class AppContext {
       // Sidecar 仅用于恢复，清理失败不得改变已提交的 journal 删除结果。
     }
 
-    // 授权 sidecar 的删除失败由 ToolApprovalContext 内部隔离，这里不重复兜底。
+    // 授权 sidecar 的删除失败由 ToolApprovalPrompt 内部隔离，这里不重复兜底。
     this.toolApprovalLifecycle?.discardSession(result.sessionId);
 
     return result;
@@ -586,8 +534,34 @@ class AppContext {
    * 绑定组合根创建的授权 context，使会话生命周期节点能够驱动 sidecar 的恢复、继承与清空。
    * 该方法只接受生命周期动作，AppContext 不持有审批队列或 surface 状态。
    */
-  attachToolApprovalContext(lifecycle: SessionApprovalsLifecycle): void {
+  attachToolApprovalPrompt(lifecycle: SessionApprovalsLifecycle): void {
     this.toolApprovalLifecycle = lifecycle;
+  }
+
+  /**
+   * 把两个按 session 派生的 sidecar 复制到目标分区。
+   * 迁移提交点已经过去，因此任一失败都只降级该缓存：模型回落全局默认，授权从空集合开始。
+   */
+  private relocateSessionSidecars(fromCwd: string, toCwd: string, sessionId: string): void {
+    try {
+      const settings = this.sessionModelSettingsStore.read(fromCwd, sessionId);
+
+      if (settings.kind === 'found') {
+        this.sessionModelSettingsStore.write(toCwd, {
+          sessionId,
+          modelProfileId: settings.settings.modelProfileId,
+          ...(settings.settings.reasoningEffortOverride !== undefined
+            ? {reasoningEffortOverride: settings.settings.reasoningEffortOverride}
+            : {})
+        });
+      }
+
+      this.sessionModelSettingsStore.remove(fromCwd, sessionId);
+    } catch {
+      // settings sidecar 只服务恢复；写入失败不阻塞迁移，留待后续正常提交时再同步。
+    }
+
+    this.toolApprovalLifecycle?.relocateSession(fromCwd, toCwd, sessionId);
   }
 
   /**
@@ -766,6 +740,7 @@ class AppContext {
     const appSettings = capturedSnapshot.getAppSettings();
 
     return {
+      cwd: this.getCurrentCwd(),
       records: structuredClone(this.transcriptContext.getResidentRecords()),
       baseRecordIndex: this.transcriptContext.baseRecordIndex,
       recordsOwnership: 'transfer',

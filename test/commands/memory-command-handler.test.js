@@ -7,6 +7,7 @@ const {boxWidth} = require('../../src/render/footer/config-panel-rows');
 const {DEFAULT_TUI_THEME} = require('../../src/config/theme-config');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {displayWidth} = require('../../src/render/layout');
+const {surfaceFocusIds} = require('../../src/types/command');
 
 function createMemory(id, content) {
   return {id, content, enabled: true, createdAt: '2026-07-12T07:00:00.000Z', updatedAt: '2026-07-12T07:00:00.000Z'};
@@ -16,6 +17,8 @@ function createHost(initialMemories = [], options = {}) {
   const calls = {created: [], updated: [], deleted: []};
   let memories = initialMemories.map((memory) => ({...memory}));
   let activeSession = null;
+  // 详情正文的滚动偏移由视图端口持有；这里用固定一屏 5 行的桩，只断言 handler 的委托与消费语义。
+  const view = {scroll: 0, resets: 0, renders: 0};
   const host = {
     memory: {
       list() {
@@ -72,10 +75,28 @@ function createHost(initialMemories = [], options = {}) {
       getActive() {
         return activeSession;
       }
+    },
+    view: {
+      scrollContentByPage(_surface, direction) {
+        const next = Math.max(0, view.scroll + direction * 5);
+        if (next === view.scroll) return false;
+        view.scroll = next;
+        return true;
+      },
+      resetContentScroll() {
+        view.resets += 1;
+        view.scroll = 0;
+        return true;
+      }
+    },
+    ui: {
+      render() {
+        view.renders += 1;
+      }
     }
   };
 
-  return {calls, host};
+  return {calls, host, view};
 }
 
 function press(handler, host, event) {
@@ -83,22 +104,43 @@ function press(handler, host, event) {
   return host.session.getActive();
 }
 
-/** 把焦点移动到指定行；行不存在时立即失败，避免测试静默走过错误状态。 */
-function focusRow(handler, host, id) {
-  let session = host.session.getActive();
-  const target = session.surface.rows.findIndex((row) => row.id === id);
-  assert.notEqual(target, -1, `row not found: ${id}`);
-
-  while (session.surface.selectedIndex !== target) {
-    const step = session.surface.selectedIndex < target ? INPUT_EVENTS.MOVE_DOWN : INPUT_EVENTS.MOVE_UP;
-    session = press(handler, host, {type: step});
-  }
-
-  return session;
+/** 当前层级的可聚焦 id 顺序；id 必须唯一，否则焦点解析会有歧义。 */
+function rowIds(session) {
+  const ids = surfaceFocusIds(session.surface.content);
+  assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.join(', ')}`);
+  return ids;
 }
 
-function rowIds(session) {
-  return session.surface.rows.map((row) => row.id);
+/** 把焦点移动到指定项；目标不存在时立即失败，避免测试静默走过错误状态。 */
+function focusRow(handler, host, id) {
+  let session = host.session.getActive();
+  // 循环上限按可聚焦项数计算：选中标识异常时快速失败，而不是无限按键。
+  for (let step = 0; step <= rowIds(session).length * 2; step += 1) {
+    if (session.surface.selectedId === id) {
+      return session;
+    }
+
+    const current = rowIds(session).indexOf(session.surface.selectedId);
+    const target = rowIds(session).indexOf(id);
+    assert.notEqual(target, -1, `row not found: ${id}`);
+    session = press(handler, host, {type: current < target ? INPUT_EVENTS.MOVE_DOWN : INPUT_EVENTS.MOVE_UP});
+  }
+
+  assert.fail(`could not focus row: ${id}`);
+}
+
+/** 取当前焦点项；选中标识必须指向内容集合中真实存在的项。 */
+function focusedEntry(session) {
+  const entry = session.surface.content.entries.find((focus) => focus.entry.id === session.surface.selectedId);
+  assert.ok(entry, `focused entry missing: ${session.surface.selectedId}`);
+  return entry;
+}
+
+/** 按 id 取任意条目；缺失时立即失败，避免断言读到 undefined。 */
+function entryById(session, id) {
+  const found = session.surface.content.entries.find((focus) => focus.entry.id === id);
+  assert.ok(found, `entry missing: ${id}`);
+  return found.entry;
 }
 
 /** 启动 /memory 并进入 user memory 列表；一级焦点固定落在 type:user。 */
@@ -128,7 +170,7 @@ test('/memory creates, edits, toggles and deletes through row actions', () => {
   assert.deepEqual(calls.created, ['第一行\n第二行']);
   assert.equal(session.surface.mode, 'list');
   assert.equal(session.surface.section, 'user-list');
-  assert.equal(session.surface.rows[session.surface.selectedIndex].id, 'entry:memory-2');
+  assert.equal(session.surface.selectedId, 'entry:memory-2');
 
   session = focusRow(handler, host, 'entry:memory-1');
   session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
@@ -143,15 +185,15 @@ test('/memory creates, edits, toggles and deletes through row actions', () => {
   session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
   assert.deepEqual(calls.updated, []);
   assert.equal(session.surface.section, 'user-detail');
-  assert.equal(session.surface.rows[session.surface.selectedIndex].id, 'action:edit-user');
+  assert.equal(session.surface.selectedId, 'action:edit-user');
 
   session = focusRow(handler, host, 'action:delete-user');
   session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.equal(session.surface.mode, 'deleteConfirm');
-  assert.equal(session.surface.rows[session.surface.selectedIndex].id, 'option:cancel');
+  assert.equal(session.surface.selectedId, 'option:cancel');
 
   session = press(handler, host, {type: INPUT_EVENTS.MOVE_DOWN});
-  assert.equal(session.surface.rows[session.surface.selectedIndex].id, 'option:delete');
+  assert.equal(session.surface.selectedId, 'option:delete');
   session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.deepEqual(calls.deleted, ['memory-1']);
   assert.equal(session.surface.section, 'user-list');
@@ -198,14 +240,14 @@ test('/memory toggles the selected entry with Space and the detail toggle row', 
   let session = openUserList(handler, host);
 
   session = press(handler, host, {type: INPUT_EVENTS.TEXT, value: ' '});
-  assert.equal(session.surface.rows[0].dot, 'off');
+  assert.equal(entryById(session, 'entry:memory-1').status, 'disabled');
 
   session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.equal(session.surface.section, 'user-detail');
-  assert.equal(session.surface.rows[0].dot, 'off');
+  assert.equal(entryById(session, 'toggle:enabled').status, 'disabled');
 
   session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
-  assert.equal(session.surface.rows[0].dot, 'on');
+  assert.equal(entryById(session, 'toggle:enabled').status, 'enabled');
 });
 
 test('/memory browses scoped agent catalogs and adds an item', () => {
@@ -237,7 +279,8 @@ test('/memory browses scoped agent catalogs and adds an item', () => {
   };
 
   handler.start('/memory', host);
-  assert.deepEqual(host.session.getActive().surface.itemCounts, {user: 0, global: 0, project: 1});
+  // 计数随条目 detail 下发，不再有独立的 surface 字段。
+  assert.match(entryById(host.session.getActive(), 'type:project').detail, /1 items/);
   assert.equal(listCalls, 1);
   assert.equal(readCalls, 1);
 
@@ -248,7 +291,7 @@ test('/memory browses scoped agent catalogs and adds an item', () => {
   assert.equal(session.surface.title, 'AGENT CATALOGS · project');
 
   session = press(handler, host, {type: INPUT_EVENTS.TEXT, value: ' '});
-  assert.equal(session.surface.rows[0].dot, 'off');
+  assert.equal(entryById(session, 'entry:catalog-1').status, 'disabled');
 
   session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.equal(session.surface.section, 'catalog-detail');
@@ -267,22 +310,22 @@ test('/memory browses scoped agent catalogs and adds an item', () => {
 
   session = focusRow(handler, host, 'entry:item-1');
   session = press(handler, host, {type: INPUT_EVENTS.TEXT, value: ' '});
-  assert.equal(session.surface.rows[session.surface.selectedIndex].dot, 'off');
+  assert.equal(focusedEntry(session).entry.status, 'disabled');
 
   session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
   assert.equal(session.surface.section, 'catalog-list');
-  assert.equal(session.surface.rows[session.surface.selectedIndex].id, 'entry:catalog-1');
-  assert.equal(session.surface.rows[0].dot, 'off');
+  assert.equal(session.surface.selectedId, 'entry:catalog-1');
+  assert.equal(entryById(session, 'entry:catalog-1').status, 'disabled');
 
   session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.equal(session.surface.section, 'catalog-detail');
   assert.equal(readCalls, 1);
-  assert.equal(session.surface.rows[3].dot, 'off');
+  assert.equal(entryById(session, 'entry:item-1').status, 'disabled');
 
   host.memory.setAgentItemEnabled = () => ({ok: false, error: 'disk full'});
   session = focusRow(handler, host, 'entry:item-1');
   session = press(handler, host, {type: INPUT_EVENTS.TEXT, value: ' '});
-  assert.equal(session.surface.rows[3].dot, 'off');
+  assert.equal(entryById(session, 'entry:item-1').status, 'disabled');
   assert.match(session.surface.error, /disk full/);
 
   session = focusRow(handler, host, 'action:add-item');
@@ -290,9 +333,8 @@ test('/memory browses scoped agent catalogs and adds an item', () => {
   session = press(handler, host, {type: INPUT_EVENTS.TEXT, value: 'Reserve the final column'});
   session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
   assert.equal(session.surface.section, 'catalog-detail');
-  assert.equal(session.surface.rows.filter((row) => row.id.startsWith('entry:')).length, 2);
-  assert.equal(session.surface.rows[session.surface.selectedIndex].id, 'entry:item-2');
-  assert.equal(session.surface.showCursor, undefined);
+  assert.equal(session.surface.content.entries.filter((focus) => focus.kind === 'item').length, 2);
+  assert.equal(session.surface.selectedId, 'entry:item-2');
 });
 
 test('/memory restores the parent row after leaving a detail layer', () => {
@@ -311,7 +353,7 @@ test('/memory restores the parent row after leaving a detail layer', () => {
 
   session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
   assert.equal(session.surface.section, 'user-list');
-  assert.equal(session.surface.rows[session.surface.selectedIndex].id, 'entry:memory-3');
+  assert.equal(session.surface.selectedId, 'entry:memory-3');
 });
 
 test('/memory cancels the delete confirmation by default', () => {
@@ -324,8 +366,8 @@ test('/memory cancels the delete confirmation by default', () => {
   session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
 
   assert.equal(session.surface.mode, 'deleteConfirm');
-  assert.equal(session.surface.rows[session.surface.selectedIndex].id, 'option:cancel');
-  assert.match(session.surface.rows[0].value, /保留内容/);
+  assert.equal(session.surface.selectedId, 'option:cancel');
+  assert.match(entryById(session, 'field:delete-target').value, /保留内容/);
 
   session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
   assert.deepEqual(calls.deleted, []);
@@ -360,8 +402,7 @@ test('/memory counts disabled agent items in the type menu', () => {
 
   handler.start('/memory', host);
 
-  assert.deepEqual(host.session.getActive().surface.itemCounts, {user: 0, global: 0, project: 1});
-  assert.match(host.session.getActive().surface.rows[2].value, /1 items/);
+  assert.match(entryById(host.session.getActive(), 'type:project').detail, /1 items/);
 });
 
 test('memory surface renders rows, detail, edit and confirmation states without overflowing', () => {
@@ -462,4 +503,76 @@ test('/memory edits a new catalog through separate form fields', () => {
   assert.deepEqual(input, {catalog: 'rendering', description: 'Terminal rules', content: 'Use real cursors', scope: 'project'});
   assert.equal(session.surface.mode, 'list');
   assert.equal(session.surface.section, 'catalog-list');
+});
+
+test('/memory projects previews, counts and edit state onto the surface', () => {
+  const handler = new MemoryCommandHandler();
+  const {host} = createHost([createMemory('m1', '第一条内容'), createMemory('m2', '第二条内容')]);
+  let session = openUserList(handler, host);
+
+  // 列表层：canonical 计数 + 焦点条目的完整内容；动作行没有预览。
+  assert.deepEqual(session.surface.itemCounts, {user: 2, global: 0, project: 0});
+  assert.equal(session.surface.preview.text, '第一条内容');
+  assert.equal(session.surface.preview.title, undefined);
+  assert.equal(session.surface.preview.scope, 'user');
+  assert.equal(session.surface.preview.status, 'enabled');
+  assert.equal(session.surface.editingId, undefined);
+
+  session = focusRow(handler, host, 'action:add-user');
+  assert.equal(session.surface.preview, undefined);
+
+  // 详情层用 detailContent，不再重复投 preview。
+  session = focusRow(handler, host, 'entry:m1');
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(session.surface.detailContent, '第一条内容');
+  assert.equal(session.surface.preview, undefined);
+
+  // 编辑既有内容时带上稳定 id，页面据此区分新增与编辑。
+  session = focusRow(handler, host, 'action:edit-user');
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(session.surface.mode, 'edit');
+  assert.equal(session.surface.editingId, 'm1');
+
+  session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
+  session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
+  session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
+  assert.equal(session.surface.section, 'types');
+
+  // 新建目录的第三个字段按段落编辑，前两个字段仍是单行。
+  session = focusRow(handler, host, 'type:project');
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(session.surface.mode, 'edit');
+  assert.equal(session.surface.editingId, undefined);
+  assert.deepEqual(session.surface.catalogForm.fields.map((field) => field.multiline), [false, false, true]);
+});
+
+test('/memory scrolls the detail body and resets it between entries', () => {
+  const handler = new MemoryCommandHandler();
+  const {host, view} = createHost([createMemory('m1', '内容'.repeat(40)), createMemory('m2', '另一段'.repeat(40))]);
+  let session = openUserList(handler, host);
+  session = focusRow(handler, host, 'entry:m1');
+
+  const resets = view.resets;
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(session.surface.section, 'user-detail');
+  // 进入正文详情前归零，避免沿用上一条记忆的阅读位置。
+  assert.equal(view.resets, resets + 1);
+  assert.equal(view.scroll, 0);
+
+  const focused = session.surface.selectedId;
+  session = press(handler, host, {type: INPUT_EVENTS.PAGE_DOWN});
+  assert.equal(view.scroll, 5);
+  assert.ok(view.renders > 0);
+
+  // 翻页只改阅读位置，不移动焦点；到边界后按键仍被消费。
+  session = press(handler, host, {type: INPUT_EVENTS.PAGE_UP});
+  session = press(handler, host, {type: INPUT_EVENTS.PAGE_UP});
+  assert.equal(view.scroll, 0);
+  assert.equal(session.surface.selectedId, focused);
+
+  session = press(handler, host, {type: INPUT_EVENTS.ESCAPE});
+  session = focusRow(handler, host, 'entry:m2');
+  session = press(handler, host, {type: INPUT_EVENTS.SUBMIT});
+  assert.equal(view.scroll, 0);
 });

@@ -1,5 +1,6 @@
 import {INPUT_EVENTS} from '../input/event-types';
 import type {
+  CommandArgumentSuggester,
   CommandHandler,
   CommandHost,
   CommandSession,
@@ -58,8 +59,7 @@ function createModeUsageSurface(): InfoCommandSurface {
   return {
     kind: 'info',
     title: '/mode',
-    lines: MODE_USAGE_LINES,
-    dismissHint: 'Esc 关闭'
+    lines: MODE_USAGE_LINES
   };
 }
 
@@ -79,8 +79,7 @@ function createModeSelectSurface(data: ModeCommandData): SelectCommandSurface {
       label: option.label,
       description: option.description
     })),
-    selectedIndex: data.selectedIndex,
-    dismissHint: 'Enter 选择 · Up/Down 移动 · Esc 取消'
+    selectedIndex: data.selectedIndex
   };
 }
 
@@ -141,6 +140,25 @@ function confirmModeData(data: ModeCommandData, host: CommandHost): void {
 export class ModeCommandHandler implements CommandHandler<ModeCommandData> {
   name = 'mode';
   description = '切换交互模式';
+
+  /**
+   * 参数候选复用同一份 `MODE_OPTIONS`，不与建议层各存一份枚举值。
+   * 完整值判定用 `isInteractionMode`，使 Enter 在 `/mode plan` 上不再改写输入。
+   */
+  suggestArguments: CommandArgumentSuggester = (input) => {
+    const prefix = input.argumentText.trim();
+
+    return {
+      options: MODE_OPTIONS
+        .filter((option) => option.mode.startsWith(prefix))
+        .map((option) => ({
+          label: option.mode,
+          description: option.description,
+          completion: `/mode ${option.mode}`
+        })),
+      argumentComplete: isInteractionMode(prefix)
+    };
+  };
 
   /**
    * 只接管 /mode 及其空格分隔参数，避免误吞 /model。

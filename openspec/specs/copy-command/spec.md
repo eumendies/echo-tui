@@ -64,12 +64,13 @@ copy command surface SHALL 使用两栏 footer UI：左侧展示可复制消息�
 - **THEN** 系统 SHALL NOT 写入剪贴板
 
 ### Requirement: copy command 反馈复制结果
-系统 SHALL 在 copy command 完成或失败时给出用户可见反馈。复制成功 SHALL 关闭 copy surface；复制失败 SHALL 展示失败原因且不丢失用户选择。
+系统 SHALL 在 copy command 完成或失败时给出用户可见反馈。复制成功 SHALL 关闭 copy surface，并以不写入 transcript 的瞬时通知呈现复制结果；输出后端不支持瞬时通知时 SHALL 回退为本地 notice 记录，SHALL NOT 静默丢弃反馈。复制失败 SHALL 保持 copy surface 打开、展示失败原因且不丢失用户选择。
 
 #### Scenario: 复制成功
 - **WHEN** 用户确认复制且剪贴板写入成功
 - **THEN** 系统 SHALL 关闭 copy command surface
-- **THEN** 系统 SHALL 展示已复制消息数量的本地反馈
+- **THEN** 系统 SHALL 以瞬时通知展示已复制消息数量
+- **THEN** 系统 SHALL NOT 追加本地 notice transcript 记录
 - **THEN** 系统 SHALL NOT 触发 assistant 响应
 
 #### Scenario: 剪贴板不可用
@@ -77,4 +78,34 @@ copy command surface SHALL 使用两栏 footer UI：左侧展示可复制消息�
 - **THEN** 系统 SHALL 保持 copy surface 打开
 - **THEN** 系统 SHALL 展示剪贴板写入失败的可读原因
 - **THEN** 系统 SHALL 保留当前选中状态
+
+#### Scenario: 后端不支持瞬时通知
+- **WHEN** 复制成功且当前输出后端不提供瞬时通知投影
+- **THEN** 系统 SHALL 以本地 notice 记录呈现复制结果
+- **THEN** 复制结果 SHALL 与会话一起持久化
+
+### Requirement: copy surface 支持分页、首尾跳转与预览偏移重置
+copy surface SHALL 支持 `PageUp`/`PageDown` 与 `Home`/`End`：内容焦点下它们滚动原文预览（一屏或首尾），列表焦点下它们按固定步长移动当前消息或跳到首/末条。handler SHALL NOT 读取终端行列数。键盘移动当前消息时系统 SHALL 把预览偏移重置到起始位置，与指针选择同一口径。上述键位 SHALL 同时适用于 inline 面板与 fullscreen 页面，且 SHALL NOT 改变既有按键语义、剪贴板格式或 surface 协议。inline 面板的底部提示 SHALL 在内容溢出时列出分页键，并 SHALL 按可用列宽降级且保留退出动作。
+
+#### Scenario: 预览分页与首尾
+- **WHEN** 焦点在预览且用户按下 `PageUp`/`PageDown` 或 `Home`/`End`
+- **THEN** 预览偏移 SHALL 按一屏或首尾变化
+- **THEN** 当前消息与勾选状态 SHALL 保持不变
+
+#### Scenario: 列表分页与首尾
+- **WHEN** 焦点在列表且用户按下 `PageUp`/`PageDown`
+- **THEN** 当前消息 SHALL 按固定步长移动并钳制在列表范围内
+- **WHEN** 焦点在列表且用户按下 `Home`/`End`
+- **THEN** 当前消息 SHALL 跳到首条或末条
+
+#### Scenario: 移动当前项重置预览
+- **WHEN** 用户用键盘把当前消息移到另一条
+- **THEN** 预览偏移 SHALL 重置为起始位置
+- **THEN** 用户 SHALL NOT 看到新消息从中段开始的内容
+
+#### Scenario: inline 提示只列出实际可用的分页键
+- **WHEN** inline 面板的内容没有超出可见窗口
+- **THEN** 提示 SHALL NOT 列出翻页键
+- **WHEN** 内容溢出且面板宽度不足以显示完整提示
+- **THEN** 提示 SHALL 依次收起次要动作并保留退出键
 

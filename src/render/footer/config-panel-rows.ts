@@ -34,25 +34,42 @@ function renderDot(enabled: boolean, theme: FooterTheme): string {
   return enabled ? tokenText(theme, 'success', '●') : tokenText(theme, 'muted', '○');
 }
 
+/** 启停态的中文文案；由渲染层生成，handler 只提供状态值。 */
+function enablementText(enabled: boolean): string {
+  return enabled ? '已启用' : '已停用';
+}
+
 function kvRow(width: number, key: string, rawValue: string, active: boolean, theme: FooterTheme): string {
   return splitRow(width, key, rawValue || '未设置', active, theme);
 }
 
 /**
  * 渲染左右两列设置行；优先保留完整标签和列间隔，长值使用剩余宽度安全截断。
+ *
+ * `dot` 是行首状态圆点，字形与颜色独立于标签：圆点宽度在纯文本阶段计入左列预算，
+ * 着色放到截断之后，避免带 ANSI 的文本被按字符截断时误算宽度。
  */
-function splitRow(width: number, leftText: string, rightText: string, active: boolean, theme: FooterTheme): string {
+function splitRow(
+  width: number,
+  leftText: string,
+  rightText: string,
+  active: boolean,
+  theme: FooterTheme,
+  dot?: {text: string; token: keyof FooterTheme['colors']} // 行首圆点字形，及其开关语义色的 theme token
+): string {
   const inner = contentWidth(width);
   const bodyWidth = activeBodyWidth(inner, active);
   const prefix = active ? ' ' : '  ';
-  const leftNaturalWidth = Math.min(displayWidth(prefix) + displayWidth(leftText), bodyWidth);
+  const dotWidth = dot ? displayWidth(dot.text) + 1 : 0;
+  const leftNaturalWidth = Math.min(displayWidth(prefix) + dotWidth + displayWidth(leftText), bodyWidth);
   // 标签和值始终留出可辨识的列间隔，避免长值占满时与标签粘连。
   const columnGap = Math.min(2, Math.max(0, bodyWidth - leftNaturalWidth));
   const rightWidth = Math.min(displayWidth(rightText), Math.max(0, bodyWidth - leftNaturalWidth - columnGap));
   const leftWidth = Math.max(0, bodyWidth - rightWidth);
   // 必须先截断纯文本再着色；否则 ANSI 转义字节会被逐字符截断逻辑误算，造成右列提前结束。
-  const visibleLeftText = clampInnerText(leftText, Math.max(0, leftWidth - displayWidth(prefix)));
-  const left = `${prefix}${tokenText(theme, active ? 'accentStrong' : 'accent', active ? ansi.bold(visibleLeftText) : visibleLeftText)}`;
+  const visibleLeftText = clampInnerText(leftText, Math.max(0, leftWidth - displayWidth(prefix) - dotWidth));
+  const dotText = dot ? `${tokenText(theme, dot.token, dot.text)} ` : '';
+  const left = `${prefix}${dotText}${tokenText(theme, active ? 'accentStrong' : 'accent', active ? ansi.bold(visibleLeftText) : visibleLeftText)}`;
   const right = tokenText(theme, active ? 'accentStrong' : 'accent', clampInnerText(rightText, rightWidth));
   const body = `${padVisibleText(left, leftWidth)}${padVisibleText(right, rightWidth)}`;
   return line(width, renderSelectableBody(inner, body, active, theme), theme);
@@ -182,6 +199,7 @@ export {
   line,
   moreRow,
   renderDot,
+  enablementText,
   renderTabsLine,
   renderSelectableBody,
   sectionLine,

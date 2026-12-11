@@ -981,7 +981,7 @@ agent loop runtime SHALL 支持 interactive tool continuation。对于 `ask_user
 - **THEN** 普通 OpenAI input 转换、skill catalog 注入和工具 schema 发送语义 SHALL 保持不变
 
 ### Requirement: 失败反馈
-系统 SHALL 对真实服务接入中的失败提供可见、可测试且不泄密的反馈。失败后应用 SHALL 停止 pending 状态、释放响应锁，并避免把敏感配置值暴露给用户。本地失败反馈 SHALL 记录为 `error` transcript record，而不是伪装成 assistant 回复。若失败前已经生成 partial assistant draft，系统 SHALL 先保留该 partial assistant 内容，再追加本地 error record 表示失败事实。若失败前发生过自动重试，最终错误 SHALL 说明已重试次数。
+系统 SHALL 对真实服务接入中的失败提供可见、可测试且不泄密的反馈。失败后应用 SHALL 停止 pending 状态、释放响应锁，并避免把敏感配置值暴露给用户。本地失败反馈 SHALL 记录为 `error` transcript record，而不是伪装成 assistant 回复。若失败前已经生成 partial assistant draft，系统 SHALL 先保留该 partial assistant 内容，再追加本地 error record 表示失败事实。若失败前发生过自动重试，最终错误 SHALL 说明已重试次数。重试过程本身 SHALL 只以不落盘的瞬时通知呈现，SHALL NOT 追加本地重试记录。
 
 #### Scenario: 服务错误失败
 - **WHEN** 模型服务返回错误或 SDK 抛出服务错误
@@ -1002,20 +1002,12 @@ agent loop runtime SHALL 支持 interactive tool continuation。对于 `ask_user
 #### Scenario: 重试后成功时不追加错误记录
 - **WHEN** 某个 provider turn 在自动重试后成功完成
 - **THEN** 应用 SHALL NOT 追加本地 error record
-- **THEN** 应用 SHALL 保留已持久化的本地重试 notice
+- **THEN** 应用 SHALL NOT 追加本地重试 notice 记录；重试过程 SHALL 只以瞬时通知呈现且不持久化
 
 #### Scenario: 重试耗尽的最终失败说明重试次数
 - **WHEN** 一个 provider turn 在自动重试后仍然失败
 - **THEN** 本地 error record SHALL 包含已重试次数
 - **THEN** 本地 error record SHALL 保留最后一次 attempt 可用的 request ID
-- **THEN** 本地 error record SHALL NOT 包含敏感配置值
-
-#### Scenario: app 层展示本地错误
-- **WHEN** 真实 adapter reject 且用户消息已经提交到 transcript
-- **THEN** 应用 SHALL 清空 pending preview 并停止 spinner
-- **THEN** 应用 SHALL 追加一条本地 `error` transcript record 作为可见反馈
-- **THEN** 该错误 record SHALL 被持久化到当前 transcript session
-- **THEN** 该错误 record SHALL NOT 进入后续 OpenAI input
 
 ### Requirement: OpenAI function tool call loop
 真实 LLM adapter SHALL 支持 Responses API function tool call loop。启用工具后，agent loop runtime SHALL 调用底层 OpenAI provider agent 解析模型产生的 function call，执行本地工具，将 tool result 作为后续 `function_call_output` 上下文回传模型，并继续请求直到最终 assistant 文本完成或发生错误。

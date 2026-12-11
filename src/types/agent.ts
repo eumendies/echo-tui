@@ -214,6 +214,7 @@ export type AgentCallbacks = {
 export type AgentSessionInput = {
   backgroundTaskManager?: BackgroundTaskManager; // 注入即表示本次运行允许后台 bash;只有交互式主会话携带,BTW/子运行/headless 必须缺省。
   steeringInput?: AgentSteeringInputPort; // 仅交互式主运行使用的有界引导输入端口，子运行与 headless 不继承。
+  cwd?: string; // 本次运行的工作目录快照；多标签下由所属标签提供，缺省回退到运行时注入的进程级 getter。
   records: TranscriptRecord[]; // 当前回合的连续驻留后缀；缺省不修改调用方数组。
   baseRecordIndex?: number; // records 首条在完整历史中的位置；旧版完整快照缺省为 0，不写入 journal。
   recordsOwnership?: 'transfer'; // 仅转移独立 records 数组，允许原地追加及裁剪；其余 session 元数据不是运行输出。

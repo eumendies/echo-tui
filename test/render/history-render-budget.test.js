@@ -21,7 +21,7 @@ function createHarness(overrides = {}) {
     composer: createComposer('draft'), commandSurface: null, pending: null, working: null,
     theme: DEFAULT_TUI_THEME, renderPreferences: {...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit: 500},
     streamingOwner: 'main', mainTranscript: {baseRecordIndex: 0, compaction: null},
-    statusLine: {projectName: 'budget-test', model: {kind: 'default', label: 'fake'}, mode: 'idle'},
+    statusLine: {projectName: 'budget-test', model: {label: 'fake'}, mode: 'idle'},
     width: 100, rows: 30, ...overrides
   };
   function recover(records, next = {}) {
@@ -156,12 +156,12 @@ for (const kind of ['streaming', 'reasoning_streaming', 'shell_output']) {
       ? {...pending, historyRawLength: text.indexOf('\n') + 1}
       : {...pending, historyText: kind === 'streaming' ? getCommittableStreamingText(text) : getCommittableReasoningText(text, 60)};
     const footer = renderFooterLayout({...next, pending: preparedPending});
-    assert.equal(pointer.cursorRow, footer.cursorRow);
-    assert.equal(pointer.cursorColumn, footer.cursorColumn);
+    assert.equal(pointer.footerCursorRow, footer.cursorRow);
+    assert.equal(pointer.footerCursorColumn, footer.cursorColumn);
     assert.ok(h.writes.at(-1).endsWith(ansi.cursorUp(footer.lines.length - 1 - footer.cursorRow)
       + ansi.carriageReturn() + ansi.cursorForward(footer.cursorColumn) + (footer.showCursor ? ansi.showCursor() : '')));
 
-    const commandSurface = {kind: 'info', title: 'Active command', lines: ['SURFACE_STAYS_OPEN'], dismissHint: 'Esc close'};
+    const commandSurface = {kind: 'info', title: 'Active command', lines: ['SURFACE_STAYS_OPEN']};
     h.recover(records, {...next, commandSurface});
     assert.match(h.latest(), /SURFACE_STAYS_OPEN/u);
     const beforeFinal = h.writes.length;

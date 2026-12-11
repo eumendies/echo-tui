@@ -8,18 +8,20 @@ terminalModule.setupTerminal = () => ({
   cleanup() { terminalCleanups += 1; },
   getSize() { return {columns: 80, rows: 24}; },
   setMouseTracking() {},
-  requestCursorPosition() { return false; }
+  requestCursorPosition() { return false; },
+  writeSequence() { return false; }
 });
 
+const {createEmptyFooterFrame} = require('./inline-empty-frame');
 let renders = 0;
 const rendererModule = require(path.join(root, 'dist/src/render/app-renderer'));
 rendererModule.createAppRenderer = () => ({
   syncMainTranscript() {},
   clearFooter() {},
-  render() { renders += 1; },
-  renderRecords() { renders += 1; },
-  renderDestructive() { renders += 1; },
-  renderInitial() { renders += 1; }
+  render() { renders += 1; return createEmptyFooterFrame(); },
+  renderRecords() { renders += 1; return createEmptyFooterFrame(); },
+  renderDestructive() { renders += 1; return createEmptyFooterFrame(); },
+  renderInitial() { renders += 1; return createEmptyFooterFrame(); }
 });
 
 const {createApp} = require(path.join(root, 'dist/src/app/main'));

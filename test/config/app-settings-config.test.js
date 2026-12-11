@@ -40,7 +40,7 @@ test('readAppSettings reads valid fields and falls back invalid fields independe
         instructions: {fileName: 'CLAUDE.md'},
         skills: {catalogContextRatio: 0.05},
         tools: {approval: {mode: 'auto', modelProfileId: 'reviewer'}, fileEdit: {mode: 'edit_file'}, readFiles: {autoCompressImages: false}},
-        ui: {activeTurnMessagePolicy: 'steer', defaultInteractionMode: 'plan', historyRenderLineLimit: 5000, mouseInteractionEnabled: true, slashSuggestionMaxVisible: 12, showReasoningSummary: false},
+        ui: {activeTurnMessagePolicy: 'steer', defaultInteractionMode: 'plan', historyRenderLineLimit: 5000, mouseControls: true, renderMode: 'fullscreen', slashSuggestionMaxVisible: 12, showReasoningSummary: false},
         updates: {checkOnStartup: false}
       });
     }
@@ -51,7 +51,7 @@ test('readAppSettings reads valid fields and falls back invalid fields independe
         compaction: {thresholdRatio: Number.NaN},
         skills: {catalogContextRatio: 0.5},
         tools: {approval: {mode: 'unexpected'}},
-        ui: {defaultInteractionMode: 'invalid', mouseInteractionEnabled: 'yes', slashSuggestionMaxVisible: 30, showReasoningSummary: false},
+        ui: {defaultInteractionMode: 'invalid', mouseControls: 'yes', renderMode: 'full', slashSuggestionMaxVisible: 30, showReasoningSummary: false},
         updates: {checkOnStartup: 'yes'}
       });
     }
@@ -65,7 +65,8 @@ test('readAppSettings reads valid fields and falls back invalid fields independe
     compactionThresholdRatio: 0.65,
     defaultInteractionMode: 'plan',
     historyRenderLineLimit: 5000,
-    mouseInteractionEnabled: true,
+    mouseControls: true,
+    renderMode: 'fullscreen',
     skillCatalogContextRatio: 0.05,
     slashSuggestionMaxVisible: 12,
     showReasoningSummary: false,
@@ -92,7 +93,8 @@ test('readAppSettings uses defaults for missing and malformed optional config', 
     compactionThresholdRatio: 0.95,
     defaultInteractionMode: 'normal',
     historyRenderLineLimit: 1000,
-    mouseInteractionEnabled: false,
+    mouseControls: true,
+    renderMode: 'fullscreen',
     skillCatalogContextRatio: 0.1,
     slashSuggestionMaxVisible: 20,
     showReasoningSummary: true,
@@ -105,6 +107,31 @@ test('readAppSettings uses defaults for missing and malformed optional config', 
 test('readAppSettingsDraft allows missing files but reports malformed files', () => {
   assert.deepEqual(readAppSettingsDraft({readFile() { throw Object.assign(new Error('missing'), {code: 'ENOENT'}); }}), DEFAULT_APP_SETTINGS);
   assert.throws(() => readAppSettingsDraft({readFile() { return '{broken'; }}), /配置文件不是有效 JSON/);
+});
+
+test('ui.mouseControls ignores the legacy 1.x key and clears it on save', () => {
+  // 1.x 写入的 false 不再有任何效力：新键缺失时取新默认 true，老用户因此一次性拿到开启状态。
+  assert.equal(readAppSettings({readFile() { return JSON.stringify({ui: {mouseInteractionEnabled: false}}); }}).mouseControls, true);
+  // 新键一旦存在就完全尊重，包括用户主动关闭。
+  assert.equal(readAppSettings({readFile() { return JSON.stringify({ui: {mouseControls: false}}); }}).mouseControls, false);
+
+  const writes = [];
+  saveAppSettingsDraft({...DEFAULT_APP_SETTINGS, mouseControls: false}, {
+    configPath: '/tmp/echo/config.json',
+    mkdir() {},
+    readFile() {
+      return JSON.stringify({ui: {mouseInteractionEnabled: false}, unknown: {kept: true}});
+    },
+    writeFile(_path, data) {
+      writes.push(JSON.parse(data));
+    },
+    rename() {}
+  });
+
+  // 保存时顺手清掉僵尸老键，同时不动 ui 下的其他未知键与根节点。
+  assert.equal(Object.hasOwn(writes[0].ui, 'mouseInteractionEnabled'), false);
+  assert.equal(writes[0].ui.mouseControls, false);
+  assert.deepEqual(writes[0].unknown, {kept: true});
 });
 
 test('status line segments default to all visible and fall back per field', () => {
@@ -240,7 +267,8 @@ test('saveAppSettingsDraft patches owned fields and writes atomically', () => {
     compactionThresholdRatio: 0.7,
     defaultInteractionMode: 'plan',
     historyRenderLineLimit: 0,
-    mouseInteractionEnabled: true,
+    mouseControls: true,
+    renderMode: 'fullscreen',
     skillCatalogContextRatio: 0.04,
     slashSuggestionMaxVisible: 5,
     showReasoningSummary: false,
@@ -288,7 +316,8 @@ test('saveAppSettingsDraft patches owned fields and writes atomically', () => {
     activeTurnMessagePolicy: 'steer',
     defaultInteractionMode: 'plan',
     historyRenderLineLimit: 0,
-    mouseInteractionEnabled: true,
+    mouseControls: true,
+    renderMode: 'fullscreen',
     slashSuggestionMaxVisible: 5,
     showReasoningSummary: false,
     statusLine: {approval: false, contextUsage: true, dir: true, effort: true, model: true, rate: true, title: true}
@@ -331,7 +360,8 @@ test('saveAppSettingsDraft creates missing config and rejects invalid drafts bef
       activeTurnMessagePolicy: 'pending',
       defaultInteractionMode: 'normal',
       historyRenderLineLimit: 1000,
-      mouseInteractionEnabled: false,
+      mouseControls: true,
+      renderMode: 'fullscreen',
       slashSuggestionMaxVisible: 8,
       showReasoningSummary: true,
       statusLine: {approval: true, contextUsage: true, dir: true, effort: true, model: true, rate: true, title: true}
@@ -347,7 +377,7 @@ test('saveAppSettingsDraft creates missing config and rejects invalid drafts bef
   assert.deepEqual(validateAppSettingsDraft({...DEFAULT_APP_SETTINGS, agentInstructionFileName: 'OTHER.md'}), {ok: false, error: '项目指令文件必须是 AGENTS.md 或 CLAUDE.md'});
   assert.deepEqual(validateAppSettingsDraft({...DEFAULT_APP_SETTINGS, autoCompressImages: 'yes'}), {ok: false, error: '超限图片自动压缩设置必须是布尔值'});
   assert.deepEqual(validateAppSettingsDraft({...DEFAULT_APP_SETTINGS, checkUpdatesOnStartup: 'yes'}), {ok: false, error: '启动更新检查设置必须是布尔值'});
-  assert.deepEqual(validateAppSettingsDraft({...DEFAULT_APP_SETTINGS, mouseInteractionEnabled: 'yes'}), {ok: false, error: 'UI 鼠标交互设置必须是布尔值'});
+  assert.deepEqual(validateAppSettingsDraft({...DEFAULT_APP_SETTINGS, mouseControls: 'yes'}), {ok: false, error: 'UI 鼠标交互设置必须是布尔值'});
   assert.deepEqual(validateAppSettingsDraft({...DEFAULT_APP_SETTINGS, toolApprovalMode: 'invalid'}), {ok: false, error: '工具审批模式必须是 manual 或 auto'});
   assert.throws(() => saveAppSettingsDraft({...DEFAULT_APP_SETTINGS, slashSuggestionMaxVisible: 0}, {
     writeFile() {

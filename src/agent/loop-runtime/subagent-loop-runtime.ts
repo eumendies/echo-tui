@@ -9,7 +9,6 @@ import {classifyReadonlyToolCall, classifySubagentToolCall, classifyToolCallRisk
 import {createToolCallTranscriptRecord, createToolResultTranscriptRecord} from '../../tools/tool-transcript-record';
 import {executeTodoToolCall, isTodoToolName} from '../../tools/todo-tool-handler';
 import {throwIfAborted} from '../../types/agent';
-import {isReadonlyBashSandboxEffective} from '../../sandbox/provider';
 import {prepareAgent} from '../agent-setup';
 import {createWorkspacePromptSection} from '../subagent/workspace/workspace-note';
 import {normalizeError} from '../agent-errors';
@@ -40,6 +39,7 @@ import type {AgentRunScope, Observation, ProviderObservationConfig} from '../../
 type SubagentLoopRunState = {
   agent: ProviderAgent; // 已绑定子 Agent裁剪工具目录的 provider adapter。
   contextWindow: number; // 子运行压缩和上下文估算使用的模型窗口。
+  execCwd: string; // 本子运行的实际执行目录；与工具相对路径、Bash cwd 和审批展示同源。
   sessionId?: string; // 父会话稳定身份；子运行继承它以保持 provider 缓存亲和。
   executor: ToolExecutor; // 只解析子 registry中真实存在 handler的执行器。
   model: string; // 子运行固定的 provider模型名。
@@ -55,7 +55,8 @@ type SubagentLoopRunState = {
   skillCatalogProjection: Pick<SkillCatalogPromptProjection, 'budgetTokens' | 'mode' | 'originalTokens'>; // 子运行自身窗口的预算诊断事实。
   todoState: TodoState | undefined; // general 子 Agent 独立维护的待办状态；readonly 子 Agent 始终为空。
   toolDefinitions: ToolDefinition[]; // 真正发送给子 provider的工具 schema。
-  sandboxNote: string | null; // bash 沙箱生效时的 transient 边界说明;null 表示本次子运行未包装沙箱。
+  sandboxNote: string | null; // 配置档位下的沙箱基线说明;进入 system prompt,不随父运行级收紧变化。
+  sandboxOverrideNote: string | null; // 继承的收紧与基线不同时的真实边界;进入 runtime context suffix。
   readonlyMcpToolNames?: ReadonlySet<string>; // 子运行启动时固定的 MCP 只读工具名称集合；定义未声明 MCP 可见性时缺省。
   readonlyBashSandboxed: boolean; // 只读父运行且 bash 沙箱实际生效;true 时子 bash 豁免文本白名单与审批。
   planBashSandboxed: boolean; // plan 父运行(default 工具策略)且继承的沙箱收紧实际生效;true 时 general Worker bash 由内核边界兜底。
@@ -109,6 +110,7 @@ async function executeSubagentToolCall(toolCall: ToolCall, input: SubagentLoopIn
       origin: {
         kind: 'subagent' as const,
         agentName: input.metadata.agentName,
+        cwd: state.execCwd,
         runId: input.metadata.runId,
         task: input.task
       }
@@ -202,13 +204,14 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
         ...(input.sandboxModeOverride ? {sandboxModeOverride: input.sandboxModeOverride} : {}),
         skillCatalogContextRatio: inheritedContext.skillCatalogContextRatio
       });
-      const sandboxResolutionOptions = input.sandboxModeOverride ? {modeOverride: input.sandboxModeOverride} : {};
-      const bashSandboxEffective = isReadonlyBashSandboxEffective(config.tools.sandbox, input.executionMode, sandboxResolutionOptions);
+      // 复用同上一次 materials 解析的沙箱判定，避免子运行重复探测 provider。
+      const bashSandboxEffective = runtimeMaterials.sandboxReadonlyEffective;
       // MCP 只读集合与本次 registry 同源:定义未声明 MCP 可见性时缺省,审批判定保持保守。
       const readonlyMcpToolNames = definition.includeMcpTools && mcpManager ? mcpManager.listReadonlyToolNames() : undefined;
       state = {
         agent,
         contextWindow: runtimeMaterials.contextWindow,
+        execCwd: cwd,
         ...(input.sessionId ? {sessionId: input.sessionId} : {}),
         executor: createToolExecutor(registry),
         model: config.model,
@@ -223,6 +226,7 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
         },
         observationScope: {
           conversationKind: 'subagent',
+          cwd,
           interactionMode: input.interactionMode,
           subagent: input.metadata
         },
@@ -239,7 +243,8 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
         readonlyBashSandboxed: input.toolPolicy === 'readonly' && bashSandboxEffective,
         // Worker 继承的是父运行同一份收紧与 interaction mode,分层事实按同样的组合重算,保证与主 Agent 一致。
         planBashSandboxed: (input.toolPolicy ?? 'default') === 'default' && input.interactionMode === 'plan' && bashSandboxEffective,
-        sandboxNote: runtimeMaterials.sandboxNote ?? null
+        sandboxNote: runtimeMaterials.sandboxNote ?? null,
+        sandboxOverrideNote: runtimeMaterials.sandboxOverrideNote ?? null
       };
     } catch (error: unknown) {
       throw normalizeError(error, '无法加载子 Agent LLM 配置');
@@ -300,6 +305,8 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
     }
 
     function commitProviderRetry(retry: ProviderRetry): void {
+      // 子 Agent 没有独立通知出口，也不把过程记录发布给父 transcript；这条 notice 只参与本运行
+      // 自己的上下文与压缩账（provider 转换器会过滤它），因此保持现状而不是跟随主运行改成瞬时通知。
       recordRegion.push({role: 'local_notice', text: retry.message});
     }
 
@@ -340,6 +347,7 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
         memoryPrompts: memoryPrompt.sections,
         rolePrompt: definition.prompt,
         sandboxNote: state.sandboxNote ?? undefined,
+        sandboxOverrideNote: state.sandboxOverrideNote ?? undefined,
         skillCatalog: state.skillCatalog,
         todoState: state.todoState,
         ...(workspaceNote ? {workspaceNote} : {})

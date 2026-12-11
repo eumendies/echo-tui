@@ -2,6 +2,7 @@ import * as ansi from '../../terminal/ansi';
 import { displayWidth, safeRenderWidth } from '../layout';
 import { colorText, colorToRgb, mixRgb, resolveFooterTheme, tokenText, type FooterTheme } from '../colors';
 import { clampPlainText, padVisibleText } from './text';
+import { surfaceHint } from './surface-hints';
 import type { CommandSurfaceOption, ScaleCommandSurface } from '../../types/command';
 import type { FooterLayout } from '../../types/render';
 
@@ -27,7 +28,7 @@ export function renderScaleSurface(commandSurface: ScaleCommandSurface, width: n
     renderScaleBoxLine(renderScaleLabels(options, positions, selectedIndex, trackWidth, theme), contentWidth, theme),
     renderScaleBoxLine('', contentWidth, theme),
     renderScaleBoxLine(renderScaleMeter(options[selectedIndex]?.label || '', selectedIndex, options.length, theme), contentWidth, theme),
-    renderScaleBoxLine(ansi.dim(clampPlainText(commandSurface.dismissHint, contentWidth)), contentWidth, theme),
+    renderScaleBoxLine(ansi.dim(clampPlainText(surfaceHint(commandSurface), contentWidth)), contentWidth, theme),
     renderScaleBoxBottom(boxWidth, theme)
   ];
 
@@ -48,7 +49,7 @@ function calculateScaleBoxWidth(commandSurface: ScaleCommandSurface, width: numb
   const minContentWidth = Math.max(
     displayWidth(commandSurface.title),
     labelWidth,
-    displayWidth(commandSurface.dismissHint),
+    displayWidth(surfaceHint(commandSurface)),
     34
   ) + 6;
   const availableWidth = Math.max(SCALE_SURFACE_MIN_WIDTH, safeWidth - 8);

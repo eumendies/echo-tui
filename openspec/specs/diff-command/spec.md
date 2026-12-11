@@ -116,7 +116,7 @@
 - **THEN** diff surface SHALL 显示该文件无法比较的提示或汇总 notice
 
 ### Requirement: diff surface 自适应展示文件列表和详情
-系统 SHALL 使用 footer command surface 渲染 `/diff`。diff surface SHALL 展示文件列表、当前文件详情、source、总文件数、总新增行数、总删除行数和操作提示。surface SHALL 遵循现有 footer 高度预算、安全宽度和局部重绘约束，SHALL NOT 使用 alternate screen。
+系统 SHALL 使用 command surface 渲染 `/diff`。inline 后端 SHALL 使用 footer command surface，遵循现有 footer 高度预算、安全宽度和局部重绘约束，SHALL NOT 使用 alternate screen。fullscreen 后端 SHALL 以整屏页面渲染同一份 diff surface：页面行占满终端全部行数，SHALL NOT 在同屏保留会话窗口、composer 或 status line。diff surface SHALL 展示文件列表、当前文件详情、source、总文件数、总新增行数、总删除行数和操作提示。呈现方式 SHALL 由渲染后端决定，surface 数据 SHALL NOT 携带呈现方式或布局偏好。
 
 #### Scenario: diff surface 展示摘要和文件列表
 - **WHEN** diff surface 可见且存在可展示文件
@@ -143,13 +143,18 @@
 - **WHEN** diff surface 使用 change history fallback
 - **THEN** surface SHALL 显示“非 Git 工作区：当前 diff 基于受控文件编辑历史拼接，可能不包含手动编辑或 shell 写入”或等价的工具无关提示
 
-#### Scenario: 不使用 alternate screen
-- **WHEN** diff surface 打开、重绘或关闭
+#### Scenario: inline 面板不使用 alternate screen
+- **WHEN** inline 后端打开、重绘或关闭 diff surface
 - **THEN** 系统 SHALL NOT 输出进入或离开 alternate screen 的 ANSI 序列
 - **THEN** 系统 SHALL 保持当前 terminal scrollback 语义
 
+#### Scenario: fullscreen 页面使用整屏
+- **WHEN** fullscreen 后端打开 diff surface
+- **THEN** 系统 SHALL 以整屏页面呈现同一份 diff 数据
+- **THEN** 页面 SHALL 不保留会话窗口、composer 与 status line
+
 ### Requirement: diff surface 使用方向键交互
-系统 SHALL 只依赖现有方向键、Enter 和 Esc 操作 diff surface。Up/Down 的语义 SHALL 由当前焦点决定；Left/Right SHALL 切换文件列表和详情焦点；Enter 和 Esc SHALL 关闭 surface 并回到普通 composer。
+系统 SHALL 只依赖现有方向键、Enter 和 Esc 完成 diff surface 的基本查看。Up/Down 的语义 SHALL 由当前焦点决定；Left/Right SHALL 切换文件列表和详情焦点；Enter 和 Esc SHALL 关闭 surface 并回到普通 composer。`v` SHALL 作为可选的视图偏好切换键：仅当详情区域足以并排时生效，用于在 unified 与 split 之间切换，SHALL NOT 改变选中文件、滚动偏移或 diff 数据。`v` SHALL NOT 成为基本查看的必要条件。
 
 #### Scenario: list focus 下 Up/Down 移动文件
 - **WHEN** diff surface 处于 list focus
@@ -177,7 +182,21 @@
 - **THEN** 系统 SHALL 回到普通 composer
 - **THEN** 系统 SHALL NOT 修改文件或 transcript
 
+#### Scenario: 可选切换视图布局
+- **WHEN** diff surface 可见
+- **AND** 详情区域宽度足以并排
+- **AND** 用户按 `v`
+- **THEN** 系统 SHALL 在当前有效布局与另一侧布局之间切换
+- **THEN** 系统 SHALL NOT 改变当前选中文件
+
+#### Scenario: 不可切换时不生效
+- **WHEN** diff surface 可见
+- **AND** 详情区域宽度不足以并排
+- **AND** 用户按 `v`
+- **THEN** 系统 SHALL 保持当前布局与选中文件
+- **THEN** 系统 SHALL NOT 产生多余重绘
+
 #### Scenario: 不要求额外快捷键
 - **WHEN** diff surface 可见
-- **THEN** 系统 SHALL NOT 要求用户使用 hjkl、PageUp、PageDown、跳 hunk、搜索或手动 layout toggle 完成基本查看
-
+- **THEN** 系统 SHALL NOT 要求用户使用 hjkl、PageUp、PageDown、跳 hunk 或搜索完成基本查看
+- **THEN** `v` 视图切换 SHALL 是可选的呈现偏好，不承担基本查看职责

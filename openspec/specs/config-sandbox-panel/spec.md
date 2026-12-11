@@ -1,28 +1,26 @@
 ## Purpose
-定义 `/config` 配置中心「沙箱」Tab 的外部行为：面板布局、档位与网络开关草稿编辑、额外可写目录增删改、保存与即时生效，以及脏草稿保护。
-
+定义 `/config` 配置中心「常规」Tab 内沙箱分组的外部行为：子面板布局、档位与网络开关草稿编辑、额外可写目录增删改、保存与即时生效，以及脏草稿保护。
 ## Requirements
-
 ### Requirement: 沙箱配置 Tab 与面板布局
-系统 SHALL 在 `/config` 配置中心提供「沙箱」Tab，位于「模型与 Provider」之后、「外观」之前。面板 SHALL 按当前草稿展示沙箱档位、网络访问开关、逐条额外可写目录、新增目录入口与保存动作。纯 `/config` SHALL 仍默认打开「常规」Tab。
+系统 SHALL 在 `/config` 配置中心「常规」Tab 内提供「沙箱」分组，作为进入沙箱设置子面板的入口；沙箱不再占用独立 Tab。子面板 SHALL 按当前草稿展示沙箱档位、网络访问开关、逐条额外可写目录、新增目录入口与保存动作。纯 `/config` SHALL 仍默认打开「常规」Tab。
 
-#### Scenario: 打开沙箱 Tab 显示草稿
-- **WHEN** 用户在配置中心切换到「沙箱」Tab
+#### Scenario: 打开沙箱分组显示草稿
+- **WHEN** 用户在配置中心「常规」Tab 选中「沙箱」分组并进入
 - **THEN** 面板 SHALL 显示当前 `tools.sandbox` 草稿
 - **THEN** 面板 SHALL NOT 写入 transcript 或启动 agent loop
 
 #### Scenario: 配置文件缺失时读取缺省草稿
-- **WHEN** `~/.echo/config.json` 不存在且用户打开「沙箱」Tab
+- **WHEN** `~/.echo/config.json` 不存在且用户打开沙箱子面板
 - **THEN** 系统 SHALL 以默认策略（`workspace-write`、网络开启、空目录列表）初始化草稿
 - **THEN** 用户 SHALL 能直接编辑并保存（保存时创建配置文件）
 
 ### Requirement: 沙箱档位草稿编辑
-系统 SHALL 支持在「沙箱」Tab 用左右方向键在三档间循环：`off` → `read-only` → `workspace-write` → `off`，并以中文档位名展示（关闭 / 只读 / 工作区可写）。档位编辑 SHALL 只作用于草稿，保存前 SHALL NOT 写入配置文件。
+系统 SHALL 支持在沙箱子面板用左右方向键在三档间循环：`off` → `read-only` → `workspace-write` → `off`，并以中文档位名展示（关闭 / 只读 / 工作区可写）。档位编辑 SHALL 只作用于草稿，保存前 SHALL NOT 写入配置文件。
 
 #### Scenario: 档位循环切换
 - **WHEN** 焦点在档位行且用户按右方向键
 - **THEN** 档位 SHALL 按循环顺序前进一档，按左方向键后退一档
-- **THEN** Tab 条 SHALL 将沙箱 Tab 标记为 dirty
+- **THEN** 常规 Tab SHALL 被标记为 dirty
 
 ### Requirement: 网络访问草稿切换
 系统 SHALL 支持用左右方向键或 Enter 在「允许网络访问」行切换开 / 关。该值表示配置原值；`read-only` 档在运行时恒为禁网的归一化语义属于 `bash-sandbox` 能力。
@@ -54,7 +52,7 @@
 #### Scenario: 保存成功
 - **WHEN** 用户在保存行按 Enter 且草稿合法
 - **THEN** 系统 SHALL 将 `tools.sandbox` 原子写入配置文件
-- **THEN** 面板 SHALL 显示成功反馈，Tab 条 dirty 标记 SHALL 消失
+- **THEN** 面板 SHALL 显示成功反馈，常规 Tab 的 dirty 标记 SHALL 消失
 
 #### Scenario: 保存后下一条命令即时生效
 - **WHEN** 保存将档位改为 `read-only` 后用户执行一条 bash 命令
@@ -66,8 +64,8 @@
 - **THEN** 面板 SHALL 就地显示错误
 - **THEN** 配置文件内容 SHALL 保持不变
 
-### Requirement: 沙箱 Tab 脏草稿保护
-未保存的沙箱草稿修改 SHALL 使 Tab 条显示 dirty 标记；用户按 Esc 关闭配置中心时，系统 SHALL 弹出统一放弃确认（继续编辑 / 放弃更改），放弃前 SHALL NOT 写入任何配置。
+### Requirement: 沙箱分组脏草稿保护
+未保存的沙箱草稿修改 SHALL 使「常规」Tab 显示 dirty 标记；用户按 Esc 关闭配置中心时，系统 SHALL 弹出统一放弃确认（继续编辑 / 放弃更改），放弃前 SHALL NOT 写入任何配置。
 
 #### Scenario: Esc 触发放弃确认
 - **WHEN** 沙箱草稿存在未保存修改且用户按 Esc

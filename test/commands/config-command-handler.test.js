@@ -496,6 +496,7 @@ const {renderConfigSurface} = require('../../src/render/footer/config-surface');
 const {stripAnsi} = require('../../src/render/layout');
 
 const {parseMainAgentToolsConfig} = require('../../src/config/main-agent-tools-config');
+const {SurfaceViewStore} = require('../../src/app/command/surface-view-store');
 
 function createToolsDriver(options = {}) {
   let toolsDraft = parseMainAgentToolsConfig(options.draft ? {tools: {mainAgent: options.draft}} : {});
@@ -511,6 +512,7 @@ function createToolsDriver(options = {}) {
   ];
   const runtime = createCommandRuntime({
     resolveSlashCommand: () => handler,
+    viewStore: new SurfaceViewStore(),
     host: {
       ui: {render() {}, exit() {}},
       theme: {listThemes: () => []},
@@ -535,8 +537,8 @@ function createToolsDriver(options = {}) {
           savedTools.push(toolsDraft);
           return {ok: true};
         },
-        saveSettings(draft) {
-          savedSettings.push(structuredClone(draft));
+        saveConfigDomains(changes) {
+          savedSettings.push(structuredClone(changes.settings));
           return {ok: true};
         },
         readSandboxDraft: () => ({mode: 'off', network: false, extraWritablePaths: []}),
@@ -550,7 +552,7 @@ function createToolsDriver(options = {}) {
   return {
     runtime, surface, send, savedTools, savedSettings,
     async tab(id) {
-      for (let count = 0; count < 5 && surface().activeTab !== id; count += 1) await send(INPUT_EVENTS.TAB);
+      for (let count = 0; count < 4 && surface().activeTab !== id; count += 1) await send(INPUT_EVENTS.TAB);
       assert.equal(surface().activeTab, id);
     },
     async select(label) {
@@ -563,9 +565,19 @@ function createToolsDriver(options = {}) {
   };
 }
 
+/** 从常规 Tab 打开沙箱子面板；沙箱不再占用独立 Tab。 */
+async function openSandboxPanel(driver) {
+  await driver.tab('general');
+  while (driver.surface().state.selectedIndex > 0) await driver.send(INPUT_EVENTS.MOVE_UP);
+  const target = getGeneralConfigRowIds(driver.surface().state).indexOf('sandbox');
+  for (let index = 0; index < target; index += 1) await driver.send(INPUT_EVENTS.MOVE_DOWN);
+  await driver.send(INPUT_EVENTS.SUBMIT);
+  assert.equal(driver.surface().view, 'sandbox');
+}
+
 test('tools tab locks Bash without dirty and independently toggles both editing tools', async () => {
   const driver = createToolsDriver();
-  assert.deepEqual(driver.surface().tabs.map((tab) => tab.id), ['general', 'models', 'tools', 'sandbox', 'appearance']);
+  assert.deepEqual(driver.surface().tabs.map((tab) => tab.id), ['general', 'models', 'tools', 'appearance']);
   await driver.tab('tools');
   assert.deepEqual(driver.surface().state.draft.disabledTools, []);
   for (const name of ['apply_patch', 'edit_file']) {
@@ -657,7 +669,7 @@ test('tools read and save failures are isolated, preserve dirty state and protec
   await readFailure.tab('tools');
   assert.equal(readFailure.surface().view, 'error');
   assert.match(readFailure.surface().error, /非法 disabledTools/);
-  await readFailure.tab('sandbox');
+  await openSandboxPanel(readFailure);
   assert.equal(readFailure.surface().view, 'sandbox');
   await readFailure.tab('appearance');
   assert.equal(readFailure.surface().view, 'appearance');
@@ -770,6 +782,7 @@ function createHistoryBudgetDriver(options = {}) {
   const handler = new ConfigCommandHandler();
   const runtime = createCommandRuntime({
     resolveSlashCommand: () => handler,
+    viewStore: new SurfaceViewStore(),
     host: {
       ui: {render() {}, exit() {}},
       theme: {listThemes: () => []},
@@ -781,9 +794,9 @@ function createHistoryBudgetDriver(options = {}) {
         listToolCatalog: () => [],
         readSandboxDraft: () => ({mode: 'off', network: false, extraWritablePaths: []}),
         ...createSystemPromptPort(),
-        saveSettings(draft) {
+        saveConfigDomains(changes) {
           try {
-            context.saveAppSettingsDraft(draft);
+            context.saveConfigDomains(changes);
             return {ok: true};
           } catch (error) {
             return {ok: false, error: error.message};
@@ -886,7 +899,6 @@ test('history budget draft survives tabs and explicit save merges latest root wi
   await driver.send(INPUT_EVENTS.SUBMIT);
   const models = driver.surface().state;
   await driver.tab('tools');
-  await driver.tab('sandbox');
   await driver.tab('appearance');
   await driver.tab('general');
   assert.deepEqual(driver.surface().state, general);
@@ -900,7 +912,10 @@ test('history budget draft survives tabs and explicit save merges latest root wi
   assert.equal(driver.surface().view, 'general');
   assert.equal(driver.surface().state.selectedIndex, saveIndex);
   assert.match(driver.surface().state.feedback, /常规设置已保存/);
-  assert.equal(driver.surface().state.initialDraftFingerprint, JSON.stringify(driver.surface().state.draft));
+  assert.equal(
+    driver.surface().state.initialDraftFingerprint,
+    JSON.stringify({draft: driver.surface().state.draft, sandbox: driver.surface().state.sandbox})
+  );
   assert.equal(driver.surface().tabs.find((tab) => tab.id === 'general').status, undefined);
   assert.equal(driver.surface().tabs.find((tab) => tab.id === 'models').status, 'dirty');
   assert.equal(driver.context.capture().getAppSettings().historyRenderLineLimit, 0);
@@ -983,7 +998,7 @@ test('history budget preserves keyboard focus on small surfaces and ignores unsu
     const selectedLines = layout.lines.map(stripAnsi).filter((line) => line.includes('▌'));
     assert.equal(selectedLines.length, 1);
     assert.match(selectedLines[0], /历史重绘预算.*2,000/);
-    assert.equal(layout.hitRegions, undefined);
+    assert.equal(layout.regions, undefined);
   }
   assert.equal(driver.runtime.hasPointerHandler(), false);
   await driver.runtime.handlePointer({kind: 'command_select_option', index: getGeneralConfigRowIds(surface.state).indexOf('save')}, true);

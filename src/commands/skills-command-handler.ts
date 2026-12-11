@@ -41,8 +41,7 @@ function createSkillsSurface(data: SkillsManageData): SkillsCommandSurface {
       '当前没有发现可用 skill。',
       '项目级目录：.echo/skills/<name>/SKILL.md',
       '用户级目录：~/.echo/skills/<name>/SKILL.md'
-    ],
-    dismissHint: `当前字段 ${data.activeField === 'model' ? '模型' : 'effort'} · Tab 切换 · ←/→ 调整 (仅限slash调用) · Space 启停 · Enter 保存 · Esc 取消`
+    ]
   };
 }
 

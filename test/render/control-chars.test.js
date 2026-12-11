@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {sanitizeTerminalText} = require('../../src/terminal/control-chars');
 const appRenderer = require('../../src/render/app-renderer');
 const {renderTranscriptLines} = require('../../src/render/transcript-renderer');
-const {renderChoiceSurface} = require('../../src/render/footer/choice-surface');
+const {renderChoiceSurface} = require('../../src/render/footer/choice-surface/renderer');
 const {createComposer} = require('../../src/input/composer');
 const {createTuiTheme} = require('../../src/config/theme-config');
 
@@ -87,7 +87,6 @@ test('choice card renders control-character-laden surface text cleanly', () => {
       {label: 'Other', inlineInput: {placeholder: 'Type your answer...', text: '', cursor: 0}}
     ],
     focusedIndex: 0,
-    dismissHint: 'Enter 确认 · Esc 取消'
   }, 100);
 
   for (const line of layout.lines) {

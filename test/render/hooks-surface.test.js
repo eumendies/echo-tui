@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const {createTuiTheme} = require('../../src/config/theme-config');
 const {displayWidth, stripAnsi} = require('../../src/render/layout');
-const {renderHooksSurface} = require('../../src/render/footer/hooks-surface');
+const {calculateHooksDetailMaxScroll, renderHooksSurface} = require('../../src/render/footer/hooks-surface');
 
 function createHooksSurface(overrides = {}) {
   return {
@@ -31,7 +31,6 @@ function createHooksSurface(overrides = {}) {
       {command: 'echo disabled', enabled: false, timeoutMs: 2000}
     ],
     entryIndex: 0,
-    dismissHint: 'hint',
     ...overrides
   };
 }
@@ -76,7 +75,8 @@ test('renderHooksSurface renders errors between form and dismiss hint', () => {
   const lines = layout.lines.map((line) => stripAnsi(line));
   const text = lines.join('\n');
   const formEndIndex = lines.findIndex((line) => line.includes('保存更改'));
-  const hintIndex = lines.findIndex((line) => line.includes('hint'));
+  // 提示行固定是底部边框之前最后一行内容；按位置定位，避免断言依赖具体提示文案。
+  const hintIndex = lines.findIndex((line) => line.startsWith('╰')) - 1;
   const errorIndex = lines.findIndex((line) => line.includes('command 不能为空'));
 
   assert.ok(formEndIndex >= 0);
@@ -90,7 +90,7 @@ test('renderHooksSurface renders errors between form and dismiss hint', () => {
   assert.ok(isBlankBoxLine(lines[errorIndex - 1]));
   assert.ok(isBlankBoxLine(lines[errorIndex + 1]));
   assert.equal(visibleColumn(lines[errorIndex], 'command 不能为空。'), visibleColumn(lines[formEndIndex], '保存更改'));
-  assert.equal(visibleColumn(lines[hintIndex], 'hint'), visibleColumn(lines[formEndIndex], '保存更改'));
+  assert.equal(visibleColumn(lines[hintIndex], '↑/↓'), visibleColumn(lines[formEndIndex], '保存更改'));
   assert.equal(visibleColumn(lines[errorIndex], '▌'), visibleColumn(lines[formEndIndex], '保存更改') - 2);
 });
 
@@ -145,27 +145,68 @@ test('renderHooksSurface renders entry windowing and detail edit block cursor', 
   assert.doesNotMatch(detailText, /重排/);
 });
 
-test('renderHooksSurface renders long command with horizontal window markers', () => {
+test('renderHooksSurface wraps long command instead of horizontal scrolling', () => {
   const command = 'node scripts/hook.js --first alpha --second beta --final final-marker';
-  const startText = stripAnsi(renderHooksSurface(createHooksSurface({
+  const text = stripAnsi(renderHooksSurface(createHooksSurface({
     mode: 'entryDetail',
     entries: [{command, enabled: true, timeoutMs: 1000}],
-    detailIndex: 0,
-    commandScroll: 0
-  }), 80).lines.join('\n'));
-  const scrolledText = stripAnsi(renderHooksSurface(createHooksSurface({
-    mode: 'entryDetail',
-    entries: [{command, enabled: true, timeoutMs: 1000}],
-    detailIndex: 0,
-    commandScroll: 36
+    detailIndex: 0
   }), 80).lines.join('\n'));
 
-  assert.match(startText, /node scripts\/hook\.js/);
-  assert.match(startText, /…/);
-  assert.doesNotMatch(startText, /final-marker/);
-  assert.match(scrolledText, /…/);
-  assert.match(scrolledText, /final-marker/);
-  assert.doesNotMatch(scrolledText, /node scripts\/hook\.js/);
+  // 折行展示：命令被按宽度切成多行，去掉换行与行框后完整可见，且不再有横向窗口标记。
+  const flattened = text.replace(/[\s│]+/gu, '');
+  assert.match(flattened, /nodescripts\/hook\.js/);
+  assert.match(flattened, /final-marker/);
+  assert.doesNotMatch(text, /…/);
+});
+
+test('renderHooksSurface reaches every command line by scrolling a short budget', () => {
+  const command = 'node scripts/hook.js --first alpha --second beta --third gamma --fourth delta --final final-marker';
+  const surface = createHooksSurface({
+    mode: 'entryDetail',
+    entries: [{command, enabled: true, timeoutMs: 1000}],
+    detailIndex: 0
+  });
+  const maxScroll = calculateHooksDetailMaxScroll(surface, 48, 15);
+  const rowsAt = (scroll) => renderHooksSurface(surface, 48, undefined, 15, scroll).lines.map(stripAnsi)
+    .map((line) => line.replace(/^│ ?/u, '').replace(/ ?│$/u, ''));
+  const bodyAt = (scroll) => {
+    const rows = rowsAt(scroll);
+    const start = rows.findIndex((row) => /命令/u.test(row));
+    const end = rows.findIndex((row) => /超时时间/u.test(row));
+    return rows.slice(start + 1, end);
+  };
+
+  // 窄 + 矮时窗口必然小于正文总行数，否则这条回归测试失去意义。
+  assert.ok(maxScroll > 0, `48x15 应需要滚动，实际 maxScroll=${maxScroll}`);
+
+  const collected = [];
+  for (let scroll = 0; scroll <= maxScroll; scroll += 1) {
+    const rows = rowsAt(scroll);
+    // 预算再紧也不许吃掉顶边，否则正文可读性换取的是标题不可见。
+    assert.match(rows[0], /HOOKS/u);
+    assert.ok(rows.length <= 15, `scroll=${scroll} 溢出预算：${rows.length} 行`);
+    collected.push(...bodyAt(scroll));
+  }
+
+  // 逐屏滚到底后，命令全文必须完整出现过——这是「不再有横向滚动」后唯一的完整阅读路径。
+  const flattened = collected.join('').replace(/[\s│]+/gu, '');
+  assert.equal(flattened, command.replace(/\s+/gu, ''));
+  // 末尾偏移必须停在末行，不能提前停住或越过。
+  assert.match(bodyAt(maxScroll).join(''), /final-marker|final-mar|ker/u);
+});
+
+test('renderHooksSurface does not report scroll while the command fits', () => {
+  const surface = createHooksSurface({
+    mode: 'entryDetail',
+    entries: [{command: 'echo done', enabled: true, timeoutMs: 1000}],
+    detailIndex: 0
+  });
+
+  // 单行命令没有阅读偏移；编辑态的横向光标窗口也不得暴露为内容滚动。
+  assert.equal(calculateHooksDetailMaxScroll(surface, 80, 24), 0);
+  assert.equal(calculateHooksDetailMaxScroll({...surface, editTarget: 'command', editBuffer: 'x', editCursor: 1}, 48, 15), 0);
+  assert.equal(calculateHooksDetailMaxScroll({...surface, mode: 'entries'}, 48, 15), 0);
 });
 
 test('renderHooksSurface keeps tabbed and grapheme commands inside the frame', () => {
@@ -174,15 +215,14 @@ test('renderHooksSurface keeps tabbed and grapheme commands inside the frame', (
   const lines = renderHooksSurface(createHooksSurface({
     mode: 'entryDetail',
     entries: [{command, enabled: true, timeoutMs: 1000}],
-    detailIndex: 0,
-    commandScroll: 0
+    detailIndex: 0
   }), 80).lines;
   const widths = lines.map((line) => displayWidth(line));
-  const commandLine = stripAnsi(lines.find((line) => stripAnsi(line).includes('命令')));
+  const text = stripAnsi(lines.join('\n'));
 
+  // 折行后每行宽度仍与边框对齐，且家族 emoji 不被拆散。
   assert.equal(new Set(widths).size, 1);
-  assert.match(commandLine, /👨‍👩‍👧‍👦/);
-  assert.doesNotMatch(commandLine, /‍…/u);
+  assert.match(text, /👨‍👩‍👧‍👦/);
 });
 
 test('renderHooksSurface windows long command edits around the tail cursor', () => {
@@ -265,7 +305,8 @@ test('renderHooksSurface renders synthetic test status as a bottom message only'
   const text = lines.join('\n');
   const formEndIndex = lines.findIndex((line) => line.includes('保存更改'));
   const testIndex = lines.findIndex((line) => line.includes('模拟测试：失败'));
-  const hintIndex = lines.findIndex((line) => line.includes('hint'));
+  // 同上：提示行是底部边框之前最后一行，位置与文案解耦。
+  const hintIndex = lines.findIndex((line) => line.startsWith('╰')) - 1;
 
   assert.ok(formEndIndex >= 0);
   assert.ok(testIndex > formEndIndex);
@@ -275,7 +316,7 @@ test('renderHooksSurface renders synthetic test status as a bottom message only'
   assert.ok(isBlankBoxLine(lines[testIndex - 1]));
   assert.ok(isBlankBoxLine(lines[testIndex + 1]));
   assert.equal(visibleColumn(lines[testIndex], '模拟测试：失败'), visibleColumn(lines[formEndIndex], '保存更改'));
-  assert.equal(visibleColumn(lines[hintIndex], 'hint'), visibleColumn(lines[formEndIndex], '保存更改'));
+  assert.equal(visibleColumn(lines[hintIndex], '↑/↓'), visibleColumn(lines[formEndIndex], '保存更改'));
   assert.equal(visibleColumn(lines[testIndex], '▌'), visibleColumn(lines[formEndIndex], '保存更改') - 2);
   assert.doesNotMatch(text, /exit 2/);
   assert.doesNotMatch(text, /45ms/);

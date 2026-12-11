@@ -95,18 +95,21 @@ macOS 上 `Option` 即 `Alt`：iTerm2 与 Terminal.app 默认把 `Option+←/→
 | `/help` | 查看帮助 |
 | `/config` | 配置常规偏好、模型、主 Agent 工具、沙箱和主题 |
 | `/model` `/effort` | 切换当前会话的模型和推理等级 |
-| `/mode` | 切换交互模式 |
+| `/mode` | 切换交互模式（支持 `normal`\|`plan`\|`shell`\|`shell-local` 参数提示） |
 | `/status` | 查看当前项目、模型和会话状态 |
 | `/context` `/usage` | 查看上下文占用和本地 Token 用量 |
 | `/clear` `/compact` `/resume` | 开始新会话、压缩上下文、恢复历史会话 |
 | `/fork` | 从当前会话创建一个独立的对话分支 |
+| `/cd` | 切换工作目录并把当前会话迁移过去（输入路径时提示子目录） |
 | `/reference` | 把一个历史会话作为下一条消息的参考 |
 | `/diff` `/undo` | 查看文件改动、回退上一轮改动 |
 | `/tasks` | 查看后台任务 |
 | `/mcp` `/hooks` `/skills` | `/mcp` 启停、编辑 MCP Server 配置并浏览其 tools/resources/prompts，管理 Hooks 和 Skills |
 | `/agents` | 查看和管理内置、用户级与项目级 Subagent |
+| `/prompts` | 查看、新建、编辑和删除预设提示词 |
 | `/init` `/review` | 初始化项目指令、审查当前 Git 改动 |
 | `/<skill-name> [args]` | 调用已启用的 Skill |
+| `/<preset-name> [补充说明]` | 发送一条预设提示词；补充说明以空行追加到正文末尾 |
 
 ### 上下文压缩与历史
 
@@ -174,6 +177,14 @@ Inspect only authentication-related code. Cite file paths and return prioritized
 - 使用 `/hooks` 在回答、工具调用或上下文压缩等事件发生时运行本地命令 (比如使用terminal-notifier在完成回答、需要审批时发送通知)。
 - 使用 `/config` 的“外观”页面切换主题；自定义主题保存在 `~/.echo/theme.json`。
 
+### 预设提示词
+
+用 `/prompts` 维护自己的常用指令，保存在 `~/.echo/prompts.json`，可以直接手工编辑；与内置命令或当前 skill 重名会在保存时被拒绝。
+
+保存后输入 `/<preset-name>` 就能直接发送，命令后追加的补充说明会用空行拼在正文末尾，例如 `/pr-notes 这次只写风险和测试`。
+
+未知的 `/<name>` 不会被拦截：它和以前一样作为普通消息发给模型。
+
 ## 工具与授权
 
 Echo TUI 可以读取和搜索文件、访问公开网页、执行 shell 命令、修改文件，并调用已配置的 MCP 工具。涉及文件修改、高风险命令或未声明只读的 MCP 工具时，交互模式会先请求授权（声明 `readOnlyHint: true` 的 MCP 工具免审批）；`plan` 模式始终拒绝写操作。
@@ -208,6 +219,7 @@ Echo TUI 可以读取和搜索文件、访问公开网页、执行 shell 命令�
 
 - `/clear` 会开始新会话，但不会删除历史会话。
 - `/fork` 只创建对话分支，不会创建 Git 分支、worktree 或文件快照；不同对话分支仍共享同一个工作目录。
+- `/cd` 会把当前会话迁移到新目录的项目分区，之后只有新目录能 `/resume` 到它；文件系统、Git 状态和已产生的用量记录都不迁移。
 - `--once` 不保存可恢复会话。
 - 如需清理全部配置和历史数据，请先备份，再删除 `~/.echo`。
 

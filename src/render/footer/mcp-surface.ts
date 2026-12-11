@@ -3,14 +3,20 @@ import {displayWidth, safeRenderWidth} from '../layout';
 import {activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type FooterTheme} from '../colors';
 import {clampPlainText, padVisibleText} from './text';
 import {constrainLayoutTail, createSelectedWindowRows} from './window';
-import {actionRow, bottom, contentWidth, dimHint, editingText, line, moreRow, renderDot, top} from './config-panel-rows';
+import {actionRow, bottom, contentWidth, dimHint, editingText, enablementText, line, moreRow, renderDot, top} from './config-panel-rows';
+import {surfaceHint} from './surface-hints';
+import {resolveSelectionIndex} from '../../types/command';
 
-import type {McpCommandRow, McpCommandSurface} from '../../types/command';
+import type {McpCommandSurface, SurfaceFocusEntry} from '../../types/command';
 import type {FooterLayout} from '../../types/render';
 
 const MCP_SURFACE_MIN_WIDTH = 44;
 const MCP_SURFACE_MAX_WIDTH = 84;
 const MCP_MAX_VISIBLE = 8;
+
+/** 确认视图的「当前选择」提示由选中态派生，handler 不把选中状态写进内容。 */
+const CONFIRM_VIEWS: ReadonlySet<McpCommandSurface['view']> = new Set(['discardConfirm', 'deleteConfirm']);
+const CONFIRM_SELECTION_HINT = '← 当前选择';
 
 /**
  * 渲染 /mcp 面板：与 /config 共用同一套边框、双列与选中态行原语，
@@ -24,12 +30,15 @@ function renderMcpSurface(commandSurface: McpCommandSurface, width: number, them
     line(boxWidth, '', theme)
   ];
 
-  if (commandSurface.rows.length === 0) {
+  const entries = commandSurface.content.entries;
+
+  if (entries.length === 0) {
     for (const text of commandSurface.emptyLines || ['当前没有配置 MCP server。']) {
       lines.push(line(boxWidth, `  ${ansi.dim(clampPlainText(text, Math.max(1, contentWidth(boxWidth) - 2)))}`, theme));
     }
   } else {
-    const visibleRows = createSelectedWindowRows(commandSurface.rows, commandSurface.selectedIndex, MCP_MAX_VISIBLE);
+    const selectedIndex = resolveSelectionIndex(entries, (focus) => focus.entry.id, commandSurface.selectedId);
+    const visibleRows = createSelectedWindowRows(entries, selectedIndex, MCP_MAX_VISIBLE);
 
     for (const entry of visibleRows) {
       if (entry.kind === 'more') {
@@ -37,7 +46,7 @@ function renderMcpSurface(commandSurface: McpCommandSurface, width: number, them
         continue;
       }
 
-      lines.push(...renderRow(entry.item, entry.index === commandSurface.selectedIndex, boxWidth, theme));
+      lines.push(...renderEntry(entry.item, entry.index === selectedIndex, boxWidth, theme, commandSurface));
     }
   }
 
@@ -50,7 +59,7 @@ function renderMcpSurface(commandSurface: McpCommandSurface, width: number, them
   }
 
   lines.push(line(boxWidth, '', theme));
-  lines.push(line(boxWidth, ` ${dimHint(boxWidth, commandSurface.dismissHint)}`, theme));
+  lines.push(line(boxWidth, ` ${dimHint(boxWidth, surfaceHint(commandSurface))}`, theme));
   lines.push(bottom(boxWidth, theme));
 
   return constrainLayoutTail({
@@ -61,25 +70,37 @@ function renderMcpSurface(commandSurface: McpCommandSurface, width: number, them
   }, maxLines);
 }
 
-/** 单行渲染：动作/清单/选项行用动作行，其余用双列行；带 detail 的普通行追加一行缩进备注。 */
-function renderRow(row: McpCommandRow, active: boolean, width: number, theme: FooterTheme): string[] {
-  const prefix = row.dot ? `${renderDot(row.dot === 'on', theme)} ` : '';
-
-  if (row.kind === 'action' || row.kind === 'inventory' || row.kind === 'option') {
-    return [actionRow(width, `${prefix}${row.label}`, row.detail || '', active, row.tone === 'warning', theme)];
+/**
+ * 单条目渲染。
+ * 动作走动作行；事实、开关与条目走双列行，其中事实的 note 追加一行缩进备注，
+ * 正在内联编辑的事实把右列换成编辑缓冲（掩码与块光标由这里决定，不由 handler 描述）。
+ */
+function renderEntry(focus: SurfaceFocusEntry, active: boolean, width: number, theme: FooterTheme, surface: McpCommandSurface): string[] {
+  if (focus.kind === 'toggle') {
+    const dot = renderDot(focus.entry.status === 'enabled', theme);
+    return [splitLikeRow(width, `${dot} ${focus.entry.label}`, enablementText(focus.entry.status === 'enabled'), active, theme)];
   }
 
-  if (row.input) {
-    return [splitLikeRow(width, `${prefix}${row.label}`, editingText(row.input.text, row.masked === true), active, theme)];
+  if (focus.kind === 'item') {
+    const dot = focus.entry.status ? `${renderDot(focus.entry.status === 'enabled', theme)} ` : '';
+    const rendered = splitLikeRow(width, `${dot}${focus.entry.title}`, focus.entry.detail || '', active, theme);
+    return focus.entry.note ? [rendered, noteLine(width, focus.entry.note, theme)] : [rendered];
   }
 
-  const rendered = splitLikeRow(width, `${prefix}${row.label}`, row.value || '', active, theme);
-
-  if (!row.detail) {
-    return [rendered];
+  if (focus.kind === 'fact') {
+    const editing = surface.editingId === focus.entry.id;
+    const right = editing ? editingText(surface.editText || '', surface.editMasked === true) : focus.entry.value;
+    const rendered = splitLikeRow(width, focus.entry.label, right, active, theme);
+    return focus.entry.note ? [rendered, noteLine(width, focus.entry.note, theme)] : [rendered];
   }
 
-  return [rendered, line(width, `    ${ansi.dim(clampPlainText(row.detail, Math.max(1, contentWidth(width) - 4)))}`, theme)];
+  const detail = focus.entry.detail ?? (active && CONFIRM_VIEWS.has(surface.view) ? CONFIRM_SELECTION_HINT : '');
+  return [actionRow(width, focus.entry.title, detail, active, focus.entry.tone === 'danger', theme)];
+}
+
+/** 缩进备注行：条目的次级说明保持弱化，不占主列。 */
+function noteLine(width: number, note: string, theme: FooterTheme): string {
+  return line(width, `    ${ansi.dim(clampPlainText(note, Math.max(1, contentWidth(width) - 4)))}`, theme);
 }
 
 /** 复刻双列布局公式，供本文件内部使用（rows.ts 的 kvRow 会把空值替换为"未设置"）。 */
@@ -107,7 +128,5 @@ function calculateMcpBoxWidth(width: number): number {
 
 export {
   calculateMcpBoxWidth,
-  renderMcpSurface,
-  renderRow,
-  splitLikeRow
+  renderMcpSurface
 };

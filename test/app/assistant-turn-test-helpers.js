@@ -1,6 +1,6 @@
 const {AppContext} = require('../../src/app/state/app-context');
-const {ToolApprovalContext} = require('../../src/app/state/tool-approval-context');
-const {UserQuestionContext} = require('../../src/app/state/user-question-context');
+const {ToolApprovalPrompt} = require('../../src/app/ui-controller/tool-approval-prompt');
+const {UserQuestionPrompt} = require('../../src/app/ui-controller/user-question-prompt');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {createObservation} = require('../../src/observation/observation-projector');
 
@@ -130,6 +130,7 @@ function createHarness(options = {}) {
   );
   const appended = [];
   const appendedProjections = [];
+  const notifiedNotices = [];
   const hookEvents = [];
   const debugEvents = [];
   const hooks = {
@@ -152,16 +153,20 @@ function createHarness(options = {}) {
     appContext,
     appended,
     appendedProjections,
+    notifiedNotices,
     debugEvents,
     hookEvents,
     input: {
       appContext,
-      toolApproval: new ToolApprovalContext(() => {}),
-      userQuestion: new UserQuestionContext(() => {}),
+      toolApproval: new ToolApprovalPrompt(() => {}),
+      userQuestion: new UserQuestionPrompt(() => {}),
       userText: 'hello',
       userRequestText: 'hello',
       renderRecords(records) {
         appended.push(...records);
+      },
+      notifyNotice(notice) {
+        notifiedNotices.push(notice);
       },
       render(finalizeRecord) {
         if (!finalizeRecord) return;

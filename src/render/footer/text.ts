@@ -47,3 +47,30 @@ export function clampPlainText(text: string, width: number): string {
 export function padVisibleText(text: string, width: number): string {
   return `${text}${' '.repeat(Math.max(0, width - displayWidth(text)))}`;
 }
+
+/**
+ * 尾部保留截断：超宽时丢弃开头并补前导省略号。
+ *
+ * 路径与查询的尾部才是用户当前关心的内容，因此不复用只截尾部的 `clampPlainText`。
+ */
+export function clampPlainTextKeepEnd(text: string, width: number): string {
+  const safeWidth = Math.max(1, width - 1);
+
+  if (displayWidth(text) <= safeWidth) {
+    return text;
+  }
+
+  const ellipsis = '…';
+  const kept: string[] = [];
+  let used = charWidth(ellipsis);
+
+  for (const char of [...splitGraphemes(text)].reverse()) {
+    const widthOfChar = charWidth(char);
+
+    if (used + widthOfChar > safeWidth) break;
+    kept.push(char);
+    used += widthOfChar;
+  }
+
+  return `${ellipsis}${kept.reverse().join('')}`;
+}

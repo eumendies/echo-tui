@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const {UserQuestionContext} = require('../../src/app/state/user-question-context');
+const {UserQuestionPrompt} = require('../../src/app/ui-controller/user-question-prompt');
 const {INPUT_EVENTS} = require('../../src/input/event-types');
 const {
   ASK_USER_QUESTIONS_TOOL_NAME,
@@ -112,24 +112,24 @@ test('ask_user_questions rejects oversized fields and aggregate definitions', ()
   assert.match(aggregate.message, /definitions/u);
 });
 
-test('UserQuestionContext refuses oversized definitions before opening a surface', async () => {
+test('UserQuestionPrompt refuses oversized definitions before opening a surface', async () => {
   let updates = 0;
-  const context = new UserQuestionContext(() => { updates += 1; });
+  const context = new UserQuestionPrompt(() => { updates += 1; });
   const call = createCall(ASK_USER_QUESTIONS_TOOL_NAME, {});
   const result = await context.request(call, {
     questions: [{question: 'Q'.repeat(MAX_ASK_USER_QUESTION_BYTES + 1), options: [{label: 'A'}]}]
   });
 
-  assert.equal(context.hasActiveRequest(), false);
-  assert.equal(context.getSurface(), null);
+  assert.equal(context.isActive(), false);
+  assert.equal(context.getView(), null);
   assert.equal(updates, 0);
   assert.equal(result.ok, false);
   assertBoundedPlainText(result);
   assert.match(result.text, /must not exceed/u);
 });
 
-test('UserQuestionContext blocks custom answers beyond the UTF-8 limit and returns bounded JSON', async () => {
-  const context = new UserQuestionContext(() => {});
+test('UserQuestionPrompt blocks custom answers beyond the UTF-8 limit and returns bounded JSON', async () => {
+  const context = new UserQuestionPrompt(() => {});
   const call = createCall(ASK_USER_QUESTIONS_TOOL_NAME, {});
   const pending = context.request(call, {
     questions: [{question: '自定义？', options: [{label: '默认'}]}]
@@ -140,9 +140,10 @@ test('UserQuestionContext blocks custom answers beyond the UTF-8 limit and retur
   context.handleEvent({type: INPUT_EVENTS.TEXT, value: answer});
   context.handleEvent({type: INPUT_EVENTS.TEXT, value: 'x'});
 
-  const surface = context.getSurface();
+  const surface = context.getView();
   assert.equal(surface.options.at(-1).inlineInput.text, answer);
-  assert.match(surface.dismissHint, /最多/u);
+  // 超限原因属于领域校验状态，不再塞进键位提示；断言 context 明确记录了截断理由。
+  assert.match(surface.validationMessage, /最多/u);
 
   context.handleEvent({type: INPUT_EVENTS.SUBMIT});
   const result = await pending;

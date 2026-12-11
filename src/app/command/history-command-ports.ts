@@ -1,4 +1,3 @@
-import {createCommandViewport} from './command-viewport';
 import {BACKGROUND_WRITE_UNDO_REASON} from '../state/app-context';
 import {hasUnconfirmedBashCommands, UNCONFIRMED_BASH_UNDO_REASON} from '../../tools/bash-command-runner';
 
@@ -24,9 +23,6 @@ function createHistoryCommandPorts(appContext: HistoryCommandContext): Pick<Comm
       getSource() {
         return appContext.createDiffSourceResult();
       },
-      getViewport() {
-        return createCommandViewport(appContext);
-      }
     },
     undo: {
       getSummary() {

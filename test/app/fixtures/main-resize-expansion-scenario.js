@@ -12,6 +12,7 @@ const terminal = {
     this.cprRequests += 1;
     return true;
   },
+  writeSequence() { return false; },
   setMouseTracking() {}
 };
 require(path.join(root, 'dist/src/terminal/tty')).setupTerminal = () => terminal;
@@ -23,12 +24,12 @@ function capture(kind, options) {
   frames.push({kind, interactionId});
   return {
     version: ++version,
-    cursorRow: 0,
-    cursorColumn: 0,
-    originStable: false,
-    hitRegions: interactionId
-      ? [{interactionId, owner: 'choice', target: {kind: 'choice_option', index: 0, inlineInput: false}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20}]
-      : []
+    footerCursorRow: 0,
+    footerCursorColumn: 0,
+    footerTopStable: false,
+    regions: interactionId
+      ? [{kind: 'click', space: 'footer', owner: interactionId, target: {kind: 'command', target: {kind: 'choice_option', index: 0, inlineInput: false}}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20, hover: 'select'}]
+      : [],
   };
 }
 require(path.join(root, 'dist/src/render/app-renderer')).createAppRenderer = () => ({
@@ -47,7 +48,7 @@ const {INPUT_EVENTS} = require(path.join(root, 'dist/src/input/event-types'));
 
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
-fs.writeFileSync(configPath, JSON.stringify({ui: {mouseInteractionEnabled: true}}));
+fs.writeFileSync(configPath, JSON.stringify({ui: {mouseControls: true, renderMode: 'inline'}}));
 const turns = [];
 function runAgent(_session, callbacks) {
   return new Promise(() => {

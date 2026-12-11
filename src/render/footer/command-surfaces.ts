@@ -1,35 +1,45 @@
 import * as ansi from '../../terminal/ansi';
 import { wrapText } from '../layout';
-import { renderChoiceSurface } from './choice-surface';
+import { renderChoiceSurface } from './choice-surface/renderer';
 import { renderConfigSurface } from './config-surface';
-import { renderContextSurface } from './context-surface';
-import { renderCopySurface } from './copy-surface';
-import { renderDiffSurface } from './diff-surface';
+import { renderContextSurface } from './context-surface/renderer';
+import { renderCopySurface } from './copy-surface/renderer';
+import { renderDiffSurface } from './diff-surface/renderer';
 import { renderFilePickerSurface } from './file-picker-surface';
 import { renderHooksSurface } from './hooks-surface';
-import { renderAgentsSurface } from './agents-surface';
+import { renderAgentsSurface } from './agents-surface/renderer';
 import { renderMcpSurface } from './mcp-surface';
 import { renderMemorySurface } from './memory-surface';
-import { renderResumeSurface } from './resume-surface';
+import { renderPromptsSurface } from './prompts-surface';
+import { renderResumeSurface } from './resume-surface/renderer';
 import { renderScaleSurface } from './scale-surface';
 import { renderSkillsSurface } from './skills-surface';
 import { renderTasksSurface } from './tasks-surface';
 import { renderStatusSurface } from './status-surface';
-import { renderUsageSurface } from './usage-surface';
+import { renderUsageSurface } from './usage-surface/renderer';
+import { isPermissionReaderSurface, renderPermissionReaderCard } from './choice-surface/reader';
 import { activeBackground, renderFocusBar, resolveFooterTheme, tokenText, type TuiTheme, type FooterTheme } from '../colors';
 import { clampPlainText, formatSelectOptionText, padVisibleText } from './text';
 import { constrainLayoutTail, createSelectedWindowRows } from './window';
+import { surfaceScrollDomain } from './surface-metrics';
+import { surfaceHint } from './surface-hints';
+import type { HoverContext } from './hover';
 import type {
   CommandSurface,
   ConfirmCommandSurface,
   InfoCommandSurface,
-  SelectCommandSurface
+  SelectCommandSurface,
+  SurfaceContentView,
+  SurfaceViewSnapshot
 } from '../../types/command';
-import type { FooterHitRegion, FooterLayout } from '../../types/render';
+import type { FooterClickCandidate, FooterLayout } from '../../types/render';
 
 type CommandSurfaceRenderOptions = {
   maxLines?: number;
   theme?: TuiTheme;
+  view?: SurfaceViewSnapshot; // 当前 command session 的视图态；缺省为初始态。
+  owner?: string | null; // command 区域的归属身份；可选中列表行据此判定 hover。
+  hoveredRegionId?: string; // 当前帧被悬停的区域身份；列表行据此加高亮。
 };
 
 /**
@@ -37,6 +47,17 @@ type CommandSurfaceRenderOptions = {
  */
 export function renderCommandSurface(commandSurface: CommandSurface, width: number, options: CommandSurfaceRenderOptions = {}): FooterLayout {
   const theme = resolveFooterTheme(options.theme);
+  const domain = surfaceScrollDomain(commandSurface);
+  const view: SurfaceContentView = {
+    focusedPane: options.view?.focusedPane || 'list',
+    scroll: Math.max(0, Math.floor(Number(options.view?.scroll[domain]) || 0)),
+    diffView: options.view?.diffView
+  };
+  // 可选中列表行的 hover 判定与底色在面板渲染器里完成；其余 surface 不读取该上下文。
+  const hover: HoverContext = {
+    owner: options.owner ?? null,
+    ...(options.hoveredRegionId ? {hoveredRegionId: options.hoveredRegionId} : {})
+  };
 
   if (commandSurface.kind === 'info') {
     return renderInfoSurface(commandSurface, width, options.maxLines, theme);
@@ -47,7 +68,7 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
   }
 
   if (commandSurface.kind === 'resume') {
-    return constrainLayoutTail(renderResumeSurface(commandSurface, width, options.maxLines, theme), options.maxLines);
+    return constrainLayoutTail(renderResumeSurface(commandSurface, width, options.maxLines, theme, view, hover), options.maxLines);
   }
 
   if (commandSurface.kind === 'skills') {
@@ -62,8 +83,14 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
     return constrainLayoutTail(renderMemorySurface(commandSurface, width, theme), options.maxLines);
   }
 
+  if (commandSurface.kind === 'prompts') {
+    // 列表与表单都按语义窗口排版，行数不足时由统一尾部裁剪兜底。
+    return constrainLayoutTail(renderPromptsSurface(commandSurface, width, theme), options.maxLines);
+  }
+
   if (commandSurface.kind === 'hooks') {
-    return constrainLayoutTail(renderHooksSurface(commandSurface, width, theme), options.maxLines);
+    // 正文按内容域偏移切窗口；这里只兜底「固定行都放不下」的极端预算，避免超出 footer 行数。
+    return constrainLayoutTail(renderHooksSurface(commandSurface, width, theme, options.maxLines, view.scroll), options.maxLines);
   }
 
   if (commandSurface.kind === 'agents') {
@@ -78,8 +105,23 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
     return constrainLayoutTail(renderScaleSurface(commandSurface, width, theme), options.maxLines);
   }
 
+  if (commandSurface.kind === 'effort') {
+    // fullscreen 专属 surface 不应出现在 inline；若被复用，退回等价 scale 卡片以保持联合类型完整。
+    return constrainLayoutTail(renderScaleSurface({
+      kind: 'scale',
+      title: `/effort · ${commandSurface.modelLabel}`,
+      leftLabel: 'fast',
+      rightLabel: 'deep',
+      options: commandSurface.options.map((option) => ({label: option.value, description: option.label})),
+      selectedIndex: commandSurface.selectedIndex
+    }, width, theme), options.maxLines);
+  }
+
   if (commandSurface.kind === 'choice') {
-    return renderChoiceSurface(commandSurface, width, options.maxLines, theme);
+    // 阅读卡片就是一个 footer 面板：只需要预算、主题与阅读位置，不需要后端组合层的额外几何。
+    return isPermissionReaderSurface(commandSurface)
+      ? renderPermissionReaderCard(commandSurface, width, options.maxLines ?? Number.POSITIVE_INFINITY, options.theme, view.scroll)
+      : renderChoiceSurface(commandSurface, width, options.maxLines, theme, hover);
   }
 
   if (commandSurface.kind === 'confirm') {
@@ -87,7 +129,7 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
   }
 
   if (commandSurface.kind === 'config') {
-    return renderConfigSurface(commandSurface, width, {maxLines: options.maxLines, theme: options.theme});
+    return renderConfigSurface(commandSurface, width, {contentScroll: view.scroll, maxLines: options.maxLines, theme: options.theme});
   }
 
   if (commandSurface.kind === 'context') {
@@ -99,23 +141,24 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
   }
 
   if (commandSurface.kind === 'status') {
-    return renderStatusSurface(commandSurface, width, options.maxLines, theme, options.theme);
+    return renderStatusSurface(commandSurface, width, options.maxLines, theme, options.theme, view);
   }
 
   if (commandSurface.kind === 'copy') {
-    return renderCopySurface(commandSurface, width, options.maxLines, options.theme);
+    return renderCopySurface(commandSurface, width, options.maxLines, options.theme, view, hover);
   }
 
   if (commandSurface.kind === 'file_picker') {
-    return renderFilePickerSurface(commandSurface, width, options.maxLines, options.theme);
+    return renderFilePickerSurface(commandSurface, width, options.maxLines, options.theme, view, hover);
   }
 
   if (commandSurface.kind === 'diff') {
-    return renderDiffSurface(commandSurface, width, options.maxLines, theme);
+    return renderDiffSurface(commandSurface, width, options.maxLines, theme, view, hover);
   }
 
   if (commandSurface.kind === 'btw') {
-    return renderInfoSurface({kind: 'info', title: commandSurface.title, lines: [], dismissHint: commandSurface.dismissHint}, width, options.maxLines, theme);
+    // BTW 兜底渲染复用 info 版式，但退出键位仍是「返回主会话」，需显式传入自身提示。
+    return renderInfoSurface({kind: 'info', title: commandSurface.title, lines: []}, width, options.maxLines, theme, surfaceHint(commandSurface));
   }
 
   const unsupported: never = commandSurface;
@@ -125,10 +168,10 @@ export function renderCommandSurface(commandSurface: CommandSurface, width: numb
 /**
  * 渲染只读信息面板，用于命令错误、安全提示和纯说明内容。
  */
-function renderInfoSurface(commandSurface: InfoCommandSurface, width: number, maxLines: number | undefined, theme: FooterTheme): FooterLayout {
+function renderInfoSurface(commandSurface: InfoCommandSurface, width: number, maxLines: number | undefined, theme: FooterTheme, hint: string = surfaceHint(commandSurface)): FooterLayout {
   const titleLines = wrapText(commandSurface.title, width).map((line) => ansi.bold(tokenText(theme, 'accentStrong', line)));
   const bodyLines = commandSurface.lines.flatMap((line) => wrapText(line, width, '  '));
-  const dismissLine = ansi.dim(commandSurface.dismissHint);
+  const dismissLine = ansi.dim(hint);
   const bodyBudget = calculateBodyBudget(maxLines, titleLines.length, 1);
   const lines = [...titleLines, ...bodyLines, dismissLine];
   const visibleLines = bodyBudget === null ? lines : [...titleLines, ...bodyLines.slice(0, bodyBudget), dismissLine];
@@ -147,7 +190,7 @@ function renderInfoSurface(commandSurface: InfoCommandSurface, width: number, ma
 function renderSelectSurface(commandSurface: SelectCommandSurface, width: number, maxLines: number | undefined, theme: FooterTheme): FooterLayout {
   const titleLines = wrapText(commandSurface.title, width).map((line) => ansi.bold(tokenText(theme, 'accentStrong', line)));
   const optionLines: string[] = [];
-  const hitRegions: FooterHitRegion[] = [];
+  const clickCandidates: FooterClickCandidate[] = [];
   const options = commandSurface.options;
   const selectedIndex = commandSurface.selectedIndex;
   const optionBudget = calculateBodyBudget(maxLines, titleLines.length, 1);
@@ -166,8 +209,7 @@ function renderSelectSurface(commandSurface: SelectCommandSurface, width: number
     const optionText = formatSelectOptionText(option.label, option.description);
     const rowIndex = titleLines.length + optionLines.length;
 
-    hitRegions.push({
-      owner: 'command_select',
+    clickCandidates.push({
       target: {kind: 'command_select_option', index: originalIndex},
       rowStart: rowIndex,
       rowEnd: rowIndex,
@@ -182,7 +224,7 @@ function renderSelectSurface(commandSurface: SelectCommandSurface, width: number
     }
   }
 
-  const dismissLine = ansi.dim(commandSurface.dismissHint);
+  const dismissLine = ansi.dim(surfaceHint(commandSurface));
   const lines = [...titleLines, ...optionLines, dismissLine];
 
   return {
@@ -190,7 +232,7 @@ function renderSelectSurface(commandSurface: SelectCommandSurface, width: number
     cursorRow: lines.length - 1,
     cursorColumn: 0,
     showCursor: false,
-    hitRegions
+    clickCandidates
   };
 }
 

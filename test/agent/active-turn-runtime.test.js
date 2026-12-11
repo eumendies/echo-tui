@@ -418,21 +418,24 @@ test('plan sandbox classification follows the applied mode using frozen sandbox 
   const input = port();
   const app = recorder();
   const original = setup.prepareAgent;
-  const originalReadonly = sandboxProvider.isReadonlyBashSandboxEffective;
-  const originalNote = sandboxProvider.createSandboxRuntimeNote;
-  sandboxProvider.isReadonlyBashSandboxEffective = (_config, _executionMode, options) => options.modeOverride === 'read-only';
-  sandboxProvider.createSandboxRuntimeNote = (_config, _executionMode, options) => options.modeOverride === 'read-only' ? 'workspace is read-only' : 'workspace writable';
+  const originalFacts = sandboxProvider.resolveRunSandboxFacts;
+  sandboxProvider.resolveRunSandboxFacts = (_config, _executionMode, options = {}) => options.modeOverride === 'read-only'
+    ? {note: 'workspace writable', overrideNote: 'workspace is read-only', readonlyEffective: true}
+    : {note: 'workspace writable', readonlyEffective: false};
   let requests = 0;
   let starts = 0;
   setup.prepareAgent = () => ({config, registry: createToolRegistry([handler('run_bash_command', async (_args, c) => { starts += 1; return result(c); })]),
     agent: {async runTurn(records) {
       if (++requests === 1) { input.ready('inspect', 'plan'); return done; }
-      assert.match(records[0].text, /workspace is read-only/);
+      // 前导保留配置档位基线；plan 的运行级收紧只通过 runtime context suffix 覆盖。
+      assert.match(records[0].text, /workspace writable/);
+      assert.doesNotMatch(records[0].text, /workspace is read-only/);
+      assert.match(records.at(-1).text, /workspace is read-only/);
       if (requests === 2) return {draft: '', toolCalls: [{callId: 'bash', toolName: 'run_bash_command', argumentsText: '{"command":"python -c \'print(1)\'"}'}]};
       return done;
     }}
   });
-  t.after(() => { setup.prepareAgent = original; sandboxProvider.isReadonlyBashSandboxEffective = originalReadonly; sandboxProvider.createSandboxRuntimeNote = originalNote; });
+  t.after(() => { setup.prepareAgent = original; sandboxProvider.resolveRunSandboxFacts = originalFacts; });
   const run = createAgentLoopRuntime('/tmp/echo_tui', {capture: () => snapshot});
   await run({records: app.records, steeringInput: input}, app.callbacks);
   assert.equal(starts, 1);
@@ -689,6 +692,7 @@ test('Responses retry backoff is request-preempted without retrying original his
   const app = recorder();
   const waiting = deferred();
   let requests = 0;
+  let retries = 0;
   let retrySignal;
   const providerConfig = {...config, agentType: 'openai'};
   const agent = createOpenAiAgent(providerConfig, createToolRegistry(), {createClient: () => ({responses: {async create(request, options) {
@@ -701,14 +705,16 @@ test('Responses retry backoff is request-preempted without retrying original his
     return (async function* () { for (const event of providers[0].complete) yield event; })();
   }}})});
   await runtime(agent, async (run) => {
-    const promise = run({records: app.records, steeringInput: input}, {...app.callbacks, onProviderRetry(retry) { app.records.push({role: 'local_notice', text: retry.message}); waiting.resolve(); }});
+    // 重试通知不再进入记录区（app 侧只发瞬时通知），这里只统计回调次数。
+    const promise = run({records: app.records, steeringInput: input}, {...app.callbacks, onProviderRetry() { retries += 1; waiting.resolve(); }});
     await waiting.promise;
     input.ready();
     assert.equal(retrySignal.aborted, true);
     assert.equal(await promise, 'done');
   });
   assert.equal(requests, 2);
-  assert.equal(app.records.filter((r) => r.role === 'local_notice').length, 1);
+  assert.equal(retries, 1);
+  assert.equal(app.records.some((record) => record.role === 'local_notice'), false);
   assert.equal(input.listeners.size, 0);
 });
 

@@ -12,6 +12,7 @@ const terminal = {
     this.cprRequests += 1;
     return false;
   },
+  writeSequence() { return false; },
   setMouseTracking(enabled) {
     this.mouse.push(enabled);
   }
@@ -28,12 +29,12 @@ function capture(options) {
   const interactionId = options.commandSurface?.kind === 'choice' ? options.footerInteractionId : null;
   return {
     version: ++version,
-    cursorRow: 0,
-    cursorColumn: 0,
-    originStable: false,
-    hitRegions: interactionId
-      ? [{interactionId, owner: 'choice', target: {kind: 'choice_option', index: 0, inlineInput: false}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20}]
-      : []
+    footerCursorRow: 0,
+    footerCursorColumn: 0,
+    footerTopStable: false,
+    regions: interactionId
+      ? [{kind: 'click', space: 'footer', owner: interactionId, target: {kind: 'command', target: {kind: 'choice_option', index: 0, inlineInput: false}}, rowStart: 0, rowEnd: 0, columnStart: 1, columnEnd: 20, hover: 'select'}]
+      : [],
   };
 }
 require(path.join(root, 'dist/src/render/app-renderer')).createAppRenderer = () => ({
@@ -52,7 +53,8 @@ const {INPUT_EVENTS} = require(path.join(root, 'dist/src/input/event-types'));
 
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
-fs.writeFileSync(configPath, '{}');
+// 场景需要"关闭态起步"再验证开启：显式关闭，而不是依赖默认值。
+fs.writeFileSync(configPath, JSON.stringify({ui: {mouseControls: false, renderMode: 'inline'}}));
 const userConfigContext = new UserConfigContext();
 const turns = [];
 function runAgent(_session, callbacks) {
@@ -104,16 +106,16 @@ function waitFor(predicate, message) {
   );
   await waitFor(() => snapshots.at(-1)?.surfaceKind === 'choice', 'question surface did not open');
   const disabledRequests = terminal.cprRequests;
-  const disabledEnabled = terminal.mouse.includes(true);
+  const disabledEnabled = terminal.mouse.includes('move');
 
-  const enabledSettings = {...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: true};
+  const enabledSettings = {...userConfigContext.capture().getAppSettings(), mouseControls: true};
   userConfigContext.saveAppSettingsDraft(enabledSettings);
-  await waitFor(() => terminal.mouse.includes(true), 'mouse tracking did not enable after settings save');
+  await waitFor(() => terminal.mouse.includes('move'), 'mouse tracking did not enable after settings save');
   const enabledInteractionId = snapshots.at(-1)?.footerInteractionId || null;
 
-  const disabledSettings = {...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: false};
+  const disabledSettings = {...userConfigContext.capture().getAppSettings(), mouseControls: false};
   userConfigContext.saveAppSettingsDraft(disabledSettings);
-  await waitFor(() => snapshots.at(-1)?.footerInteractionId === null && terminal.mouse.at(-1) === false, 'mouse tracking did not disable after settings save');
+  await waitFor(() => snapshots.at(-1)?.footerInteractionId === null && terminal.mouse.at(-1) === 'off', 'mouse tracking did not disable after settings save');
 
   app.handleEvent({type: INPUT_EVENTS.ESCAPE});
   await question;
@@ -123,7 +125,7 @@ function waitFor(predicate, message) {
     disabledRequests,
     enabledInteractionId,
     enabledRequests: terminal.cprRequests,
-    disabledAfterEnable: terminal.mouse.at(-1) === false
+    disabledAfterEnable: terminal.mouse.at(-1) === 'off'
   }), () => process.exit(0));
 })().catch((error) => {
   process.stderr.write(error.stack || String(error));
