@@ -380,7 +380,11 @@ test('fullscreen composer publishes local status controls in the main and BTW vi
     const surface = renderFullscreenComposerSurface(state, 20, false);
     const footer = renderFullscreenFrameLayout(state).footer;
 
-    assert.deepEqual(surface.regions.map(({target}) => target.control), ['model', 'effort']);
+    // 目录段入口只属于主会话：`/btw` 视图里段文本照常显示，但不产出可点区域。
+    assert.deepEqual(
+      surface.regions.map(({target}) => target.control),
+      mode === 'btw' ? ['model', 'effort'] : ['model', 'effort', 'dir']
+    );
     for (const region of surface.regions) {
       assert.equal(region.rowStart, surface.lines.length - 1);
       assert.ok(footer.regions.some((placed) => placed.target.control === region.target.control && placed.rowStart === region.rowStart + 1));

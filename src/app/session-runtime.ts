@@ -28,7 +28,7 @@ import {createActiveInputRouting} from './active-input-resolver';
 import {createNoticeEmitter} from './notice-emitter';
 
 import type {RunAgent} from '../types/agent';
-import type {CommandSurface, MatchableCommandHandler, SurfaceScrollMetrics, SurfaceViewport} from '../types/command';
+import type {CommandSurface, CommandWorkspaceBrowsePort, CommandWorkspaceSwitchResult, MatchableCommandHandler, SurfaceScrollMetrics, SurfaceViewport} from '../types/command';
 import type {LifecycleHookDispatcher} from '../types/hooks';
 import type {AssistantTurnScope, Observation} from '../observation/observation';
 import type {UsageStore} from '../types/usage';
@@ -113,9 +113,11 @@ type UiPorts = {
   pointerRouter: PointerRouter; // 进程级指针路由；协调器用它发布帧并读取 hover。
   startNewSession: () => void; // 新建会话事务留在运行时，视图只表达意图。
   subagentView: SubagentViewController; // 子 Agent 窗口的接管状态、记录与投影。
+  switchWorkspace: (target: string) => CommandWorkspaceSwitchResult; // 目录切换事务留在运行时，视图只表达意图。
   switchSession: (sessionId: string) => void; // 会话切换事务留在运行时，视图只表达意图。
   terminal: TerminalController; // 终端尺寸；协调器用它判定 resize 恢复边界。
   viewStore: SurfaceViewStore; // 当前 command session 的视图态来源。
+  workspace: () => CommandWorkspaceBrowsePort; // 目录枚举能力；命令宿主晚于 UI 装配创建，因此按需读取。
 };
 
 /** 外壳注入的进程级依赖；运行时只装配会话内对象，不创建终端、store 或配置来源。 */
@@ -239,9 +241,11 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
     pointerRouter: options.pointerRouter,
     startNewSession: () => startNewSession(),
     subagentView,
+    switchWorkspace: (target) => switchWorkspaceTo(target),
     switchSession: (sessionId) => switchSession(sessionId),
     terminal,
-    viewStore
+    viewStore,
+    workspace: () => commandHost.workspace
   });
 
   const viewPort = createViewCommandPort({
@@ -579,6 +583,32 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
     if (outcome === 'loaded') {
       void commandHost.transcript.stopSessionTasks(leavingSessionId).catch(() => {});
     }
+  }
+
+  /**
+   * 目录切换事务：与 `/cd` 保持同一顺序——迁移先行，成功且确实换目录时停止离开会话的任务，
+   * 迁移成功时追加一条 notice。
+   *
+   * 视图只表达「切到哪个目录」，journal 迁移、sidecar 跟随与整屏重建都在工作目录端口内完成；
+   * 运行中切换已在指针处理器里被挡掉，因此不需要任何中断逻辑。
+   */
+  function switchWorkspaceTo(target: string): CommandWorkspaceSwitchResult {
+    const previousCwd = commandHost.workspace.getCurrent();
+    const leavingSessionId = commandHost.transcript.getCurrentSessionId();
+    const result = commandHost.workspace.switchTo(target);
+
+    if (result.ok && result.changed) {
+      void commandHost.transcript.stopSessionTasks(leavingSessionId).catch(() => {});
+    }
+
+    if (result.ok && result.migrated) {
+      commandHost.transcript.append({
+        role: 'local_notice',
+        text: `会话已迁移到 ${result.cwd}（来源 ${previousCwd}）`
+      });
+    }
+
+    return result;
   }
 
   /**

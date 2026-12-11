@@ -42,7 +42,9 @@ function createFullscreenHarness(options = {}) {
     candidates: options.candidates || [],
     modalActive: false,
     mouseEnabled: true,
+    owner: 'main',
     popoverHandlers: [],
+    responding: false,
     sessionGeneration: 0,
     shouldPaint: true,
     stopped: false,
@@ -54,7 +56,7 @@ function createFullscreenHarness(options = {}) {
     usage: options.usage || null
   };
   // 协调器计数与会话事务计数同住一份，断言读到的就是这一次装配发生过的事。
-  const calls = {clearFooter: 0, newSessions: 0, notices: [], renders: 0, scrolls: [], switched: [], toBottom: 0};
+  const calls = {clearFooter: 0, newSessions: 0, notices: [], renders: 0, scrolls: [], switched: [], toBottom: 0, workspaces: []};
   const writes = [];
   const output = {
     columns: 80,
@@ -101,7 +103,9 @@ function createFullscreenHarness(options = {}) {
         getSessionGeneration: () => state.sessionGeneration,
         listSessionSummaries: () => state.candidates
       },
-      turnContext: {responding: false}
+      turnContext: {
+        get responding() { return state.responding; }
+      }
     },
     btwConversation: {},
     getActiveInput: () => state.popoverRouting ?? ({
@@ -117,8 +121,20 @@ function createFullscreenHarness(options = {}) {
     startNewSession: () => { calls.newSessions += 1; },
     subagentView: {isActive: () => state.subagentActive},
     switchSession: (sessionId) => calls.switched.push(sessionId),
+    switchWorkspace: (target) => {
+      calls.workspaces.push(target);
+      return {ok: true, cwd: target, changed: true, migrated: false};
+    },
     terminal: {getSize: () => ({columns: state.columns, rows: state.rows})},
-    viewStore: {}
+    viewStore: {},
+    workspace: () => ({
+      getCurrent: () => '/tmp/work',
+      isDirectory: () => true,
+      listDirectories: (target) => {
+        if (target === '/tmp/work') return ['alpha', 'beta'];
+        return target === '/tmp/work/alpha' ? ['deep'] : [];
+      }
+    })
   };
 
   const received = [];
@@ -127,7 +143,7 @@ function createFullscreenHarness(options = {}) {
     received.push(coordinatorOptions);
     return {
       clearFooter() { calls.clearFooter += 1; },
-      currentOwner: () => 'main',
+      currentOwner: () => state.owner,
       handleResize() {},
       render() { calls.renders += 1; },
       renderFullSnapshot() {},
@@ -987,4 +1003,52 @@ test('fullscreen 浮层接管固定优先级位置，被更高层接管时不可
     .handlePointer({kind: 'popover', action: 'select', index: 0}, 'activate');
   assert.equal(calls.newSessions, 1);
   assert.deepEqual(calls.switched, ['session-b']);
+});
+
+test('目录段打开目录浮层，提交走工作目录端口并按运行态与 btw 视图门控', () => {
+  const {calls, state, ui} = createFullscreenHarness();
+  const {handlers, registry} = createRegistry();
+  ui.interaction.registerPointerHandlers(registry);
+  const routing = createRouting(ui.interaction.inputConsumers, state);
+  state.popoverRouting = routing;
+  const composer = handlers.get('composer');
+
+  // 打开：浏览起点是当前工作目录，首行是动作行，焦点落在第一个子目录。
+  composer.handlePointer({kind: 'composer', control: 'dir'}, 'activate');
+  assert.equal(routing.resolve().id, 'dir-picker');
+  assert.equal(routing.getActivePopover().snapshot.title, '选择目录 · /tmp/work');
+  assert.deepEqual(routing.getActivePopover().snapshot.items, [
+    {label: '切换到此目录'}, {label: '../'}, {label: 'alpha/'}, {label: 'beta/'}
+  ]);
+  assert.equal(routing.getActivePopover().snapshot.selectedIndex, 2);
+
+  // 点击子目录只下钻：浏览路径变化，工作目录不动。
+  routing.resolve().handlePointer({kind: 'popover', action: 'select', index: 2}, 'activate');
+  assert.equal(routing.resolve().getView().title, '选择目录 · /tmp/work/alpha');
+  assert.deepEqual(routing.resolve().getView().items, [
+    {label: '切换到此目录'}, {label: '../'}, {label: 'deep/'}
+  ]);
+  assert.deepEqual(calls.workspaces, []);
+
+  // 点击动作行才提交：工作目录事务由组合根执行，浮层关闭。
+  routing.resolve().handlePointer({kind: 'popover', action: 'select', index: 0}, 'activate');
+  assert.deepEqual(calls.workspaces, ['/tmp/work/alpha']);
+  assert.equal(routing.resolve(), null);
+
+  // 运行中点击只提示，不打开浮层、不打断回合。
+  state.responding = true;
+  composer.handlePointer({kind: 'composer', control: 'dir'}, 'activate');
+  assert.equal(routing.resolve(), null);
+  assert.equal(calls.notices.at(-1).text, '正在生成回答，稍后再切换目录');
+
+  // btw 视图复用同一份 status line 投影，但不响应目录入口。
+  state.responding = false;
+  state.owner = 'btw';
+  composer.handlePointer({kind: 'composer', control: 'dir'}, 'activate');
+  assert.equal(routing.resolve(), null);
+  state.owner = 'main';
+
+  // 回到主会话后入口恢复可用。
+  composer.handlePointer({kind: 'composer', control: 'dir'}, 'activate');
+  assert.equal(routing.resolve().id, 'dir-picker');
 });

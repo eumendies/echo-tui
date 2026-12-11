@@ -105,6 +105,7 @@ recordController('src/app/fullscreen/ui-controller/notice-popover-controller', '
 recordController('src/app/fullscreen/ui-controller/status-line-popover-controller', 'StatusLinePopoverController');
 recordController('src/app/fullscreen/ui-controller/context-popover-controller', 'ContextPopoverController');
 recordController('src/app/fullscreen/ui-controller/session-picker-controller', 'SessionPickerController');
+recordController('src/app/fullscreen/ui-controller/dir-picker-controller', 'DirPickerController');
 
 const pointerOwners = [];
 const registryModule = requireDist('src/app/pointer/handler-registry');

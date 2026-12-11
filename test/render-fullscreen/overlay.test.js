@@ -337,6 +337,52 @@ test('the session title stays visible and clickable while the agent loop runs', 
   assert.equal(narrow.footer.regions.some((region) => region.target.control === 'session'), false);
 });
 
+test('the dir segment becomes a composer control only on the main session view', () => {
+  const control = (state) => renderFullscreenFrameLayout(state).footer.regions
+    .find((region) => region.target.kind === 'composer' && region.target.control === 'dir');
+
+  const dir = control(createState());
+  assert.ok(dir);
+  assert.equal(dir.hover, 'highlight');
+  assert.equal(dir.columnEnd - dir.columnStart + 1, 'dir echo_tui'.length);
+
+  // 与其它段共用门控：关闭该段、关闭鼠标或命令面板接管 footer 时不产出区域。
+  const noDirSegment = createState({
+    renderPreferences: {...DEFAULT_RENDER_PREFERENCES, statusLineSegments: {...DEFAULT_RENDER_PREFERENCES.statusLineSegments, dir: false}}
+  });
+  assert.equal(control(noDirSegment), undefined);
+  assert.equal(control(createState({mouseInteractionEnabled: false})), undefined);
+  assert.equal(control(createState({commandSurface: {kind: 'info', title: '面板', lines: ['正文'], dismissal: 'esc'}})), undefined);
+
+  // `/btw` 视图里段文本照常显示，但不产出入口，也没有 hover 高亮。
+  const btw = createState({statusLine: {...createState().statusLine, mode: 'btw'}});
+  assert.equal(stripAnsi(renderFullscreenFrameLayout(btw).footer.lines.at(-1)).includes('dir echo_tui'), true);
+  assert.equal(control(btw), undefined);
+});
+
+test('an open status line popover covers the dir segment so a click closes it instead of queueing another', () => {
+  const state = createState();
+  const layout = renderFullscreenFrameLayout(state, {popover: activePopover(POPOVER)});
+  const dir = layout.footer.regions.find((region) =>
+    region.target.kind === 'composer' && region.target.control === 'dir');
+  assert.ok(dir);
+
+  // 与 PointerRouter 相同的命中规则：先查 screen 空间、同级倒序，再查 footer 空间。
+  // footer 区域是 0-based 局部行，这里换算成终端绝对行后再查 screen 遮罩。
+  const footerStartRow = state.rows - layout.footer.lines.length + 1;
+  const screenRow = footerStartRow + dir.rowStart;
+  const screenHit = layout.overlayRegions
+    .filter((region) => region.kind === 'click' && region.space === 'screen')
+    .reverse()
+    .find((region) => screenRow >= region.rowStart && screenRow <= region.rowEnd &&
+      dir.columnStart >= region.columnStart && dir.columnEnd <= region.columnEnd);
+
+  // 遮罩先于 footer 命中，因此这次点击只会关闭已打开的浮层，不会打开目录浮层。
+  assert.ok(screenHit);
+  assert.deepEqual(screenHit.target, {kind: 'popover', action: 'dismiss'});
+  assert.equal(screenHit.owner, 'status-line-popover');
+});
+
 test('status line hover uses theme white for the whole hovered model or effort segment', () => {
   const state = createState({ theme: createTuiTheme({footer: {colors: {white: [17, 34, 51]}}}) });
   const plain = renderFullscreenFrameLayout(state);
