@@ -140,7 +140,7 @@ export function describeGeneralConfigRow(state: GeneralConfigState, rowId: strin
   if (rowId === 'reasoningSummary') return {label: '显示推理摘要', value: state.draft.showReasoningSummary ? '开' : '关'};
   if (rowId === 'statusLine') return {label: '状态栏显示项', value: formatStatusLineSegmentsSummary(state.draft.statusLineSegments)};
   if (rowId === 'historyRenderLineLimit') return {label: '历史重绘预算', value: state.draft.historyRenderLineLimit === 0 ? '不限' : `约 ${state.draft.historyRenderLineLimit.toLocaleString('en-US')} 行`};
-  if (rowId === 'mouseInteraction') return {label: 'UI 鼠标交互', value: state.draft.mouseInteractionEnabled ? '开' : '关'};
+  if (rowId === 'mouseInteraction') return {label: 'UI 鼠标交互', value: state.draft.mouseControls ? '开' : '关'};
   if (rowId === 'renderMode') return {label: '渲染模式', value: state.draft.renderMode === 'fullscreen' ? '全屏渲染' : '就地渲染'};
   if (rowId === 'defaultInteractionMode') return {label: '默认启动模式', value: state.draft.defaultInteractionMode};
   if (rowId === 'autoCompressImages') return {label: '超限图片自动压缩', value: state.draft.autoCompressImages ? '开' : '关'};

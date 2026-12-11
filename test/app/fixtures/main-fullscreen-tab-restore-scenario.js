@@ -20,7 +20,7 @@ requireDist('src/terminal/tty').setupTerminal = () => ({
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
 fs.writeFileSync(configPath, JSON.stringify({
-  ui: {renderMode: 'fullscreen', mouseInteractionEnabled: false, historyRenderLineLimit: 1000},
+  ui: {renderMode: 'fullscreen', mouseControls: false, historyRenderLineLimit: 1000},
   updates: {checkOnStartup: false}
 }));
 

@@ -1859,17 +1859,18 @@ test('configCommandHandler opens general tab, saves independently, and lazily op
   while (getGeneralConfigRowIds(host.session.getActive().surface.state)[host.session.getActive().surface.state.selectedIndex] !== 'mouseInteraction') {
     configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
   }
+  // UI 鼠标交互默认开启：←/→ 与 Enter 都切到关闭。
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
-  assert.equal(host.session.getActive().surface.state.draft.mouseInteractionEnabled, true);
+  assert.equal(host.session.getActive().surface.state.draft.mouseControls, false);
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
-  assert.equal(host.session.getActive().surface.state.draft.mouseInteractionEnabled, false);
+  assert.equal(host.session.getActive().surface.state.draft.mouseControls, true);
   // 渲染模式与其它枚举行共享 ←/→ 切换语义，且只有重启后生效。
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
   assert.equal(getGeneralConfigRowIds(host.session.getActive().surface.state)[host.session.getActive().surface.state.selectedIndex], 'renderMode');
   configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
-  assert.equal(host.session.getActive().surface.state.draft.renderMode, 'fullscreen');
-  configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
   assert.equal(host.session.getActive().surface.state.draft.renderMode, 'inline');
+  configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
+  assert.equal(host.session.getActive().surface.state.draft.renderMode, 'fullscreen');
   while (getGeneralConfigRowIds(host.session.getActive().surface.state)[host.session.getActive().surface.state.selectedIndex] !== 'defaultInteractionMode') {
     configCommandHandler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_DOWN}, host);
   }
@@ -1909,7 +1910,7 @@ test('configCommandHandler opens general tab, saves independently, and lazily op
   assert.equal(calls.savedSettingsDrafts[0].defaultInteractionMode, 'plan');
   assert.equal(calls.savedSettingsDrafts[0].autoCompressImages, false);
   assert.equal(calls.savedSettingsDrafts[0].checkUpdatesOnStartup, true);
-  assert.equal(calls.savedSettingsDrafts[0].mouseInteractionEnabled, false);
+  assert.equal(calls.savedSettingsDrafts[0].mouseControls, true);
   assert.equal(Object.hasOwn(calls.savedSettingsDrafts[0], 'fileEditMode'), false);
   assert.equal(calls.savedSettingsDrafts[0].agentInstructionFileName, 'CLAUDE.md');
   assert.match(host.session.getActive().surface.state.feedback, /已保存/);
@@ -2003,25 +2004,25 @@ test('configCommandHandler toggles render mode with Enter and hints restart afte
   };
 
   await moveTo('renderMode');
-  assert.equal(general().draft.renderMode, 'inline');
+  assert.equal(general().draft.renderMode, 'fullscreen');
 
   // Enter 是双向切换：到边界后继续按 Enter 必须回到另一个模式。
   await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
-  assert.equal(general().draft.renderMode, 'fullscreen');
-  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
   assert.equal(general().draft.renderMode, 'inline');
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
+  assert.equal(general().draft.renderMode, 'fullscreen');
 
   // 左右键与 Enter 同义：两个取值之间切换，不受方向限制。
   await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_LEFT}, host);
-  assert.equal(general().draft.renderMode, 'fullscreen');
-  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
   assert.equal(general().draft.renderMode, 'inline');
+  await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.MOVE_RIGHT}, host);
+  assert.equal(general().draft.renderMode, 'fullscreen');
 
   await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
   await moveTo('save');
   await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
   assert.equal(calls.savedSettingsDrafts.length, 1);
-  assert.equal(calls.savedSettingsDrafts[0].renderMode, 'fullscreen');
+  assert.equal(calls.savedSettingsDrafts[0].renderMode, 'inline');
   assert.match(host.session.getActive().surface.state.feedback, /渲染模式需重启/);
 
   // 渲染模式未变化时保存不提示重启。
@@ -2048,7 +2049,7 @@ test('configCommandHandler shares restart hint with the status line subpanel sav
   // 在常规页改渲染模式但不保存，再从状态栏子面板保存整份常规草稿。
   await moveTo('renderMode');
   await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
-  assert.equal(general().draft.renderMode, 'fullscreen');
+  assert.equal(general().draft.renderMode, 'inline');
 
   await moveTo('statusLine');
   await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
@@ -2059,7 +2060,7 @@ test('configCommandHandler shares restart hint with the status line subpanel sav
   await handler.handleEvent(host.session.getActive(), {type: INPUT_EVENTS.SUBMIT}, host);
 
   assert.equal(calls.savedSettingsDrafts.length, 1);
-  assert.equal(calls.savedSettingsDrafts[0].renderMode, 'fullscreen');
+  assert.equal(calls.savedSettingsDrafts[0].renderMode, 'inline');
   // 子面板保存同样要提示重启：两个入口共用同一套反馈。
   assert.match(host.session.getActive().data.statusLine.feedback, /渲染模式需重启/);
 });

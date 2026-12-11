@@ -13,7 +13,7 @@ requireDist('src/terminal/tty').setupTerminal = () => ({
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
 fs.writeFileSync(configPath, JSON.stringify({
-  ui: {renderMode: 'fullscreen', mouseInteractionEnabled: true, historyRenderLineLimit: 1000},
+  ui: {renderMode: 'fullscreen', mouseControls: true, historyRenderLineLimit: 1000},
   updates: {checkOnStartup: false}
 }));
 
@@ -104,7 +104,7 @@ function submit(text) {
   if (!oldOption) throw new Error('未找到允许一次选项');
   const oldVersion = before.version;
   userConfigContext.updateRoot((root) => {
-    root.ui.mouseInteractionEnabled = false;
+    root.ui.mouseControls = false;
     root.ui.historyRenderLineLimit = 500;
   });
   const after = frame;
@@ -133,7 +133,7 @@ function submit(text) {
   await delay(20);
   const framesBeforeRecovery = publishedFrames;
   userConfigContext.updateRoot((root) => {
-    root.ui.mouseInteractionEnabled = true;
+    root.ui.mouseControls = true;
     root.ui.historyRenderLineLimit = 1000;
   });
   const activeRecoveryFrames = publishedFrames - framesBeforeRecovery;

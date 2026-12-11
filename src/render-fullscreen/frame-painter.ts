@@ -105,7 +105,7 @@ function createFullscreenFramePainter(output: NodeJS.WriteStream): FullscreenFra
 /**
  * 会话窗口可发布鼠标区域时的呈现状态。
  *
- * 滚轮与拖选是 fullscreen 的基础能力，**不受 `ui.mouseInteractionEnabled` 限制**：
+ * 滚轮与拖选是 fullscreen 的基础能力，**不受 `ui.mouseControls` 限制**：
  * 关闭该开关只收走状态栏这类可选交互。想用宿主终端的原生选择，走 Shift+拖拽
  * （多数终端的 XTSHIFTESCAPE 默认把 Shift 留给终端）。
  * 窗口没有高度或还没有渲染状态时返回 null。

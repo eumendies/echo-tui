@@ -53,7 +53,8 @@ const {INPUT_EVENTS} = require(path.join(root, 'dist/src/input/event-types'));
 
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
-fs.writeFileSync(configPath, '{}');
+// 场景需要"关闭态起步"再验证开启：显式关闭，而不是依赖默认值。
+fs.writeFileSync(configPath, JSON.stringify({ui: {mouseControls: false, renderMode: 'inline'}}));
 const userConfigContext = new UserConfigContext();
 const turns = [];
 function runAgent(_session, callbacks) {
@@ -107,12 +108,12 @@ function waitFor(predicate, message) {
   const disabledRequests = terminal.cprRequests;
   const disabledEnabled = terminal.mouse.includes('move');
 
-  const enabledSettings = {...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: true};
+  const enabledSettings = {...userConfigContext.capture().getAppSettings(), mouseControls: true};
   userConfigContext.saveAppSettingsDraft(enabledSettings);
   await waitFor(() => terminal.mouse.includes('move'), 'mouse tracking did not enable after settings save');
   const enabledInteractionId = snapshots.at(-1)?.footerInteractionId || null;
 
-  const disabledSettings = {...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: false};
+  const disabledSettings = {...userConfigContext.capture().getAppSettings(), mouseControls: false};
   userConfigContext.saveAppSettingsDraft(disabledSettings);
   await waitFor(() => snapshots.at(-1)?.footerInteractionId === null && terminal.mouse.at(-1) === 'off', 'mouse tracking did not disable after settings save');
 

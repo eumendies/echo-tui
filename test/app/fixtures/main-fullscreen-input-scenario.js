@@ -93,7 +93,7 @@ const {INPUT_EVENTS} = requireDist('src/input/event-types');
 
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
-fs.writeFileSync(configPath, JSON.stringify({ui: {mouseInteractionEnabled: true, renderMode: 'fullscreen'}}));
+fs.writeFileSync(configPath, JSON.stringify({ui: {mouseControls: true, renderMode: 'fullscreen'}}));
 
 const turns = [];
 function runAgent(session, callbacks) {

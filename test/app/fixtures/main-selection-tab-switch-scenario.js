@@ -37,7 +37,7 @@ requireDist('src/app/clipboard').writeClipboardText = async (text) => {
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
 fs.writeFileSync(configPath, JSON.stringify({
-  ui: {renderMode: 'fullscreen', mouseInteractionEnabled: true},
+  ui: {renderMode: 'fullscreen', mouseControls: true},
   updates: {checkOnStartup: false}
 }));
 

@@ -211,7 +211,7 @@ for (const mode of ['inline', 'fullscreen']) {
       : (ports) => createInlineUiComponents({output}, ports);
     try {
       fs.writeFileSync(path.join(rootDir, 'entry.txt'), 'content');
-      fs.writeFileSync(path.join(rootDir, 'config.json'), JSON.stringify({ui: {mouseInteractionEnabled: true}}));
+      fs.writeFileSync(path.join(rootDir, 'config.json'), JSON.stringify({ui: {mouseControls: true}}));
       const {runtime, pointerRegistry} = createHarness(rootDir, {
         ui,
         async runAgent(_session, callbacks) {
@@ -267,7 +267,7 @@ for (const mode of ['inline', 'fullscreen']) {
   test(`${mode} 关闭鼠标后旧审批点击与阅读滚轮不执行，重新开启后恢复`, {timeout: 5000}, async () => {
     const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), `echo-session-stale-pointer-${mode}-`));
     const configPath = path.join(rootDir, 'config.json');
-    fs.writeFileSync(configPath, JSON.stringify({ui: {mouseInteractionEnabled: true}}));
+    fs.writeFileSync(configPath, JSON.stringify({ui: {mouseControls: true}}));
     const userConfigContext = new UserConfigContext({configPath});
     const output = {write: () => true};
     let viewStore;
@@ -325,7 +325,7 @@ for (const mode of ['inline', 'fullscreen']) {
         ]
       };
       pointerRouter.update(oldFrame);
-      userConfigContext.updateRoot((root) => { root.ui.mouseInteractionEnabled = false; });
+      userConfigContext.updateRoot((root) => { root.ui.mouseControls = false; });
       // 原区域仍命中同一 owner，但不得悬停选中或提交授权。
       assert.strictEqual(pointerRegistry.resolve('tool-approval'), handler);
       pointerRouter.handleEvent({type: 'mouse', phase: 'move', row: 4, column: 1, button: 'none', shift: false, alt: false, ctrl: false});
@@ -336,16 +336,16 @@ for (const mode of ['inline', 'fullscreen']) {
       assert.equal(fallthroughs, 0);
 
       // 阅读页的旧滚轮区域同样要受实时开关约束，不依赖新帧已发布。
-      userConfigContext.updateRoot((root) => { root.ui.mouseInteractionEnabled = true; });
+      userConfigContext.updateRoot((root) => { root.ui.mouseControls = true; });
       resolver.resolve().handleEvent({type: 'text', value: 'i'});
       assert.equal(resolver.getSurface('main').messageExpanded, true);
       const before = viewStore.scrollOf('preview');
       pointerRouter.update(oldFrame);
-      userConfigContext.updateRoot((root) => { root.ui.mouseInteractionEnabled = false; });
+      userConfigContext.updateRoot((root) => { root.ui.mouseControls = false; });
       pointerRouter.handleEvent({type: 'mouse_wheel', direction: 'down', row: 6, column: 1});
       assert.equal(viewStore.scrollOf('preview'), before);
       assert.equal(fallthroughs, 0);
-      userConfigContext.updateRoot((root) => { root.ui.mouseInteractionEnabled = true; });
+      userConfigContext.updateRoot((root) => { root.ui.mouseControls = true; });
       pointerRouter.handleEvent({type: 'mouse_wheel', direction: 'down', row: 6, column: 1});
       assert.ok(viewStore.scrollOf('preview') > before);
 

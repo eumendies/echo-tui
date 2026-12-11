@@ -76,7 +76,7 @@ const {INPUT_EVENTS} = require(path.join(root, 'dist/src/input/event-types'));
 
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
-fs.writeFileSync(configPath, JSON.stringify({ui: {mouseInteractionEnabled: false}}));
+fs.writeFileSync(configPath, JSON.stringify({ui: {mouseControls: false, renderMode: 'inline'}}));
 const userConfigContext = new UserConfigContext();
 const turns = [];
 const app = createApp(
@@ -128,7 +128,7 @@ async function calibrate() {
   const disabledInteractionId = frames.at(-1).interactionId;
   const disabledCprRequests = terminal.cprRequests;
 
-  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: true});
+  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseControls: true});
   await waitFor(() => frames.at(-1)?.interactionId === 'command-session' && terminal.mouse.at(-1) === 'move', 'command pointer consumer did not activate');
   const requestsBeforeHover = terminal.cprRequests;
   app.handleEvent({type: INPUT_EVENTS.CURSOR_POSITION, row: 12, column: 1});
@@ -191,12 +191,12 @@ async function calibrate() {
   await question;
   await waitFor(() => frames.at(-1)?.surfaceKind === 'copy', 'copy surface did not return');
   await calibrate();
-  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: false});
+  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseControls: false});
   await waitFor(() => frames.at(-1)?.interactionId === null, 'copy pointer did not disable');
   const disabledScrollBefore = frames.at(-1).previewScroll;
   await wheel('secondary', 'down');
   const disabledScrollAfter = frames.at(-1).previewScroll;
-  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseInteractionEnabled: true});
+  userConfigContext.saveAppSettingsDraft({...userConfigContext.capture().getAppSettings(), mouseControls: true});
   await waitFor(() => frames.at(-1)?.interactionId === 'command-session', 'copy pointer did not re-enable');
   await calibrate();
   await wheel('secondary', 'down');

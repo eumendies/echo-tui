@@ -192,7 +192,7 @@ class AppContext {
 
   /** 返回当前实例缓存的 UI 鼠标交互开关；main render 据此决定是否暴露可执行 hit region。 */
   isMouseInteractionEnabled(): boolean {
-    return this.appSettingsSnapshot.getAppSettings().mouseInteractionEnabled;
+    return this.appSettingsSnapshot.getAppSettings().mouseControls;
   }
 
   /**
@@ -343,7 +343,7 @@ class AppContext {
     const reasoningVisibilityChanged = next.showReasoningSummary !== previous.showReasoningSummary;
     const skillCatalogContextRatioChanged = next.skillCatalogContextRatio !== previous.skillCatalogContextRatio;
     const slashSuggestionLimitChanged = next.slashSuggestionMaxVisible !== previous.slashSuggestionMaxVisible;
-    const mouseInteractionChanged = next.mouseInteractionEnabled !== previous.mouseInteractionEnabled;
+    const mouseInteractionChanged = next.mouseControls !== previous.mouseControls;
     // 逐项比较六个开关：快照每次刷新都会产生新对象，整对象引用比较会把同值通知误判成变化。
     const statusLineSegmentsChanged = STATUS_LINE_SEGMENT_KEYS.some(
       (segment) => next.statusLineSegments[segment] !== previous.statusLineSegments[segment]

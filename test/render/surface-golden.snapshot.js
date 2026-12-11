@@ -49,9 +49,9 @@ const SURFACE_GOLDEN = {
     120: 'c1c720eccb0092928792e16b6381f563d3eb9f53',
   },
   'config-general': {
-    48: 'faee8103eb9bc8032a048cf7f017b4fac9eeb9d1',
-    80: '0a40180aeb5f48758dca5ab52ef716a7d72176b9',
-    120: 'bad1305a900f2db37cd7abeb742840bba4fcca4e',
+    48: '290d8d2d04c6f9c0ddbaec72e6ab708212cc3d2e',
+    80: 'a2aae68e281af9dbf1a9740466a1bde379fc7439',
+    120: '797c86c0f3e54a005c5b11d0354c5585d0154dd7',
   },
   'config-models': {
     48: '3c8c4712cdd390b1d2eb4cf4f753a975cd2386bc',

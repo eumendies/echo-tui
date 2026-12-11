@@ -195,7 +195,7 @@ class ConfigCommandHandler implements CommandHandler<ConfigCommandData> {
       if (selectedRow === 'reasoningSummary') {
         nextState.draft.showReasoningSummary = !nextState.draft.showReasoningSummary;
       } else if (selectedRow === 'mouseInteraction') {
-        nextState.draft.mouseInteractionEnabled = !nextState.draft.mouseInteractionEnabled;
+        nextState.draft.mouseControls = !nextState.draft.mouseControls;
       } else if (selectedRow === 'renderMode') {
         // Enter 是双向切换：到边界后继续按 Enter 必须回到另一个模式，而不是停在原地。
         nextState.draft.renderMode = nextState.draft.renderMode === 'inline' ? 'fullscreen' : 'inline';
@@ -999,7 +999,7 @@ function adjustGeneralValue(state: GeneralConfigState, selectedRow: string | und
     const next = clamp(current + direction, 0, HISTORY_RENDER_LINE_LIMIT_OPTIONS.length - 1);
     state.draft.historyRenderLineLimit = HISTORY_RENDER_LINE_LIMIT_OPTIONS[next];
   } else if (selectedRow === 'mouseInteraction') {
-    state.draft.mouseInteractionEnabled = !state.draft.mouseInteractionEnabled;
+    state.draft.mouseControls = !state.draft.mouseControls;
   } else if (selectedRow === 'renderMode') {
     // 只有两个取值，左右方向语义相同：任意方向都切换到另一个模式。
     state.draft.renderMode = state.draft.renderMode === 'inline' ? 'fullscreen' : 'inline';

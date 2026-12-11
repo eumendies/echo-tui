@@ -55,7 +55,7 @@ function createConfigRootFromAppSettings(settings) {
     },
     ui: {
       defaultInteractionMode: settings.defaultInteractionMode,
-      mouseInteractionEnabled: settings.mouseInteractionEnabled,
+      mouseControls: settings.mouseControls,
       historyRenderLineLimit: settings.historyRenderLineLimit,
       showReasoningSummary: settings.showReasoningSummary,
       slashSuggestionMaxVisible: settings.slashSuggestionMaxVisible
@@ -876,7 +876,7 @@ test('AppContext snapshots app settings into render state and agent sessions', (
       compactionThresholdRatio: 0.65,
       defaultInteractionMode: 'plan',
       historyRenderLineLimit: 500,
-      mouseInteractionEnabled: true,
+      mouseControls: true,
       skillCatalogContextRatio: 0.04,
       showReasoningSummary: false,
       slashSuggestionMaxVisible: 3,
@@ -916,7 +916,7 @@ test('AppContext refreshes external app settings and classifies redraw impact', 
       instructions: {fileName: 'CLAUDE.md'},
       skills: {catalogContextRatio: 0.07},
       tools: {readFiles: {autoCompressImages: false}},
-      ui: {defaultInteractionMode: 'plan', mouseInteractionEnabled: true, showReasoningSummary: false, slashSuggestionMaxVisible: 4}
+      ui: {defaultInteractionMode: 'plan', mouseControls: false, showReasoningSummary: false, slashSuggestionMaxVisible: 4}
     }));
     const result = context.applyAppSettingsSnapshot(userConfigContext.refresh().snapshot);
 
@@ -934,7 +934,7 @@ test('AppContext refreshes external app settings and classifies redraw impact', 
     assert.equal(context.getAgentSession().skillCatalogContextRatio, 0.07);
     assert.equal(context.getInteractionMode(), 'normal');
     assert.equal(context.getAutoCompressImages(), false);
-    assert.equal(context.isMouseInteractionEnabled(), true);
+    assert.equal(context.isMouseInteractionEnabled(), false);
     assert.equal(context.getContextUsage(), null);
     assert.deepEqual(context.createRenderState().renderPreferences, {
       historyRenderLineLimit: 1000,

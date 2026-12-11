@@ -177,7 +177,7 @@ test('config center renders general tabs, settings, and constrained width', () =
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'plan',
-    mouseInteractionEnabled: false,
+    mouseControls: false,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,
@@ -203,7 +203,7 @@ test('config center renders general tabs, settings, and constrained width', () =
   assert.match(text, /技能列表上下文占比上限/);
   assert.match(text, /2%/);
   assert.match(text, /UI 鼠标交互\s+关/);
-  assert.match(text, /渲染模式\s+就地渲染/);
+  assert.match(text, /渲染模式\s+全屏渲染/);
   assert.match(text, /默认启动模式/);
   assert.match(text, /plan/);
   assert.match(text, /超限图片自动压缩\s+开/);
@@ -320,7 +320,7 @@ test('config center highlights active tab with foreground color only', () => {
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'normal',
-    mouseInteractionEnabled: false,
+    mouseControls: false,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,
@@ -352,7 +352,7 @@ test('config center only renders approval model for auto draft', () => {
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'normal',
-    mouseInteractionEnabled: true,
+    mouseControls: true,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,
@@ -402,7 +402,7 @@ test('config center renders approval API model name and provider without the pro
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'normal',
-    mouseInteractionEnabled: true,
+    mouseControls: true,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,
@@ -431,7 +431,7 @@ test('config center separates a selected approval model from its label at constr
     checkUpdatesOnStartup: true,
     compactionThresholdRatio: 0.8,
     defaultInteractionMode: 'normal',
-    mouseInteractionEnabled: true,
+    mouseControls: true,
     skillCatalogContextRatio: 0.02,
     showReasoningSummary: true,
     slashSuggestionMaxVisible: 8,

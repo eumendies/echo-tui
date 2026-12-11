@@ -48,7 +48,7 @@ const {INPUT_EVENTS} = require(path.join(root, 'dist/src/input/event-types'));
 
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
-fs.writeFileSync(configPath, JSON.stringify({ui: {mouseInteractionEnabled: true}}));
+fs.writeFileSync(configPath, JSON.stringify({ui: {mouseControls: true, renderMode: 'inline'}}));
 const turns = [];
 function runAgent(_session, callbacks) {
   return new Promise(() => {

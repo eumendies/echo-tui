@@ -110,7 +110,7 @@ const {INPUT_EVENTS} = require(path.join(root, 'dist/src/input/event-types'));
 
 const configPath = path.join(os.homedir(), '.echo', 'config.json');
 fs.mkdirSync(path.dirname(configPath), {recursive: true});
-fs.writeFileSync(configPath, JSON.stringify({ui: {renderMode: 'fullscreen', mouseInteractionEnabled: true}}));
+fs.writeFileSync(configPath, JSON.stringify({ui: {renderMode: 'fullscreen', mouseControls: true}}));
 
 const turns = [];
 function runAgent(_session, callbacks) {
