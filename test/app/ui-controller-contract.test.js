@@ -11,6 +11,7 @@ const {NoticePopoverController} = require('../../src/app/fullscreen/ui-controlle
 const {ContextPopoverController} = require('../../src/app/fullscreen/ui-controller/context-popover-controller');
 const {StatusLinePopoverController} = require('../../src/app/fullscreen/ui-controller/status-line-popover-controller');
 const {SessionPickerController} = require('../../src/app/fullscreen/ui-controller/session-picker-controller');
+const {DirPickerController} = require('../../src/app/fullscreen/ui-controller/dir-picker-controller');
 const {SubagentViewController} = require('../../src/app/ui-controller/subagent-view-controller');
 
 function createControllers() {
@@ -31,6 +32,7 @@ function createOtherControllers() {
     new StatusLinePopoverController({modelContext: {}, onChange() {}, onError() {}}),
     new ContextPopoverController({getUsage: () => null, onChange() {}}),
     new SessionPickerController({candidates: () => [], currentSessionId: () => null, onSwitch() {}, onNewSession() {}, onChange() {}}),
+    new DirPickerController({workspace: () => ({}), switchTo: () => ({ok: true, cwd: '', changed: false, migrated: false}), onChange() {}, onNotice() {}}),
     new NoticePopoverController({getSessionGeneration: () => 1, onChange() {}})
   ];
 }

@@ -29,7 +29,9 @@ const STATUS_LINE_TARGETS = {
   // `ctx` 段是 context 用量卡的入口，会话标题段是会话切换浮层的入口；
   // 区域与模型段共用同一条鼠标门控。
   ctx: {kind: 'composer', control: 'context'},
-  title: {kind: 'composer', control: 'session'}
+  title: {kind: 'composer', control: 'session'},
+  // 目录段是目录浏览浮层的入口；只给主会话，`/btw` 视图见下方 controls 过滤。
+  dir: {kind: 'composer', control: 'dir'}
 } as const satisfies Partial<Record<StatusSegmentKey, PointerClickTarget>>;
 const STATUS_LINE_OWNER = 'composer';
 const STATUS_LINE_CONTROLS = Object.entries(STATUS_LINE_TARGETS).map(([key, target]) => ({
@@ -49,14 +51,19 @@ export function renderFullscreenStatusLine(
   options: StatusLineOptions
 ): {line: string; regions: FooterRegion[]} {
   const mouseEnabled = options.mouseInteractionEnabled && Boolean(statusLine);
+  // `/btw` 视图复用同一份 status line 投影，但切换目录会迁移主会话 journal 并整屏重建，
+  // 与旁路会话的隔离语义冲突，因此该视图不提供目录段入口（也不产生 hover 高亮）。
+  const controls = statusLine?.mode === 'btw'
+    ? STATUS_LINE_CONTROLS.filter((control) => control.key !== 'dir')
+    : STATUS_LINE_CONTROLS;
   const highlight = mouseEnabled && !options.pickerOpen
-    ? STATUS_LINE_CONTROLS.find((control) => control.regionId === options.hoveredRegionId)?.key
+    ? controls.find((control) => control.regionId === options.hoveredRegionId)?.key
     : undefined;
   const {line, spans} = renderStatusLineText(statusLine, width, theme, visible, highlight, options.pickerOpen);
   const regions: FooterRegion[] = [];
   if (mouseEnabled && options.fits) {
     for (const {key, columnStart, columnEnd} of spans) {
-      const control = STATUS_LINE_CONTROLS.find((entry) => entry.key === key);
+      const control = controls.find((entry) => entry.key === key);
       if (!control || columnEnd < columnStart) continue;
       regions.push({
         kind: 'click',

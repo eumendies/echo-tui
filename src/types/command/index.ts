@@ -91,6 +91,7 @@ export type {
   CommandSelectModelResult,
   CommandSelectThemeResult,
   CommandSkillInvocationResult,
+  CommandWorkspaceBrowsePort,
   CommandWorkspacePathResult,
   CommandWorkspaceSwitchResult
 } from './host';

@@ -308,7 +308,7 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
     const fullscreenResult = {
       backend: 'fullscreen',
       backendAfterModeSwitch: 'fullscreen',
-      controllers: ['NoticePopoverController', 'StatusLinePopoverController', 'ContextPopoverController', 'SessionPickerController'],
+      controllers: ['NoticePopoverController', 'StatusLinePopoverController', 'ContextPopoverController', 'SessionPickerController', 'DirPickerController'],
       // fullscreen 已离开 alternate screen，回到宿主屏幕后不再补空行。
       newlineWrites: 0,
       // 标签栏 owner 排在最前：它属于外壳，先于会话内 owner 注册。
@@ -335,7 +335,7 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
     // 指针注册使用控制器自身身份，而不是另维护一组要求固定拼写的 owner。
     assert.equal(new Set(controllerIds).size, controllerIds.length);
     assert.deepEqual(pointerOwners, ['tab-bar', 'command', 'viewport', 'transcript-selection', 'composer',
-      controllerIds[1], controllerIds[2], controllerIds[3], controllerIds[0]]);
+      controllerIds[1], controllerIds[2], controllerIds[3], controllerIds[4], controllerIds[0]]);
     // stdin/stdout 任一不是 TTY 时整套退回 inline：只换 renderer 会留下 fullscreen 的命令、
     // 页面预算与专属指针处理，同时又没有 alternate screen，属于半装配状态。
     for (const tty of ['stdin-nontty', 'stdout-nontty', 'nontty']) {

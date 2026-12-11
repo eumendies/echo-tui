@@ -193,6 +193,13 @@ export type CommandWorkspacePathResult =
     };
 
 /**
+ * 目录浏览需要的工作目录能力；不含切换事务。
+ *
+ * `/cd` 参数提示与 fullscreen 目录浮层共用这份形状，避免两侧各写一遍 Pick 后各自漂移。
+ */
+export type CommandWorkspaceBrowsePort = Pick<CommandHostApp['workspace'], 'getCurrent' | 'isDirectory' | 'listDirectories'>;
+
+/**
  * 恢复历史会话的三种结局。
  *
  * 「目标已由别的标签持有」不是失败：多标签下只切换了焦点，调用方不能据此提示错误，

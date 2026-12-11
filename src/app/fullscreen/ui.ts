@@ -14,6 +14,7 @@ import {createFullscreenAppRenderer} from '../../render-fullscreen/app-renderer'
 import {createFullscreenFramePainter} from '../../render-fullscreen/frame-painter';
 import {calculateStatusSurfaceScrollMetrics, statusSurfaceBodyHeight} from '../../render-fullscreen/footer/status-surface';
 import {writeClipboardText} from '../clipboard';
+import {DirPickerController} from './ui-controller/dir-picker-controller';
 import {NoticePopoverController} from './ui-controller/notice-popover-controller';
 import {ContextPopoverController} from './ui-controller/context-popover-controller';
 import {SessionPickerController} from './ui-controller/session-picker-controller';
@@ -70,6 +71,13 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
     onSwitch: ports.switchSession,
     onNewSession: ports.startNewSession,
     onChange: render
+  });
+  // 只持有浏览路径与焦点：目录读取与切换事务都走命令端口，与 `/cd` 同一份语义。
+  const dirPicker = new DirPickerController({
+    workspace: ports.workspace,
+    switchTo: ports.switchWorkspace,
+    onChange: render,
+    onNotice: (message: string, level: 'info' | 'error') => ports.notify({level, text: message})
   });
   const painter = deps.painter ?? createFullscreenFramePainter(output);
   let paintedPopover: {
@@ -227,6 +235,19 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
           return;
         }
 
+        // 目录浮层会迁移当前会话的 journal：运行中只提示，不排队、不打断回合。
+        if (target.control === 'dir') {
+          if (blocked) return;
+          // 渲染层已不给 `/btw` 帧产出该区域；这里只兜「owner 已切走、新帧尚未绘制」的残留区域。
+          if (coordinator.currentOwner() !== 'main') return;
+          if (appContext.turnContext.responding) {
+            ports.notify({level: 'warning', text: '正在生成回答，稍后再切换目录'});
+            return;
+          }
+          dirPicker.open();
+          return;
+        }
+
         if (!blocked) statusLinePopover.open(target.control);
       }
     });
@@ -282,8 +303,8 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
       }
     },
     interaction: {
-      // 固定顺序：状态栏列表浮层、context 用量卡、会话切换浮层；三者互斥，顺序只用于稳定优先级链。
-      inputConsumers: [statusLinePopover, contextPopover, sessionPicker],
+      // 固定顺序：状态栏列表浮层、context 用量卡、会话切换浮层、目录浮层；四者互斥，顺序只用于稳定优先级链。
+      inputConsumers: [statusLinePopover, contextPopover, sessionPicker, dirPicker],
       registerPointerHandlers,
       /** 先取消路由中捕获的拖选（包括零长度），否则清除已完成的非空选区；返回是否消费 Esc。 */
       clearSelection(): boolean {
