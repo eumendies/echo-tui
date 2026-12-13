@@ -3347,6 +3347,21 @@ test('grep bounds unterminated parser data and long stderr output', {skip: SIGNA
   assert.equal(Buffer.from(stderrResult.text, 'utf8').toString('utf8'), stderrResult.text);
 });
 
+test('apply_patch executes the example in its patch parameter description', async () => {
+  const cwd = createTempWorkspace();
+  fs.mkdirSync(path.join(cwd, 'src'));
+  fs.writeFileSync(path.join(cwd, 'src/example.ts'), 'function greet() {\n  return "hello";\n}\n');
+  const handler = createApplyPatchToolHandler({cwd});
+  const executor = createToolExecutor(createToolRegistry([handler]));
+  const description = handler.definition.parameters.properties.patch.description;
+  const patch = description.split('Example:\n')[1];
+
+  const result = await executor.execute(createPatchCall(patch));
+
+  assert.equal(result.ok, true, result.text);
+  assert.equal(readWorkspaceFile(cwd, 'src/example.ts'), 'function greet() {\n  return "world";\n}\n');
+});
+
 test('apply_patch updates existing files with multiple hunks', async () => {
   const cwd = createTempWorkspace();
   fs.writeFileSync(path.join(cwd, 'src.txt'), 'alpha\nbeta\ngamma\ndelta\n', 'utf8');

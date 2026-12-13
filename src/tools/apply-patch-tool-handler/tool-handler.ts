@@ -16,6 +16,26 @@ import type {ApplyPatchLimits} from './parser';
 import type {ChangedFile, ApplyPatchExecutionResult} from './simulator';
 
 const APPLY_PATCH_TOOL_NAME = 'apply_patch';
+const PATCH_PARAMETER_DESCRIPTION = `Use *** Begin Patch ... *** End Patch format.
+Use *** Add File, *** Update File and *** Delete File.
+
+Rules:
+- Each Update File must contain at least one actual change (+ or -).
+- Start each update hunk with @@.
+- Prefix context lines with a space, removed lines with -, added lines with +.
+- Copy context and removed lines exactly, preserving all whitespace and indentation. Do not include line numbers.
+- Use minimal, unique context. Order hunks from top to bottom without overlapping context.
+- If matching fails, re-read the file before retrying.
+
+Example:
+*** Begin Patch
+*** Update File: src/example.ts
+@@
+ function greet() {
+-  return "hello";
++  return "world";
+ }
+*** End Patch`;
 const DEFAULT_MAX_PATCH_BYTES = 256_000;
 const DEFAULT_MAX_FILE_BYTES = 1_000_000;
 const DEFAULT_MAX_CHANGED_FILES = 20;
@@ -147,7 +167,7 @@ function createApplyPatchToolHandler(options: ApplyPatchToolHandlerOptions = {})
         properties: {
           patch: {
             type: 'string',
-            description: 'Patch text must start with *** Begin Patch and end with *** End Patch. Use *** Add File / *** Update File / *** Delete File directives. Include enough context lines for each update.'
+            description: PATCH_PARAMETER_DESCRIPTION
           }
         }
       }
