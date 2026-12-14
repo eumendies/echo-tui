@@ -334,7 +334,7 @@ test('createApp assembles one coherent UI from the effective render mode', () =>
     assert.deepEqual(fullscreenFacts, fullscreenResult);
     // 指针注册使用控制器自身身份，而不是另维护一组要求固定拼写的 owner。
     assert.equal(new Set(controllerIds).size, controllerIds.length);
-    assert.deepEqual(pointerOwners, ['tab-bar', 'command', 'viewport', 'transcript-selection', 'composer',
+    assert.deepEqual(pointerOwners, ['tab-bar', 'command', 'viewport', 'transcript-selection', 'transcript-fold', 'composer',
       controllerIds[1], controllerIds[2], controllerIds[3], controllerIds[4], controllerIds[0]]);
     // stdin/stdout 任一不是 TTY 时整套退回 inline：只换 renderer 会留下 fullscreen 的命令、
     // 页面预算与专属指针处理，同时又没有 alternate screen，属于半装配状态。

@@ -35,6 +35,7 @@ type FullscreenRenderCoordinatorOptions = Omit<SessionProjection, 'renderer'> & 
 
 /** fullscreen 的绘制入口：共享的推进入口，另加只有它有会话视口才需要的两个滚动方法。 */
 type FullscreenRenderCoordinator = RenderCoordinator & {
+  toggleTurn: (key: string) => void; // 切换运行过程并同步最新屏幕坐标。
   scrollTranscript: (direction: 'up' | 'down', step?: number) => boolean; // 滚动会话视口并发布新帧；返回是否真的滚动。
   scrollTranscriptToBottom: () => void; // 回到跟随态并发布新帧。
 };
@@ -152,6 +153,7 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
         ? {...appContext.renderContext.createBannerContext(), variant: 'btw', parentActivity: options.btwConversation.getParentActivity()}
         : appContext.renderContext.createBannerContext(),
       records: owner === 'view' ? state.subagentView!.records : owner === 'btw' ? options.btwConversation.getRecords() : appContext.transcriptContext.getResidentRecords(),
+      mainTurnStartIndex: owner === 'main' ? appContext.turnContext.activeAssistantTurn?.userRecordIndex : undefined,
       skipParallelSubagentFilter: owner === 'view',
       ...state,
       ...fullscreenExtras()
@@ -175,15 +177,16 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
   }
 
   /**
-   * fullscreen 专属渲染态：鼠标开关与标签快照。
+   * fullscreen 专属渲染态：运行过程、鼠标开关与标签快照。
    *
-   * 两者都只有整帧后端读取：标签快照（含悬停预览）由外壳每帧现取，鼠标开关决定可选交互是否产出区域；
+   * 只有整帧后端读取：标签快照（含悬停预览）由外壳每帧现取，鼠标开关决定可选交互是否产出区域；
    * 因此它们既不属于共享投影，也不需要出现在 inline 的渲染状态里。
    */
   function fullscreenExtras(): Omit<FullscreenRenderState, keyof RenderState> {
     const tabFrame = options.tabFrame();
 
     return {
+      mainTurnActive: appContext.turnContext.canInterruptAssistantTurn(),
       mouseInteractionEnabled: appContext.isMouseInteractionEnabled(),
       tabBar: tabFrame.tabBar,
       ...(tabFrame.tabOverlay ? {tabOverlay: tabFrame.tabOverlay} : {}),
@@ -201,6 +204,10 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
     renderRecords,
     renderResizeRecovery,
     renderTimedActivity,
+    /** 每次切换都要发布新帧，否则下一次点击会继续命中旧位置。 */
+    toggleTurn(key) {
+      if (!options.isStopped()) finishFrame(renderer.toggleTurn(key));
+    },
     scrollTranscript,
     scrollTranscriptToBottom
   };
