@@ -108,11 +108,6 @@ export function setBufferLimit(buffer: LineBuffer, limit: number): void {
   trimBuffer(buffer);
 }
 
-/** 返回缓冲行数；视口与滚轮边界都用同一口径。 */
-export function getBufferLineCount(buffer: LineBuffer): number {
-  return buffer.lines.length;
-}
-
 /**
  * 取窗口切片：`offset` 为距底部行数，0 表示跟随尾部。
  * 内容不足一屏时从首行开始，由调用方在窗口尾部补空行。

@@ -2786,6 +2786,19 @@ test('AppContext failAssistantTurn clears pending state and redacts local error 
   ]);
 });
 
+test('模型轮次固定原问题的全局下标，即时引导不改变起点', () => {
+  const context = createContext();
+  context.beginUserTurn('原问题');
+  const turn = context.beginAssistantTurn(undefined, undefined, 'steer');
+  context.transcriptContext.appendRecord({role: 'user', text: '即时引导'});
+  assert.equal(turn.userRecordIndex, 0);
+  assert.equal(context.turnContext.activeAssistantTurn.userRecordIndex, 0);
+  context.interruptActiveAssistantTurn();
+  const next = context.transcriptContext.getRecordCount();
+  context.beginUserTurn('下一轮');
+  assert.equal(context.beginAssistantTurn().userRecordIndex, next);
+});
+
 test('AppContext owns assistant turn identity, abort signal, and pending draft interruption', () => {
   const context = createContext();
 

@@ -203,6 +203,17 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
       }
     });
     registry.register({
+      id: 'transcript-fold',
+      /** 只消费当前活动主会话的文字入口。悬停由 highlight 触发重绘。 */
+      handlePointer(target, phase) {
+        if (phase !== 'activate' || target.kind !== 'transcript' || target.action !== 'toggle_collapse' || !target.key) return;
+        const popover = getActivePopover();
+        if (!appContext.isMouseInteractionEnabled() || deps.shouldPaint?.() === false || deps.tabFrame().tabOverlay ||
+            coordinator.currentOwner() !== 'main' || (popover && popover.owner !== noticePopover.id)) return;
+        coordinator.toggleTurn(target.key);
+      }
+    });
+    registry.register({
       id: 'composer',
       handlePointer(target, phase) {
         // 只在激活时生效；hover 由 highlight 语义交给一次重绘。

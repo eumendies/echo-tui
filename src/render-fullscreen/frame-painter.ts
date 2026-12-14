@@ -20,6 +20,7 @@ import type { PointerFrame, PointerRegion } from '../types/pointer';
 type FullscreenFramePaintInput = {
   layout: FullscreenFrameLayout; // 本帧布局：标签栏、会话窗口行数与 footer 都已定稿。
   state: FullscreenRenderState; // 呈现状态；只读宽度用于会话窗口的鼠标区域。
+  foldHitRegions: PointerRegion[]; // 本帧折叠控件的热区，位于正文选区之上、浮层之下。
   windowLines: string[]; // 已合成选区高亮的会话窗口内容。
   full: boolean; // 破坏性重建时强制重写每一行，避免残留旧帧内容。
 };
@@ -40,7 +41,7 @@ function createFullscreenFramePainter(output: NodeJS.WriteStream): FullscreenFra
   let renderVersion = 0;
 
   /** 记录本帧几何并产出快照：footer 坐标保持相对，另附屏幕绝对原点供鼠标换算。 */
-  function rememberFrame(layout: FullscreenFrameLayout, state: FullscreenRenderState): PointerFrame {
+  function rememberFrame(layout: FullscreenFrameLayout, state: FullscreenRenderState, foldHitRegions: PointerRegion[]): PointerFrame {
     const footerHeight = layout.footer.lines.length;
     const footerTopStable = footerHeight === lastFooterHeight;
     // 接管焦点的浮层独占会话窗口；瞬态通知只覆盖卡片内点击，窗口其余交互照常发布。
@@ -55,11 +56,12 @@ function createFullscreenFramePainter(output: NodeJS.WriteStream): FullscreenFra
       footerCursorColumn: layout.footer.cursorColumn,
       footerTopStable,
       footerTopRow: layout.rows - footerHeight + 1,
-      // 区域顺序：标签栏 → footer → 窗口选区 → 浮层 → 窗口滚轮；独占浮层不暴露窗口区域。
+      // 区域顺序：标签栏 → footer → 窗口选区 → 过程控件 → 浮层 → 窗口滚轮；独占浮层不暴露窗口区域。
       regions: [
         ...layout.tabBarRegions,
         ...(layout.footer.regions || []),
         ...(exclusiveOverlay ? [] : createTranscriptSelectionRegions(layout, state)),
+        ...(exclusiveOverlay ? [] : foldHitRegions),
         ...layout.overlayRegions,
         ...(exclusiveOverlay ? [] : createViewportWheelRegions(layout, state))
       ]
@@ -67,7 +69,7 @@ function createFullscreenFramePainter(output: NodeJS.WriteStream): FullscreenFra
   }
 
   return {
-    paint({ layout, state, windowLines, full }) {
+    paint({ layout, state, windowLines, foldHitRegions, full }) {
       if (paintState.lines.length !== layout.rows) {
         // 终端行数变化后必须丢弃旧帧形状，否则 diff 会错位。
         paintState = createFrameDiffState(layout.rows);
@@ -88,7 +90,7 @@ function createFullscreenFramePainter(output: NodeJS.WriteStream): FullscreenFra
         output.write(sequence);
       }
 
-      return rememberFrame(layout, state);
+      return rememberFrame(layout, state, foldHitRegions);
     },
     clear() {
       resetFrameDiffState(paintState);

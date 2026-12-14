@@ -104,6 +104,7 @@ function createFullscreenHarness(options = {}) {
         listSessionSummaries: () => state.candidates
       },
       turnContext: {
+        canInterruptAssistantTurn: () => state.responding,
         get responding() { return state.responding; }
       }
     },
@@ -155,6 +156,7 @@ function createFullscreenHarness(options = {}) {
         calls.scrolls.push({direction, step});
         return true;
       },
+      toggleTurn(key) { calls.toggled = key; },
       scrollTranscriptToBottom() { calls.toBottom += 1; }
     };
   };
@@ -304,7 +306,7 @@ test('fullscreen 装配提供专属交互、命令覆盖与页面预算', () => 
   state.popoverHandlers = [{id: 'session-picker'}];
   const {handlers, registry} = createRegistry();
   ui.interaction.registerPointerHandlers(registry);
-  assert.deepEqual([...handlers.keys()], ['viewport', 'transcript-selection', 'composer', 'session-picker', 'notice-popover']);
+  assert.deepEqual([...handlers.keys()], ['viewport', 'transcript-selection', 'transcript-fold', 'composer', 'session-picker', 'notice-popover']);
 
   // 会话窗口滚轮与「回到底部」都走协调器的帧发布路径，而不是自己写终端。
   handlers.get('viewport').handleWheel({pane: 'transcript'}, 'down');
@@ -1051,4 +1053,23 @@ test('目录段打开目录浮层，提交走工作目录端口并按运行态�
   // 回到主会话后入口恢复可用。
   composer.handlePointer({kind: 'composer', control: 'dir'}, 'activate');
   assert.equal(routing.resolve().id, 'dir-picker');
+});
+
+test('运行过程点击只委托给活动主会话，忽略被阻止的旧帧', () => {
+  const {ui, calls, state} = createFullscreenHarness();
+  const {registry, handlers} = createRegistry();
+  ui.interaction.registerPointerHandlers(registry);
+  const click = handlers.get('transcript-fold');
+  const target = {kind: 'transcript', action: 'toggle_collapse', key: '7:9'};
+  click.handlePointer(target, 'hover');
+  assert.equal(calls.toggled, undefined);
+  click.handlePointer(target, 'activate');
+  assert.equal(calls.toggled, target.key);
+  for (const [name, value] of [['shouldPaint', false], ['mouseEnabled', false], ['owner', 'btw'], ['tabOverlay', {}]]) {
+    const original = state[name];
+    state[name] = value;
+    click.handlePointer({...target, key: 'stale'}, 'activate');
+    assert.equal(calls.toggled, target.key);
+    state[name] = original;
+  }
 });

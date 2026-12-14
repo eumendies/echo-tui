@@ -33,7 +33,7 @@ function createCoordinatorHarness() {
       getResidentRecords() { return this.records; },
       getRecordCount() { return this.baseRecordIndex + this.records.length; }
     },
-    turnContext: {hasTimedActivity: () => true},
+    turnContext: {canInterruptAssistantTurn: () => false, hasTimedActivity: () => true},
     subagentRunContext: {hasTimedActivity: () => false}
   };
   const renderer = {
