@@ -133,6 +133,11 @@ class TranscriptSelectionController implements TranscriptSelectionPort {
     }
   }
 
+  /** 正在拖选时，不接受会改变可见行的过程切换。 */
+  isDragging(): boolean {
+    return this.dragPointer !== null;
+  }
+
   /** 缓冲头部裁剪后平移选区行号；整段被裁掉才丢弃。 */
   shift(delta: number): void {
     this.selection = shiftSelection(this.selection, delta);

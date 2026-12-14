@@ -84,7 +84,7 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<Assist
     toolApproval.cancelAllPending();
   };
   turn.abortSignal.addEventListener('abort', cancelPromptsOnAbort, {once: true});
-  const turnUserRecordIndex = appContext.transcriptContext.getRecordCount() - 1;
+  const turnUserRecordIndex = turn.userRecordIndex;
   const isCurrentTurn = () => appContext.turnContext.isCurrentAssistantTurn(turn);
   startSessionTitleGeneration(input, appContext, userRecord, turnUserRecordIndex, userConfigSnapshot);
   /** 只有创建人工审批 surface 时才发布交互式审批事实。 */

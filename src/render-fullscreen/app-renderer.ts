@@ -35,13 +35,13 @@ import {
   appendContent,
   appendLines,
   createLineBuffer,
-  getBufferLineCount,
   getBufferWindowWithIndex,
   replaceBuffer,
   resolveLineBufferLimit,
   setBufferLimit,
   takeConversationTailWithIndex
 } from './transcript/line-buffer';
+import { TurnFoldingController } from './transcript/turn-folding';
 import { TranscriptSelectionController } from './transcript/selection-controller';
 import {
   applyAppendDelta,
@@ -53,7 +53,7 @@ import {
   VIEWPORT_SCROLL_STEP
 } from './transcript/viewport';
 
-import type { BufferAppendResult, LineBuffer } from './transcript/line-buffer';
+import type { BufferAppendResult } from './transcript/line-buffer';
 import type { FullscreenProjectionState } from './transcript/projection';
 import type { TranscriptViewport } from './transcript/viewport';
 import type { ThemeColor } from '../render/colors';
@@ -66,6 +66,7 @@ import type {
   PendingState,
   TranscriptSelectionPort
 } from '../types/render';
+import type { FullscreenOverlay } from './frame-layout';
 import type { PointerFrame } from '../types/pointer';
 import type { TranscriptRecord } from '../types/transcript';
 import type { ActiveFullscreenPopover } from '../types/fullscreen-popover';
@@ -79,6 +80,7 @@ type FullscreenAppRendererOptions = {
 
 /** 一次窗口合成需要的整帧几何；由布局与浮层状态算出，只在本帧有效。 */
 type WindowComposition = {
+  overlay?: FullscreenOverlay; // 与合成帧相同的遮挡范围，用于裁剪可点击文字。
   windowRows: number; // 本帧会话窗口高度，取自整帧布局。
   topRow: number; // 窗口首行的屏幕 1-based 行号；标签栏占首行时为 2。
   selectionBackground: string | null; // 选区底色 SGR；null 表示本帧不画选区（接管焦点的浮层打开）。
@@ -98,6 +100,7 @@ type FullscreenAppRenderer = {
   render: (options: FullscreenRenderState, finalizeRecord?: Extract<TranscriptRecord, {role: 'assistant' | 'reasoning_summary'}>) => PointerFrame | null; // 提交本轮新增稳定投影并重绘整帧。
   renderRecords: (options: FullscreenRenderRecordsOptions) => PointerFrame | null; // 成组新增记录时一次性追加已提交块。
   renderDestructive: (options: FullscreenRenderDestructiveOptions) => PointerFrame | null; // 破坏性重绘：视图重建整个缓冲，本帧强制重写每一行。
+  toggleTurn: (key: string) => PointerFrame | null; // 仅接受本帧窗口内的运行过程入口。
   scrollViewport: (direction: 'up' | 'down', step?: number) => PointerFrame | null; // 移动会话视口并返回重绘后的新帧；已到边界时返回 null。`step` 只给拖拽边界自动滚动用（单行），滚轮走默认步长。
   scrollViewportToBottom: () => PointerFrame | null; // 回到跟随态并返回重绘后的新帧；已跟随时返回 null。
   selection: TranscriptSelectionPort; // 会话窗口鼠标拖选与复制出口。
@@ -114,7 +117,8 @@ class FullscreenRenderer implements FullscreenAppRenderer {
   private readonly getActivePopover?: () => ActiveFullscreenPopover | null;
   private readonly onPopoverPainted?: (popover: ActiveFullscreenPopover | null, frame: PointerFrame) => void;
   private readonly shouldPaint: () => boolean;
-  private readonly buffer: LineBuffer;
+  private readonly buffer = createLineBuffer();
+  private readonly folding = new TurnFoldingController(this.buffer);
   private readonly viewport: TranscriptViewport;
   private readonly projection: FullscreenProjectionState;
   private readonly streamingLive = new StreamingLiveRenderer();
@@ -128,9 +132,21 @@ class FullscreenRenderer implements FullscreenAppRenderer {
     this.getActivePopover = options.getActivePopover;
     this.onPopoverPainted = options.onPopoverPainted;
     this.shouldPaint = options.shouldPaint ?? (() => true);
-    this.buffer = createLineBuffer(resolveLineBufferLimit(0));
     this.viewport = createTranscriptViewport();
     this.projection = createFullscreenProjectionState();
+  }
+
+  /** 在点击行展开或收起，末尾入口以标题为新锚点；视口不越过可达的首尾。 */
+  toggleTurn(key: string): PointerFrame | null {
+    const state = this.lastPreparedState;
+    if (!state || !this.shouldPaint() || this.selectionController.isDragging()) return null;
+    const anchor = this.folding.toggle(key, state);
+    if (!anchor) return null;
+    this.selectionController.clearSelection();
+    const lineCount = this.folding.visibleLines.length;
+    this.viewport.offset = lineCount - this.lastWindowRows - anchor.titleRow + anchor.row;
+    clampViewport(this.viewport, lineCount, this.lastWindowRows);
+    return this.paint(state, false);
   }
 
   /** 会话窗口选区的对外端口；状态与几何都在选区控制器里，本类不转发。 */
@@ -146,10 +162,8 @@ class FullscreenRenderer implements FullscreenAppRenderer {
   /** 启动先绘制 banner：全屏下 banner 进入行缓冲头部，随后随提交内容一起上移。 */
   renderInitial({ bannerContext, ...options }: FullscreenRenderInitialOptions): PointerFrame | null {
     const prepared = this.prepareRenderState(options);
-    this.syncBufferLimit(prepared);
-    replaceBuffer(this.buffer, splitRenderedBlock(renderBanner(bannerContext, prepared.theme)));
-    resetViewport(this.viewport);
-    this.selectionController.clearSelection();
+    this.folding.reset();
+    this.rebuildBuffer(prepared, splitRenderedBlock(renderBanner(bannerContext, prepared.theme)));
     return this.paint(this.remember(prepared), true);
   }
 
@@ -166,24 +180,24 @@ class FullscreenRenderer implements FullscreenAppRenderer {
     // 与 inline 同序：先按投影身份取状态，再净化 pending，最后提交新增文本。
     getSubagentAppendState(this.projection, rawState);
     const state = this.withSanitizedPending(rawState);
-    this.syncBufferLimit(state);
     const appended = this.streamingLive.commitDeltas(state, finalizeRecord) + this.shellLive.commitDeltas(state);
-    this.appendCommitted(appended);
-    return this.paint(this.remember(this.prepareRenderState(state)), false);
+    const delta = this.appendCommitted(state, appended);
+    const prepared = this.prepareRenderState(state);
+    this.folding.trackStream(prepared, delta, this.lastPreparedState?.pending, finalizeRecord);
+    return this.paint(this.remember(prepared), false, delta);
   }
 
   /** 成组新增记录时一次性追加已提交块，语义与 inline 的 append 路径一致。 */
   renderRecords({ records, ...rawState }: FullscreenRenderRecordsOptions): PointerFrame | null {
     const options = this.withSanitizedPending(rawState);
     const subagentAppendState = getSubagentAppendState(this.projection, options);
-    this.syncBufferLimit(options);
 
     const shellCompletionContent = this.shellLive.takeCompletion(records, options);
 
     if (shellCompletionContent !== null) {
       this.shellLive.reset();
-      this.appendCommitted(shellCompletionContent);
-      return this.paint(this.remember(this.prepareRenderState(options)), false);
+      const delta = this.appendCommitted(options, shellCompletionContent);
+      return this.paint(this.remember(this.prepareRenderState(options)), false, delta);
     }
 
     if (records.some((record) => record.role === 'shell' || record.role === 'error')) {
@@ -192,16 +206,22 @@ class FullscreenRenderer implements FullscreenAppRenderer {
 
     trackParallelSubagentRecords(subagentAppendState, records);
     const visibleRecords = filterParallelSubagentRecords(records, subagentAppendState.parallelRunIds);
-    const blocks = renderTranscriptBlocks(visibleRecords, options.width, options.theme, options.renderPreferences, false, subagentAppendState);
-    this.appendCommittedLines(blocks.map(splitRenderedBlock).flat());
-    return this.paint(this.remember(this.prepareRenderState(options)), false);
+    // 按实际排版的块标记行号，整批只追加、裁剪一次，避免满缓冲时逐块重建折叠视图。
+    const batch: string[] = [];
+    renderTranscriptBlocks(visibleRecords, options.width, options.theme, options.renderPreferences, false, subagentAppendState,
+      undefined, (record, lines) => {
+        if (options.mainTranscript) this.folding.trackBlock(record, lines.length, batch.length);
+        for (const line of lines) batch.push(line);
+      });
+    const delta = this.appendCommitted(options, batch);
+    return this.paint(this.remember(this.prepareRenderState(options)), false, delta);
   }
 
   /**
    * 破坏性重绘：按当前宽度与记录集合重建行缓冲。
    * 不输出清理 scrollback 的序列，也不沿用旧视口偏移。
    */
-  renderDestructive({ bannerContext, records, ...rawState }: FullscreenRenderDestructiveOptions): PointerFrame | null {
+  renderDestructive({ bannerContext, records, mainTurnStartIndex, ...rawState }: FullscreenRenderDestructiveOptions): PointerFrame | null {
     const options = this.withSanitizedPending(rawState);
     const subagentAppendState = getSubagentAppendState(this.projection, options);
     const activeSubagentRunId = options.pending?.kind === 'subagent' ? options.pending.runId : undefined;
@@ -226,16 +246,12 @@ class FullscreenRenderer implements FullscreenAppRenderer {
       )));
     }
 
+    const onBlock = this.folding.beginReplay(prepared, records, mainTurnStartIndex);
     let historyLines: string[];
 
     if (options.mainTranscript) {
-      const projection = renderBudgetedTranscriptLines(
-        projectedRecords,
-        prepared.width,
-        prepared.theme,
-        prepared.renderPreferences,
-        activeSubagentRunId
-      );
+      const projection = renderBudgetedTranscriptLines(projectedRecords, prepared.width, prepared.theme,
+        prepared.renderPreferences, activeSubagentRunId, onBlock);
       // 全局身份与终态来自全部驻留记录，只有实际投影的标题才让后续事件走 continuation。
       subagentAppendState.runIds = projection.renderedSubagentRunIds;
       if (projection.omittedVisibleHistory) {
@@ -258,12 +274,8 @@ class FullscreenRenderer implements FullscreenAppRenderer {
     }
 
     const bannerLines = splitRenderedBlock(renderBanner(bannerContext, prepared.theme));
-    // 上限必须先应用再重建：否则调大预算后的第一次重建会被旧上限裁掉。
-    this.syncBufferLimit(prepared);
-    replaceBuffer(this.buffer, [...bannerLines, ...historyHintLines, ...historyLines, ...streamingLines, ...shellLines]);
-    resetViewport(this.viewport);
-    // 行内容与列宽都可能变化，旧选区不再指向同一段文本。
-    this.selectionController.clearSelection();
+    this.rebuildBuffer(prepared, [...bannerLines, ...historyHintLines, ...historyLines, ...streamingLines, ...shellLines]);
+    this.folding.endReplay(prepared, historyLines.length, streamingLines.length + shellLines.length);
     return this.paint(this.remember(prepared), true);
   }
 
@@ -272,14 +284,14 @@ class FullscreenRenderer implements FullscreenAppRenderer {
    * 返回重绘后的新帧，供路由层同步命中区域；已在边界时不重绘并返回 null。
    */
   scrollViewport(direction: 'up' | 'down', step = VIEWPORT_SCROLL_STEP): PointerFrame | null {
-    if (!moveViewport(this.viewport, direction, getBufferLineCount(this.buffer), this.painter.windowRows(), step)) {
+    if (!moveViewport(this.viewport, direction, this.folding.visibleLines.length, this.painter.windowRows(), step)) {
       return null;
     }
 
     const state = this.lastPreparedState;
     // 拖拽到边界外时指针不会移动，但窗口变了：本帧重建窗口后必须把选区头贴到新边界，
     // 否则选区会永远落后滚动一行。
-    return state ? this.paint(state, false, true) : null;
+    return state ? this.paint(state, false, undefined, true) : null;
   }
 
   /** 回到跟随态并重绘；已在跟随时不产生写入，因此也不发布新帧。 */
@@ -293,9 +305,14 @@ class FullscreenRenderer implements FullscreenAppRenderer {
     return state ? this.paint(state, false) : null;
   }
 
-  /** 用唯一绘制器画一帧；成功后回报实际合成的会话浮层，后台帧与绘制失败不回报。 */
-  private paint(state: FullscreenRenderState, full: boolean, resyncSelection = false): PointerFrame | null {
-    // 调用方判定不该画的帧在这里止步：状态已推进，但没有任何写终端路径。
+  /** 每帧统一同步行变动和折叠，再按可见行平移选区、按实际追加量补偿回看位置。 */
+  private paint(state: FullscreenRenderState, full: boolean, delta?: BufferAppendResult, resyncSelection = false): PointerFrame | null {
+    const reading = this.selectionController.isDragging() || !isViewportFollowing(this.viewport);
+    const shift = this.folding.sync(state, reading, delta);
+    if (shift === null) this.selectionController.clearSelection();
+    else if (shift) this.selectionController.shift(shift);
+    if (delta) applyAppendDelta(this.viewport, delta.added, this.folding.visibleLines.length, this.lastWindowRows);
+    // 后台也推进状态，但不能写终端或覆盖活动标签的热区。
     if (!this.shouldPaint()) {
       return null;
     }
@@ -308,14 +325,15 @@ class FullscreenRenderer implements FullscreenAppRenderer {
     const selectionBackground = layout.overlay?.takesFocus
       ? null
       : backgroundSgrParam(resolveFooterTheme(state.theme).colors.selectionBackground);
-    const windowLines = this.buildWindow(state, {
+    const {windowLines, foldHitRegions} = this.buildWindow(state, {
+      overlay: layout.overlay,
       windowRows: layout.windowRows,
       topRow: layout.tabBarLines.length + 1,
       resyncSelection,
       selectionBackground
     });
 
-    const frame = this.painter.paint({layout, state, windowLines, full});
+    const frame = this.painter.paint({layout, state, windowLines, foldHitRegions, full});
     this.onPopoverPainted?.(layout.paintedPopover, frame);
     return frame;
   }
@@ -325,23 +343,25 @@ class FullscreenRenderer implements FullscreenAppRenderer {
    * 跟随态把未提交尾部接在已提交投影之后；回看态只从已提交行取窗口，
    * 因此流式内容既不会钉在 composer 上方，也不会在阅读历史时突然出现。
    */
-  private buildWindow(state: FullscreenRenderState, input: WindowComposition): string[] {
-    const lineCount = getBufferLineCount(this.buffer);
+  private buildWindow(state: FullscreenRenderState, input: WindowComposition) {
+    const {visibleLines} = this.folding;
     this.lastWindowRows = input.windowRows;
 
     if (input.windowRows === 0) {
       // 整屏页面没有会话窗口：偏移归零，否则 clampViewport 会按最小 1 行推出非零上界。
       resetViewport(this.viewport);
     } else {
-      clampViewport(this.viewport, lineCount, input.windowRows);
+      clampViewport(this.viewport, visibleLines.length, input.windowRows);
     }
 
+    const hideReasoning = state.mainTranscript && state.pending?.kind === 'reasoning_streaming' &&
+      !state.renderPreferences.showReasoningSummary;
     const window = isViewportFollowing(this.viewport)
-      ? takeConversationTailWithIndex(this.buffer.lines, renderPendingConversationLines(state, input.windowRows), input.windowRows)
-      : getBufferWindowWithIndex(this.buffer, input.windowRows, this.viewport.offset);
+      ? takeConversationTailWithIndex(visibleLines, hideReasoning ? [] : renderPendingConversationLines(state, input.windowRows), input.windowRows)
+      : getBufferWindowWithIndex({...this.buffer, lines: visibleLines}, input.windowRows, this.viewport.offset);
     // 拖拽事件发生在两帧之间：先同步本帧几何，选区换算才会跟着窗口走。
     this.selectionController.syncGeometry({
-      bufferLines: this.buffer.lines,
+      bufferLines: visibleLines,
       window,
       columns: safeRenderWidth(state.width),
       rows: input.windowRows,
@@ -351,14 +371,17 @@ class FullscreenRenderer implements FullscreenAppRenderer {
       this.selectionController.resyncDragged();
     }
 
-    return input.selectionBackground === null
+    const foldHitRegions = this.folding.renderFoldControls(window, input.topRow, state, input.overlay);
+    const windowLines = input.selectionBackground === null
       ? window.lines
       : this.selectionController.highlight(window.lines, input.selectionBackground);
+    return {windowLines, foldHitRegions};
   }
 
   /** 按 owner 注入已提交内容边界，避免 footer pending 重复展示已进入缓冲的文本。 */
   private prepareRenderState(options: FullscreenRenderState): FullscreenRenderState {
-    return this.shellLive.injectHistory(this.streamingLive.injectHistory(options));
+    const {pending} = this.shellLive.injectHistory(this.streamingLive.injectHistory(options));
+    return pending === options.pending ? options : {...options, pending};
   }
 
   /** pending 的可见文本要先净化：流式片段可能停在半个 Markdown 结构上。 */
@@ -372,30 +395,22 @@ class FullscreenRenderer implements FullscreenAppRenderer {
     return state;
   }
 
-  /** 追加已提交内容；回看态下补偿净行数变化，使窗口停在用户正在读的位置。 */
-  private appendCommitted(appended: string): void {
-    if (appended === '') {
-      return;
-    }
-
-    this.trackViewportDelta(appendContent(this.buffer, appended));
-  }
-
-  /** 追加已拆分的提交行，语义与字符串追加完全一致。 */
-  private appendCommittedLines(lines: string[]): void {
-    this.trackViewportDelta(appendLines(this.buffer, lines));
-  }
-
-  /** 回看态下按实际追加行数补偿，使窗口停在用户正在读的内容上。 */
-  private trackViewportDelta({ added, trimmed }: BufferAppendResult): void {
-    // 头部裁剪让缓冲行整体前移，选区必须同步，否则会指到别的文本上。
-    this.selectionController.shift(-trimmed);
-    applyAppendDelta(this.viewport, added, getBufferLineCount(this.buffer), this.lastWindowRows);
-  }
-
-  /** 按当前偏好应用缓冲上限；必须在任何缓冲写入之前调用。 */
-  private syncBufferLimit(state: FullscreenRenderState): void {
+  /** 重建使用新上限；旧缓冲的裁剪量不能平移已经按新宽度标记的过程范围。 */
+  private rebuildBuffer(state: FullscreenRenderState, lines: string[]): void {
     setBufferLimit(this.buffer, resolveLineBufferLimit(state.renderPreferences.historyRenderLineLimit));
+    replaceBuffer(this.buffer, lines);
+    resetViewport(this.viewport);
+    this.selectionController.clearSelection();
+  }
+
+  /** 统一返回本帧的追加量和头部裁剪总量，包括调低缓冲上限时丢弃的旧行。 */
+  private appendCommitted(state: FullscreenRenderState, content: string | string[]): BufferAppendResult {
+    const before = this.buffer.lines.length;
+    setBufferLimit(this.buffer, resolveLineBufferLimit(state.renderPreferences.historyRenderLineLimit));
+    const clipped = before - this.buffer.lines.length;
+    const delta = typeof content === 'string' ? appendContent(this.buffer, content) : appendLines(this.buffer, content);
+    delta.trimmed += clipped;
+    return delta;
   }
 }
 

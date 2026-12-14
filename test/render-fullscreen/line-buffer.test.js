@@ -5,7 +5,6 @@ const {
   appendContent,
   appendLines,
   createLineBuffer,
-  getBufferLineCount,
   getBufferWindowWithIndex,
   replaceBuffer,
   resolveLineBufferLimit,
@@ -18,7 +17,6 @@ test('line buffer appends projected content by physical line and drops the trail
   appendContent(buffer, 'a\nb\n');
   appendContent(buffer, 'c\n');
 
-  assert.equal(getBufferLineCount(buffer), 3);
   assert.deepEqual(buffer.lines, ['a', 'b', 'c']);
 });
 
@@ -28,7 +26,7 @@ test('line buffer keeps intentional blank lines inside content', () => {
 
   assert.deepEqual(buffer.lines, ['head', '', 'body']);
   appendContent(buffer, '');
-  assert.equal(getBufferLineCount(buffer), 3);
+  assert.deepEqual(buffer.lines, ['head', '', 'body']);
 });
 
 test('line buffer trims the earliest lines and reports appended and trimmed counts', () => {

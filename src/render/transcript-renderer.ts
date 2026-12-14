@@ -32,10 +32,18 @@ type TranscriptSubagentRunBlock = {
 
 type TranscriptSubagentInterruptedBlock = {
   kind: 'subagent_interrupted'; // 已有过程栏但没有稳定终态的单委派，续写 Esc 合成的取消状态。
-  parentToolCallId: string; // 标识取消状态所续接的过程栏，预算选择时不能把两者拆开。
+  call: ToolCallTranscriptRecord; // 取消状态替代的外层调用，预算选择时不能与过程栏拆开。
 };
 
 type TranscriptBlock = TranscriptRecordBlock | TranscriptToolPairBlock | TranscriptSubagentRunBlock | TranscriptSubagentInterruptedBlock;
+
+/** 只在排版期间提供块的起始记录；调用方无需再推断配对、可见性和分组。 */
+function blockSource(block: TranscriptBlock): TranscriptRecord {
+  if (block.kind === 'record') return block.record;
+  return block.kind === 'subagent_run' ? block.records[0] : block.call;
+}
+
+type BlockVisitor = (source: TranscriptRecord, lines: string[]) => void;
 
 export type BudgetedTranscriptProjection = {
   lines: string[]; // 按原始历史顺序输出的完整块后缀，包含块自身的空行。
@@ -214,13 +222,15 @@ export function renderTranscriptLines(
  * 在既有可见性与分组之上从尾部按当前宽度排版，按 render preferences 的预算保留完整边界单元；零表示不限。
  * 主窗口的并行过程及 footer pending 仍由调用方先过滤；这里只访问选中单元的正文，不排版被省略的旧前缀。
  * 返回的标题集合只描述本帧实际输出，不替代从全量驻留元数据恢复的 run 身份与终态。
+ * 需要行边界的视图按正序接收实际选中的块，不重新分组或排版。
  */
 export function renderBudgetedTranscriptLines(
   records: TranscriptRecord[] = [],
   width = 80,
   theme: RenderState['theme'] = DEFAULT_TUI_THEME,
   renderPreferences: RenderState['renderPreferences'] = DEFAULT_RENDER_PREFERENCES,
-  activeSubagentRunId?: string
+  activeSubagentRunId?: string,
+  onBlock?: BlockVisitor
 ): BudgetedTranscriptProjection {
   const {historyRenderLineLimit, showReasoningSummary} = renderPreferences;
   const visibleRecords = showReasoningSummary
@@ -228,27 +238,35 @@ export function renderBudgetedTranscriptLines(
     : records.filter((record) => record.role !== 'reasoning_summary');
   const blocks = groupTranscriptRecords(visibleRecords, true, undefined, activeSubagentRunId);
   const units = createTranscriptSelectionUnits(blocks);
-  const selectedLines: string[][] = [];
+  const selected: {block: TranscriptBlock; lines: string[]}[][] = [];
   const renderedSubagentRunIds = new Set<string>();
   let lineCount = 0;
   let firstSelectedUnit = units.length;
 
   for (let index = units.length - 1; index >= 0; index -= 1) {
     if (historyRenderLineLimit > 0 && lineCount >= historyRenderLineLimit) break;
-    const unitLines: string[] = [];
+    const unit = [];
     for (const block of units[index]) {
       const rendered = renderTranscriptBlock(block, width, theme);
       if (rendered.length === 0) continue;
-      unitLines.push(...splitRenderedBlock(rendered));
+      const lines = splitRenderedBlock(rendered);
+      unit.push({block, lines});
+      lineCount += lines.length;
       if (block.kind === 'subagent_run') renderedSubagentRunIds.add(block.records[0].runId);
     }
-    lineCount += unitLines.length;
-    selectedLines.push(unitLines);
+    selected.push(unit);
     firstSelectedUnit = index;
   }
 
+  const lines: string[] = [];
+  for (const unit of selected.reverse()) {
+    for (const part of unit) {
+      onBlock?.(blockSource(part.block), part.lines);
+      for (const line of part.lines) lines.push(line);
+    }
+  }
   return {
-    lines: selectedLines.reverse().flat(),
+    lines,
     omittedVisibleHistory: firstSelectedUnit > 0,
     renderedSubagentRunIds
   };
@@ -270,7 +288,7 @@ function createTranscriptSelectionUnits(blocks: TranscriptBlock[]): TranscriptBl
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index];
     const callId = block.kind === 'subagent_interrupted'
-      ? block.parentToolCallId
+      ? block.call.toolCallId
       : block.kind === 'tool_pair' && block.compactSubagentResult && block.result.toolName === 'run_subagent'
         ? block.call.toolCallId
         : undefined;
@@ -293,6 +311,7 @@ function createTranscriptSelectionUnits(blocks: TranscriptBlock[]): TranscriptBl
 
 /**
  * 把 transcript records 投影成完整 block 字符串，保留实时 append 所需的尾部换行。
+ * 需要按行追加的视图直接消费本次排版的非空块和来源，避免单独重画尾部。
  */
 export function renderTranscriptBlocks(
   records: TranscriptRecord[] = [],
@@ -301,7 +320,8 @@ export function renderTranscriptBlocks(
   renderPreferences: RenderState['renderPreferences'] = DEFAULT_RENDER_PREFERENCES,
   showUnexpectedSubagentInterruption = false,
   subagentAppendState?: SubagentAppendRenderState,
-  activeSubagentRunId?: string
+  activeSubagentRunId?: string,
+  onBlock?: BlockVisitor
 ): string[] {
   const visibleRecords = renderPreferences.showReasoningSummary
     ? records
@@ -310,7 +330,11 @@ export function renderTranscriptBlocks(
     ? prepareSubagentAppendRecords(visibleRecords, subagentAppendState)
     : visibleRecords;
   return groupTranscriptRecords(renderRecords, showUnexpectedSubagentInterruption, subagentAppendState?.terminalCallIds, activeSubagentRunId, subagentAppendState?.parallelParentToolCallIds, subagentAppendState?.localParentToolCallIds)
-    .map((block) => renderTranscriptBlock(block, width, theme, subagentAppendState?.runIds))
+    .map((block) => {
+      const rendered = renderTranscriptBlock(block, width, theme, subagentAppendState?.runIds);
+      if (rendered) onBlock?.(blockSource(block), splitRenderedBlock(rendered));
+      return rendered;
+    })
     .filter((block) => block.length > 0);
 }
 
@@ -443,7 +467,7 @@ function groupTranscriptRecords(records: TranscriptRecord[], showUnexpectedSubag
       if (interruptedLocalCallIds.has(record.toolCallId)) {
         // 收到真实取消终态的路径已有 rail 状态；否则只补一条同栏状态，避免伪造运行耗时。
         if (!subagentTerminalCallIds.has(record.toolCallId)) {
-          blocks.push({kind: 'subagent_interrupted', parentToolCallId: record.toolCallId});
+          blocks.push({kind: 'subagent_interrupted', call: record});
         }
         index += 1;
         continue;

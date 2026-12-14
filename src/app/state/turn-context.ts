@@ -15,6 +15,7 @@ import type {BashCommandOutputEvent, BashCommandRunResult} from '../../tools/bas
 type TranscriptTurnBridge = {
   appendRecord: <Record extends TranscriptRecord>(record: Record) => Record;
   appendRecords: (records: TranscriptRecord[]) => TranscriptRecord[];
+  getRecordCount: () => number; // 包含已经逐出的历史，轮次起点不随驻留窗口移动。
 };
 
 type SpinnerKind = 'thinking' | 'working';
@@ -27,10 +28,12 @@ type ShellOutputDraft = {
 type AssistantTurnHandle = {
   id: number;
   abortSignal: AbortSignal;
+  userRecordIndex: number; // 本轮原始提问的全局记录下标，不随即时引导改变。
 };
 
 type ActiveAssistantTurn = {
   id: number; // 隔离本轮回调与下一轮运行的身份。
+  userRecordIndex: number; // 与句柄共享同一起点，不持有可能被压缩逐出的记录。
   controller: AbortController; // Esc 使用的整轮取消，不用于引导抢占。
   statusLineModel?: StatusLineModelState; // 本轮已解析的模型展示快照。
   messagePolicy: ActiveTurnMessagePolicy; // 本轮固定的响应期间消息策略。
@@ -112,11 +115,12 @@ class TurnContext {
   }
 
   /**
-   * 创建当前 assistant turn 的身份与中断信号，供 app 层绑定本次 agent 调用。
+   * 在原始提问入账后固定本轮起点、身份与中断信号；后续即时引导不另起轮次。
    */
   beginAssistantTurn(statusLineModel?: StatusLineModelState, messagePolicy: ActiveTurnMessagePolicy = 'pending'): AssistantTurnHandle {
     const activeTurn = {
       id: this.nextAssistantTurnId,
+      userRecordIndex: this.transcriptContext.getRecordCount() - 1,
       controller: new AbortController(),
       messagePolicy,
       ...(statusLineModel ? {statusLineModel: {...statusLineModel}} : {})
@@ -127,7 +131,7 @@ class TurnContext {
     // 速率窗口只属于当前 turn：上一轮的样本不能抬高本轮的初始读数。
     this.outputRateTracker.reset();
 
-    return {id: activeTurn.id, abortSignal: activeTurn.controller.signal};
+    return {id: activeTurn.id, abortSignal: activeTurn.controller.signal, userRecordIndex: activeTurn.userRecordIndex};
   }
 
   /**

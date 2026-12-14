@@ -14,6 +14,7 @@ const { StatusLinePopoverController } = require('../../src/app/fullscreen/ui-con
 const { ContextPopoverController } = require('../../src/app/fullscreen/ui-controller/context-popover-controller');
 const { INPUT_EVENTS } = require('../../src/input/event-types');
 const { createSurfaceFixtures } = require('../fixtures/command-surfaces');
+const { createSubagentView } = require('../fixtures/subagent-view');
 
 const theme = createTuiTheme({});
 const STATUS_LINE = { projectName: 'echo_tui', model: { label: 'GPT-4o' }, mode: 'idle' };
@@ -36,6 +37,7 @@ function createState(overrides = {}) {
     statusLine: STATUS_LINE,
     theme,
     renderPreferences: DEFAULT_RENDER_PREFERENCES,
+    mainTurnActive: false,
     mouseInteractionEnabled: true,
     rows: 24,
     width: 80,
@@ -1030,4 +1032,511 @@ test('每个渲染器独立保留视口偏移', () => {
   // 回到跟随态同样是每个渲染器各自的决定。
   assert.ok(rendererA.scrollViewportToBottom());
   assert.equal(screenText(output.writes).includes('回到底部'), false);
+});
+
+/** 用真实投影和绘制器回放，行号和文字均从已发布的帧读取。 */
+function foldingExample(summary = '只在展开时显示的摘要', overrides = {}) {
+  const output = createOutput();
+  const renderer = createFullscreenAppRenderer(output);
+  const state = createState({rows: 30, mainTranscript: {baseRecordIndex: 0}, ...overrides});
+  const records = [{role: 'user', text: '检查项目'}, {role: 'reasoning_summary', text: summary},
+    {role: 'assistant', text: '检查完成：**通过**'}];
+  const snapshot = (options = {}) => renderer.renderDestructive({
+    ...state, bannerContext: {cwd: '/tmp/echo', nodeVersion: 'v20', appVersion: '1', terminalSize: {columns: 80, rows: 30}},
+    records, ...options
+  });
+  const text = () => screenText(output.writes);
+  return {renderer, state, records, snapshot, output, text};
+}
+
+function foldRegions(frame) {
+  return frame.regions.filter(region => region.owner === 'transcript-fold');
+}
+
+/** 只摘掉入口及紧随的约定留白。正文里所有空行、色彩和相对位置必须与无控件时相同。 */
+function assertExpandedRows(output, frame, plain) {
+  const rows = frameRows(output.writes);
+  const controls = new Set();
+  for (const region of foldRegions(frame)) {
+    assert.equal(stripAnsi(rows.get(region.rowStart + 1)).trim(), '');
+    controls.add(region.rowStart);
+    controls.add(region.rowStart + 1);
+  }
+  const {rowStart, rowEnd} = frame.regions.find(region => region.owner === 'transcript-selection');
+  const actual = [];
+  for (let row = rowStart; row <= rowEnd; row++) if (!controls.has(row)) actual.push(rows.get(row));
+  const expected = frameRows(plain.writes);
+  assert.deepEqual(actual, actual.map((_, index) => expected.get(rowStart + index)));
+}
+
+test('中间回答之后才到的推理不吞前后正文，流式、增量和重排一致', () => {
+  const {renderer, state, records, snapshot, text} = foldingExample();
+  const [user, reasoning, answer] = records;
+  const first = {role: 'assistant', text: '第一段回答'};
+  const active = {...state, mainTurnActive: true};
+  const check = () => {
+    assert.match(text(), /第一段回答[^]*▸ 运行过程[^]*检查完成/);
+    assert.doesNotMatch(text(), /只在展开时显示/);
+  };
+  snapshot({records: [user], mainTurnActive: true});
+  renderer.render(active, first);
+  renderer.render({...active, pending: {kind: 'reasoning_streaming', text: reasoning.text}});
+  assert.match(text(), /第一段回答/);
+  renderer.render(active, reasoning);
+  renderer.render(state, answer);
+  check();
+  const history = [user, first, reasoning, answer];
+  snapshot({records: []});
+  renderer.renderRecords({...state, records: history});
+  check();
+  snapshot({records: history});
+  check();
+});
+
+test('拖选中的说明不会被新工具预览替换，释放后仍要等本轮结束才折叠', () => {
+  for (const withSummary of [false, true]) {
+    const {renderer, state, records, output, snapshot, text} = foldingExample();
+    const active = {...state, mainTurnActive: true};
+    snapshot({records: records.slice(0, withSummary ? 2 : 1), mainTurnActive: true});
+    renderer.render(active, {role: 'assistant', text: '准备读取文件。'});
+    const [row, line] = [...frameRows(output.writes)].find(([, line]) => line.includes('准备读取文件'));
+    renderer.selection.beginSelection(row, 1);
+    renderer.selection.updateSelection(row, 50);
+    renderer.render({...active, pending: {kind: 'tool_call', toolName: 'example', argumentsText: '{}'}});
+    assert.match(text(), /准备读取文件/);
+    renderer.renderRecords({...active, records: [
+      {role: 'tool_call', text: '', toolCallId: 'a', toolName: 'example', argumentsText: '{}'},
+      {role: 'tool_result', toolCallId: 'a', toolName: 'example', text: '工具结果', ok: true, details: {kind: 'generic'}}
+    ]});
+    assert.equal(renderer.selection.endSelection(row, 50), stripAnsi(line).trimEnd());
+    assert.deepEqual(foldRegions(renderer.render(active)), []);
+    assert.match(text(), /工具结果/);
+    renderer.render(state, records[2]);
+    assert.match(text(), /▸ 运行过程 · 1 次工具调用/);
+    assert.doesNotMatch(text(), /准备读取文件|工具结果/);
+    assert.equal(renderer.selection.hasSelection(), false);
+  }
+});
+
+test('历史省略第一组工具后，标题只统计仍能展开的第二组；过程全裁掉时不留入口', () => {
+  const {renderer, records, state, snapshot, text} = foldingExample();
+  const pair = toolCallId => [
+    {role: 'tool_call', text: '', argumentsText: '{}', toolCallId, toolName: 'example'},
+    {role: 'tool_result', toolCallId, toolName: 'example', text: `结果${toolCallId}`, ok: true, details: {kind: 'generic'}}
+  ];
+  for (const limit of [3, 4, 1]) {
+    const frame = snapshot({records: [records[0], ...pair('A'), ...pair('B'), records[2]],
+      renderPreferences: {...state.renderPreferences, historyRenderLineLimit: limit}});
+    assert.match(text(), /较早的部分历史未展开/);
+    assert.doesNotMatch(text(), /检查项目/);
+    if (limit === 1) {
+      assert.deepEqual(foldRegions(frame), []);
+      continue;
+    }
+    assert.match(text(), /▸ 运行过程 · 1 次工具调用/);
+    renderer.toggleTurn(foldRegions(frame)[0].target.key);
+    assert.match(text(), /结果B/);
+    assert.doesNotMatch(text(), /结果A/);
+  }
+});
+
+test('跨用户边界的子运行与外层工具使用同一历史预算，展开不重复报告、不隐藏提问', () => {
+  const run = {role: 'subagent', runId: 'r', parentToolCallId: 'outer', agentName: 'explorer'};
+  const tool = {toolCallId: 'outer', toolName: 'run_subagent'};
+  for (const limit of [0, 3]) {
+    const options = {rows: 55, renderPreferences: {...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit: limit}};
+    const {renderer, snapshot, records, output, text} = foldingExample(undefined, options);
+    const history = [records[0],
+      {...run, text: '检查', event: {kind: 'start', task: '检查'}},
+      {...run, text: '唯一报告', event: {kind: 'assistant'}},
+      {...run, text: '', event: {kind: 'completed', durationMs: 10}},
+      {role: 'user', text: '继续检查'},
+      {...tool, role: 'tool_call', argumentsText: '{"agent":"explorer","task":"检查"}', text: ''},
+      {...tool, role: 'tool_result', ok: true, details: {kind: 'generic'}, text: '唯一报告'}, records[2]];
+    let frame = snapshot({records: history});
+    assert.match(text(), /继续检查/);
+    assert.equal(foldRegions(frame).length, 2);
+    frame = renderer.toggleTurn(foldRegions(frame)[0].target.key);
+    frame = renderer.toggleTurn(foldRegions(frame).at(-1).target.key);
+    assert.equal(text().match(/唯一报告/g)?.length, 1);
+    const plain = foldingExample(undefined, {...options, mouseInteractionEnabled: false});
+    plain.snapshot({records: history});
+    assertExpandedRows(output, frame, plain.output);
+  }
+});
+
+test('运行中原样展示并行调用、结果及流式正文；整轮结束后只统计已提交调用', () => {
+  const {renderer, state, records, snapshot, text} = foldingExample();
+  const active = {...state, mainTurnActive: true};
+  const call = callId => ({callId, toolName: 'example', argumentsText: `{"key":"参数${callId}"}`});
+  const pair = toolCallId => [
+    {role: 'tool_call', ...call(toolCallId), toolCallId, text: ''},
+    {role: 'tool_result', toolCallId, toolName: 'example', ok: true, details: {kind: 'generic'}, text: `结果${toolCallId}`}
+  ];
+  snapshot({records: []});
+  renderer.renderRecords({...active, records: [records[0]]});
+  const one = {kind: 'tool_call', ...call('a')};
+  const both = {kind: 'tool_calls', calls: [call('a'), call('b')]};
+  for (const pending of [one, one, both, both]) {
+    const frame = renderer.render({...active, pending});
+    assert.deepEqual(foldRegions(frame), []);
+    assert.match(text(), /参数a/);
+    assert.doesNotMatch(text(), /运行过程/);
+  }
+  renderer.renderRecords({...active, records: pair('b'), pending: one});
+  assert.match(text(), /结果b/);
+  assert.match(text(), /参数a/);
+  renderer.renderRecords({...active, records: pair('a')});
+  assert.match(text(), /结果a/);
+  const pending = {kind: 'streaming', text: '回答前缀\n\n正在继续'};
+  assert.deepEqual(foldRegions(renderer.render({...active, pending})), []);
+  assert.match(text(), /回答前缀/);
+  assert.match(text(), /正在继续/);
+  assert.match(text(), /结果b/);
+  renderer.render(state, {role: 'assistant', text: pending.text});
+  assert.equal(text().match(/回答前缀/g).length, 1);
+  assert.match(text(), /▸ 运行过程 · 2 次工具调用/);
+  assert.doesNotMatch(text(), /结果[ab]/);
+});
+
+test('工具前的说明和多段摘要只生成一个入口，增量与历史重排一致', () => {
+  for (const first of [true, false]) {
+    const {renderer, state, snapshot, records, text} = foldingExample(undefined, {rows: 48});
+    const [user, summary, answer] = records;
+    const active = {...state, mainTurnActive: true};
+    const segments = [...(first ? [summary] : []), {role: 'assistant', text: '中间说明'}, {...summary, text: '继续分析'}];
+    const tool = {toolCallId: 'x', toolName: 'example'};
+    const pair = [{...tool, role: 'tool_call', text: '', argumentsText: '{}'},
+      {...tool, role: 'tool_result', text: '工具结果', ok: true, details: {kind: 'generic'}}];
+    const check = frame => {
+      const controls = foldRegions(frame);
+      assert.equal(controls.length, 1);
+      assert.match(text(), /▸ 运行过程 · 1 次工具调用[^]*检查完成/);
+      assert.doesNotMatch(text(), /只在展开时显示|中间说明|继续分析|工具结果/);
+      const expanded = renderer.toggleTurn(controls[0].target.key);
+      assert.match(text(), /中间说明[^]*继续分析[^]*工具结果[^]*检查完成/);
+      renderer.toggleTurn(foldRegions(expanded)[0].target.key);
+    };
+    snapshot({records: [user], mainTurnActive: true, mainTurnStartIndex: 0});
+    for (const segment of segments) renderer.render(active, segment);
+    assert.deepEqual(foldRegions(renderer.renderRecords({...active, records: pair})), []);
+    check(renderer.render(state, answer));
+    check(snapshot({records: [user, ...segments, ...pair, answer]}));
+  }
+});
+
+test('即时引导后离开主会话再返回，按未过滤的驻留记录定位原问题', () => {
+  for (const owner of ['btw', 'view']) {
+    const {renderer, snapshot, records, state, text} = foldingExample(undefined, {rows: 58});
+    const [user, summary] = records;
+    const hidden = {role: 'subagent', runId: 'p', parentToolCallId: 't', agentName: 'explorer', text: '并行任务',
+      event: {kind: 'start', task: '并行任务', parallelSize: 2}};
+    const current = [{...user, text: '原问题'}, {...summary, text: '引导前推理'}];
+    const steer = [{...user, text: '引导消息'}, {...summary, text: '引导后推理'}];
+    const history = [hidden, ...records];
+    const active = {mainTranscript: {baseRecordIndex: 10}, mainTurnActive: true, mainTurnStartIndex: 10 + history.length};
+    snapshot({...active, records: [...history, ...current]});
+    renderer.renderRecords({...state, ...active, records: steer});
+    const view = owner === 'view' ? createSubagentView() : undefined;
+    snapshot({streamingOwner: owner, mainTranscript: undefined, mainTurnActive: true, subagentView: view,
+      skipParallelSubagentFilter: !!view, records: view?.records ?? []});
+    const restored = snapshot({...active, records: [...history, ...current, ...steer]});
+    assert.equal(foldRegions(restored).length, 1);
+    assert.match(text(), /▸ 运行过程[^]*原问题[^]*引导前推理[^]*引导消息[^]*引导后推理/);
+    assert.doesNotMatch(text(), /只在展开时显示/);
+    const evicted = snapshot({...active, mainTranscript: {baseRecordIndex: active.mainTurnStartIndex + 1}, records: [current[1], ...steer]});
+    assert.deepEqual(foldRegions(evicted), []);
+    assert.match(text(), /引导前推理[^]*引导后推理/);
+    assert.equal(foldRegions(renderer.render(state)).length, 2);
+  }
+});
+
+test('运行中重排和即时引导不提前折叠，历史轮次仍能单独开合', () => {
+  const {renderer, state, records, snapshot, text} = foldingExample(undefined, {rows: 48});
+  const [user, reasoning, answer] = records;
+  const active = {...state, mainTurnActive: true};
+  const current = [{...user, text: '第二轮'}, {...reasoning, text: '新的推理'}];
+  const steer = [{...user, text: '引导消息'}, {...reasoning, text: '引导后的推理'}];
+  const [header] = foldRegions(snapshot({records: [...records, ...current], mainTurnActive: true, mainTurnStartIndex: records.length}));
+  assert.match(text(), /新的推理/);
+  renderer.toggleTurn(header.target.key);
+  renderer.render(active, {role: 'assistant', text: '中间说明'});
+  const during = renderer.renderRecords({...active, records: steer});
+  assert.equal(foldRegions(during).length, 2);
+  const pending = {kind: 'tool_call', toolName: 'example', argumentsText: '{"foo":"实时预览"}'};
+  const resized = snapshot({records: [...records, ...current, ...steer], mainTurnActive: true, mainTurnStartIndex: records.length, width: 65, pending});
+  assert.equal(foldRegions(resized).length, 2);
+  assert.match(text(), /只在展开时显示/);
+  assert.match(text(), /新的推理[^]*引导消息[^]*引导后的推理[^]*实时预览/);
+  const finished = renderer.render({...state, width: 65}, {...answer, text: '本轮完成'});
+  assert.equal(foldRegions(finished).length, 4);
+  assert.doesNotMatch(text(), /新的推理|引导后的推理|实时预览/);
+  assert.match(text(), /只在展开时显示[^]*第二轮[^]*引导消息[^]*本轮完成/);
+});
+
+test('推理预览和已提交的推理都保持可见，空回答结束时才折叠', () => {
+  const {renderer, state, records, snapshot, text} = foldingExample();
+  const active = {...state, mainTurnActive: true};
+  const draft = {kind: 'reasoning_streaming', text: '推理前缀\n推理尾部'};
+  snapshot({records: [records[0]], mainTurnActive: true});
+  assert.deepEqual(foldRegions(renderer.render({...active, pending: draft})), []);
+  assert.match(text(), /推理前缀/);
+  assert.match(text(), /推理尾部/);
+  renderer.render(active, {role: 'reasoning_summary', text: draft.text});
+  assert.match(text(), /推理尾部/);
+  assert.doesNotMatch(text(), /运行过程/);
+  const [header] = foldRegions(renderer.render(state));
+  assert.doesNotMatch(text(), /推理前缀|推理尾部/);
+  renderer.toggleTurn(header.target.key);
+  assert.match(text(), /推理前缀[^]*推理尾部/);
+});
+
+test('推理与正文同帧时先原样显示，迟到摘要、重排和收尾不吞正文', () => {
+  const {renderer, state, records, snapshot, text} = foldingExample();
+  const active = {...state, mainTurnActive: true};
+  const pending = {kind: 'streaming', reasoningText: '推理摘要', text: '稳定正文\n\n正在生成'};
+  snapshot({records: [records[0]], mainTurnActive: true});
+  const check = () => {
+    assert.doesNotMatch(text(), /运行过程|迟到摘要/);
+    assert.match(text(), /推理摘要[^]*稳定正文[^]*正在生成/);
+  };
+  renderer.render({...active, pending});
+  check();
+  snapshot({records: [records[0]], mainTurnActive: true, pending});
+  check();
+  renderer.render({...active, pending: {...pending, reasoningText: undefined}}, {role: 'reasoning_summary', text: '迟到摘要'});
+  check();
+  renderer.render(state, {role: 'assistant', text: pending.text});
+  assert.match(text(), /▸ 运行过程[^]*稳定正文[^]*正在生成/);
+  assert.doesNotMatch(text(), /推理摘要|迟到摘要/);
+});
+
+test('回答结束后自动收起摘要，复制不包含隐藏行', () => {
+  const {renderer, state, records, snapshot, output, text} = foldingExample();
+  const [user, reasoning, answer] = records;
+  const active = {...state, mainTurnActive: true};
+  snapshot({records: []});
+  renderer.renderRecords({...active, records: [user]});
+  assert.deepEqual(foldRegions(renderer.render(active, reasoning)), []);
+  assert.match(text(), /只在展开时显示/);
+  const frame = renderer.render(state, answer);
+  const [title] = foldRegions(frame);
+  assert.ok(title);
+  assert.equal(title.columnEnd, displayWidth('▸ 运行过程'));
+  assert.doesNotMatch(text(), /只在展开时显示/);
+  assert.match(text(), /检查完成/);
+  const foldedRows = frameRows(output.writes);
+  assert.equal(stripAnsi(foldedRows.get(title.rowStart + 1)).trim(), '');
+  assert.match(stripAnsi(foldedRows.get(title.rowStart + 2)), /检查完成/);
+  renderer.selection.beginSelection(title.rowStart - 1, 1);
+  const copied = renderer.selection.endSelection(title.rowStart + 2, 50);
+  assert.match(copied, /运行过程\n\n◆ 检查完成/);
+  assert.doesNotMatch(copied, /只在展开时显示/);
+  const opened = renderer.toggleTurn(title.target.key);
+  assert.equal(foldRegions(opened).length, 2);
+  assert.match(text(), /只在展开时显示/);
+  const plain = foldingExample(undefined, {mouseInteractionEnabled: false});
+  plain.snapshot();
+  assertExpandedRows(output, opened, plain.output);
+  assert.equal(renderer.toggleTurn(title.target.key), null);
+  assert.equal(foldRegions(renderer.toggleTurn(foldRegions(opened)[1].target.key)).length, 1);
+});
+
+test('失败后重试和中间通知不会阻止折叠，实时和历史都留一行空白', () => {
+  const {renderer, snapshot, records, state, output, text} = foldingExample();
+  const active = {...state, mainTurnActive: true};
+  const attempt = (toolCallId, ok) => [
+    {role: 'tool_call', toolName: 'example', toolCallId, argumentsText: '{}', text: ''},
+    {role: 'tool_result', toolName: 'example', toolCallId, ok, details: {kind: 'generic'}, text: ok ? '重试通过' : '第一次失败'}
+  ];
+  const history = [records[0], ...attempt('a', false), {role: 'local_notice', text: '等待重试'}, ...attempt('b', true), records[2]];
+  snapshot({records: []});
+  renderer.renderRecords({...active, records: history.slice(0, -1)});
+  assert.doesNotMatch(text(), /运行过程/);
+  assert.match(text(), /第一次失败[^]*等待重试[^]*重试通过/);
+  for (const paint of [() => renderer.render(state, records[2]), () => snapshot({records: structuredClone(history)})]) {
+    const [title] = foldRegions(paint());
+    const rows = frameRows(output.writes);
+    assert.match(stripAnsi(rows.get(title.rowStart)), /▸ 运行过程 · 2 次工具调用/);
+    assert.equal(stripAnsi(rows.get(title.rowStart + 1)).trim(), '');
+    assert.match(stripAnsi(rows.get(title.rowStart + 2)), /检查完成/);
+    assert.doesNotMatch(text(), /等待重试/);
+    const opened = renderer.toggleTurn(title.target.key);
+    const [header] = foldRegions(opened);
+    const expanded = frameRows(output.writes);
+    assert.equal(stripAnsi(expanded.get(header.rowStart + 1)).trim(), '');
+    assert.match(stripAnsi(expanded.get(header.rowStart + 2)), /◆ Example/);
+    assert.match(text(), /等待重试/);
+    const end = foldRegions(renderer.scrollViewportToBottom() ?? opened).at(-1);
+    const bottom = frameRows(output.writes);
+    assert.match(stripAnsi(bottom.get(end.rowStart)), /▴ 收起运行过程/);
+    assert.equal(stripAnsi(bottom.get(end.rowStart + 1)).trim(), '');
+    assert.match(stripAnsi(bottom.get(end.rowStart + 2)), /◆ 检查完成/);
+  }
+});
+
+test('失败和中断没有最终正文时仍能展开过程，末尾错误或提示留在外面', () => {
+  for (const role of ['error', 'local_notice']) {
+    const {renderer, snapshot, records, state, text} = foldingExample();
+    const active = {...state, mainTurnActive: true};
+    const terminal = {role, text: '本轮停止'};
+    snapshot({records: []});
+    renderer.renderRecords({...active, records: [records[0]]});
+    renderer.render(active, records[1]);
+    const frame = renderer.renderRecords({...state, records: [terminal]});
+    assert.equal(foldRegions(frame).length, 1);
+    assert.match(text(), /本轮停止/);
+    assert.doesNotMatch(text(), /只在展开时显示/);
+    const restored = snapshot({records: [records[0], records[1], terminal]});
+    assert.match(text(), /本轮停止/);
+    renderer.toggleTurn(foldRegions(restored)[0].target.key);
+    assert.match(text(), /只在展开时显示/);
+  }
+});
+
+test('长过程展开保留标题位置；回到末尾可就地收起，滚出窗口的旧键不再可用', () => {
+  const {renderer, snapshot, text} = foldingExample('很长的过程\n'.repeat(55), {rows: 14});
+  const [header] = foldRegions(snapshot());
+  const opened = renderer.toggleTurn(header.target.key);
+  const [pinned] = foldRegions(opened);
+  assert.equal(pinned.rowStart, header.rowStart);
+  const [bottom] = foldRegions(renderer.scrollViewportToBottom());
+  assert.notEqual(bottom.target.key, pinned.target.key);
+  assert.equal(renderer.toggleTurn(pinned.target.key), null);
+  const [collapsed] = foldRegions(renderer.toggleTurn(bottom.target.key));
+  assert.equal(collapsed.rowStart, bottom.rowStart);
+  assert.doesNotMatch(text(), /很长的过程/);
+});
+
+test('回看或拖选时暂缓折叠，回到底部或松开鼠标时生效', () => {
+  for (const dragging of [true, false]) {
+    const summary = Array.from({length: 25}, (_, i) => `正在阅读第 ${i} 行`).join('\n');
+    const {state, renderer, records, snapshot, output, text} = foldingExample(summary, {rows: 16});
+    assert.deepEqual(foldRegions(snapshot({records: records.slice(0, 2), mainTurnActive: true})), []);
+    let selected;
+    if (dragging) {
+      const [row, line] = [...frameRows(output.writes)].find(([, line]) => line.includes('正在阅读'));
+      selected = stripAnsi(line).trim();
+      renderer.selection.beginSelection(row, 1);
+      renderer.selection.updateSelection(row, 50);
+    } else renderer.scrollViewport('up', 3);
+    assert.deepEqual(foldRegions(renderer.render(state, records[2])), []);
+    assert.match(text(), /正在阅读/);
+    if (dragging) assert.equal(renderer.selection.finishSelection().trim(), selected);
+    else assert.match(text(), /回到底部/);
+    const frame = dragging ? renderer.render(state) : renderer.scrollViewportToBottom();
+    assert.equal(foldRegions(frame).length, 1);
+    assert.doesNotMatch(text(), /正在阅读/);
+  }
+});
+
+test('运行中拖选末尾回答，结束时不替换选区指向的原回答', () => {
+  const {state, renderer, snapshot, output} = foldingExample();
+  assert.deepEqual(foldRegions(snapshot({mainTurnActive: true})), []);
+  const [row, line] = [...frameRows(output.writes)].find(([, line]) => line.includes('检查完成'));
+  renderer.selection.beginSelection(row, 1);
+  renderer.selection.updateSelection(row, 50);
+  assert.deepEqual(foldRegions(renderer.render(state)), []);
+  assert.equal(renderer.selection.finishSelection().trim(), stripAnsi(line).trim());
+});
+
+test('折叠热区只覆盖文字，拖选与滚轮独立，悬停不改变展开状态', () => {
+  const {snapshot, renderer, state, output} = foldingExample();
+  const frame = snapshot();
+  const [title] = foldRegions(frame);
+  const registry = new PointerHandlerRegistry();
+  const calls = [];
+  const router = new PointerRouter({registry, requestRender() {}, terminal: {setMouseTracking() {}}});
+  registry.register({id: 'transcript-fold', handlePointer: (_, phase) => calls.push(phase)});
+  registry.register({id: 'transcript-selection', handleSelection: phase => calls.push(phase)});
+  registry.register({id: 'viewport', handleWheel: () => calls.push('wheel')});
+  router.update(frame);
+  const mouse = (phase, column, button = 'left') => router.handleEvent({type: INPUT_EVENTS.MOUSE, phase, button, row: title.rowStart, column});
+  const normal = frameRows(output.writes).get(title.rowStart);
+  mouse('move', 1, 'none');
+  const hovered = renderer.render({...state, hoveredRegionId: router.hoveredRegionKey()});
+  const highlight = frameRows(output.writes).get(title.rowStart);
+  assert.notEqual(normal, highlight);
+  assert.equal(stripAnsi(normal), stripAnsi(highlight));
+  router.update(hovered);
+  mouse('down', 1);
+  mouse('up', 1);
+  mouse('down', title.columnEnd);
+  mouse('up', title.columnEnd);
+  mouse('down', title.columnEnd + 1);
+  mouse('move', 1);
+  mouse('up', 1);
+  router.handleEvent({type: INPUT_EVENTS.MOUSE_WHEEL, row: title.rowStart, column: 1, direction: 'down'});
+  assert.deepEqual(calls, ['activate', 'activate', 'start', 'move', 'end', 'wheel']);
+});
+
+test('重排保留同一用户记录的展开状态；恢复、撤销重提与其他标签不继承', () => {
+  const {snapshot, renderer, records, text, state} = foldingExample();
+  const before = structuredClone(records);
+  const [title] = foldRegions(snapshot());
+  renderer.toggleTurn(title.target.key);
+  assert.equal(foldRegions(snapshot({width: 58, theme: createTuiTheme({})})).length, 2);
+  assert.equal(foldRegions(snapshot({mainTranscript: undefined, streamingOwner: 'btw'})).length, 0);
+  assert.equal(foldRegions(snapshot()).length, 2);
+  assert.equal(foldRegions(foldingExample().snapshot({records})).length, 1);
+  assert.deepEqual(foldRegions(renderer.render({...state, mouseInteractionEnabled: false})), []);
+  assert.match(text(), /只在展开时显示/);
+  assert.equal(renderer.toggleTurn(title.target.key), null);
+  assert.equal(foldRegions(snapshot({records: []})).length, 0);
+  assert.equal(foldRegions(snapshot({records: structuredClone(records)})).length, 1);
+  assert.deepEqual(records, before);
+});
+
+test('满缓冲批量追加多个块只更新一次折叠投影，保留新旧过程和回答', () => {
+  const {renderer, state, snapshot, records, text} = foldingExample(undefined, {
+    rows: 42, renderPreferences: {...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit: 1000}
+  });
+  const [user, summary, answer] = records;
+  const [before] = foldRegions(snapshot({records: [{...user, text: '历史\n'.repeat(2100)}, ...records]}));
+  const frame = renderer.renderRecords({...state, records: [
+    {...user, text: '新问题'}, {...summary, text: '新过程'}, {...answer, text: '新回答'}
+  ]});
+  const controls = foldRegions(frame);
+  assert.equal(controls.length, 2);
+  const version = control => Number(control.target.key.split(':')[0]);
+  assert.equal(version(controls[0]), version(before) + 1);
+  assert.match(text(), /检查完成[^]*新问题[^]*▸ 运行过程[^]*新回答/);
+  renderer.toggleTurn(controls[1].target.key);
+  renderer.scrollViewportToBottom();
+  assert.match(text(), /新问题[^]*新过程[^]*新回答/);
+  assert.doesNotMatch(text(), /只在展开时显示/);
+});
+
+test('调小历史预算后重建，旧缓冲被裁掉的行不影响新范围', () => {
+  const {renderer, snapshot, records, text} = foldingExample(undefined, {rows: 46});
+  const history = [{role: 'user', text: '早期内容\n'.repeat(2100)}, ...records];
+  const replay = limit => snapshot({records: history, renderPreferences: {...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit: limit}});
+  replay(0);
+  const [title] = foldRegions(replay(6));
+  assert.match(text(), /检查项目[^]*▸ 运行过程[^]*检查完成/);
+  renderer.toggleTurn(title.target.key);
+  assert.match(text(), /检查项目[^]*只在展开时显示[^]*检查完成/);
+});
+
+test('工具过程只统计外层调用，展开与原行完全一致，独占浮层不发布控件', () => {
+  const {renderer, snapshot, records, state, output, text} = foldingExample();
+  const tool = {toolCallId: 't1', toolName: 'example'};
+  const history = [records[0], {role: 'assistant', text: '先调用工具'},
+    {role: 'tool_call', ...tool, argumentsText: '{}', text: ''},
+    {role: 'tool_result', ...tool, ok: true, details: {kind: 'generic'}, text: '工具结果'}, records[2]];
+  const [title] = foldRegions(snapshot({records: history}));
+  assert.equal(title.columnEnd, displayWidth('▸ 运行过程 · 1 次工具调用'));
+  assert.doesNotMatch(text(), /先调用工具|工具结果/);
+  const covered = renderer.render({...state, tabOverlay: {kind: 'close-confirm', reasons: ['未保存'], focusedAction: 'cancel-close'}});
+  assert.deepEqual(foldRegions(covered), []);
+  renderer.render(state);
+  const opened = renderer.toggleTurn(title.target.key);
+  const [header, end] = foldRegions(opened);
+  const expanded = frameRows(output.writes);
+  assert.equal(stripAnsi(expanded.get(header.rowStart + 1)).trim(), '');
+  const bodyStart = header.rowStart + 2;
+  const body = Array.from({length: end.rowStart - bodyStart}, (_, i) => expanded.get(bodyStart + i));
+  snapshot({records: history, mouseInteractionEnabled: false});
+  const plain = frameRows(output.writes);
+  assert.deepEqual(body, body.map((_, i) => plain.get(header.rowStart + i)));
 });

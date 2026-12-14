@@ -49,6 +49,20 @@ test('fullscreen 协调器每帧并入标签快照与 hover 身份', () => {
   assert.strictEqual(harness.frames.at(-1).options.tabBar, TAB_BAR);
 });
 
+test('fullscreen 仅在模型轮次执行时保留过程原文，手动压缩等占用响应锁不影响历史', () => {
+  const harness = createCoordinatorHarness();
+  const {coordinator} = createCoordinator(harness);
+  const {turnContext} = harness.appContext;
+  turnContext.responding = true;
+  coordinator.render();
+  assert.equal(harness.frames.at(-1).options.mainTurnActive, false);
+  turnContext.canInterruptAssistantTurn = () => true;
+  turnContext.activeAssistantTurn = {userRecordIndex: 23};
+  coordinator.renderResizeRecovery();
+  assert.equal(harness.frames.at(-1).options.mainTurnActive, true);
+  assert.equal(harness.frames.at(-1).options.mainTurnStartIndex, 23);
+});
+
 test('fullscreen 协调器按 owner 路由记录，只收尾可见 owner 的流式记录', () => {
   const harness = createCoordinatorHarness();
   const {coordinator} = createCoordinator(harness);
