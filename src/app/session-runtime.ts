@@ -312,6 +312,7 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
     exit: options.exit,
     hooks: options.hooks,
     mcpManager: options.mcpManager,
+    observation,
     render: renderer.render,
     renderResizeRecovery: renderer.renderResizeRecovery,
     submitUserMessage: (input) => submissionController.submitCommandMessage(input),

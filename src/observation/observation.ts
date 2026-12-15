@@ -3,6 +3,7 @@ import type {SkillCatalogPromptProjection} from '../skills/skill-catalog-prompt'
 import type {
   AgentConversationKind,
   AgentType,
+  CompactionDecision,
   InteractionMode,
   ProviderUsage,
   ReasoningEffort,
@@ -104,6 +105,7 @@ type Observation = {
   toolApprovalUsageStoreFailed: (input: {call: Readonly<ToolCall>; error: unknown; model: string}) => void; // 发布 reviewer usage 持久化失败事实。
   sessionApprovalsStoreFailed: (input: {error: unknown; operation: 'read' | 'write'}) => void; // 发布会话授权 sidecar 读写失败事实。
 
+  compactionDecided: (input: {scope: AgentRunScope; decision: CompactionDecision; result: 'below_threshold' | 'no_boundary' | 'compacted'}) => void; // 发布压缩判断依据及结果，包含未压缩的检查。
   compactionCompleted: (input: {scope: AgentRunScope; compaction: Readonly<CompactionState>}) => void; // 发布压缩完成事实。
   providerRequestBuilt: (input: {scope: AgentRunScope; request: ProviderRequestObservationInput}) => void; // 发布 provider 请求已构造事实。
   providerUsage: (input: {scope: AgentRunScope; usage?: ProviderUsage; usageInputTokens?: number}) => void; // 发布 provider usage 事实。
@@ -123,7 +125,8 @@ const disabledObservation: Observation = {
   appStarted() {}, appExiting() {}, close() {}, configurationWatchFailed() {}, resizeRecovered() {},
   transcriptBatchRendered() {}, userSubmitted() {}, assistantTurnStarted() {}, assistantTurnCompleted() {},
   assistantTurnCancelled() {}, assistantTurnFailed() {}, manualApprovalRequested() {}, manualApprovalCompleted() {},
-  toolApprovalReviewed() {}, toolApprovalUsageStoreFailed() {}, sessionApprovalsStoreFailed() {}, compactionCompleted() {}, providerRequestBuilt() {},
+  toolApprovalReviewed() {}, toolApprovalUsageStoreFailed() {}, sessionApprovalsStoreFailed() {},
+  compactionDecided() {}, compactionCompleted() {}, providerRequestBuilt() {},
   providerUsage() {}, providerUsageStoreFailed() {}, subagentCatalogLoaded() {}, workerConcurrencyPrepared() {}, toolApprovalRequested() {}, toolApprovalResolved() {},
   toolCompleted() {}, toolRiskAssessed() {}, toolStarted() {}, userQuestionCompleted() {}, userQuestionRequested() {}
 };
@@ -149,6 +152,7 @@ function createCompositeObservation(observations: Observation[]): Observation {
     toolApprovalReviewed: (input) => notify(observations, (observation) => observation.toolApprovalReviewed(input)),
     toolApprovalUsageStoreFailed: (input) => notify(observations, (observation) => observation.toolApprovalUsageStoreFailed(input)),
     sessionApprovalsStoreFailed: (input) => notify(observations, (observation) => observation.sessionApprovalsStoreFailed(input)),
+    compactionDecided: (input) => notify(observations, (observation) => observation.compactionDecided(input)),
     compactionCompleted: (input) => notify(observations, (observation) => observation.compactionCompleted(input)),
     providerRequestBuilt: (input) => notify(observations, (observation) => observation.providerRequestBuilt(input)),
     providerUsage: (input) => notify(observations, (observation) => observation.providerUsage(input)),

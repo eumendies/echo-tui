@@ -9,6 +9,7 @@ import type {AgentExecutionMode} from '../../types/agent';
 import type {CommandCompactionResult, CommandHostApp} from '../../types/command';
 import type {TranscriptRecord} from '../../types/transcript';
 import type {McpManager} from '../../mcp/manager';
+import type {Observation} from '../../observation/observation';
 import type {UserConfigContext} from '../../config/user-config-context';
 import type {UsageStore} from '../../types/usage';
 import type {AppContext} from '../state/app-context';
@@ -24,6 +25,7 @@ type AssistantCommandContext = Pick<AppContext,
 type AssistantCommandPortOptions = {
   appContext: AssistantCommandContext;
   mcpManager: McpManager; // 与 runtime 同源的 MCP 目录；手动压缩用它保持缓存键材料口径一致。
+  observation: Pick<Observation, 'compactionDecided'>; // 手动压缩与自动检查共用决策诊断出口。
   renderRecords: (records: TranscriptRecord[]) => void;
   render: () => void;
   submitUserMessage: CommandHostApp['assistant']['submitUserMessage']; // 命令完成多步收集后复用 app 的提交路径。
@@ -55,6 +57,7 @@ function createAssistantCommandPort(options: AssistantCommandPortOptions): Comma
      * 手动压缩与 agent loop 共用同一前导与材料口径：按同一规则派生 execution/sandbox 边界、
      * 构建含 MCP 合并与委派目录、应用主工具选择的 registry，并透传会话身份以复用普通请求前缀缓存。
      * 驻留起点取自主 transcript，使连续手动压缩返回完整历史边界；持久化及裁剪仍由完成端口采纳。
+     * 决策按请求发起时的主会话模式归因，即使没有可压缩边界也发布诊断。
      */
     async compactContext(compactionOptions: {force: true}) {
       const session = appContext.getAgentSession();
@@ -63,7 +66,8 @@ function createAssistantCommandPort(options: AssistantCommandPortOptions): Comma
       const appSettings = configSnapshot.getAppSettings();
       // 手动压缩只发生在交互式主会话：默认工具策略下 plan 模式派生的 read-only 收紧与 runAgentLoop 一致。
       const executionMode: AgentExecutionMode = {kind: 'interactive'};
-      const sandboxModeOverride = appContext.getInteractionMode() === 'plan' ? 'read-only' as const : undefined;
+      const interactionMode = appContext.getInteractionMode();
+      const sandboxModeOverride = interactionMode === 'plan' ? 'read-only' as const : undefined;
       const prepared = prepareAgent({
         configSnapshot,
         mainAgentTools: configSnapshot.getMainAgentToolsConfig(),
@@ -103,6 +107,11 @@ function createAssistantCommandPort(options: AssistantCommandPortOptions): Comma
           skillCatalog: materials.skillCatalog
         }),
         ...(session.sessionId ? {sessionId: session.sessionId} : {})
+      });
+      options.observation.compactionDecided({
+        scope: {conversationKind: 'primary', cwd, interactionMode},
+        decision: result.decision,
+        result: result.reason
       });
       recordStandaloneProviderUsage({appContext, config: prepared.config, result, usageStore});
 

@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {createAgentLoopRuntime: createRuntime} = require('../../src/agent/loop-runtime/agent-loop-runtime');
-const {buildProviderRecords} = require('../../src/agent/loop-runtime/shared');
+const {assembleProviderRecords, buildProviderProjection} = require('../../src/agent/loop-runtime/shared');
 const {createObservation} = require('../../src/observation/observation-projector');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {createCompactionNoticeRecord} = require('../../src/agent/context/context-compaction');
@@ -33,6 +33,11 @@ const TEST_CONFIG = {
     sandbox: {mode: 'off', network: false, extraWritablePaths: []}
   }
 };
+
+function buildProviderRecords({activeRecords, ...options}) {
+  const {promptPrefix, suffix} = buildProviderProjection(options);
+  return assembleProviderRecords(promptPrefix, activeRecords, suffix);
+}
 
 function createAgentLoopRuntime(cwd, mcpManager, hooks, debug, usageStore, configContext) {
   return createRuntime(cwd, configContext || new UserConfigContext(), mcpManager, createObservation(debug, hooks), usageStore);
@@ -3097,14 +3102,18 @@ test('createAgentLoopRuntime emits debug provider and tool summaries without cha
   assert.equal(providerRecordSnapshots.length, 2);
   assert.equal(providerRecordSnapshots[0].some((record) => record.text.includes('debug')), false);
   assert.deepEqual(debug.events.map((event) => event.event), [
+    'compaction_decision',
     'provider_request_built',
     'provider_usage',
     'tool_call_start',
     'tool_call_end',
+    'compaction_decision',
     'provider_request_built',
     'provider_usage'
   ]);
 
+  assert.equal(debug.events[5].payload.baseline, 42);
+  assert.ok(debug.events[5].payload.delta > 0);
   const requestEvent = debug.events.find((event) => event.event === 'provider_request_built');
   assert.deepEqual(requestEvent.payload.recordRoles, ['system', 'user']);
   assert.equal(requestEvent.payload.recordCount, 2);
@@ -3298,4 +3307,73 @@ test('createAgentLoopRuntime forwards provider stream deltas to the caller', asy
   ));
 
   assert.deepEqual(deltas, ['body', '{"pattern"']);
+});
+
+test('new turns reuse measured input at a nonzero history offset without charging old ciphertext again', async () => {
+  const debug = createDebugRecorder();
+  const records = Array.from({length: 24}, () => ({role: 'user', text: 'x'}));
+  records.push({role: 'extension', text: '', extension: {kind: 'openai_reasoning', item: {type: 'reasoning', encrypted_content: 'x'.repeat(976000)}}});
+  records.push({role: 'user', text: 'start'});
+  const session = {records, baseRecordIndex: 800, compaction: {activeStartIndex: 800, summaryText: 'prior', createdAt: 'then'}, sessionId: 'test', compactionThresholdRatio: 0.9};
+  const displayed = [];
+  const reply = 'a'.repeat(4000);
+  let calls = 0;
+  await withPatchedAgentRuntime({async runTurn(input, callbacks, options) {
+    assert.ok(!options.isCompaction, 'short follow-up should not trigger summary');
+    return {draft: reply, toolCalls: [], ...(calls++ === 0 ? {usageInputTokens: 163716} : {})};
+  }}, async () => {
+    const run = createAgentLoopRuntime(TEST_CWD, undefined, undefined, debug.context);
+    const callbacks = {
+      onUsageAnchor(anchor) { session.usageAnchor = anchor; },
+      onContextUsage(usage) { displayed.push(usage.usedTokens); }
+    };
+    await run({...session, records: records.slice()}, callbacks);
+    records.push({role: 'assistant', text: reply}, {role: 'user', text: 'u'.repeat(140)});
+    await run({...session, records: records.slice()}, callbacks);
+    assert.equal(session.usageAnchor.measuredEndExclusive, 826);
+    assert.deepEqual(displayed, [163716]);
+    const decision = debug.events.filter(e => e.event === 'compaction_decision').at(-1).payload;
+    assert.equal(decision.mode, 'incremental');
+    assert.equal(decision.estimated, 164751);
+  }, {...TEST_CONFIG, contextWindow: 272000});
+});
+
+test('resume uses the saved input boundary only for the original session and compatible model', async (t) => {
+  const {TranscriptContext} = require('../../src/app/state/transcript-context');
+  const {createTranscriptStore} = require('../../src/persistence/transcript-store');
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-projection-'));
+  t.after(() => fs.rmSync(rootDir, {recursive: true, force: true}));
+  const store = createTranscriptStore({rootDir});
+  const original = new TranscriptContext(store, () => TEST_CWD);
+  original.appendRecords([{role: 'user', text: 'first'}, {role: 'assistant', text: 'reply'}, {role: 'user', text: 'again'}]);
+  original.applyCompaction({activeStartIndex: 2, summaryText: 'summary', createdAt: 'now'});
+  const snapshot = context => ({records: context.getResidentRecords().slice(), compaction: context.compaction,
+    baseRecordIndex: context.baseRecordIndex, sessionId: context.getCurrentSessionId(), usageAnchor: context.usageAnchor,
+    sessionJournalPath: context.getCurrentSessionJournalPath(), compactionThresholdRatio: 0.9});
+  const debug = createDebugRecorder();
+  const config = {...TEST_CONFIG, contextWindow: 272000};
+  let measured = false;
+  await withPatchedAgentRuntime({async runTurn() {
+    if (measured) return {draft: 'done', toolCalls: []};
+    measured = true;
+    return {draft: 'done', toolCalls: [], usageInputTokens: 163716};
+  }}, async () => {
+    const run = createAgentLoopRuntime(TEST_CWD, undefined, undefined, debug.context);
+    await run(snapshot(original), {
+      onUsageAnchor: anchor => original.setUsageAnchor(anchor),
+      onComplete: text => original.appendRecord({role: 'assistant', text})
+    });
+    const restored = new TranscriptContext(store, () => TEST_CWD);
+    assert.equal(restored.loadSession(original.getCurrentSessionId()), true);
+    restored.appendRecord({role: 'user', text: 'next'});
+    const input = snapshot(restored);
+    await run(input);
+    await run({...input, sessionId: 'other'});
+    config.model = 'different';
+    await run(input, {onUsageAnchor: anchor => restored.setUsageAnchor(anchor)});
+    assert.equal(restored.usageAnchor, null);
+  }, config);
+  const decisions = debug.events.filter(e => e.event === 'compaction_decision').map(e => e.payload);
+  assert.equal(decisions[1].estimated, 163718);
+  assert.deepEqual(decisions.map(d => d.fallback), ['missing', undefined, 'incompatible', 'incompatible']);
 });

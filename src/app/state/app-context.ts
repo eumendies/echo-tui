@@ -744,6 +744,7 @@ class AppContext {
       records: structuredClone(this.transcriptContext.getResidentRecords()),
       baseRecordIndex: this.transcriptContext.baseRecordIndex,
       recordsOwnership: 'transfer',
+      ...(this.transcriptContext.usageAnchor ? {usageAnchor: {...this.transcriptContext.usageAnchor}} : {}),
       compaction: this.transcriptContext.compaction ? {...this.transcriptContext.compaction} : undefined,
       todoState: structuredClone(this.transcriptContext.todoState),
       interactionMode: this.interactionMode,
