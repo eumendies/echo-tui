@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import {
   createAppendRecordsOperation,
   createBatchOperation,
@@ -6,7 +7,8 @@ import {
   createSetChangeHistoryOperation,
   createSetCompactionOperation,
   createSetTodoStateOperation,
-  createTruncateRecordsOperation
+  createTruncateRecordsOperation,
+  readUsageAnchor
 } from '../../persistence/transcript-journal';
 import {createCompactionNoticeRecord} from '../../agent/context/context-compaction';
 import {cloneChangeHistory, createUndoContinuation} from './change-history-context';
@@ -25,7 +27,8 @@ import type {
   TranscriptSessionPreview,
   TranscriptSessionJournalReference,
   TranscriptSessionDeleteResult,
-  TranscriptStore
+  TranscriptStore,
+  UsageAnchor
 } from '../../types/transcript';
 
 /**
@@ -47,6 +50,8 @@ class TranscriptContext {
   private readonly sessionPreviewCacheLimit = 5;
   changeHistory: ChangeCheckpoint[];
   compaction: CompactionState | null;
+  usageAnchor: UsageAnchor | null = null; // 当前会话的普通请求实测基线，不代表本轮新用量。
+  private persistedUsageAnchor: UsageAnchor | null = null; // 最近一次成功提交或恢复的值，用于合并待写变更。
   todoState: TodoState;
   pendingChangeHistoryDeltas: ChangeHistoryDelta[]; // 尚未写出的增量，按应用顺序排列；写入失败时保留到下一次成功提交。
   pendingTodoState: TodoState | undefined;
@@ -74,6 +79,21 @@ class TranscriptContext {
   /** 返回完整有效历史的记录数；驻留数组只保存压缩边界之后的连续后缀。 */
   getRecordCount(): number {
     return this.baseRecordIndex + this.records.length;
+  }
+
+  /** 仅暂存已提交历史上的实测基线或显式清除；由下一次业务写入顺带提交。 */
+  setUsageAnchor(anchor: UsageAnchor | null): void {
+    // 过期或越界的候选不覆盖已有基线；保留旧值时，未覆盖的记录仍按增量估算。
+    const next = readUsageAnchor(anchor, this.baseRecordIndex, this.getRecordCount());
+    if (anchor === null || next) {
+      this.usageAnchor = next;
+    }
+  }
+
+  /** 在提交成功或切换历史后同步内存和落盘基线，失败重试仍能保留原待写值。 */
+  private installUsageAnchor(anchor: UsageAnchor | null): void {
+    this.usageAnchor = anchor;
+    this.persistedUsageAnchor = anchor;
   }
 
   /**
@@ -232,6 +252,7 @@ class TranscriptContext {
 
     this.currentSession = nextSession;
     this.currentSessionId = nextSession.sessionId;
+    this.installUsageAnchor(null);
     this.clearPendingState();
     // 分支会话直接继承内存中的标题与来源，避免为读取来源再查一次 index。
     this.sessionTitlePending = false;
@@ -272,6 +293,7 @@ class TranscriptContext {
     this.currentSessionId = loaded.reference.sessionId;
     this.changeHistory = cloneChangeHistory(session.changeHistory);
     this.compaction = session.compaction ? {...session.compaction} : null;
+    this.installUsageAnchor(session.usageAnchor ?? null);
     this.todoState = cloneTodoState(session.todoState);
     this.clearPendingState();
     if (changesSession) {
@@ -311,6 +333,7 @@ class TranscriptContext {
     this.currentSessionId = null;
     this.changeHistory = [];
     this.compaction = null;
+    this.installUsageAnchor(null);
     this.todoState = createEmptyTodoState();
     this.clearPendingState();
     this.sessionGeneration += 1;
@@ -388,6 +411,7 @@ class TranscriptContext {
     this.sessionTitle = nextTitle;
     this.firstUserRecordIndex = nextFirstUserIndex;
     this.compaction = nextCompaction;
+    this.installUsageAnchor(null);
 
     if (popsChangeCheckpoint) {
       this.changeHistory.pop();
@@ -486,6 +510,7 @@ class TranscriptContext {
       }
     }
     this.updateSessionIndex(this.currentSession, this.getRecordCount() + records.length, this.sessionTitle, this.sessionTitleSource);
+    this.installUsageAnchor(compaction ? null : this.usageAnchor);
     this.clearPendingState();
   }
 
@@ -569,7 +594,12 @@ class TranscriptContext {
       return null;
     }
 
-    return operations.length === 1 ? operations[0] : createBatchOperation(operations);
+    const operation: TranscriptJournalOperation = operations.length === 1 ? operations[0] : createBatchOperation(operations);
+    // 采纳摘要本身即使旧基线失效，不能把压缩前尚未提交的实测值附在同一行。
+    if (!compaction && !isDeepStrictEqual(this.usageAnchor, this.persistedUsageAnchor)) {
+      operation.usageAnchor = this.usageAnchor;
+    }
+    return operation;
   }
 
   /** 已提交或切换会话后清空待写状态，不改变已安装的 transcript。 */

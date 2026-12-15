@@ -1,3 +1,4 @@
+import {estimateRecordsTokens} from '../context/context-compaction';
 import {buildProviderRequestPrefix} from '../context/provider-request-prefix';
 import {
   createAskUserQuestionsCancelledResult,
@@ -80,22 +81,25 @@ async function executeUserQuestionToolCall(call: ToolCall, options: ExecuteUserQ
   return result;
 }
 
-type ProviderRecordOptions = ProviderRequestPrefixOptions & {
-  activeRecords: TranscriptRecord[]; // 进入本次 provider 请求的活跃记录区间。
+type ProjectionOptions = ProviderRequestPrefixOptions & {
   sandboxOverrideNote?: string; // 运行级收紧后的真实边界；仅在它与前导基线不同时存在。
   todoState?: TodoState; // 待办状态;存在 open 项时追加 runtime context 后缀记录。
 };
 
-/**
- * 构造 provider请求上下文；前导复用共享构造，函数只投影输入事实，不判断主/子运行身份或提交 callback。
- */
-function buildProviderRecords(options: ProviderRecordOptions): TranscriptRecord[] {
-  const {activeRecords, sandboxOverrideNote, todoState, ...prefixOptions} = options;
+/** 主、子运行在判定与发送时复用同一前导及后缀；采纳新摘要后才重新构造。 */
+function buildProviderProjection(options: ProjectionOptions) {
+  const {sandboxOverrideNote, todoState, ...prefixOptions} = options;
+  const promptPrefix = buildProviderRequestPrefix(prefixOptions);
+  const suffix = createRuntimeContextSuffixRecords(todoState, sandboxOverrideNote);
+  return {promptPrefix, suffix, suffixTokens: estimateRecordsTokens(suffix)};
+}
 
+/** 普通请求与预算判定共享同一份前导及临时后缀，历史仍按原有规则过滤。 */
+function assembleProviderRecords(prefix: TranscriptRecord[], activeRecords: TranscriptRecord[], suffix: TranscriptRecord[]): TranscriptRecord[] {
   return [
-    ...buildProviderRequestPrefix(prefixOptions),
+    ...prefix,
     ...activeRecords.filter((record) => record.role !== 'subagent' && record.role !== 'reasoning_summary'),
-    ...createRuntimeContextSuffixRecords(todoState, sandboxOverrideNote)
+    ...suffix
   ];
 }
 
@@ -150,7 +154,8 @@ function hasRecordableProviderUsage(usage: ProviderUsage | undefined, usageInput
 }
 
 export {
-  buildProviderRecords,
+  assembleProviderRecords,
+  buildProviderProjection,
   createRejectedToolResult,
   createRejectedToolResultFromDecision,
   executeUserQuestionToolCall,
@@ -158,4 +163,4 @@ export {
   isToolExecutionAllowed
 };
 
-export type {ExecuteUserQuestionToolOptions, ProviderRecordOptions};
+export type {ExecuteUserQuestionToolOptions};

@@ -119,6 +119,26 @@ function createDebugObservation(debug: DebugContext, output?: ObservationOutput)
         operation
       });
     },
+    compactionDecided({scope, decision, result}) {
+      // 仅投影预算与结论，不展开决策对象，避免把请求材料或锚点原文写入日志。
+      debug.emit('compaction_decision', {
+        ...createDebugScopePayload(scope),
+        mode: decision.mode,
+        result,
+        ...(decision.mode === 'forced' ? {} : {
+          ...(decision.fallback ? {fallback: decision.fallback} : {}),
+          ...(decision.baseline !== undefined ? {baseline: decision.baseline} : {}),
+          ...(decision.delta !== undefined ? {delta: decision.delta} : {}),
+          estimated: decision.estimated,
+          ...(decision.contextWindow !== undefined ? {contextWindow: decision.contextWindow} : {}),
+          ...(decision.threshold !== undefined ? {threshold: decision.threshold} : {}),
+          imageBytes: decision.imageBytes,
+          imageBudget: decision.imageBudget,
+          tokensExceeded: decision.tokensExceeded,
+          imagesExceeded: decision.imagesExceeded
+        })
+      });
+    },
     compactionCompleted({scope, compaction}) {
       debug.emit('compaction_end', {
         ...createDebugScopePayload(scope),

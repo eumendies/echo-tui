@@ -306,6 +306,15 @@ export type CompactionState = {
   createdAt: string;
 };
 
+export type UsageAnchor = {
+  version: 1; // 用量缓存独立版本，不改变 journal 主体版本。
+  usageInputTokens: number; // 普通请求实测的输入用量，含缓存命中，不含输出。
+  activeStartIndex: number; // 请求发出时活跃历史在完整记录中的起点。
+  measuredEndExclusive: number; // 已测输入在完整历史中的排他末端，不含本次响应。
+  projectionHash: string; // 稳定请求投影的 SHA-256 小写十六进制指纹，不保存原文。
+  suffixTokens: number; // 实测输入已包含的临时后缀估算量，供后续请求差量校正。
+};
+
 export type TodoItemStatus = 'open' | 'completed';
 
 export type TodoItem = {
@@ -328,6 +337,7 @@ export type TranscriptSession = {
   records: TranscriptRecord[];
   changeHistory?: ChangeCheckpoint[];
   compaction?: CompactionState;
+  usageAnchor?: UsageAnchor; // 重放后与历史区间匹配的候选，发起请求前仍需核对投影。
   todoState?: TodoState;
 };
 
@@ -431,7 +441,9 @@ export type BatchJournalOperation = {
   operations: TranscriptJournalSubOperation[];
 };
 
-export type TranscriptJournalOperation = TranscriptJournalSubOperation | BatchJournalOperation;
+export type TranscriptJournalOperation = (TranscriptJournalSubOperation | BatchJournalOperation) & {
+  usageAnchor?: UsageAnchor | null; // 仅附在既有操作的顶层；缺省不更新，null 显式清除。
+};
 
 export type TranscriptJournalEntry = TranscriptJournalOperation & {
   schemaVersion: 1;

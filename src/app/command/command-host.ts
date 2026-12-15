@@ -23,6 +23,7 @@ import type {LifecycleHookDispatcher} from '../../types/hooks';
 import type {TranscriptRecord} from '../../types/transcript';
 import type {UsageStore} from '../../types/usage';
 import type {McpManager} from '../../mcp/manager';
+import type {Observation} from '../../observation/observation';
 import type {AppContext} from '../state/app-context';
 import type {InputEvent} from '../../types/input';
 import type {CommandViewPort} from '../../types/command';
@@ -36,6 +37,7 @@ type CommandHostOptions = {
   exit: () => void;
   hooks: LifecycleHookDispatcher;
   mcpManager: McpManager;
+  observation: Observation; // 将进程级诊断出口传给手动压缩端口。
   render: () => void;
   renderResizeRecovery: () => void;
   usageStore: UsageStore;
@@ -115,6 +117,7 @@ function createCommandHost(options: CommandHostOptions): CommandHostApp {
     assistant: createAssistantCommandPort({
       appContext,
       mcpManager,
+      observation: options.observation,
       renderRecords,
       render,
       submitUserMessage: options.submitUserMessage,
