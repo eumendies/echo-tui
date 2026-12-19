@@ -155,8 +155,7 @@ function createJournalReplay(): JournalReplay {
         return true;
       }
 
-      const parsed = parseJson(normalized);
-      const entry = parsed !== undefined && isTranscriptJournalEntry(parsed) ? parsed : null;
+      const entry = parseTranscriptJournalEntry(normalized);
       if (!entry) {
         pendingTail = true;
         return true;
@@ -378,6 +377,13 @@ function parseTranscriptJournalStart(line: string): TranscriptJournalStart | nul
   const parsed = parseJson(line);
 
   return isTranscriptJournalStart(parsed) ? parsed : null;
+}
+
+/** 完整校验一行（含 batch 的所有子操作），由重放方结合前缀判定序号与操作边界。 */
+function parseTranscriptJournalEntry(line: string): TranscriptJournalEntry | null {
+  const parsed = parseJson(line);
+
+  return isTranscriptJournalEntry(parsed) ? parsed : null;
 }
 
 function parseJson(line: string): unknown | undefined {
@@ -765,6 +771,7 @@ function createEmptyTodoState(): TodoState {
 }
 
 export {
+  JOURNAL_READ_CHUNK_BYTES,
   TRANSCRIPT_JOURNAL_SCHEMA_VERSION,
   createAppendRecordsOperation,
   createBatchOperation,
@@ -777,6 +784,7 @@ export {
   createTranscriptJournalEntry,
   createTranscriptJournalStart,
   createTruncateRecordsOperation,
+  parseTranscriptJournalEntry,
   parseTranscriptJournalStart,
   readUsageAnchor,
   replayTranscriptJournal,

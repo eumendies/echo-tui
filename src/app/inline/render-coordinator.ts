@@ -127,6 +127,7 @@ function createInlineRenderCoordinator(options: InlineRenderCoordinatorOptions):
   }
 
   return {
+    usesConfiguredHistoryBudget: true,
     clearFooter: () => renderer.clearFooter(),
     currentOwner: () => resolveRenderOwner(options),
     handleResize,

@@ -1,16 +1,10 @@
-/**
- * 全屏会话窗口的文本选区模型。
- *
- * 选区身份是「行缓冲绝对行 + 显示列」，不是屏幕行：屏幕行每帧都会因滚动、
- * 流式追加和头部裁剪而变化，只有缓冲行稳定。本模块只做纯计算，
- * 不持有状态也不写终端，列切片与样式恢复因此可以单独单测。
- */
+/** 仅在选中片段内计算显示列、复制文本和背景色；跨帧身份由控制器维护。 */
 import * as ansi from '../../terminal/ansi';
 import {charWidth, splitGraphemes, stripAnsi} from '../../render/layout';
 
 /** 选区端点。 */
 export type SelectionPoint = {
-  line: number; // 行缓冲绝对行下标（0-based）；只对应已提交行，流式尾部不可选。
+  line: number; // 选中片段的局部行下标（0-based）；只对应已提交行，流式尾部不可选。
   column: number; // 显示列（1-based，含端点）；宽字符按起始列归属，不会切出半个字。
 };
 
@@ -72,47 +66,23 @@ export function selectionColumnRange(
  * 传入的必须是**原始缓冲行**（未叠加选区背景）：高亮会补齐行尾空格，
  * 那些空格属于视觉矩形，不属于用户选中的文本。
  */
-export function extractSelectionText(lines: readonly string[], selection: TranscriptSelection): string {
+export function extractSelectionText(linesAfterFolding: readonly string[], selection: TranscriptSelection): string {
   if (isEmptySelection(selection)) {
     return '';
   }
 
   const ordered = orderSelection(selection);
   const firstLine = Math.max(0, ordered.start.line);
-  const lastLine = Math.min(ordered.end.line, lines.length - 1);
+  const lastLine = Math.min(ordered.end.line, linesAfterFolding.length - 1);
   const collected: string[] = [];
 
   for (let line = firstLine; line <= lastLine; line += 1) {
     const columns = selectionColumnRange(ordered, line, Number.POSITIVE_INFINITY);
     if (!columns) continue;
-    collected.push(sliceByColumns(stripAnsi(lines[line]), columns.start, columns.end).replace(/[ \t]+$/u, ''));
+    collected.push(sliceByColumns(stripAnsi(linesAfterFolding[line]), columns.start, columns.end).replace(/[ \t]+$/u, ''));
   }
 
   return collected.join('\n');
-}
-
-/**
- * 缓冲头部裁剪后平移选区行号。
- *
- * 两端同向平移、**不归一化方向**：拖拽中被裁剪后还要继续拖，
- * 移动的必须是原来那一端（head），归一化会让后续 move 把锚点当成终点。
- * 整段被裁掉才返回 null，只有一端越界时把它钳到新首行。
- */
-export function shiftSelection(selection: TranscriptSelection | null, delta: number): TranscriptSelection | null {
-  if (!selection || delta === 0) {
-    return selection;
-  }
-
-  const anchorLine = selection.anchor.line + delta;
-  const headLine = selection.head.line + delta;
-  if (Math.max(anchorLine, headLine) < 0) {
-    return null;
-  }
-
-  return {
-    anchor: anchorLine < 0 ? {line: 0, column: 1} : {...selection.anchor, line: anchorLine},
-    head: headLine < 0 ? {line: 0, column: 1} : {...selection.head, line: headLine}
-  };
 }
 
 /**

@@ -62,6 +62,7 @@ requireDist('src/render-fullscreen/app-renderer').createFullscreenAppRenderer = 
   popoverOptions = options;
   return {
     syncMainTranscript() {},
+    disposeHistory() {},
     clearFooter() {},
     renderInitial() { record(); return buildFrame('initial'); },
     render() { record(); return buildFrame('render'); },

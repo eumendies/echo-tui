@@ -710,8 +710,11 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
         appContext.clearContextUsage();
       }
 
-      if (settingsRefresh?.reasoningVisibilityChanged
-        || (settingsRefresh?.historyRenderLineLimitChanged && renderer.currentOwner() === 'main')) {
+      const refreshHistory = settingsRefresh?.historyRenderLineLimitChanged
+        && renderer.usesConfiguredHistoryBudget
+        && renderer.currentOwner() === 'main';
+
+      if (settingsRefresh?.reasoningVisibilityChanged || refreshHistory) {
         return 'recovery';
       }
 

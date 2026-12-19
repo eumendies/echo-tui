@@ -7,7 +7,7 @@ const { DEFAULT_RENDER_PREFERENCES } = require('../../src/config/app-settings-co
 const { renderBanner } = require('../../src/render/blocks/banner-renderer');
 const { splitRenderedBlock } = require('../../src/render/transcript-renderer');
 const { stripAnsi } = require('../../src/render/layout');
-const { createFullscreenAppRenderer } = require('../../src/render-fullscreen/app-renderer');
+const { createFullscreenAppRenderer } = require('../fixtures/fullscreen-renderer');
 const { TAB_BAR_ROWS, renderFullscreenFrameLayout } = require('../../src/render-fullscreen/frame-layout');
 
 const theme = createTuiTheme({});
@@ -31,6 +31,7 @@ function createState(overrides = {}) {
     statusLine: STATUS_LINE,
     theme,
     renderPreferences: DEFAULT_RENDER_PREFERENCES,
+    mainTranscript: {baseRecordIndex: 0},
     mouseInteractionEnabled: true,
     rows: ROWS,
     width: COLUMNS,
@@ -210,25 +211,21 @@ test('an over-wide line cannot shift the rows below it', () => {
   assert.equal(screen[2], 'third-row-marker');
 });
 
-test('raising the history budget applies to the rebuild that follows it', () => {
+test('inline 预算不影响全屏上翻到首行和直接回底', () => {
+  const records = [{ role: 'assistant', text: Array.from({ length: 2500 }, (_, index) => `budget-line-${index}`).join('\n') }];
   const output = createOutput();
   const renderer = createFullscreenAppRenderer(output);
-  // 单块 2,500 行：旧上限（500 → 缓冲 2,000）会裁掉前 500 行，新上限必须保留全部。
-  const records = [{ role: 'assistant', text: Array.from({ length: 2500 }, (_, index) => `budget-line-${index}`).join('\n') }];
-  const narrow = createState({
-    renderPreferences: { ...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit: 500 }
-  });
-  renderer.renderDestructive({ bannerContext: BANNER_CONTEXT, records, ...narrow });
 
-  const wide = createState({
-    renderPreferences: { ...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit: 0 }
-  });
-  renderer.renderDestructive({ bannerContext: BANNER_CONTEXT, records, ...wide });
-
-  // 滚到顶部后第一行仍在，说明第二次重建没有被旧上限裁掉。
-  while (renderer.scrollViewport('up')) {
-    // drain
+  for (const historyRenderLineLimit of [500, 0]) {
+    const state = createState({
+      mainTranscript: { baseRecordIndex: 0 },
+      renderPreferences: { ...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit }
+    });
+    renderer.renderDestructive({ bannerContext: BANNER_CONTEXT, records, ...state });
+    renderer.scrollViewport('up', 3000);
+    const screen = plainLines(replay(output.writes.join(''), ROWS, COLUMNS));
+    assert.match(screen.join('\n'), /budget-line-0/);
+    renderer.scrollViewportToBottom();
+    assert.match(plainLines(replay(output.writes.join(''), ROWS, COLUMNS)).join('\n'), /budget-line-2499/);
   }
-  const screen = plainLines(replay(output.writes.join(''), ROWS, COLUMNS));
-  assert.ok(screen.join('\n').includes('budget-line-0'), 'rebuild was trimmed by the previous buffer limit');
 });

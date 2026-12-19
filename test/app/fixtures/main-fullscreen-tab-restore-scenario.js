@@ -78,6 +78,7 @@ requireDist('src/render-fullscreen/app-renderer').createFullscreenAppRenderer = 
 
   return {
     syncMainTranscript() {},
+    disposeHistory() {},
     clearFooter() {},
     render(state) { return paint('render', state); },
     renderDestructive(state) { return paint('destructive', state); },

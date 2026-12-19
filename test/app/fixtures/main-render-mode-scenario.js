@@ -58,6 +58,7 @@ function createRendererStub(kind) {
     renderers.push(kind);
     return {
       syncMainTranscript() {},
+      disposeHistory() {},
       clearFooter() {},
       renderInitial() { return createEmptyFooterFrame(); },
       render(options) {

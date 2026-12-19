@@ -93,6 +93,7 @@ type Observation = {
   configurationWatchFailed: (input: {error: unknown}) => void; // 发布用户配置 watcher 失败事实。
   resizeRecovered: (input: {recordCount: number; terminalSize: TerminalSize}) => void; // 发布 destructive resize 恢复事实。
   transcriptBatchRendered: (input: {records: readonly TranscriptRecord[]}) => void; // 发布主 transcript 批量渲染事实。
+  transcriptScrollFailed: (input: {error: unknown}) => void; // 发布异步滚动内部异常，不含可重试的历史读取失败。
   userSubmitted: (input: {attachmentCount: number; displayText?: string; interactionMode: InteractionMode; recordCount: number; text: string}) => void; // 发布 composer 已路由到 assistant turn 的提交事实。
 
   assistantTurnStarted: (input: {scope: AssistantTurnScope; userText: string; recordCount: number}) => void; // 发布 user record 已提交后的回合启动事实。
@@ -123,7 +124,7 @@ type Observation = {
 
 const disabledObservation: Observation = {
   appStarted() {}, appExiting() {}, close() {}, configurationWatchFailed() {}, resizeRecovered() {},
-  transcriptBatchRendered() {}, userSubmitted() {}, assistantTurnStarted() {}, assistantTurnCompleted() {},
+  transcriptBatchRendered() {}, transcriptScrollFailed() {}, userSubmitted() {}, assistantTurnStarted() {}, assistantTurnCompleted() {},
   assistantTurnCancelled() {}, assistantTurnFailed() {}, manualApprovalRequested() {}, manualApprovalCompleted() {},
   toolApprovalReviewed() {}, toolApprovalUsageStoreFailed() {}, sessionApprovalsStoreFailed() {},
   compactionDecided() {}, compactionCompleted() {}, providerRequestBuilt() {},
@@ -142,6 +143,7 @@ function createCompositeObservation(observations: Observation[]): Observation {
     configurationWatchFailed: (input) => notify(observations, (observation) => observation.configurationWatchFailed(input)),
     resizeRecovered: (input) => notify(observations, (observation) => observation.resizeRecovered(input)),
     transcriptBatchRendered: (input) => notify(observations, (observation) => observation.transcriptBatchRendered(input)),
+    transcriptScrollFailed: (input) => notify(observations, (observation) => observation.transcriptScrollFailed(input)),
     userSubmitted: (input) => notify(observations, (observation) => observation.userSubmitted(input)),
     assistantTurnStarted: (input) => notify(observations, (observation) => observation.assistantTurnStarted(input)),
     assistantTurnCompleted: (input) => notify(reverse, (observation) => observation.assistantTurnCompleted(input)),

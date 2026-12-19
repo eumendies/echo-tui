@@ -31,6 +31,7 @@ export type AppController = {
  * 因此运行时内部不出现任何后端判别。
  */
 export type RenderCoordinator = {
+  readonly usesConfiguredHistoryBudget: boolean; // 主会话重绘是否受用户配置的历史行数影响。
   clearFooter: () => void; // 终端交还前擦掉 footer 占位。
   currentOwner: () => RenderOwner; // 当前接管可见投影的 owner。
   handleResize: () => void; // 尺寸变化时按需做破坏性恢复；未变化时不重复绘制。

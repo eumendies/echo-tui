@@ -52,6 +52,9 @@ function createDebugObservation(debug: DebugContext, output?: ObservationOutput)
     transcriptBatchRendered({records}) {
       debug.emit('transcript_render_batch', {count: records.length, roles: records.map((record) => record.role)});
     },
+    transcriptScrollFailed({error}) {
+      debug.emit('transcript_scroll_error', {errorName: error instanceof Error ? error.name : 'Unknown'});
+    },
     userSubmitted(input) {
       debug.emit('user_submit', {
         interactionMode: input.interactionMode,
