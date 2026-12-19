@@ -215,6 +215,15 @@ test('composite observation keeps approval hook before debug and subagent payloa
   assert.equal(hookEvents.every((event) => Object.hasOwn(event.payload, 'parentToolCallId') === false), true);
 });
 
+test('全屏异步滚动内部错误只记录错误类型，不输出正文或触发生命周期钩子', () => {
+  const debug = createDebugRecorder();
+  const hooks = [];
+  const observation = createObservation(debug.context, createHooks(hooks));
+  observation.transcriptScrollFailed({error: new TypeError('private content')});
+  assert.deepEqual(debug.events, [{event: 'transcript_scroll_error', payload: {errorName: 'TypeError'}}]);
+  assert.deepEqual(hooks, []);
+});
+
 test('runtime projector preserves app, turn, and reviewer events', () => {
   const debug = createDebugRecorder();
   const hookEvents = [];

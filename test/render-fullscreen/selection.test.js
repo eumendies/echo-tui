@@ -6,8 +6,7 @@ const {
   highlightSelectionLine,
   isEmptySelection,
   orderSelection,
-  selectionColumnRange,
-  shiftSelection
+  selectionColumnRange
 } = require('../../src/render-fullscreen/transcript/selection');
 const ansi = require('../../src/terminal/ansi');
 const {displayWidth, stripAnsi} = require('../../src/render/layout');
@@ -77,25 +76,6 @@ test('extractSelectionText returns empty text for a click and clamps beyond the 
   // 选区尚未随裁剪同步时只取仍在缓冲内的部分，不抛错。
   assert.equal(extractSelectionText(['one'], {anchor: {line: 2, column: 1}, head: {line: 4, column: 2}}), '');
   assert.equal(extractSelectionText(['one', 'two'], {anchor: {line: 1, column: 1}, head: {line: 3, column: 2}}), 'two');
-});
-
-test('shiftSelection moves in-range selections and drops fully trimmed ones', () => {
-  const selection = {anchor: {line: 3, column: 2}, head: {line: 5, column: 7}};
-
-  assert.deepEqual(shiftSelection(selection, -3), {anchor: {line: 0, column: 2}, head: {line: 2, column: 7}});
-  // 起点被裁掉、终点仍在：起点钳到新首行，选区继续可用。
-  assert.deepEqual(shiftSelection(selection, -5), {anchor: {line: 0, column: 1}, head: {line: 0, column: 7}});
-  assert.equal(shiftSelection(selection, -6), null);
-  assert.equal(shiftSelection(null, -1), null);
-  assert.equal(shiftSelection(selection, 0), selection);
-});
-
-test('shiftSelection keeps the drag direction so the head survives a trim', () => {
-  // 向上拖（锚点在下方）：裁剪后 head 仍是上方那一端，继续拖不会把锚点当终点。
-  const upward = {anchor: {line: 5, column: 7}, head: {line: 3, column: 2}};
-  assert.deepEqual(shiftSelection(upward, -2), {anchor: {line: 3, column: 7}, head: {line: 1, column: 2}});
-  // 只有 head 被裁掉时把它钳到新首行，锚点保持原位。
-  assert.deepEqual(shiftSelection(upward, -4), {anchor: {line: 1, column: 7}, head: {line: 0, column: 1}});
 });
 
 test('highlightSelectionLine restores a row background that follows an RGB foreground', () => {

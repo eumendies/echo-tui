@@ -470,11 +470,13 @@ test('BTW releases the frozen base before its own prefix, keeps side display cou
     if (sessions.length === 1) {
       callbacks.onCompacted?.({summaryText: 'base partial', activeStartIndex: 801, createdAt: 'one'});
       assert.deepEqual(controller.getRecords().map((record) => record.role), ['user', 'compaction_notice']);
+      assert.equal(controller.releasedRecordCount, 0);
       assert.equal(controller.getRecords().at(-1).text, '已将较早的主会话参考记录压缩为摘要');
       callbacks.onCompacted?.({summaryText: 'base released', activeStartIndex: 803, createdAt: 'two'});
       assert.deepEqual(controller.getRecords().map((record) => record.role), ['user', 'compaction_notice', 'compaction_notice']);
       callbacks.onCompacted?.({summaryText: 'side released', activeStartIndex: 806, createdAt: 'three'});
       assert.deepEqual(controller.getRecords().map((record) => record.role), ['compaction_notice']);
+      assert.equal(controller.releasedRecordCount, 3);
       assert.equal(controller.getRecords()[0].text, '已将较早的 3 条旁路历史压缩为摘要');
     }
     callbacks.onComplete?.('recent answer');

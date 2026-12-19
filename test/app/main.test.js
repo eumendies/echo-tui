@@ -413,7 +413,9 @@ test('fullscreen 配置广播保留活动标签刷新并阻止旧审批点击', 
     });
     const result = JSON.parse(output);
     assert.equal(result.sessionCount, 2);
-    assert.deepEqual(result.changes.slice(0, 2), [{index: 0, result: 'footer'}, {index: 1, result: 'recovery'}]);
+    assert.deepEqual(result.changes.slice(0, 2), [{index: 0, result: 'none'}, {index: 1, result: 'none'}]);
+    assert.equal(result.budgetVersion, result.oldVersion);
+    assert.deepEqual(result.changes.slice(2, 4), [{index: 0, result: 'footer'}, {index: 1, result: 'footer'}]);
     assert.ok(result.afterVersion > result.oldVersion);
     assert.equal(result.footerRegionsRemoved, true);
     assert.equal(result.tabAndViewportRemain, true);

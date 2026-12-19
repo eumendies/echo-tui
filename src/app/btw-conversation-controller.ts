@@ -81,6 +81,12 @@ class BtwConversationController {
     return this.state !== null;
   }
 
+  /** 旁路自身的已释放条数，不把冻结父上下文的裁剪算进来。 */
+  get releasedRecordCount(): number {
+    const state = this.state;
+    return state ? Math.max(0, state.baseRecordIndex - state.sideOriginRecordIndex) : 0;
+  }
+
   /** 返回当前 side-only records；关闭后返回空数组。 */
   getRecords(): TranscriptRecord[] {
     return this.state ? this.state.records : [];

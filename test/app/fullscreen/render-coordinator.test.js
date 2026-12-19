@@ -79,8 +79,8 @@ test('fullscreen 协调器按 owner 路由记录，只收尾可见 owner 的流�
 
   harness.setViewActive(true);
   coordinator.renderRecords([{role: 'subagent', runId: 'run-1'}], 'main');
-  assert.equal(frames.at(-1).kind, 'destructive');
-  assert.equal(frames.at(-1).options.skipParallelSubagentFilter, true);
+  assert.equal(frames.at(-1).kind, 'footer');
+  assert.equal(frames.at(-1).options.subagentView.selectedRun.runId, 'run-1');
 });
 
 test('fullscreen 协调器发布视口滚动产生的帧并校准终端尺寸', () => {

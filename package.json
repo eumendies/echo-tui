@@ -18,6 +18,8 @@
     "postinstall": "node -e \"try{require('./dist/src/config/postinstall-user-setup.js')}catch{}\"",
     "start": "npm run build && node dist/bin/echo-tui.js",
     "start:debug": "npm run build && ECHO_TUI_DEBUG=1 node dist/bin/echo-tui.js",
+    "lint": "eslint bin src scripts test eslint.config.mjs",
+    "lint:fix": "eslint --fix --pass-on-no-patterns",
     "test": "npm run build && node --test dist/test",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
@@ -33,7 +35,10 @@
     "sharp": "^0.34.5"
   },
   "devDependencies": {
+    "@stylistic/eslint-plugin": "^6.1.0",
     "@types/node": "^20.19.41",
+    "@typescript-eslint/parser": "^8.76.0",
+    "eslint": "^10.17.0",
     "typescript": "^6.0.3"
   },
   "publishConfig": {

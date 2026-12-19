@@ -10,6 +10,7 @@ import {calculateCommandSurfaceMaxLines} from '../../render/footer';
 import {surfaceScrollMetrics as sharedSurfaceScrollMetrics} from '../../render/footer/surface-metrics';
 import {MIN_TRANSCRIPT_ROWS, resolveContentRows} from '../../render-fullscreen/frame-layout';
 import {isPagePresentation, pageSurfaceBodyHeight} from '../../render-fullscreen/pages';
+import {TranscriptHistorySource} from './transcript-history-source';
 import {createFullscreenAppRenderer} from '../../render-fullscreen/app-renderer';
 import {createFullscreenFramePainter} from '../../render-fullscreen/frame-painter';
 import {calculateStatusSurfaceScrollMetrics, statusSurfaceBodyHeight} from '../../render-fullscreen/footer/status-surface';
@@ -106,6 +107,19 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
   }
 
   const renderer = createFullscreenAppRenderer(output, {
+    history: {
+      source: new TranscriptHistorySource(appContext.transcriptContext),
+      refresh: () => render(),
+      internalError: error => ports.observation.transcriptScrollFailed({error}),
+      unavailable: () => {
+        if (!ports.isStopped()) {
+          ports.notify({
+            level: 'warning',
+            text: '暂时无法读取会话历史，请再次滚动重试'
+          });
+        }
+      }
+    },
     getActivePopover,
     onPopoverPainted(popover, frame) {
       const size = ports.terminal.getSize();
@@ -327,6 +341,7 @@ function createFullscreenUiComponents(deps: FullscreenUiDeps, ports: UiPorts): U
         return true;
       },
       stopInteractions(): void {
+        renderer.disposeHistory();
         selectionAutoscroll.stop();
       }
     }

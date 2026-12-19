@@ -8,7 +8,7 @@ const { calculateCommandSurfaceMaxLines, calculateFooterMaxLines, renderFooterLa
 const { displayWidth, stripAnsi } = require('../../src/render/layout');
 const { renderFullscreenComposerSurface } = require('../../src/render-fullscreen/footer/composer-surface');
 const { MIN_TRANSCRIPT_ROWS, TAB_BAR_ROWS, composeFullscreenFrame, renderFullscreenFrameLayout } = require('../../src/render-fullscreen/frame-layout');
-const { createFullscreenAppRenderer } = require('../../src/render-fullscreen/app-renderer');
+const { createFullscreenAppRenderer } = require('../fixtures/fullscreen-renderer');
 const { createFrameDiffState } = require('../../src/render-fullscreen/frame-diff');
 const {createSubagentView} = require('../fixtures/subagent-view');
 
@@ -141,7 +141,7 @@ test('frame composition puts the transcript window above the footer and pads the
 test('fullscreen rendering keeps transcript text above the composer', () => {
   const output = createOutput();
   const renderer = createFullscreenAppRenderer(output);
-  const state = createState({ rows: 12 });
+  const state = createState({ rows: 12, mainTranscript: {baseRecordIndex: 0} });
   renderer.renderInitial({
     bannerContext: { cwd: '/tmp/echo', nodeVersion: 'v20.0.0', appVersion: '1.5.8', terminalSize: { columns: 80, rows: 12 }, mode: 'current terminal' },
     ...state

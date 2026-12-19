@@ -143,6 +143,7 @@ function createFullscreenHarness(options = {}) {
   coordinatorModule.createFullscreenRenderCoordinator = (coordinatorOptions) => {
     received.push(coordinatorOptions);
     return {
+      disposeHistory() {},
       clearFooter() { calls.clearFooter += 1; },
       currentOwner: () => state.owner,
       handleResize() {},

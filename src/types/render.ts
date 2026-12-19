@@ -196,6 +196,8 @@ export type RenderState = {
  * `RenderState` 上，是为了让 fullscreen 加字段时不必给 inline 留一个永不生效的可选属性。
  */
 export type FullscreenRenderState = RenderState & {
+  btwBaseRecordIndex?: number; // 当前旁路记录起点，不包含冻结父上下文。
+  mainTurnStartIndex?: number; // 当前轮原始提问在有效历史中的全局位置，跨区间读取时不能提前折叠。
   mainTurnActive: boolean; // 主会话正在执行模型轮次，当前过程只记录范围，不折叠。
   mouseInteractionEnabled?: boolean; // 是否允许暴露可鼠标交互区域；视口滚轮与状态栏 hover 据此决定是否产出区域。
   tabBar?: TabBarRenderState; // 标签栏首行快照；由外壳每帧现取，缺省时首行留空。
@@ -309,8 +311,6 @@ export type FullscreenRenderRecordsOptions = FullscreenRenderState & {
 export type FullscreenRenderDestructiveOptions = FullscreenRenderState & {
   bannerContext: BannerContext;
   records: TranscriptRecord[];
-  mainTurnStartIndex?: number; // 运行中重排主会话时，原始提问在未过滤历史中的全局下标。
-  skipParallelSubagentFilter?: boolean; // subagent 会话窗口 body 专用：调用方已按 runId 选定记录，跳过主窗口的并行 run 过滤。
 };
 
 /** 拖拽指针相对会话窗口的越界意图；null 表示指针仍在窗口内。 */

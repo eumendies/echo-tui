@@ -45,7 +45,7 @@ type SessionApprovalsLifecycle = {
 
 type AppSettingsApplyResult = {
   agentInstructionFileChanged: boolean; // 项目指令来源变化，需要清除旧上下文用量。
-  historyRenderLineLimitChanged: boolean; // 主会话稳定历史软预算变化，仅在主投影可见时恢复历史。
+  historyRenderLineLimitChanged: boolean; // inline 历史重绘预算变化，仅在主投影可见时恢复历史。
   reasoningVisibilityChanged: boolean; // 推理摘要可见性变化，需要更新渲染。
   skillCatalogContextRatioChanged: boolean; // 技能目录预算变化，使旧上下文用量失效。
   slashSuggestionLimitChanged: boolean; // slash 建议列表高度预算变化。

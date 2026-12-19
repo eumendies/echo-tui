@@ -43,6 +43,7 @@ function createRenderer(kind) {
     renderers.push(kind);
     return {
       syncMainTranscript() {},
+      disposeHistory() {},
       clearFooter() {
         footerCleared = true;
       },

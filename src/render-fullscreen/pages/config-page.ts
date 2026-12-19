@@ -324,7 +324,6 @@ function renderTwoColumnRow(
 
 function hintForGeneralRow(rowId: string | undefined): string {
   if (rowId === 'save') return 'Enter 直接写入 ~/.echo/config.json';
-  if (rowId === 'historyRenderLineLimit') return '控制恢复会话时渲染的消息行数，不影响模型上下文';
   if (rowId === 'renderMode') return '全屏渲染使用 alternate screen；切换后需要重启 echo-tui 生效';
   if (rowId === 'activeTurnMessagePolicy') return '下一轮生效；即时引导不强停工具';
   return 'Enter 切换/编辑；沙箱目录行 Enter 移除';
