@@ -1,18 +1,18 @@
 import {COMPACTION_RECENT_KEEP_COUNT, COMPACTION_THRESHOLD_RATIO} from '../../config/llm-config';
-import {estimateTextTokens} from './token-estimator';
+import {estimateJsonTokens, estimateTextTokens} from './token-estimator';
 import {boundConversationImages, DEFAULT_CONVERSATION_IMAGE_BYTES, estimateRecordImageTokens, getConversationImageBytes} from './conversation-image-budget';
 import {shouldIncludeRecordInProviderContext} from '../transcript-converter-common';
 import {throwIfAborted} from '../../types/agent';
+import {OPENAI_REASONING_EXTENSION_KIND} from '../../types/transcript';
 
-import type {AgentTurnResult, ProviderAgent, ProviderUsage} from '../../types/agent';
-import type {CompactionState, TranscriptRecord} from '../../types/transcript';
+import type {ToolDefinition} from '../../types/tool';
+import type {AgentTurnResult, CompactionDecision, ProviderAgent, ProviderUsage} from '../../types/agent';
+import type {CompactionState, TranscriptRecord, UsageAnchor} from '../../types/transcript';
 
-type TokenUsageAnchor = {
-  usageInputTokens: number; // provider 测得的当前请求输入 token 真值。
-  measuredAtRecordCount: number; // 测量时的活跃记录数量，不是完整历史位置。
-};
+type TokenUsageAnchor = Pick<UsageAnchor, 'activeStartIndex' | 'measuredEndExclusive' | 'usageInputTokens' | 'suffixTokens'>;
 
 type RunCompactionResult = {
+  decision: CompactionDecision; // 与判定同源的脱敏预算事实，供调用方投影。
   didCompact: boolean; // 是否产出可被调用方采纳的非空摘要及新边界。
   reason: 'compacted' | 'below_threshold' | 'no_boundary'; // 未压缩时区分预算充足与无可用边界。
   compaction?: CompactionState; // 新摘要及完整历史坐标，调用方持久化成功后才采纳。
@@ -26,49 +26,36 @@ type CompactionSummaryResult = {
   usageInputTokens?: number; // 摘要 provider turn 的输入 token 真值。
 };
 
+// 未实测区间每项推理的近似成本；不能把不透明密文当作用户文本计费。
+const ENCRYPTED_REASONING_TOKENS = 256;
+
 /**
- * 估算一组记录的文本与模型可见图片 token 总量，含摘要文本。
+ * 估算一组记录的文本与模型可见图片 token 总量，摘要只随请求前导计入。
  * 跳过不会发送给 provider 的 role（error、compaction_notice），避免高估上下文长度。
  */
-function estimateRecordsTokens(records: TranscriptRecord[], summaryText = ''): number {
-  let total = summaryText ? estimateTextTokens(summaryText) : 0;
+function estimateRecordsTokens(records: TranscriptRecord[]): number {
+  let total = 0;
 
   for (const record of records) {
     if (!shouldIncludeRecordInProviderContext(record)) {
       continue;
     }
 
-    total += estimateTextTokens(record.role === 'extension' ? JSON.stringify(record.extension) : record.text);
+    if (record.role === 'extension') {
+      const extension = record.extension;
+      if (extension.kind === OPENAI_REASONING_EXTENSION_KIND && extension.item.encrypted_content) {
+        const item = {...extension.item, encrypted_content: ''};
+        total += estimateJsonTokens({...extension, item}) + ENCRYPTED_REASONING_TOKENS;
+      } else {
+        total += estimateJsonTokens(extension);
+      }
+      continue;
+    }
+    total += estimateTextTokens(record.text);
     total += estimateRecordImageTokens(record);
   }
 
   return total;
-}
-
-/**
- * 综合预估当前上下文 token 数：有适用 usage 锚点时叠加新增记录的文本及图片估算；
- * 无锚点时估算全部活跃文本及图片。
- */
-function estimateContextTokens(options: {
-  activeRecords: TranscriptRecord[];
-  summaryText?: string;
-  anchor?: TokenUsageAnchor | null;
-}): number {
-  const {activeRecords, summaryText = '', anchor} = options;
-
-  if (anchor && activeRecords.length >= anchor.measuredAtRecordCount) {
-    const addedRecords = activeRecords.slice(anchor.measuredAtRecordCount);
-    return anchor.usageInputTokens + estimateRecordsTokens(addedRecords);
-  }
-
-  return estimateRecordsTokens(activeRecords, summaryText);
-}
-
-/**
- * 判断当前预估是否超过上下文窗口阈值（窗口 * 安全比例）。
- */
-function exceedsCompactionThreshold(estimatedTokens: number, contextWindow: number, thresholdRatio = COMPACTION_THRESHOLD_RATIO): boolean {
-  return estimatedTokens > contextWindow * thresholdRatio;
 }
 
 /**
@@ -213,6 +200,9 @@ async function runCompaction(options: {
   baseRecordIndex?: number; // 驻留数组第一条的完整历史位置，完整快照缺省为 0。
   compaction?: CompactionState; // 旧摘要及完整历史中的活跃起点。
   anchor?: TokenUsageAnchor | null; // 当前活跃区间的 usage 真值锚点。
+  toolDefinitions?: ToolDefinition[]; // 没有兼容基线时纳入模型可见的工具定义。
+  projectionChanged?: boolean; // 仅用于解释为何没有可复用的实测基线。
+  suffixTokens?: number; // 当前临时后缀估算量。
   contextWindow?: number; // 非强制压缩时采用的模型窗口。
   thresholdRatio?: number; // 自动压缩触发比例，不改变图片预算。
   force?: boolean; // 只跳过阈值检查，不跳过工具配对保护。
@@ -222,31 +212,43 @@ async function runCompaction(options: {
   abortSignal?: AbortSignal; // 采纳之前取消时不返回新摘要。
 }): Promise<RunCompactionResult> {
   const {records, baseRecordIndex = 0, compaction, anchor, contextWindow, thresholdRatio = COMPACTION_THRESHOLD_RATIO, force = false, agent, promptPrefix, sessionId, abortSignal} = options;
-  const activeStartIndex = Math.max(0, (compaction?.activeStartIndex ?? baseRecordIndex) - baseRecordIndex);
+  const activeStartIndex = Math.max(baseRecordIndex, compaction?.activeStartIndex ?? baseRecordIndex);
+  const activeOffset = activeStartIndex - baseRecordIndex;
 
   throwIfAborted(abortSignal);
 
+  let decision: CompactionDecision = {mode: 'forced'};
   if (!force) {
-    const activeRecords = records.slice(activeStartIndex);
-    const estimated = estimateContextTokens({
-      activeRecords,
-      summaryText: compaction ? compaction.summaryText : '',
-      anchor
-    });
-
-    if ((typeof contextWindow !== 'number' || !exceedsCompactionThreshold(estimated, contextWindow, thresholdRatio)) &&
-        getConversationImageBytes(activeRecords) <= DEFAULT_CONVERSATION_IMAGE_BYTES) {
-      return {didCompact: false, reason: 'below_threshold'};
+    const activeRecords = records.slice(activeOffset);
+    const imageBytes = getConversationImageBytes(activeRecords);
+    const imagesExceeded = imageBytes > DEFAULT_CONVERSATION_IMAGE_BYTES;
+    // 锚点使用完整历史坐标，驻留区可以包含尚未裁掉的非活跃前缀。
+    const usable = !imagesExceeded && anchor && anchor.activeStartIndex === activeStartIndex &&
+      anchor.measuredEndExclusive >= activeStartIndex && anchor.measuredEndExclusive <= baseRecordIndex + records.length;
+    const suffixTokens = options.suffixTokens ?? 0;
+    // 基线已含前导、工具和上次临时后缀；全量估算时摘要仅由前导提供。
+    const estimated = suffixTokens + (usable
+      ? Math.max(0, anchor.usageInputTokens - anchor.suffixTokens) + estimateRecordsTokens(activeRecords.slice(anchor.measuredEndExclusive - activeStartIndex))
+      : estimateRecordsTokens(activeRecords) + estimateRecordsTokens(promptPrefix)
+        + (options.toolDefinitions?.length ? estimateJsonTokens(options.toolDefinitions) : 0));
+    const threshold = contextWindow === undefined ? undefined : contextWindow * thresholdRatio;
+    const tokensExceeded = threshold !== undefined && estimated > threshold;
+    const budget = {estimated, contextWindow, threshold, imageBytes, imageBudget: DEFAULT_CONVERSATION_IMAGE_BYTES, tokensExceeded, imagesExceeded};
+    decision = usable
+      ? {...budget, mode: 'incremental', baseline: anchor.usageInputTokens, delta: estimated - anchor.usageInputTokens}
+      : {...budget, mode: 'full', fallback: imagesExceeded ? 'images' : (options.projectionChanged || anchor) ? 'incompatible' : 'missing'};
+    if (!tokensExceeded && !imagesExceeded) {
+      return {decision, didCompact: false, reason: 'below_threshold'};
     }
   }
 
   const boundary = computeCompactionBoundary(records);
 
-  if (boundary <= activeStartIndex) {
-    return {didCompact: false, reason: 'no_boundary'};
+  if (boundary <= activeOffset) {
+    return {decision, didCompact: false, reason: 'no_boundary'};
   }
 
-  const newlyCompacted = records.slice(activeStartIndex, boundary);
+  const newlyCompacted = records.slice(activeOffset, boundary);
   const summary = await generateCompactionSummary({
     agent,
     prefixRecords: promptPrefix,
@@ -264,10 +266,11 @@ async function runCompaction(options: {
   };
 
   if (summary.summaryText === '') {
-    return {didCompact: false, reason: 'no_boundary', ...summaryUsage};
+    return {decision, didCompact: false, reason: 'no_boundary', ...summaryUsage};
   }
 
   return {
+    decision,
     didCompact: true,
     reason: 'compacted',
     compaction: {
@@ -283,10 +286,8 @@ export {
   computeCompactionBoundary,
   createCompactionNoticeRecord,
   createCompactionSummaryNoticeText,
-  estimateContextTokens,
   estimateRecordsTokens,
   estimateTextTokens,
-  exceedsCompactionThreshold,
   generateCompactionSummary,
   isCompactionSummaryNotice,
   runCompaction

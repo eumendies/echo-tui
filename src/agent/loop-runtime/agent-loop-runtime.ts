@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {DEFAULT_APP_SETTINGS} from '../../config/app-settings-config';
 import {createToolExecutor} from '../../tools/tool-executor';
 import {classifyToolCallConcurrency} from '../../tools/tool-concurrency-classifier';
@@ -8,7 +9,7 @@ import {throwIfAborted} from '../../types/agent';
 import {normalizeError} from '../agent-errors';
 import {calibrateContextUsageSegments, estimateContextUsageSegments} from '../context/context-usage-breakdown';
 import {resolveMemoryPrompt} from '../context/memory-prompt';
-import {buildProviderRequestPrefix, resolveProviderPromptMaterials} from '../context/provider-request-prefix';
+import {resolveProviderPromptMaterials} from '../context/provider-request-prefix';
 import {prepareAgent} from '../agent-setup';
 import {createCompactionNoticeRecord, runCompaction} from '../context/context-compaction';
 import {boundConversationImages} from '../context/conversation-image-budget';
@@ -18,14 +19,14 @@ import {createModeTransitionUserMessage} from '../context/interaction-mode';
 import {createSubagentSchemaPort, createSubagentToolPort} from '../subagent/runtime';
 import {createSubagentLoopRuntime} from './subagent-loop-runtime';
 import type {SandboxModeOverride} from '../../sandbox/types';
-import {buildProviderRecords, createRejectedToolResult, hasRecordableProviderUsage} from './shared';
+import {assembleProviderRecords, buildProviderProjection, createRejectedToolResult, hasRecordableProviderUsage} from './shared';
 import {executeToolCall} from './tool-call-runner';
 import {executeReadOnlyConcurrently, executeWorkersConcurrently, isWorkerCandidate} from './tool-concurrency-executor';
 import type {ToolConcurrencyRuntime} from './tool-concurrency-executor';
 import {disabledObservation} from '../../observation/observation';
 import {runProviderStep} from './provider-step';
 
-import type {TokenUsageAnchor} from '../context/context-compaction';
+import type {UsageAnchor} from '../../types/transcript';
 import type {MemoryPromptResolution} from '../context/memory-prompt';
 import type {AgentCallbacks, AgentConversationKind, AgentExecutionMode, AgentInstruction, AgentInstructionFileName, AgentSessionInput, AgentToolPolicy, AgentTurnCallbacks, AgentUserConfigSnapshot, InteractionMode, LlmConfig, ProviderAgent, ProviderRetry, ProviderUsage, RunAgent, SandboxToolConfig, SubagentToolPort} from '../../types/agent';
 import type {BackgroundTaskManager} from '../../types/background-task';
@@ -206,7 +207,7 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
     // 运行态记录区先于 registry 创建，供 run_subagent Port 在外层 tool pair 提交前发布过程事件。
     const recordRegion: TranscriptRecord[] = session.records;
     let compactionState: CompactionState | undefined = session.compaction;
-    let usageAnchor: TokenUsageAnchor | null = null;
+    let usageAnchor = conversationKind === 'primary' && session.sessionId ? session.usageAnchor ?? null : null;
     let currentMemoryPrompt: MemoryPromptResolution | undefined;
     let state: AgentLoopRunState;
 
@@ -292,35 +293,59 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
 
     state.todoState = session.todoState;
 
+    /** 冻结判定与发送共用的前导和动态后缀，采纳新摘要后须重新生成。 */
+    function requestProjection(memoryPrompt: MemoryPromptResolution) {
+      const projection = buildProviderProjection({
+        todoState: state.todoState,
+        sandboxOverrideNote: state.sandboxOverrideNote ?? undefined,
+        agentInstructions: state.agentInstructions,
+        basePrompt: state.basePrompt,
+        compaction: compactionState,
+        cwd: runCwd,
+        memoryPrompts: memoryPrompt.sections,
+        sandboxNote: state.sandboxNote ?? undefined,
+        sessionJournalPath: session.sessionJournalPath,
+        skillCatalog: state.skillCatalog
+      });
+      // 不散列整段历史。会话内的追加不改变已测前缀，截断与摘要替换由 transcript 使其失效。
+      const projectionHash = createHash('sha256').update(JSON.stringify([
+        state.sessionId, state.providerId, state.observationProvider, projection.promptPrefix, state.toolDefinitions
+      ])).digest('hex');
+      return {...projection, projectionHash};
+    }
+
+    function updateAnchor(anchor: UsageAnchor | null): void {
+      usageAnchor = anchor;
+      if (conversationKind === 'primary' && state.sessionId) callbacks.onUsageAnchor?.(anchor);
+    }
+
     /**
      * 发请求前检查：文本、图片或附件字节超预算时调用共享压缩核心，压缩发生时回填运行态并通知 app。
      * 摘要请求复用本次运行冻结的材料与当前记忆投影构造前导，并携带会话身份以复用缓存路由。
      * 摘要供应商请求一旦发生，其 usage 与普通 turn 同款记入观测与 usage 账本。
      */
-    async function maybeCompact(memoryPrompt: MemoryPromptResolution): Promise<void> {
+    async function maybeCompact(memoryPrompt: MemoryPromptResolution) {
       throwIfAborted(abortSignal);
+      const projection = requestProjection(memoryPrompt);
+      // 版本及标量由 journal 读取端校验，历史区间由压缩核心统一核对。
+      const projectionChanged = usageAnchor !== null && usageAnchor.projectionHash !== projection.projectionHash;
+      if (projectionChanged) updateAnchor(null);
       const result = await runCompaction({
+        toolDefinitions: state.toolDefinitions,
         records: recordRegion,
         baseRecordIndex,
         compaction: compactionState,
         anchor: usageAnchor,
+        projectionChanged,
+        suffixTokens: projection.suffixTokens,
         contextWindow: state.contextWindow,
         thresholdRatio: state.compactionThresholdRatio,
-        force: false,
         agent: state.agent,
-        promptPrefix: buildProviderRequestPrefix({
-          agentInstructions: state.agentInstructions,
-          basePrompt: state.basePrompt,
-          compaction: compactionState,
-          cwd: runCwd,
-          memoryPrompts: memoryPrompt.sections,
-          sandboxNote: state.sandboxNote ?? undefined,
-          sessionJournalPath: session.sessionJournalPath,
-          skillCatalog: state.skillCatalog
-        }),
+        promptPrefix: projection.promptPrefix,
         ...(state.sessionId ? {sessionId: state.sessionId} : {}),
         abortSignal
       });
+      state.observation.compactionDecided({scope: state.observationScope, decision: result.decision, result: result.reason});
       throwIfAborted(abortSignal);
 
       if (hasRecordableProviderUsage(result.usage, result.usageInputTokens)) {
@@ -329,7 +354,9 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
       recordProviderUsage(result.usage, result.usageInputTokens);
 
       if (!result.didCompact || !result.compaction) {
-        return;
+        // 越界的已测末端不能因之后追加了足够多的记录而重新生效。
+        if (usageAnchor && result.decision.mode === 'full') updateAnchor(null);
+        return projection;
       }
 
       // app 先提交 compaction/notice batch；回调失败不得推进运行边界或逐出旧记录。
@@ -344,6 +371,7 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
       // app 会持久化同一 notice；runtime 同步追加以保持后续压缩索引与 session records 对齐。
       recordRegion.push(createCompactionNoticeRecord(compactionState));
       state.observation.compactionCompleted({scope: state.observationScope, compaction: compactionState});
+      return requestProjection(memoryPrompt);
     }
 
     function commitProviderRecords(records?: TranscriptRecord[]): void {
@@ -403,31 +431,20 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
       const memoryPrompt = resolveMemoryPrompt(runCwd, state.contextWindow);
       currentMemoryPrompt = memoryPrompt;
 
-      await maybeCompact(memoryPrompt);
+      const projection = await maybeCompact(memoryPrompt);
       throwIfAborted(abortSignal);
       // 新添素材必须重新检查预算，不能复用压缩前的估计。
       if (applySteeringMessage()) continue;
 
-      const activeStartIndex = compactionState ? compactionState.activeStartIndex : 0;
+      const activeStartIndex = compactionState?.activeStartIndex ?? baseRecordIndex;
       const activeRecords = recordRegion.slice(activeStartIndex - baseRecordIndex);
       // 压缩后仍超限（例如最近 20 条记录包含大量图片）时仅约束发送副本；本地历史保持完整。
-      const imageBound = boundConversationImages(buildProviderRecords({
-        activeRecords,
-        agentInstructions: state.agentInstructions,
-        basePrompt: state.basePrompt,
-        compaction: compactionState,
-        cwd: runCwd,
-        memoryPrompts: memoryPrompt.sections,
-        sandboxNote: state.sandboxNote ?? undefined,
-        sandboxOverrideNote: state.sandboxOverrideNote ?? undefined,
-        sessionJournalPath: session.sessionJournalPath,
-        skillCatalog: state.skillCatalog,
-        todoState: state.todoState
-      }));
+      const measuredEndExclusive = baseRecordIndex + recordRegion.length;
+      const imageBound = boundConversationImages(assembleProviderRecords(projection.promptPrefix, activeRecords, projection.suffix));
       const providerRecords = imageBound.records;
-      if (imageBound.omittedImages > 0) {
+      if (usageAnchor && imageBound.omittedImages > 0) {
         // 上一次 provider usage 可能包含此次删去的图片，不能再当成原始历史的真值锚点。
-        usageAnchor = null;
+        updateAnchor(null);
       }
       state.observation.providerRequestBuilt({
         scope: state.observationScope,
@@ -478,10 +495,12 @@ function createAgentLoopRuntime(cwd: string | (() => string), configContext: {ca
       if (typeof usageInputTokens === 'number') {
         const estimatedUsageSegments = estimateContextUsageSegments(providerRecords, state.toolDefinitions, state.skillCatalogTokens, memoryPrompt.estimatedTokens);
 
-        // 以本次真实 prompt token 为锚点，记下当时活跃记录数，供下一轮叠加字符增量。
-        usageAnchor = imageBound.omittedImages > 0
-          ? null
-          : {usageInputTokens, measuredAtRecordCount: recordRegion.length - (activeStartIndex - baseRecordIndex)};
+        if (!imageBound.omittedImages && Number.isSafeInteger(usageInputTokens) && usageInputTokens > 0) {
+          updateAnchor({
+            version: 1, usageInputTokens, activeStartIndex, measuredEndExclusive,
+            projectionHash: projection.projectionHash, suffixTokens: projection.suffixTokens
+          });
+        }
         callbacks.onContextUsage?.({
           usedTokens: usageInputTokens,
           contextWindow: state.contextWindow,

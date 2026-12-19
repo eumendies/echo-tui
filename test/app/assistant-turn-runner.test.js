@@ -1506,3 +1506,36 @@ test('runAssistantTurn emits one notice for an effort-only override after stale 
   assert.equal(harness.appended[1].text, '当前 skill 本轮使用 gpt-global，effort none。');
   assert.equal(harness.appContext.createRenderState().statusLine.model.skillOverride, undefined);
 });
+
+test('ordinary usage anchors reach the next turn but late callbacks cannot replace them', async () => {
+  const harness = createHarness();
+  let late;
+  const anchor = {version: 1, activeStartIndex: 0, measuredEndExclusive: 1, usageInputTokens: 163716, projectionHash: 'ab'.repeat(32), suffixTokens: 0};
+  await runAssistantTurn({...harness.input, async runAgent(session, callbacks) {
+    late = callbacks.onUsageAnchor;
+    late(anchor);
+    callbacks.onComplete('answer');
+  }});
+  await runAssistantTurn({...harness.input, async runAgent(session, callbacks) {
+    assert.deepEqual(session.usageAnchor, anchor);
+    late(null);
+    assert.deepEqual(harness.appContext.transcriptContext.usageAnchor, anchor);
+    callbacks.onComplete('done');
+  }});
+});
+
+
+test('a changed session generation rejects usage even before the active turn finishes', async () => {
+  const harness = createHarness();
+  const transcript = harness.appContext.transcriptContext;
+  await runAssistantTurn({...harness.input, async runAgent(session, callbacks) {
+    const anchor = {version: 1, activeStartIndex: 0, measuredEndExclusive: 1, usageInputTokens: 400, projectionHash: 'ab'.repeat(32), suffixTokens: 0};
+    callbacks.onUsageAnchor(anchor);
+    assert.deepEqual(transcript.usageAnchor, anchor);
+    transcript.clearRecords();
+    transcript.appendRecord({role: 'user', text: 'replacement'});
+    callbacks.onUsageAnchor(anchor);
+    assert.equal(transcript.usageAnchor, null);
+    callbacks.onComplete('done');
+  }});
+});

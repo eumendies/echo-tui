@@ -17,7 +17,8 @@ import type {
   TranscriptJournalStart,
   TranscriptJournalSubOperation,
   TranscriptRecord,
-  TruncateRecordsJournalOperation
+  TruncateRecordsJournalOperation,
+  UsageAnchor
 } from '../types/transcript';
 
 const TRANSCRIPT_JOURNAL_SCHEMA_VERSION = 1 as const;
@@ -30,6 +31,7 @@ type ReplayState = {
   records: TranscriptRecord[];
   changeHistory: ChangeCheckpoint[];
   compaction: CompactionState | null;
+  usageAnchor?: UsageAnchor; // 只保留与当前有效历史匹配的最近一次实测基线。
   todoState: TodoState;
   updatedAt: string;
 };
@@ -89,12 +91,16 @@ function createBatchOperation(operations: TranscriptJournalSubOperation[]): Batc
 }
 
 function createTranscriptJournalEntry(operation: TranscriptJournalOperation, seq: number, updatedAt: string): TranscriptJournalEntry {
-  return {
+  const entry: TranscriptJournalEntry = {
     ...operation,
     schemaVersion: TRANSCRIPT_JOURNAL_SCHEMA_VERSION,
     seq,
     updatedAt
-  } as TranscriptJournalEntry;
+  };
+  if (entry.usageAnchor != null) {
+    entry.usageAnchor = pickUsageAnchor(entry.usageAnchor);
+  }
+  return entry;
 }
 
 function serializeTranscriptJournalLine(entry: TranscriptJournalStart | TranscriptJournalEntry): string {
@@ -149,8 +155,7 @@ function createJournalReplay(): JournalReplay {
         return true;
       }
 
-      const parsed = parseJson(normalized);
-      const entry = parsed !== undefined && isTranscriptJournalEntry(parsed) ? parsed : null;
+      const entry = parseTranscriptJournalEntry(normalized);
       if (!entry) {
         pendingTail = true;
         return true;
@@ -161,6 +166,11 @@ function createJournalReplay(): JournalReplay {
         return false;
       }
 
+      // 缓存不参与主体校验；整行业务操作成功后才按当时的完整历史验证，不能靠后续追加补足越界区间。
+      if (entry.usageAnchor !== undefined) {
+        const state = journal.state;
+        state.usageAnchor = readUsageAnchor(entry.usageAnchor, state.compaction?.activeStartIndex ?? 0, state.records.length) ?? undefined;
+      }
       journal.sequence = entry.seq;
       journal.state.updatedAt = entry.updatedAt;
       return true;
@@ -182,6 +192,7 @@ function createJournalReplay(): JournalReplay {
           records: state.records,
           ...(state.changeHistory.length > 0 ? {changeHistory: state.changeHistory} : {}),
           ...(state.compaction ? {compaction: state.compaction} : {}),
+          ...(state.usageAnchor ? {usageAnchor: state.usageAnchor} : {}),
           todoState: state.todoState
         },
         reference: {
@@ -366,6 +377,13 @@ function parseTranscriptJournalStart(line: string): TranscriptJournalStart | nul
   const parsed = parseJson(line);
 
   return isTranscriptJournalStart(parsed) ? parsed : null;
+}
+
+/** 完整校验一行（含 batch 的所有子操作），由重放方结合前缀判定序号与操作边界。 */
+function parseTranscriptJournalEntry(line: string): TranscriptJournalEntry | null {
+  const parsed = parseJson(line);
+
+  return isTranscriptJournalEntry(parsed) ? parsed : null;
 }
 
 function parseJson(line: string): unknown | undefined {
@@ -654,6 +672,31 @@ function isCompactionState(value: unknown): value is CompactionState {
     typeof value.createdAt === 'string';
 }
 
+function isSafeCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** 写入和恢复只取协议字段，避免将额外请求材料带入缓存或 journal。 */
+function pickUsageAnchor(anchor: UsageAnchor): UsageAnchor {
+  const {version, usageInputTokens, activeStartIndex, measuredEndExclusive, projectionHash, suffixTokens} = anchor;
+  return {version, usageInputTokens, activeStartIndex, measuredEndExclusive, projectionHash, suffixTokens};
+}
+
+/** 校验候选基线的版本、标量与完整历史区间，不能用驻留后缀长度代替已提交记录数。 */
+function readUsageAnchor(value: unknown, expectedStart: number, recordCount: number): UsageAnchor | null {
+  if (!isRecord(value)) return null;
+  const {version, usageInputTokens, activeStartIndex, measuredEndExclusive, projectionHash, suffixTokens} = value;
+  if (version !== 1 ||
+    !isSafeCount(usageInputTokens) || usageInputTokens === 0 ||
+    !isSafeCount(activeStartIndex) || activeStartIndex !== expectedStart ||
+    !isSafeCount(measuredEndExclusive) || measuredEndExclusive < activeStartIndex || measuredEndExclusive > recordCount ||
+    typeof projectionHash !== 'string' || !/^[0-9a-f]{64}$/u.test(projectionHash) ||
+    !isSafeCount(suffixTokens)) {
+    return null;
+  }
+  return {version, usageInputTokens, activeStartIndex, measuredEndExclusive, projectionHash, suffixTokens};
+}
+
 function isTodoState(value: unknown): value is TodoState {
   return isRecord(value) &&
     typeof value.updatedAt === 'string' &&
@@ -697,6 +740,7 @@ function applyTranscriptJournalOperation(operation: TranscriptJournalOperation, 
       }
 
       state.records.length = operation.recordCount;
+      state.usageAnchor = undefined;
       return true;
     case 'set_change_history':
       state.changeHistory = operation.changeHistory;
@@ -714,6 +758,7 @@ function applyTranscriptJournalOperation(operation: TranscriptJournalOperation, 
       return true;
     case 'set_compaction':
       state.compaction = operation.compaction;
+      state.usageAnchor = undefined;
       return true;
     case 'set_todo_state':
       state.todoState = operation.todoState;
@@ -726,6 +771,7 @@ function createEmptyTodoState(): TodoState {
 }
 
 export {
+  JOURNAL_READ_CHUNK_BYTES,
   TRANSCRIPT_JOURNAL_SCHEMA_VERSION,
   createAppendRecordsOperation,
   createBatchOperation,
@@ -738,7 +784,9 @@ export {
   createTranscriptJournalEntry,
   createTranscriptJournalStart,
   createTruncateRecordsOperation,
+  parseTranscriptJournalEntry,
   parseTranscriptJournalStart,
+  readUsageAnchor,
   replayTranscriptJournal,
   replayTranscriptJournalFile,
   replayTranscriptJournalStream,

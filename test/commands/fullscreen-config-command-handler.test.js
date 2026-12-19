@@ -10,7 +10,7 @@ const {FullscreenConfigCommandHandler} = require('../../src/commands/fullscreen/
 const {createFullscreenCommandHandlers} = require('../../src/commands/fullscreen');
 const {getFullscreenGeneralRowIds} = require('../../src/commands/fullscreen/general-config-rows');
 
-function createHarness() {
+function createHarness(settings = DEFAULT_APP_SETTINGS) {
   const store = new SurfaceViewStore();
   const view = createViewCommandPort({
     appContext: {renderContext: {terminal: {getSize: () => ({columns: 100, rows: 30})}, theme: undefined}},
@@ -30,7 +30,7 @@ function createHarness() {
       },
       view,
       config: {
-        readSettings: () => structuredClone(DEFAULT_APP_SETTINGS),
+        readSettings: () => structuredClone(settings),
         listApprovalModelProfiles: () => [],
         readSandboxDraft: () => ({mode: 'workspace-write', network: true, extraWritablePaths: []}),
         saveConfigDomains(changes) {
@@ -102,6 +102,22 @@ test('the fullscreen handler starts on the general group list with four tabs', (
     assert.deepEqual(tabs, ['general', 'models', 'tools', 'appearance']);
     assert.equal(harness.surface().activeTab, 'general');
   })();
+});
+
+test('全屏常规页跳过 inline 预算，切换模式并保存仍保留原值', async () => {
+  const harness = createHarness({...DEFAULT_APP_SETTINGS, renderMode: 'fullscreen', historyRenderLineLimit: 0});
+  const rows = () => getFullscreenGeneralRowIds(harness.surface().state);
+  assert.equal(rows().includes('historyRenderLineLimit'), false);
+
+  await harness.send(INPUT_EVENTS.MOVE_RIGHT);
+  await harness.send(INPUT_EVENTS.SUBMIT);
+  assert.equal(harness.surface().state.draft.renderMode, 'inline');
+  await harness.send(INPUT_EVENTS.MOVE_DOWN);
+  assert.equal(rows()[harness.surface().state.selectedIndex], 'checkUpdatesOnStartup');
+  await harness.send(INPUT_EVENTS.MOVE_LEFT);
+  for (let i = 0; i < 6; i++) await harness.send(INPUT_EVENTS.MOVE_DOWN);
+  await harness.send(INPUT_EVENTS.SUBMIT);
+  assert.equal(harness.calls.savedSettings[0].historyRenderLineLimit, 0);
 });
 
 test('general group navigation and inline editing stay inside the current group', async () => {

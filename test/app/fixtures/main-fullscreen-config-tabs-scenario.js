@@ -103,9 +103,15 @@ function submit(text) {
   const oldOption = before.regions.find((region) => region.owner === 'tool-approval' && region.target?.target?.kind === 'choice_option' && region.target.target.index === 0);
   if (!oldOption) throw new Error('未找到允许一次选项');
   const oldVersion = before.version;
+
+  // 仅变更 inline 预算，活动与后台标签都不应发起重绘。
+  userConfigContext.updateRoot((root) => {
+    root.ui.historyRenderLineLimit = 0;
+  });
+  const budgetVersion = frame.version;
+
   userConfigContext.updateRoot((root) => {
     root.ui.mouseControls = false;
-    root.ui.historyRenderLineLimit = 500;
   });
   const after = frame;
   const afterVersion = after.version;
@@ -127,20 +133,20 @@ function submit(text) {
   app.handleEvent({type: INPUT_EVENTS.ESCAPE});
   await waitFor(() => decision !== undefined, '审批未按 Esc 结束');
   const finalDecision = decision.kind;
-  app.handleEvent({type: INPUT_EVENTS.ESCAPE}); // 关闭 BTW，使活动标签也需重建。
+  app.handleEvent({type: INPUT_EVENTS.ESCAPE}); // 关闭 BTW，恢复主会话。
   turns[0].callbacks.onComplete('done');
   turns[0].resolve('done');
   await delay(20);
   const framesBeforeRecovery = publishedFrames;
   userConfigContext.updateRoot((root) => {
     root.ui.mouseControls = true;
-    root.ui.historyRenderLineLimit = 1000;
+    root.ui.showReasoningSummary = false;
   });
   const activeRecoveryFrames = publishedFrames - framesBeforeRecovery;
   app.exit();
   await delay(10);
   process.stdout.write = output;
-  output(JSON.stringify({sessionCount, changes, oldVersion, afterVersion, footerRegionsRemoved, tabAndViewportRemain, decisionAfterStaleClick, switchedAway, switchedBack, finalDecision, activeRecoveryFrames}), () => exit(0));
+  output(JSON.stringify({sessionCount, changes, oldVersion, budgetVersion, afterVersion, footerRegionsRemoved, tabAndViewportRemain, decisionAfterStaleClick, switchedAway, switchedBack, finalDecision, activeRecoveryFrames}), () => exit(0));
 })().catch((error) => {
   process.stdout.write = output;
   process.stderr.write(error.stack || String(error));

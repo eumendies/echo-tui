@@ -38,6 +38,8 @@ test('isOpencodeGoBaseUrl covers every opencode-go preset and rejects lookalikes
   assert.equal(isOpencodeGoBaseUrl('https://opencode.ai/zen/go/v1/chat/completions'), true);
   assert.equal(isOpencodeGoBaseUrl('https://opencode.ai/zen/go/v1/responses'), true);
   assert.equal(isOpencodeGoBaseUrl('https://opencode.ai/zen/go/v1/messages'), true);
+  assert.equal(isOpencodeGoBaseUrl('https://opencode.ai/inference/go/openai/v1'), true);
+  assert.equal(isOpencodeGoBaseUrl('https://opencode.ai/inference/go/anthropic'), true);
   assert.equal(isOpencodeGoBaseUrl('https://opencode.ai/inference/go/google/v1beta'), true);
   assert.equal(isOpencodeGoBaseUrl('https://opencode.ai/inference/go/v1/models'), true);
   // Zen 非 Go 路径与仿冒主机不命中。

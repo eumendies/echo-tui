@@ -1,4 +1,4 @@
-import type {CompactionState, SubagentTranscriptRecord, SubagentWorkspaceOutcomeFacts, TodoState, TranscriptRecord} from './transcript';
+import type {CompactionState, SubagentTranscriptRecord, SubagentWorkspaceOutcomeFacts, TodoState, TranscriptRecord, UsageAnchor} from './transcript';
 import type {AskUserQuestionsRequest, ToolApprovalRequest, ToolCall, ToolExecutionOptions, ToolExecutionResult} from './tool';
 import type {BackgroundTaskManager} from './background-task';
 import type {ChangeFileRecorder} from './change-history';
@@ -127,6 +127,22 @@ export function isShellInteractionMode(mode: InteractionMode): boolean {
   return mode === 'shell' || mode === 'shell-local';
 }
 
+export type CompactionDecision = {
+  mode: 'forced'; // 手动压缩跳过预算检查，不生成估算数据。
+} | {
+  mode: 'incremental' | 'full'; // 自动检查使用锚点增量估算或全量估算。
+  fallback?: 'missing' | 'incompatible' | 'images'; // 未采用增量估算的原因。
+  baseline?: number; // 锚点提供的 token 基数。
+  delta?: number; // 相对锚点新增的估算 token 数。
+  estimated: number; // 本次检查采用的上下文 token 估值。
+  contextWindow?: number; // 已知的模型上下文窗口。
+  threshold?: number; // 根据窗口与压缩比例计算的 token 阈值。
+  imageBytes: number; // 活跃区间内图片占用的字节数。
+  imageBudget: number; // 独立于 token 阈值的图片字节上限。
+  tokensExceeded: boolean; // token 估值是否触发压缩。
+  imagesExceeded: boolean; // 图片占用是否触发压缩。
+};
+
 export type ContextUsage = {
   usedTokens: number;
   contextWindow: number;
@@ -208,6 +224,7 @@ export type AgentCallbacks = {
   onTodoStateChange?: (todoState: TodoState) => void;
   onComplete?: (finalText: string) => void;
   onCompacted?: (next: CompactionState) => void; // 同步持久化压缩及 notice；成功返回后 runtime 才采纳边界并释放前缀。
+  onUsageAnchor?: (anchor: UsageAnchor | null) => void; // 仅提交普通请求的估算基线，不影响状态栏或用量账单。
   onContextUsage?: (usage: ContextUsage) => void;
 };
 
@@ -218,6 +235,7 @@ export type AgentSessionInput = {
   records: TranscriptRecord[]; // 当前回合的连续驻留后缀；缺省不修改调用方数组。
   baseRecordIndex?: number; // records 首条在完整历史中的位置；旧版完整快照缺省为 0，不写入 journal。
   recordsOwnership?: 'transfer'; // 仅转移独立 records 数组，允许原地追加及裁剪；其余 session 元数据不是运行输出。
+  usageAnchor?: UsageAnchor; // 当前会话上次实测的候选，运行时核验投影。
   compaction?: CompactionState; // 已持久化的上下文压缩状态，缺省时从未压缩状态开始。
   todoState?: TodoState; // 当前会话的待办状态，供 agent 在工具调用间延续。
   sessionJournalPath?: string; // 当前 session 的 transcript journal 文件绝对路径，供压缩后模型按需回读原始记录；headless 无 session 时缺省。

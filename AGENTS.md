@@ -58,9 +58,10 @@ When adding new code or changing behavior, add or update automated tests unless 
 
 Before finishing a code change, run in order:
 
-1. `npm run typecheck`
-2. `npm test`
-3. `find bin src test scripts -name '*.js' -exec node --check {} \;`
+1. `npm run lint`
+2. `npm run typecheck`
+3. `npm test`
+4. `find bin src test scripts -name '*.js' -exec node --check {} \;`
 
 For interactive TUI changes, also do targeted manual verification:
 
@@ -117,7 +118,7 @@ Workflow rules:
 
 1. Start new work from `dev`: `git checkout dev && git checkout -b feature/<name>`.
 2. Commit on the feature branch using conventional prefixes (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:`).
-3. Before merging into `dev`, run the full validation sequence: `npm run typecheck`, `npm test`, and `find bin src test scripts -name '*.js' -exec node --check {} \;`.
+3. Before merging into `dev`, run the full validation sequence: `npm run lint`, `npm run typecheck`, `npm test`, and `find bin src test scripts -name '*.js' -exec node --check {} \;`.
 4. Merge into `dev` with `--no-ff` to preserve branch history: `git checkout dev && git merge --no-ff feature/<name>`.
 5. Delete the feature branch after merge: `git branch -d feature/<name>`.
 6. When `dev` is ready for release, merge into `main` with `--no-ff`, then tag: `git tag v<version>`.

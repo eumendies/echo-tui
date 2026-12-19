@@ -1,217 +1,232 @@
-/**
- * 会话窗口文本选区的状态机。
- *
- * 拥有选区、拖拽锚点与拖拽轨迹，以及「最近一帧的窗口几何」：
- * 所有「屏幕坐标 → 缓冲行」的换算都在这里完成，renderer 只负责在绘帧前同步几何、
- * 再把 `highlight` 的结果合进整帧。端口方法直接暴露给路由层派发的 handler，
- * 因此 fullscreen renderer 的 `selection` 就是本实例，中间没有转发层。
- */
+/** 会话选区只借用当前窗口。跨屏复制保留选中行的身份和纯文本，不回读历史。 */
+import {stripAnsi} from '../../render/layout';
+import {type VisibleLine, type ContentPosition, positionKey} from './record';
 import {
   extractSelectionText,
   highlightSelectionLine,
   isEmptySelection,
   orderSelection,
-  selectionColumnRange,
-  shiftSelection
+  selectionColumnRange
 } from './selection';
 
-import type { IndexedWindow } from './line-buffer';
-import type { TranscriptSelection } from './selection';
-import type { TranscriptSelectionEdge, TranscriptSelectionPort } from '../../types/render';
+import type {TranscriptSelection} from './selection';
+import type {TranscriptSelectionEdge, TranscriptSelectionPort} from '../../types/render';
 
-/** 一帧的换算上下文：行号读窗口切片，复制读整个缓冲。 */
 type SelectionGeometry = {
-  bufferLines: readonly string[]; // 整个行缓冲；选区可能延伸到窗口之外，复制不能只看窗口。
-  window: IndexedWindow; // 最近一帧的窗口切片与它在缓冲中的位置。
+  lines: readonly VisibleLine[]; // 本帧可选行，未稳定的尾部不在其中。
   columns: number; // 安全渲染宽度，列坐标的上界。
-  rows: number; // 窗口行数，用于判定指针是否越出窗口边界。
-  topRow: number; // 窗口首行的屏幕 1-based 行号；标签栏占首行时为 2。
+  rows: number; // 窗口高度，包含不可选尾部，用于判定越界。
+  topRow: number; // 窗口首行的屏幕行号，从 1 开始。
 };
 
-/**
- * 选区控制器：持有跨帧的选区状态，并实现渲染层对外的选区端口。
- *
- * 拖拽事件发生在两次绘制之间，因此换算一律使用最近一次同步的窗口几何；
- * 视口滚动、缓冲裁剪、破坏性重建这些会移动坐标的事情都必须显式通知本控制器。
- */
-class TranscriptSelectionController implements TranscriptSelectionPort {
-  private selection: TranscriptSelection | null = null;
-  private dragPointer: {row: number; column: number} | null = null;
-  private dragMaxRow = 0;
-  private geometry: SelectionGeometry = {
-    bufferLines: [],
-    window: {lines: [], firstIndex: 0, committedCount: 0},
-    columns: 0,
-    rows: 0,
-    topRow: 1
-  };
+type DragPointer = {
+  row: number; // 最近一次鼠标事件的屏幕行，滚动后按此行重新命中。
+  column: number; // 原始指针列，越界期间临时改用行首或行尾。
+  maxRow: number; // 本次拖选到过的最下方，用于区分首行选字和向上越界。
+};
 
-  /** 同步本帧窗口几何；必须在合成整帧之前调用，否则拖拽会换算到旧窗口上。 */
+type SelectedRow = {
+  position: ContentPosition; // 只保留内容身份，不引用窗口行或排版结果。
+  text: string; // 去掉样式的原文，用于核验和按显示列复制。
+  offset: number; // 相对锚点的展示顺序，向上为负，不是全局行号。
+};
+
+type Selection = {
+  path: SelectedRow[]; // 从按下到当前终点，首尾两行的内容位置即选区端点。
+  anchorColumn: number; // 起点显示列，反向拖动时不变。
+  headColumn: number; // 终点显示列，含该列。
+  byKey: Map<string, SelectedRow>; // 按值匹配重读的行，使每帧仅需核验窗口内的交集。
+};
+
+class TranscriptSelectionController implements TranscriptSelectionPort {
+  private selection: Selection | null = null;
+  private pointer: DragPointer | null = null;
+  private geometry: SelectionGeometry = {lines: [], columns: 0, rows: 0, topRow: 1};
+  private windowOffset: number | undefined;
+
+  /** 用任一重合行对齐，再核验整个交集，包括首个命中之前本应仍在选区内的行。 */
   syncGeometry(geometry: SelectionGeometry): void {
     this.geometry = geometry;
-  }
+    this.windowOffset = undefined;
+    const selection = this.selection;
+    if (!selection) return;
 
-  /** 开始拖拽：落点不在已提交行内时只清除旧选区，不建立新的锚点。 */
-  beginSelection(row: number, column: number): void {
-    const line = this.bufferLineAt(row);
-
-    if (line === null) {
-      this.clearSelection();
+    const matches = geometry.lines.map(line => selection.byKey.get(positionKey(line)));
+    const first = matches.findIndex(Boolean);
+    const head = selection.path.at(-1)!.offset;
+    const low = Math.min(0, head);
+    const high = Math.max(0, head);
+    if (first < 0) {
+      // 单行窗口滚动一步就没有交集；只有同一来源内相邻的行仍能证明连续。
+      const {lines} = geometry;
+      if (!this.pointer || !lines.length) return;
+      const {source, row} = lines[0];
+      const last = lines[lines.length - 1];
+      if (row > 0 && selection.byKey.get(positionKey({source, row: row - 1}))?.offset === high) {
+        this.windowOffset = high + 1;
+      } else if (selection.byKey.get(positionKey({source: last.source, row: last.row + 1}))?.offset === low) {
+        this.windowOffset = low - lines.length;
+      }
       return;
     }
 
-    const point = {line, column: this.clampColumn(column)};
-    this.selection = {anchor: point, head: point};
-    this.dragPointer = {row, column};
-    this.dragMaxRow = row;
+    const start = matches[first]!.offset - first;
+    for (const [index, match] of matches.entries()) {
+      const offset = start + index;
+      if (!match && (offset < low || offset > high)) continue;
+      if (match?.offset !== offset || match.text !== stripAnsi(geometry.lines[index].text)) {
+        this.clearSelection();
+        return;
+      }
+    }
+    this.windowOffset = start;
   }
 
-  /**
-   * 更新拖拽终点；拖出窗口时钳制到最近的可选行，让选区继续跟随手指。
-   * 同时回报指针是否越界，调用方据此决定是否启动边界自动滚动。
-   */
-  updateSelection(row: number, column: number): TranscriptSelectionEdge {
-    const line = this.clampBufferLine(row);
+  /** 流式交接或折叠变化时由调用方逐行确认，包括离屏的中间行。 */
+  remap(map: (p: ContentPosition, text: string) => ContentPosition | undefined): void {
+    const selection = this.selection;
+    if (!selection) return;
 
-    if (!this.selection || line === null) {
+    selection.byKey.clear();
+    for (const row of selection.path) {
+      const next = map(row.position, row.text);
+      if (!next || selection.byKey.has(positionKey(next))) {
+        this.clearSelection();
+        return;
+      }
+      row.position = {source: next.source, row: next.row};
+      selection.byKey.set(positionKey(next), row);
+    }
+  }
+
+  /** 只有可选行能成为新锚点；点击标签栏、空白区或未稳定尾部仅取消旧选区。 */
+  beginSelection(row: number, column: number): void {
+    this.clearSelection();
+    const index = Math.floor(row) - this.geometry.topRow;
+    const line = this.geometry.lines[index];
+    if (!line) return;
+
+    const anchor = selectedRow(line, 0);
+    const anchorColumn = this.clampColumn(column);
+    this.selection = {
+      path: [anchor], anchorColumn, headColumn: anchorColumn,
+      byKey: new Map([[positionKey(anchor.position), anchor]])
+    };
+    this.windowOffset = -index;
+    this.pointer = {row, column, maxRow: row};
+  }
+
+  /** 越界时选到整行边缘；只回报滚动意图，不向窗口以外请求内容。 */
+  updateSelection(row: number, column: number): TranscriptSelectionEdge {
+    const selection = this.selection;
+    const {lines, rows, topRow, columns} = this.geometry;
+    if (!selection || !this.pointer || !lines.length) return null;
+    const start = this.windowOffset;
+    if (start === undefined) {
+      this.clearSelection();
       return null;
     }
 
-    // 窗口首行之上只有标签栏，指针无法真的越过去；只有「本次拖拽到过更下方又停在首行」
-    // 才能确定用户是在向上拖，否则在第一行横向选字也会被误判成向上越界。
-    this.dragMaxRow = Math.max(this.dragMaxRow, row);
-    const edge = resolveSelectionEdge(row, this.geometry.rows, this.geometry.topRow, this.dragMaxRow);
-    this.dragPointer = {row, column};
-    this.selection = {
-      anchor: this.selection.anchor,
-      // 越界意味着「整行都要」：拖到窗口上方从头选，拖到下方选到行尾。
-      head: {
-        line,
-        column: edge === 'up' ? 1 : edge === 'down' ? Math.max(1, this.geometry.columns) : this.clampColumn(column)
-      }
-    };
+    const maxRow = Math.max(this.pointer.maxRow, row);
+    this.pointer = {row, column, maxRow};
+    const edge = resolveSelectionEdge(row, rows, topRow, maxRow);
+    const index = Math.min(lines.length - 1, Math.max(0, Math.floor(row) - topRow));
+    const target = start + index;
+    const {path, byKey} = selection;
 
+    // 路径按拖动方向保存。反向时先弹出不再选中的行，越过锚点也只保留同一条路径。
+    const direction = Math.sign(target);
+    const keep = Math.sign(path.at(-1)!.offset) === direction ? Math.abs(target) + 1 : 1;
+    while (path.length > keep) {
+      byKey.delete(positionKey(path.pop()!.position));
+    }
+    while (path.length <= Math.abs(target)) {
+      const offset = direction * path.length;
+      const next = selectedRow(lines[offset - start], offset);
+      path.push(next);
+      byKey.set(positionKey(next.position), next);
+    }
+    selection.headColumn = edge === 'up' ? 1 : edge === 'down' ? Math.max(1, columns) : this.clampColumn(column);
     return edge;
   }
 
-  /** 按释放坐标更新终点，再结束拖拽并返回选中文本；空选区返回 null。 */
+  /** 正常释放采用最后一次鼠标坐标；丢失释放事件时直接调用 finishSelection。 */
   endSelection(row: number, column: number): string | null {
     this.updateSelection(row, column);
     return this.finishSelection();
   }
 
-  /** 不重算终点，按已记录的选区结束拖拽并返回纯文本；空选区返回 null。 */
+  /** 释放后保留可再次核验的选区，但不再跟随指针。复制始终按展示顺序。 */
   finishSelection(): string | null {
-    // 结束后保留高亮，但不再跟随窗口：之后的滚动或追加只平移已有区间。
-    this.dragPointer = null;
-
-    if (!this.selection || isEmptySelection(this.selection)) {
+    this.pointer = null;
+    if (!this.selection || !this.hasSelection()) {
+      this.clearSelection();
       return null;
     }
-
-    return extractSelectionText(this.geometry.bufferLines, this.selection);
+    const range = localRange(this.selection);
+    const lines = this.selection.path.map(row => row.text);
+    if (range.anchor.line > 0) lines.reverse();
+    return extractSelectionText(lines, range);
   }
 
-  /** 清除选区；只影响高亮，不触碰缓冲、视口与滚动位置。 */
   clearSelection(): void {
     this.selection = null;
-    this.dragPointer = null;
-    this.dragMaxRow = 0;
+    this.pointer = null;
+    this.windowOffset = undefined;
   }
 
-  /** 是否存在可复制的非空选区；单击产生的退化选区不算。 */
   hasSelection(): boolean {
-    return this.selection !== null && !isEmptySelection(this.selection);
+    return this.selection !== null && !isEmptySelection(localRange(this.selection));
   }
 
-  /** 拖拽中滚动后按新窗口重算选区头；释放后（无原始指针）不改动已选范围。 */
   resyncDragged(): void {
-    const pointer = this.dragPointer;
-
-    if (pointer) {
-      this.updateSelection(pointer.row, pointer.column);
-    }
+    if (this.pointer) this.updateSelection(this.pointer.row, this.pointer.column);
   }
 
-  /** 正在拖选时，不接受会改变可见行的过程切换。 */
   isDragging(): boolean {
-    return this.dragPointer !== null;
+    return this.pointer !== null;
   }
 
-  /** 缓冲头部裁剪后平移选区行号；整段被裁掉才丢弃。 */
-  shift(delta: number): void {
-    this.selection = shiftSelection(this.selection, delta);
-  }
-
-  /** 给本帧窗口行叠加选区背景；无选区时原样返回，未提交尾部不参与。 */
+  /** 仅给本帧身份匹配的行叠加背景；传入的绘制行可能还含未稳定尾部。 */
   highlight(lines: string[], background: string): string[] {
     const selection = this.selection;
+    if (!selection || !this.hasSelection()) return lines;
 
-    if (!selection || isEmptySelection(selection)) {
-      return lines;
-    }
-
-    const ordered = orderSelection(selection);
-    const {committedCount, firstIndex} = this.geometry.window;
+    const range = localRange(selection);
+    const ordered = orderSelection(range);
     const maxColumn = Math.max(1, this.geometry.columns);
-
     return lines.map((line, index) => {
-      if (index >= committedCount) {
-        return line;
-      }
-
-      const columns = selectionColumnRange(ordered, firstIndex + index, maxColumn);
+      const visible = this.geometry.lines[index];
+      const match = visible && selection.byKey.get(positionKey(visible));
+      if (!match) return line;
+      const columns = selectionColumnRange(ordered, range.anchor.line + match.offset, maxColumn);
       return columns ? highlightSelectionLine(line, columns.start, columns.end, background) : line;
     });
   }
 
-  /** 屏幕行 → 缓冲行；越界返回 null，用于判定「按下是否落在可选区间内」。 */
-  private bufferLineAt(row: number): number | null {
-    const {committedCount, firstIndex} = this.geometry.window;
-    // 屏幕 1-based 行号减去窗口首行行号，得到窗口内的 0-based 行。
-    const index = Math.floor(row) - this.geometry.topRow;
-
-    if (index < 0 || index >= committedCount) {
-      return null;
-    }
-
-    return firstIndex + index;
-  }
-
-  /** 屏幕行 → 缓冲行并钳制到可选区间；窗口内没有已提交行时返回 null。 */
-  private clampBufferLine(row: number): number | null {
-    const {committedCount} = this.geometry.window;
-    const topRow = this.geometry.topRow;
-
-    if (committedCount === 0) {
-      return null;
-    }
-
-    return this.bufferLineAt(Math.min(Math.max(topRow, Math.floor(row)), topRow + committedCount - 1));
-  }
-
-  /**
-   * 列坐标钳制到安全渲染宽度。
-   *
-   * 与内容同口径少用最后一列：整行恰好写满时，绘制器的行尾清理会从光标处
-   * 开始擦除，最后那一格会被它擦掉，只在选区里留下一个缺口。
-   */
   private clampColumn(column: number): number {
     return Math.min(Math.max(1, Math.floor(column)), Math.max(1, this.geometry.columns));
   }
 }
 
-/**
- * 指针相对会话窗口的越界意图；窗口高度未知时一律视为仍在窗口内。
- *
- * 上边界只有标签栏，指针无法在那落笔；因此「向上越界」只能由「停在窗口首行 + 到过更下方」推断。
- * 下边界是 footer，可以直接越界。
- */
-function resolveSelectionEdge(row: number, windowRows: number, topRow: number, dragMaxRow: number): TranscriptSelectionEdge {
-  if (row <= topRow && dragMaxRow > topRow) {
-    return 'up';
-  }
+function selectedRow({source, row, text}: VisibleLine, offset: number): SelectedRow {
+  // 排版行可能只是长正文的字符串切片。复制码元，避免一行选区拖住整份原文。
+  const plain = Buffer.from(stripAnsi(text), 'utf16le').toString('utf16le');
+  return {position: {source, row}, text: plain, offset};
+}
 
+/** 仅在调用共享选区算法时，以选区自身首行为零点换算两端。 */
+function localRange(selection: Selection): TranscriptSelection {
+  const head = selection.path.at(-1)!.offset;
+  return {
+    anchor: {line: Math.max(0, -head), column: selection.anchorColumn},
+    head: {line: Math.max(0, head), column: selection.headColumn}
+  };
+}
+
+/** 首行上方只有标签栏，需到过更下方才算向上越界；下方的输入区可以直接命中。 */
+function resolveSelectionEdge(row: number, windowRows: number, topRow: number, dragMaxRow: number): TranscriptSelectionEdge {
+  if (row <= topRow && dragMaxRow > topRow) return 'up';
   return windowRows > 0 && row > topRow + windowRows - 1 ? 'down' : null;
 }
 

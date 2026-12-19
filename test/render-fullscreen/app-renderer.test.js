@@ -5,7 +5,7 @@ const { createTuiTheme } = require('../../src/config/theme-config');
 const { createComposer } = require('../../src/input/composer');
 const { DEFAULT_RENDER_PREFERENCES } = require('../../src/config/app-settings-config');
 const { displayWidth, safeRenderWidth, stripAnsi } = require('../../src/render/layout');
-const { createFullscreenAppRenderer } = require('../../src/render-fullscreen/app-renderer');
+const { createFullscreenAppRenderer } = require('../fixtures/fullscreen-renderer');
 const { createFullscreenFramePainter } = require('../../src/render-fullscreen/frame-painter');
 const { ActiveInputResolver } = require('../../src/app/active-input-resolver');
 const { PointerHandlerRegistry } = require('../../src/app/pointer/handler-registry');
@@ -38,6 +38,7 @@ function createState(overrides = {}) {
     theme,
     renderPreferences: DEFAULT_RENDER_PREFERENCES,
     mainTurnActive: false,
+    mainTranscript: {baseRecordIndex: 0},
     mouseInteractionEnabled: true,
     rows: 24,
     width: 80,
@@ -1118,32 +1119,33 @@ test('拖选中的说明不会被新工具预览替换，释放后仍要等本�
   }
 });
 
-test('历史省略第一组工具后，标题只统计仍能展开的第二组；过程全裁掉时不留入口', () => {
-  const {renderer, records, state, snapshot, text} = foldingExample();
+test('超长工具参数不截断过程统计，展开首尾都能访问，长回答屏外不留入口', () => {
+  const {renderer, records, snapshot, text} = foldingExample();
   const pair = toolCallId => [
     {role: 'tool_call', text: '', argumentsText: '{}', toolCallId, toolName: 'example'},
     {role: 'tool_result', toolCallId, toolName: 'example', text: `结果${toolCallId}`, ok: true, details: {kind: 'generic'}}
   ];
-  for (const limit of [3, 4, 1]) {
-    const frame = snapshot({records: [records[0], ...pair('A'), ...pair('B'), records[2]],
-      renderPreferences: {...state.renderPreferences, historyRenderLineLimit: limit}});
-    assert.match(text(), /较早的部分历史未展开/);
-    assert.doesNotMatch(text(), /检查项目/);
-    if (limit === 1) {
-      assert.deepEqual(foldRegions(frame), []);
-      continue;
-    }
-    assert.match(text(), /▸ 运行过程 · 1 次工具调用/);
-    renderer.toggleTurn(foldRegions(frame)[0].target.key);
-    assert.match(text(), /结果B/);
-    assert.doesNotMatch(text(), /结果A/);
-  }
+
+  // 第二个工具对跨过整屏，收起时不应因隐藏正文的长度丢失提问。
+  const second = pair('B');
+  second[0].argumentsText = JSON.stringify({text: 'x'.repeat(90_000)});
+  const frame = snapshot({records: [records[0], ...pair('A'), ...second, records[2]]});
+  assert.match(text(), /检查项目[\s\S]*▸ 运行过程 · 2 次工具调用/);
+  assert.doesNotMatch(text(), /结果A|结果B/);
+  renderer.toggleTurn(foldRegions(frame)[0].target.key);
+  assert.match(text(), /结果A/);
+  renderer.scrollViewportToBottom();
+  assert.match(text(), /结果B/);
+  assert.doesNotMatch(text(), /结果A/);
+
+  const answer = {...records[2], text: '回答\n'.repeat(1100)};
+  assert.deepEqual(foldRegions(snapshot({records: [records[0], ...pair('A'), answer]})), []);
 });
 
 test('跨用户边界的子运行与外层工具使用同一历史预算，展开不重复报告、不隐藏提问', () => {
   const run = {role: 'subagent', runId: 'r', parentToolCallId: 'outer', agentName: 'explorer'};
   const tool = {toolCallId: 'outer', toolName: 'run_subagent'};
-  for (const limit of [0, 3]) {
+  for (const limit of [0, 500]) {
     const options = {rows: 55, renderPreferences: {...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit: limit}};
     const {renderer, snapshot, records, output, text} = foldingExample(undefined, options);
     const history = [records[0],
@@ -1239,7 +1241,7 @@ test('即时引导后离开主会话再返回，按未过滤的驻留记录定�
     renderer.renderRecords({...state, ...active, records: steer});
     const view = owner === 'view' ? createSubagentView() : undefined;
     snapshot({streamingOwner: owner, mainTranscript: undefined, mainTurnActive: true, subagentView: view,
-      skipParallelSubagentFilter: !!view, records: view?.records ?? []});
+      records: view?.records ?? []});
     const restored = snapshot({...active, records: [...history, ...current, ...steer]});
     assert.equal(foldRegions(restored).length, 1);
     assert.match(text(), /▸ 运行过程[^]*原问题[^]*引导前推理[^]*引导消息[^]*引导后推理/);
@@ -1247,7 +1249,7 @@ test('即时引导后离开主会话再返回，按未过滤的驻留记录定�
     const evicted = snapshot({...active, mainTranscript: {baseRecordIndex: active.mainTurnStartIndex + 1}, records: [current[1], ...steer]});
     assert.deepEqual(foldRegions(evicted), []);
     assert.match(text(), /引导前推理[^]*引导后推理/);
-    assert.equal(foldRegions(renderer.render(state)).length, 2);
+    assert.equal(foldRegions(renderer.render({...state, mainTranscript: {baseRecordIndex: active.mainTurnStartIndex + 1}})).length, 2);
   }
 });
 
@@ -1507,12 +1509,11 @@ test('满缓冲批量追加多个块只更新一次折叠投影，保留新旧�
   assert.doesNotMatch(text(), /只在展开时显示/);
 });
 
-test('调小历史预算后重建，旧缓冲被裁掉的行不影响新范围', () => {
+test('超长内容裁剪后重建，旧缓冲被裁掉的行不影响新范围', () => {
   const {renderer, snapshot, records, text} = foldingExample(undefined, {rows: 46});
   const history = [{role: 'user', text: '早期内容\n'.repeat(2100)}, ...records];
-  const replay = limit => snapshot({records: history, renderPreferences: {...DEFAULT_RENDER_PREFERENCES, historyRenderLineLimit: limit}});
-  replay(0);
-  const [title] = foldRegions(replay(6));
+  snapshot({records: history});
+  const [title] = foldRegions(snapshot());
   assert.match(text(), /检查项目[^]*▸ 运行过程[^]*检查完成/);
   renderer.toggleTurn(title.target.key);
   assert.match(text(), /检查项目[^]*只在展开时显示[^]*检查完成/);

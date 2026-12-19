@@ -128,24 +128,24 @@ fullscreen 后端 SHALL 在 `rows` 之内自行分配标签栏、会话窗口与
 - **THEN** 系统 SHALL NOT 让帧总行数超过 `rows`
 
 ### Requirement: 提交投影目标与会话窗口映射
-fullscreen 模式下，既有条款中「写入 terminal scrollback」的已提交投影 SHALL 解释为「追加到应用私有行缓冲的已提交前缀」。流式稳定前缀、shell 运行期确定行与 transcript record 投影 SHALL 保持既有确定时机、边界与去重语义，仅替换输出目标。尚未提交的流式尾部 SHALL 作为会话流尾部投影：跟随态显示在会话窗口底部，SHALL NOT 固定占据 composer 上方区域；回看态 SHALL NOT 进入会话窗口。系统 SHALL NOT 向宿主终端的原生 scrollback 写入应用内容。
+fullscreen 模式下，既有条款中「写入 terminal scrollback」的已提交投影 SHALL 解释为「成为应用内可阅读的稳定投影；主会话、BTW 和子 Agent 独立视图均从当前来源按记录取窗」。流式稳定前缀、shell 运行期确定行与 transcript record 投影 SHALL 保持既有确定时机、边界与去重语义，仅替换输出目标。尚未提交的流式尾部 SHALL 作为会话流尾部投影：跟随态显示在会话窗口底部，SHALL NOT 固定占据 composer 上方区域；回看态 SHALL NOT 进入会话窗口。系统 SHALL NOT 向宿主终端的原生 scrollback 写入应用内容。
 
-行缓冲上限 SHALL 在**任何重建或追加之前**应用当前渲染偏好：调大历史重绘预算后的第一次重建 SHALL 直接保留新上限允许的行数，SHALL NOT 先按旧上限裁剪再等下一次重建。行缓冲 SHALL 接受远大于自身容量的单批输入（只保留可容纳的尾部），SHALL NOT 因一次性展开超大数组而失败。
+各全屏会话视图的窗口和展示缓存 SHALL 独立于 inline 历史预算。系统 SHALL 接受远大于一屏的单批输入，SHALL NOT 因一次性展开超大数组而失败。
 
-#### Scenario: 流式稳定前缀追加到行缓冲
+#### Scenario: 流式稳定前缀进入会话投影
 - **WHEN** assistant 正文或 reasoning 在 activity tick 上跨越新的稳定边界
-- **THEN** 系统 SHALL 把新增的已提交投影追加到行缓冲尾部
-- **THEN** footer pending preview SHALL 从该边界之后继续显示未提交尾部
+- **THEN** 系统 SHALL 让新确定的投影成为可阅读的稳定前缀
+- **THEN** 跟随态 pending SHALL 从该边界之后继续展示未提交尾部
 - **THEN** 分批追加结果 SHALL 等于同一记录一次完整投影的对应前缀
 
 #### Scenario: shell 输出沿用既有确定语义
 - **WHEN** shell 模式命令运行并产生输出
-- **THEN** 已确定的命令回显与输出行 SHALL 按既有边界追加到行缓冲
+- **THEN** 已确定的命令回显与输出行 SHALL 按既有边界进入稳定投影
 - **THEN** 命令结束时的收尾投影 SHALL 与既有 shell record 投影一致
 
 #### Scenario: record 投影与 pending 不重复
 - **WHEN** 一个 streaming 段最终落成 assistant record 并追加投影
-- **THEN** 行缓冲中该段内容 SHALL NOT 出现重复
+- **THEN** 该段内容在会话投影中 SHALL NOT 出现重复
 - **THEN** 会话窗口 SHALL 在追加后不再显示对应的未提交尾部
 
 #### Scenario: 未提交尾部随会话流滚动
@@ -153,14 +153,13 @@ fullscreen 模式下，既有条款中「写入 terminal scrollback」的已提�
 - **THEN** 这些行 SHALL 出现在会话窗口最后若干行
 - **THEN** composer 与 status line SHALL 保持在屏幕底部，不受尾部行数影响
 
-#### Scenario: 调大历史预算立即生效
-- **WHEN** 用户把历史重绘预算从有限值改为“不限”并触发一次破坏性重建
-- **THEN** 该次重建的行缓冲 SHALL 直接按新上限保留行
-- **THEN** 系统 SHALL NOT 需要第二次重建才达到新上限
+#### Scenario: 调整 inline 预算不改变全屏投影
+- **WHEN** 外部仅将 inline 历史重绘预算由有限值改为“不限”
+- **THEN** 系统 SHALL NOT 因此重建全屏窗口、变更容量或移动阅读锚点
 
 #### Scenario: 超大单批提交
-- **WHEN** 单批已提交投影的行数远大于行缓冲上限
-- **THEN** 系统 SHALL 只保留可容纳的尾部行，其余视为已丢弃
+- **WHEN** 单批已提交投影的行数远大于窗口高度
+- **THEN** 系统 SHALL 只按窗口需要排版，跟随时按近尾和必要依赖收缩，仍可取得的记录不能因收缩而不可回看
 - **THEN** 该批次的追加 SHALL NOT 因数组展开规模而失败
 
 #### Scenario: 回看历史时不显示未提交尾部
@@ -169,12 +168,12 @@ fullscreen 模式下，既有条款中「写入 terminal scrollback」的已提�
 - **THEN** 系统 SHALL NOT 把未提交尾部插入回看窗口或 footer
 
 ### Requirement: destructive 重绘与 owner 切换
-fullscreen 后端 SHALL 在列宽变化、行数压缩、主题或显示偏好变化、历史预算变化、`/resume`、Undo、BTW 与子 Agent 视图切换以及从独立视图返回主会话时，按当前宽度、主题与当前 owner 的记录集合重建行缓冲并整帧重绘。重建 SHALL NOT 复用旧宽度下的行数或窗口切片。重建后视口 SHALL 回到跟随尾部状态。
+fullscreen 后端 SHALL 在列宽变化、行数压缩、主题或显示偏好变化、`/resume`、Undo、BTW 与子 Agent 视图切换以及从独立视图返回主会话时，按当前宽度、主题与当前 owner 的记录集合重建会话投影并整帧重绘。重建 SHALL NOT 复用旧宽度下的行数或窗口切片。重建后视口 SHALL 回到跟随尾部状态。
 
-#### Scenario: 列宽变化重建行缓冲
+#### Scenario: 列宽变化重建会话投影
 - **WHEN** terminal columns 变化触发恢复
 - **THEN** 系统 SHALL 按新宽度重新投影 banner、所选历史、in-flight 投影与 footer
-- **THEN** 行缓冲 SHALL 只包含本次重建结果，SHALL NOT 残留旧宽度折行
+- **THEN** 窗口 SHALL 只包含本次重建结果，SHALL NOT 残留旧宽度折行
 
 #### Scenario: 行数压缩重建帧
 - **WHEN** terminal rows 变小
@@ -183,8 +182,8 @@ fullscreen 后端 SHALL 在列宽变化、行数压缩、主题或显示偏好�
 
 #### Scenario: owner 切换重建投影
 - **WHEN** 用户进入或离开 BTW、子 Agent 视图
-- **THEN** 系统 SHALL 按目标 owner 的记录集合重建行缓冲与 footer
-- **THEN** 视口 SHALL 回到跟随尾部状态，SHALL NOT 沿用其他 owner 的偏移
+- **THEN** 系统 SHALL 按目标 owner 的记录集合重建会话投影与 footer
+- **THEN** 视口 SHALL 回到跟随尾部状态，SHALL NOT 沿用其他 owner 的定位
 
 ### Requirement: 光标与鼠标坐标系
 fullscreen 后端 SHALL 在 frame 快照中提供屏幕绝对坐标：光标的 1-based 行号与 1-based 列号，以及 footer 区域的 1-based 首行行号。鼠标命中区域与视口滚轮区域 SHALL 使用屏幕绝对行号表达。普通输入态光标 SHALL 落在 composer 逻辑光标位置并可见；不可编辑 command surface SHALL 保持光标隐藏。定位信息不可用时系统 SHALL 退化为忽略鼠标事件，键盘交互 SHALL 保持可用。
@@ -222,13 +221,13 @@ fullscreen 后端的会话流 SHALL 复用 inline 使用的同一批渲染原语
 
 #### Scenario: banner 位于会话流起始
 - **WHEN** fullscreen 模式绘制启动 banner
-- **THEN** banner SHALL 位于行缓冲起始位置
+- **THEN** banner SHALL 位于会话流起始位置
 - **THEN** 后续提交内容 SHALL 使 banner 随之上移出窗口，且 SHALL NOT 固定在屏幕顶部
 
 #### Scenario: command surface 不进入会话区
 - **WHEN** command surface 处于活跃状态
 - **THEN** 该 surface SHALL 仅在 footer 区域呈现
-- **THEN** 系统 SHALL NOT 把 surface 内容追加到会话窗口或行缓冲
+- **THEN** 系统 SHALL NOT 把 surface 内容追加到会话窗口或正文投影
 
 ### Requirement: 有效渲染模式决定整套 UI 装配
 TUI SHALL 在启动时按同一个有效渲染模式选择 renderer、surface 呈现与高度策略、命令表、模式专属交互和退出显示策略。两种模式 SHALL 使用各自的 UI 装配入口和同一个共享进程外壳；fullscreen 装配 SHALL 创建标签注册表、标签栏鼠标交互与每标签会话运行时，inline 装配 SHALL 只创建一个会话运行时且 SHALL NOT 创建标签注册表、标签栏或标签指针处理。共享进程外壳 SHALL NOT 创建 fullscreen 专属的状态栏浮层、会话切换浮层、瞬时通知浮层和选区自动滚动器。用于命令识别、执行和建议的命令表 SHALL 来自同一次模式选择；可滚动 surface 的呈现形态与可用高度 SHALL 与实际绘制一致。
@@ -298,4 +297,3 @@ TUI SHALL 保持现有键盘输入优先级及指针帧发布路径。fullscreen
 - **WHEN** 有效模式为 `inline` 的 TUI 正常关闭，或 CLI 以 `--once` 运行
 - **THEN** inline TUI SHALL 保留既有终端恢复和收尾换行
 - **THEN** `--once` SHALL NOT 创建 TUI 模式装配或终端监听
-

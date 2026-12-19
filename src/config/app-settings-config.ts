@@ -8,7 +8,7 @@ type AppSettings = {
   checkUpdatesOnStartup: boolean; // 控制启动时是否检查 echo-tui 新版本，持久化为 updates.checkOnStartup。
   compactionThresholdRatio: number;
   defaultInteractionMode: DefaultInteractionMode;
-  historyRenderLineLimit: number; // 主会话破坏性重绘的历史行数软预算；0 表示不限，完整消息块可超限。
+  historyRenderLineLimit: number; // inline 主会话破坏性重绘的历史行数软预算；0 表示不限，完整消息块可超限。
   mouseControls: boolean; // 控制 TUI 是否产出可点击控件与 hover 区域；鼠标上报模式与 fullscreen 的滚轮、拖选不受此开关影响。
   renderMode: RenderMode; // TUI 输出后端；inline 就地追加 scrollback，fullscreen 使用 alternate screen，启动时固定。
   skillCatalogContextRatio: number;

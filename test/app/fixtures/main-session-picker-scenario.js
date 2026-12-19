@@ -93,6 +93,7 @@ require(path.join(root, 'dist/src/render-fullscreen/app-renderer')).createFullsc
 
   return {
     syncMainTranscript() {},
+    disposeHistory() {},
     clearFooter() {},
     render: capture,
     renderDestructive: capture,

@@ -18,7 +18,9 @@
 - **THEN** 预算提示 SHALL NOT 被当作原始消息参与这些操作
 
 ### Requirement: 按完整块从尾部应用行数软预算
-系统 SHALL 在既有可见性过滤和完整块分组之后，从最新块向前按需排版，累计当前宽度和主题下的实际历史行数；有限预算达到后 SHALL 停止排版更早块，并按原顺序输出选中的连续块后缀。若外层折叠结果依赖较早过程栏展示正文，系统 SHALL 将该过程栏至结果的连续驻留块区间作为不可分选择单元，重叠依赖区间 SHALL 合并。预算 SHALL 计入块自身的空行，SHALL NOT 计入 banner、压缩/预算提示、in-flight/shell 投影或 footer。零预算 SHALL 表示不限。
+以下完整块后缀及其预算场景仅适用于 inline。fullscreen 主会话 SHALL 保留完整展示依赖和可见性规则，但按窗口取得所需行，SHALL NOT 为满足固定行数而预先排版整个后缀。
+
+inline SHALL 在既有可见性过滤和完整块分组之后，从最新块向前按需排版，累计当前宽度和主题下的实际历史行数；有限预算达到后 SHALL 停止排版更早块，并按原顺序输出选中的连续块后缀。若外层折叠结果依赖较早过程栏展示正文，系统 SHALL 将该过程栏至结果的连续驻留块区间作为不可分选择单元，重叠依赖区间 SHALL 合并。预算 SHALL 计入块自身的空行，SHALL NOT 计入 banner、压缩/预算提示、in-flight/shell 投影或 footer。零预算 SHALL 表示不限。
 
 #### Scenario: 保留跨过预算的完整边界块
 - **WHEN** 预算为 1,000 行，最新两个可见块分别有 600 行和 700 行且前方仍有历史
@@ -70,7 +72,7 @@
 - **THEN** 新事件 SHALL 按首次可见的既有规则带出标题，而非只输出无标题的 continuation
 
 ### Requirement: 省略历史的瞬时提示
-有限预算确实排除较早可见候选块时，系统 SHALL 在所选历史之前显示一条低强调说明，表达较早历史未展开但未删除、模型上下文不受影响，并指引 `/config → 常规` 调大历史重绘预算或选择不限。提示 SHALL 为瞬时渲染内容，SHALL NOT 新增 transcript record、参与 provider 输入或改变计数；提示 SHALL NOT 冒充 compaction 结果。
+初始重绘确实因预算排除了较早可见候选块且展示到该边界时，系统 SHALL 在所选历史之前显示一条低强调说明，表达较早历史未展开。inline SHALL 说明记录未删除、模型上下文不受影响，并指引 `/config → 常规` 调大预算或选择不限；fullscreen SHALL 提示继续上翻，SHALL NOT 指引用户调整预算。提示 SHALL 为瞬时渲染内容，SHALL NOT 新增 transcript record、参与 provider 输入或改变计数；提示 SHALL NOT 冒充 compaction 结果。
 
 #### Scenario: 压缩提示与预算提示并存
 - **WHEN** 主会话已有 compaction 且其活跃后缀仍超出显示预算
@@ -87,34 +89,38 @@
 - **THEN** 系统 SHALL NOT 显示预算省略提示
 
 ### Requirement: 主会话重绘入口共享预算
-系统 SHALL 在主会话的 `/resume`、破坏性 resize、主题/显示偏好重绘、Undo 后重建及从 BTW/子 Agent 视图返回时使用相同预算语义。已压缩会话 SHALL 仅从活跃驻留后缀选择，未压缩会话 SHALL 从全部当前有效记录选择；不限 SHALL NOT 重新加载已压缩前缀。
+系统 SHALL 在主会话的 `/resume`、破坏性 resize、主题/显示偏好重绘、Undo 后重建及从 BTW/子 Agent 视图返回时使用当前后端一致的预算语义。inline SHALL 使用配置值，fullscreen SHALL 按内部有界展示策略恢复，不读取 inline 预算。已压缩会话 SHALL 仅从活跃驻留后缀选择，未压缩会话 SHALL 从全部当前有效记录选择；不限 SHALL NOT 重新加载已压缩前缀。
+
+#### Scenario: 外部更改 inline 预算
+- **WHEN** 仅 `ui.historyRenderLineLimit` 改变
+- **THEN** fullscreen SHALL NOT 因此重建活动或后台标签、释放历史页或改变阅读位置
 
 #### Scenario: 新宽度重新计算行数
 - **WHEN** 主会话宽度变化触发恢复
-- **THEN** 系统 SHALL 按新宽度累计预算并重新选择完整块后缀，而非沿用旧宽度的行数或截取位置
+- **THEN** inline SHALL 按新宽度累计预算并重新选择完整块后缀；fullscreen SHALL 按新宽度恢复当前窗口；两者均不得沿用旧宽度的行数或截取位置
 - **THEN** 系统 SHALL 保持 footer、输入 surface、pending 和光标布局自洽
 
 #### Scenario: 压缩后选择不限
-- **WHEN** 已压缩主会话将历史预算设为不限并重绘
+- **WHEN** inline 已压缩主会话将历史预算设为不限并重绘
 - **THEN** 系统 SHALL 显示全部可见活跃记录和压缩提示
 - **THEN** 系统 SHALL NOT 为此读取或重放已压缩原文
 
 #### Scenario: 视图 owner 隔离
 - **WHEN** 用户进入 BTW 或子 Agent 独立视图，随后返回主会话
 - **THEN** 独立视图 SHALL 保持既有展示范围，不受主会话预算裁剪
-- **THEN** 返回主会话时 SHALL 使用最新预算恢复主会话投影，而非把独立视图记录混入主历史
+- **THEN** 返回主会话时 SHALL 按当前后端的展示策略恢复主会话投影，而非把独立视图记录混入主历史
 
 ### Requirement: 增量与实时输出不被历史预算裁剪
 历史预算 SHALL NOT 限制普通新增记录、流式稳定前缀、in-flight 重投影或 footer pending。系统 SHALL NOT 为维持预算主动清空既有 scrollback，或在普通输入/footer tick 上新增全历史扫描。预算不构成终端 scrollback 总量上限。
 
 #### Scenario: 恢复后继续新增消息
-- **WHEN** 有限预算恢复后继续追加消息，使终端已有历史超过配置行数
+- **WHEN** inline 有限预算恢复后继续追加消息，使终端已有历史超过配置行数
 - **THEN** 系统 SHALL 按既有 append 规则显示新增内容，SHALL NOT 为回收旧行主动清屏
 - **THEN** 下一次主会话破坏性恢复 SHALL 重新按当前记录选择预算后缀
 
 #### Scenario: 活跃流式响应期间重绘
 - **WHEN** assistant、reasoning 或 shell 活动期间触发破坏性重绘
-- **THEN** 稳定 transcript 历史 SHALL 应用预算
+- **THEN** inline 稳定历史 SHALL 应用配置预算，fullscreen 主会话 SHALL 按新窗口和有限预读范围恢复
 - **THEN** in-flight 已确定投影与 pending 尾部 SHALL 保持既有边界和去重语义，不被历史预算截去
 
 #### Scenario: 预算不影响预览与 headless

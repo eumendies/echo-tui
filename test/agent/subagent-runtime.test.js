@@ -1185,6 +1185,12 @@ test('Worker keeps apply_patch and local Todo but rejects edit_file and nested d
   let childTurn = 0;
   let parentTodoUpdates = 0;
   const processRecords = [];
+  const {estimateRecordsTokens} = require('../../src/agent/context/context-compaction');
+  const decisions = [];
+  const observation = {...disabledObservation, compactionDecided({scope, decision}) {
+    if (scope.conversationKind === 'subagent') decisions.push(decision);
+  }};
+  let suffixCost;
   // Worker 候选段需要探测真实 cwd；不存在的目录会被判为无法映射执行目录。
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-worker-todo-'));
 
@@ -1215,14 +1221,17 @@ test('Worker keeps apply_patch and local Todo but rejects edit_file and nested d
       if (childTurn === 1) {
         assert.match(records[0].text, /Worker Subagent/u);
         assert.doesNotMatch(records[0].text, /parent todo/u);
-        return {draft: '', toolCalls: [{callId: 'worker-todos', toolName: 'create_todos', argumentsText: '{"items":["local worker todo"]}'}]};
+        return {draft: '', usageInputTokens: 1000, toolCalls: [{callId: 'worker-todos', toolName: 'create_todos', argumentsText: '{"items":["local worker todo"]}'}]};
       }
       if (childTurn === 2) {
         assert.ok(records.some((record) => record.text.includes('[todo_1] local worker todo')));
-        return {draft: '', toolCalls: [{callId: 'worker-complete', toolName: 'complete_todo', argumentsText: '{"ids":["todo_1"]}'}]};
+        suffixCost = estimateRecordsTokens(records.slice(-1));
+        assert.equal(decisions[1].estimated, 1000 + estimateRecordsTokens(records.slice(2)));
+        return {draft: '', usageInputTokens: 1500, toolCalls: [{callId: 'worker-complete', toolName: 'complete_todo', argumentsText: '{"ids":["todo_1"]}'}]};
       }
       if (childTurn === 3) {
         assert.equal(records.some((record) => record.text.includes('[todo_1] local worker todo') && record.text.includes('## Todos')), false);
+        assert.equal(decisions[2].estimated, 1500 - suffixCost + estimateRecordsTokens(records.slice(4)));
         return {draft: '', toolCalls: [{callId: 'forged-edit', toolName: 'edit_file', argumentsText: '{"path":"forged.txt","old_string":"before","new_string":"after"}'}]};
       }
       if (childTurn === 4) {
@@ -1238,7 +1247,7 @@ test('Worker keeps apply_patch and local Todo but rejects edit_file and nested d
       return {draft: 'worker done', toolCalls: []};
     }
     }), async () => {
-      const runAgent = createTestAgentLoopRuntime(cwd, {capture: () => snapshot});
+      const runAgent = createTestAgentLoopRuntime(cwd, {capture: () => snapshot}, undefined, observation);
       assert.equal(await runAgent({
         records: [{role: 'user', text: 'delegate worker'}],
         todoState: {updatedAt: 'now', items: [{id: 'parent', text: 'parent todo', status: 'open'}]},

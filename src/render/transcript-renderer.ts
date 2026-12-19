@@ -35,7 +35,7 @@ type TranscriptSubagentInterruptedBlock = {
   call: ToolCallTranscriptRecord; // 取消状态替代的外层调用，预算选择时不能与过程栏拆开。
 };
 
-type TranscriptBlock = TranscriptRecordBlock | TranscriptToolPairBlock | TranscriptSubagentRunBlock | TranscriptSubagentInterruptedBlock;
+export type TranscriptBlock = TranscriptRecordBlock | TranscriptToolPairBlock | TranscriptSubagentRunBlock | TranscriptSubagentInterruptedBlock;
 
 /** 只在排版期间提供块的起始记录；调用方无需再推断配对、可见性和分组。 */
 function blockSource(block: TranscriptBlock): TranscriptRecord {
@@ -408,7 +408,7 @@ export function filterPendingSubagentToolCallRecords(records: TranscriptRecord[]
  * 单委派已出现 start 且结果为合成中断时，以过程栏取消终态代替外层工具对。
  * 不可见 role 不输出候选块，但其物理位置仍可隔开相邻工具对与 run 分组。
  */
-function groupTranscriptRecords(records: TranscriptRecord[], showUnexpectedSubagentInterruption = false, knownTerminalCallIds?: Set<string>, activeSubagentRunId?: string, knownParallelToolCallIds?: Set<string>, knownLocalToolCallIds?: Set<string>): TranscriptBlock[] {
+export function groupTranscriptRecords(records: TranscriptRecord[], showUnexpectedSubagentInterruption = false, knownTerminalCallIds?: Set<string>, activeSubagentRunId?: string, knownParallelToolCallIds?: Set<string>, knownLocalToolCallIds?: Set<string>): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
   const subagentTerminalCallIds = new Set(knownTerminalCallIds || []);
   const parallelToolCallIds = new Set(knownParallelToolCallIds || []);
@@ -493,7 +493,7 @@ function groupTranscriptRecords(records: TranscriptRecord[], showUnexpectedSubag
 /**
  * 按聚合后的 transcript block 类型选择对应 renderer。
  */
-function renderTranscriptBlock(block: TranscriptBlock, width: number, theme: RenderState['theme'], appendedSubagentRuns?: Set<string>): string {
+export function renderTranscriptBlock(block: TranscriptBlock, width: number, theme: RenderState['theme'], appendedSubagentRuns?: Set<string>): string {
   if (block.kind === 'subagent_interrupted') {
     return renderSubagentInterruptedBlock(width, theme);
   }

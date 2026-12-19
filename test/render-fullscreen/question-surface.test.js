@@ -11,7 +11,7 @@ const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/lay
 const {renderChoiceSurface} = require('../../src/render/footer/choice-surface/renderer');
 const {PointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
 const {PointerRouter} = require('../../src/app/pointer/pointer-router');
-const {createFullscreenAppRenderer} = require('../../src/render-fullscreen/app-renderer');
+const {createFullscreenAppRenderer} = require('../fixtures/fullscreen-renderer');
 const {MIN_TRANSCRIPT_ROWS, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
 
 const theme = createTuiTheme({});

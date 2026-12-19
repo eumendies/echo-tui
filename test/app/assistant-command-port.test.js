@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {createAssistantCommandPort} = require('../../src/app/command/assistant-command-port');
+const {disabledObservation} = require('../../src/observation/observation');
 const agentSetupModule = require('../../src/agent/agent-setup');
 const {UserConfigContext} = require('../../src/config/user-config-context');
 const {getConversationImageBytes} = require('../../src/agent/context/conversation-image-budget');
@@ -130,6 +131,7 @@ test('manual compaction sends the shared prefix and records summary usage', asyn
 
     const result = await withPatchedPrepareAgent(agent, async (preparations) => {
       const port = createAssistantCommandPort({
+        observation: disabledObservation,
         appContext: createAppContext(session, 'normal'),
         mcpManager: {listReadonlyToolNames: () => new Set()},
         render() {},
@@ -203,6 +205,7 @@ test('manual compaction derives the plan-mode sandbox tightening', async () => {
 
     await withPatchedPrepareAgent(agent, async (preparations) => {
       const port = createAssistantCommandPort({
+        observation: disabledObservation,
         appContext: createAppContext(session, 'plan'),
         mcpManager: {listReadonlyToolNames: () => new Set()},
         render() {},
@@ -252,6 +255,7 @@ test('manual compaction uses the real main-tool selection for its registry and p
         try {
           const appContext = {...createAppContext(session, 'normal'), getCurrentCwd: () => cwd};
           const port = createAssistantCommandPort({
+            observation: disabledObservation,
             appContext,
             mcpManager: {listTools: () => [], listServerNames: () => []},
             render() {}, renderRecords() {}, submitUserMessage: async () => true,
@@ -291,6 +295,7 @@ test('manual compaction bounds images in the summary request without changing pe
 
     await withPatchedPrepareAgent(agent, async () => {
       const port = createAssistantCommandPort({
+        observation: disabledObservation,
         appContext: createAppContext(session, 'normal'),
         mcpManager: {listReadonlyToolNames: () => new Set()},
         render() {},
@@ -339,6 +344,7 @@ test('manual compaction uses transcript offsets and leaves adoption to the persi
       return {draft: `summary-${requests.length}`, toolCalls: []};
     }}, async () => {
       const port = createAssistantCommandPort({
+        observation: disabledObservation,
         appContext,
         mcpManager: {listReadonlyToolNames: () => new Set()},
         render() {},
@@ -363,5 +369,31 @@ test('manual compaction uses transcript offsets and leaves adoption to the persi
     });
     assert.equal(notices.length, 2);
     assert.deepEqual(finished, ['', '']);
+  });
+});
+
+
+test('manual compaction reports forced scope with no boundary, but no decision on provider failure', async () => {
+  await withTemporaryHome(async () => {
+    const events = [];
+    const session = createSession('plan');
+    const error = new Error('provider unavailable');
+    await withPatchedPrepareAgent({async runTurn() { throw error; }}, async () => {
+      const port = createAssistantCommandPort({
+        appContext: createAppContext(session, 'plan'),
+        observation: {compactionDecided(event) { events.push(event); }},
+        mcpManager: {listReadonlyToolNames: () => new Set()},
+        userConfigContext: new UserConfigContext()
+      });
+      await assert.rejects(port.compactContext({force: true}), error);
+      assert.deepEqual(events, []);
+      session.records = [];
+      const result = await port.compactContext({force: true});
+      assert.equal(result.reason, 'no_boundary');
+      assert.deepEqual(events, [{
+        scope: {conversationKind: 'primary', cwd: TEST_CWD, interactionMode: 'plan'},
+        decision: {mode: 'forced'}, result: 'no_boundary'
+      }]);
+    });
   });
 });

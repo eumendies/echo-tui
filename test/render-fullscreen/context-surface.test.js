@@ -8,7 +8,7 @@ const {createTuiTheme} = require('../../src/config/theme-config');
 const {displayWidth, safeRenderWidth, stripAnsi} = require('../../src/render/layout');
 const {PointerHandlerRegistry} = require('../../src/app/pointer/handler-registry');
 const {PointerRouter} = require('../../src/app/pointer/pointer-router');
-const {createFullscreenAppRenderer} = require('../../src/render-fullscreen/app-renderer');
+const {createFullscreenAppRenderer} = require('../fixtures/fullscreen-renderer');
 const {MIN_TRANSCRIPT_ROWS, renderFullscreenFrameLayout} = require('../../src/render-fullscreen/frame-layout');
 const {CONTEXT_SURFACE_MAX_ROWS} = require('../../src/render-fullscreen/footer/context-surface');
 

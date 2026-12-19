@@ -131,6 +131,7 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<Assist
 
   try {
     const session = appContext.getAgentSession({modelProfileIdOverride, reasoningEffortOverride}, userConfigSnapshot, toolPolicy);
+    const generation = appContext.transcriptContext.getSessionGeneration();
     await runAgent({
       ...session,
       interactionMode,
@@ -191,6 +192,12 @@ async function runAssistantTurn(input: AssistantTurnRunnerInput): Promise<Assist
 
         // 重试是本轮内的瞬时状态：只提示、不落盘，避免污染会话历史与压缩边界。
         notifyNotice({level: 'warning', text: retry.message});
+      },
+      /** 旧回合或已换出的会话即使迟到返回，也不能覆盖当前会话的实测基线。 */
+      onUsageAnchor(anchor) {
+        if (isCurrentTurn() && generation === appContext.transcriptContext.getSessionGeneration()) {
+          appContext.transcriptContext.setUsageAnchor(anchor);
+        }
       },
       onContextUsage(usage) {
         if (!isCurrentTurn()) {

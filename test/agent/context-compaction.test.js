@@ -5,9 +5,8 @@ const {
   computeCompactionBoundary,
   createCompactionNoticeRecord,
   createCompactionSummaryNoticeText,
-  estimateContextTokens,
+  estimateRecordsTokens,
   estimateTextTokens,
-  exceedsCompactionThreshold,
   isCompactionSummaryNotice,
   runCompaction
 } = require('../../src/agent/context/context-compaction');
@@ -133,12 +132,19 @@ test('estimateTextTokens distinguishes CJK and other characters', () => {
   assert.ok(estimateTextTokens('你好世界') >= estimateTextTokens('abcd'));
 });
 
-test('exceedsCompactionThreshold compares against window * ratio', () => {
-  // 默认阈值比例 0.8：80000 未超 100000*0.8，80001 超。
-  assert.equal(exceedsCompactionThreshold(80000, 100000), false);
-  assert.equal(exceedsCompactionThreshold(80001, 100000), true);
-  assert.equal(exceedsCompactionThreshold(60000, 100000, 0.6), false);
-  assert.equal(exceedsCompactionThreshold(60001, 100000, 0.6), true);
+async function decisionFor(records, options = {}) {
+  const result = await runCompaction({records, agent: createSummaryAgent(), promptPrefix: [], ...options});
+  return result.decision;
+}
+
+test('threshold diagnostics and trigger use the same strict comparison', async () => {
+  for (const [thresholdRatio, threshold] of [[undefined, 80000], [0.6, 60000]]) {
+    for (const extra of [0, 1]) {
+      const decision = await decisionFor([{role: 'user', text: 'a'.repeat(4 * (threshold + extra))}], {contextWindow: 100000, thresholdRatio});
+      assert.equal(decision.threshold, threshold);
+      assert.equal(decision.tokensExceeded, extra === 1);
+    }
+  }
 });
 
 test('createCompactionNoticeRecord renders compacted count only', () => {
@@ -165,12 +171,12 @@ test('compaction summary notice round-trips through the shared predicate', () =>
 test('runCompaction uses a custom threshold while force bypasses it', async () => {
   const records = buildRecords(30).map((record) => ({...record, text: 'abcdefghij'}));
   const belowAgent = createSummaryAgent();
-  const below = await runCompaction({records, contextWindow: 100, thresholdRatio: 0.95, agent: belowAgent, promptPrefix: buildSummaryPrefix()});
+  const below = await runCompaction({records, contextWindow: 100, thresholdRatio: 0.95, agent: belowAgent, promptPrefix: []});
   assert.equal(below.didCompact, false);
   assert.equal(belowAgent.calls.length, 0);
 
   const customAgent = createSummaryAgent();
-  const custom = await runCompaction({records, contextWindow: 100, thresholdRatio: 0.5, agent: customAgent, promptPrefix: buildSummaryPrefix()});
+  const custom = await runCompaction({records, contextWindow: 100, thresholdRatio: 0.5, agent: customAgent, promptPrefix: []});
   assert.equal(custom.didCompact, true);
 
   const forcedAgent = createSummaryAgent();
@@ -178,22 +184,21 @@ test('runCompaction uses a custom threshold while force bypasses it', async () =
   assert.equal(forced.didCompact, true);
 });
 
-test('estimateContextTokens uses usage anchor plus added record increment', () => {
-  const activeRecords = [
-    { role: 'user', text: 'aaaa' },
-    { role: 'assistant', text: 'bbbb' },
-    { role: 'user', text: 'cccc' }
-  ];
-  // 锚点覆盖前 2 条，真值 1000，再叠加第 3 条字符估算（'cccc' => 1 token）。
-  const estimated = estimateContextTokens({
-    activeRecords,
-    anchor: { usageInputTokens: 1000, measuredAtRecordCount: 2 }
-  });
-
-  assert.equal(estimated, 1001);
+test('untrimmed resident history uses full measured coordinates and rejects an out-of-range anchor', async () => {
+  const records = buildRecords(6);
+  records.push({role: 'user', text: 'cccc'});
+  const compaction = {activeStartIndex: 804, summaryText: 'summary', createdAt: 'old'};
+  const anchor = {activeStartIndex: 804, measuredEndExclusive: 806, usageInputTokens: 1000, suffixTokens: 0};
+  const options = {baseRecordIndex: 800, compaction, promptPrefix: buildSummaryPrefix(compaction)};
+  assert.equal((await decisionFor(records, {...options, anchor})).estimated, 1001);
+  for (const measuredEndExclusive of [803, 808]) {
+    const decision = await decisionFor(records, {...options, anchor: {...anchor, measuredEndExclusive}});
+    assert.equal(decision.fallback, 'incompatible');
+    assert.equal(decision.estimated, estimateRecordsTokens(records.slice(4)) + estimateRecordsTokens(options.promptPrefix));
+  }
 });
 
-test('image estimates cover restored history and usage-anchor increments without counting base64 as text', () => {
+test('image estimates cover restored history and usage-anchor increments without counting base64 as text', async () => {
   const attachment = {kind: 'image', mediaType: 'image/png', path: 'image.png', sizeBytes: 2, dataBase64: Buffer.from('ab').toString('base64')};
   const records = [
     {role: 'user', text: 'aaaa', attachments: [attachment]},
@@ -201,8 +206,8 @@ test('image estimates cover restored history and usage-anchor increments without
     {role: 'reasoning_summary', text: 'local', attachments: [attachment]}
   ];
 
-  assert.equal(estimateContextTokens({activeRecords: records}), 2 + 2048 * 2);
-  assert.equal(estimateContextTokens({activeRecords: records, anchor: {usageInputTokens: 100, measuredAtRecordCount: 1}}), 101 + 2048);
+  assert.equal((await decisionFor(records)).estimated, 2 + 2048 * 2);
+  assert.equal((await decisionFor(records, {anchor: {usageInputTokens: 100, activeStartIndex: 0, measuredEndExclusive: 1, suffixTokens: 0}})).estimated, 101 + 2048);
 });
 
 test('image budget triggers automatic compaction before the context token threshold', async () => {
@@ -219,6 +224,13 @@ test('image budget triggers automatic compaction before the context token thresh
 
   assert.equal(result.didCompact, true);
   const summaryRecords = agent.calls[0].records;
+  assert.equal(result.decision.imagesExceeded, true);
+  assert.equal(result.decision.tokensExceeded, false);
+  const both = await runCompaction({records: records.slice(0, 3), contextWindow: 100, agent, promptPrefix: [], anchor: {usageInputTokens: 1, activeStartIndex: 0, measuredEndExclusive: 3, suffixTokens: 0}});
+  assert.equal(both.decision.fallback, 'images');
+  assert.equal(both.decision.tokensExceeded, true);
+  assert.equal(both.decision.imagesExceeded, true);
+  assert.equal(both.reason, 'no_boundary');
   assert.equal(getConversationImageBytes(summaryRecords), 6_000_000);
   assert.equal(summaryRecords[0].role, 'system');
   assert.deepEqual(summaryRecords[1].attachments, []);
@@ -245,18 +257,15 @@ test('forced compaction limits its own image request and preserves history on em
   assert.equal(imageRecord.attachments.length, 1);
 });
 
-test('estimateContextTokens falls back to pure char estimate without anchor', () => {
-  const activeRecords = [
-    { role: 'user', text: 'aaaa' },
-    { role: 'assistant', text: 'bbbb' }
-  ];
-  const estimated = estimateContextTokens({ activeRecords, summaryText: 'cccc' });
-
-  // 2 条记录 + 摘要，各 4 个 ASCII 字符 => 各 1 token。
-  assert.equal(estimated, 3);
+test('cold estimate counts the summary once through the actual request prefix', async () => {
+  const records = buildRecords(2);
+  const compaction = {activeStartIndex: 0, summaryText: 'cccc', createdAt: 'then'};
+  const promptPrefix = buildSummaryPrefix(compaction);
+  const decision = await decisionFor(records, {compaction, promptPrefix});
+  assert.equal(decision.estimated, estimateRecordsTokens([...promptPrefix, ...records]));
 });
 
-test('estimateContextTokens skips non-provider roles', () => {
+test('estimateRecordsTokens skips non-provider roles', () => {
   const anthropicThinkingBlock = {type: 'redacted_thinking', data: 'abcd'};
   const activeRecords = [
     { role: 'user', text: 'aaaa' },
@@ -268,7 +277,7 @@ test('estimateContextTokens skips non-provider roles', () => {
     { role: 'extension', text: '', extension: {kind: 'anthropic_thinking', block: anthropicThinkingBlock} },
     { role: 'assistant', text: 'bbbb' }
   ];
-  const estimated = estimateContextTokens({ activeRecords });
+  const estimated = estimateRecordsTokens(activeRecords);
 
   // Anthropic thinking 会回放给 provider，需要计入；本地提示不发给模型不计入。
   assert.equal(estimated, 2 + estimateTextTokens(JSON.stringify({kind: 'anthropic_thinking', block: anthropicThinkingBlock})));
@@ -303,13 +312,13 @@ test('computeCompactionBoundary still protects an outer subagent tool pair', () 
   assert.equal(computeCompactionBoundary(records, 2), 1);
 });
 
-test('estimateContextTokens skips local shell records', () => {
+test('estimateRecordsTokens skips local shell records', () => {
   const activeRecords = [
     { role: 'user', text: 'aaaa' },
     { role: 'shell', text: '$ env [local]\n\nSECRET=1', command: 'env', includeInContext: false, output: 'SECRET=1\n' },
     { role: 'shell', text: '$ pwd\n\n/workspace', command: 'pwd', includeInContext: true, output: '/workspace\n' }
   ];
-  const estimated = estimateContextTokens({ activeRecords });
+  const estimated = estimateRecordsTokens(activeRecords);
 
   assert.equal(estimated, 6);
 });
@@ -695,4 +704,31 @@ test('runCompaction does not return compaction when summary returns after abort'
     () => runCompaction({ records, force: true, agent, promptPrefix: buildSummaryPrefix(), abortSignal: controller.signal }),
     { name: 'AgentAbortError' }
   );
+});
+
+test('only unmeasured reasoning ciphertext receives the fixed cost, without changing the native record', async () => {
+  const record = (encrypted_content, id = 'id') => ({role: 'extension', text: '', extension: {
+    kind: 'openai_reasoning', item: {type: 'reasoning', encrypted_content, id}
+  }});
+  const long = record('z'.repeat(100000));
+  const expected = estimateRecordsTokens([record('')]) + 256;
+  assert.equal(estimateRecordsTokens([long]), expected);
+  assert.equal(estimateRecordsTokens([record('a')]), expected);
+  assert.ok(estimateRecordsTokens([record('a', 'longer id')]) > expected);
+  assert.equal((await decisionFor([long, long], {anchor: {usageInputTokens: 1200, activeStartIndex: 0, measuredEndExclusive: 1, suffixTokens: 0}})).estimated, 1200 + expected);
+  assert.deepEqual(long, record('z'.repeat(100000)));
+});
+
+test('incremental threshold is strict, correcting the previous suffix and not charging prefix twice', async () => {
+  const options = {records: buildRecords(30), agent: createSummaryAgent(), promptPrefix: buildSummaryPrefix(), contextWindow: 272000,
+    thresholdRatio: 0.9, anchor: {usageInputTokens: 244900, activeStartIndex: 0, measuredEndExclusive: 30, suffixTokens: 160}};
+  const equal = await runCompaction({...options, suffixTokens: 60});
+  assert.equal(equal.decision.estimated, 244800);
+  assert.equal(equal.didCompact, false);
+  const over = await runCompaction({...options, suffixTokens: 61});
+  assert.equal(over.decision.estimated, 244801);
+  assert.equal(over.didCompact, true);
+  assert.equal(over.decision.tokensExceeded, true);
+  assert.equal(over.decision.imagesExceeded, false);
+  assert.deepEqual((await runCompaction({...options, force: true})).decision, {mode: 'forced'});
 });

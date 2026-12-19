@@ -1,8 +1,8 @@
 import {redactSensitiveText} from '../agent/agent-errors';
 
-const OPENCODE_USAGE_URL = 'https://opencode.ai/zen/go/v1/usage';
+const OPENCODE_USAGE_URL = 'https://opencode.ai/inference/go/v1/usage';
 const OPENCODE_API_HOST = 'opencode.ai';
-// Go 订阅同时暴露 chat/responses/anthropic（zen）与 gemini（inference）两类网关前缀。
+// 内置预设使用 inference，仍识别手动配置的旧 zen 地址。
 const OPENCODE_GO_PATH_PREFIXES = ['/zen/go/', '/inference/go/'];
 
 // 上游 usage 对象按窗口名分键;归一化顺序固定为 5 小时/每周/每月,未知键排在其后。

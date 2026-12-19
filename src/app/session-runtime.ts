@@ -312,6 +312,7 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
     exit: options.exit,
     hooks: options.hooks,
     mcpManager: options.mcpManager,
+    observation,
     render: renderer.render,
     renderResizeRecovery: renderer.renderResizeRecovery,
     submitUserMessage: (input) => submissionController.submitCommandMessage(input),
@@ -709,8 +710,11 @@ function createSessionRuntime(options: SessionRuntimeOptions): SessionRuntime {
         appContext.clearContextUsage();
       }
 
-      if (settingsRefresh?.reasoningVisibilityChanged
-        || (settingsRefresh?.historyRenderLineLimitChanged && renderer.currentOwner() === 'main')) {
+      const refreshHistory = settingsRefresh?.historyRenderLineLimitChanged
+        && renderer.usesConfiguredHistoryBudget
+        && renderer.currentOwner() === 'main';
+
+      if (settingsRefresh?.reasoningVisibilityChanged || refreshHistory) {
         return 'recovery';
       }
 

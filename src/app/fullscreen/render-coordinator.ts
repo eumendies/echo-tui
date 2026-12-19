@@ -104,10 +104,10 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
     if (options.isStopped() || records.length === 0) return;
     if (owner === 'main') observation.transcriptBatchRendered({records});
 
-    // 窗口命中当前 run 的记录时必须重绘 body；其余 owner 的记录仅刷新 footer。
+    // 窗口持有选中运行的事件数组；普通追加只更新其内容，不重置视口。
     if (subagentView.isActive()) {
-      if (owner === 'main' && subagentView.appendRecords(records)) renderResizeRecovery();
-      else render();
+      if (owner === 'main') subagentView.appendRecords(records);
+      render();
       return;
     }
 
@@ -153,8 +153,6 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
         ? {...appContext.renderContext.createBannerContext(), variant: 'btw', parentActivity: options.btwConversation.getParentActivity()}
         : appContext.renderContext.createBannerContext(),
       records: owner === 'view' ? state.subagentView!.records : owner === 'btw' ? options.btwConversation.getRecords() : appContext.transcriptContext.getResidentRecords(),
-      mainTurnStartIndex: owner === 'main' ? appContext.turnContext.activeAssistantTurn?.userRecordIndex : undefined,
-      skipParallelSubagentFilter: owner === 'view',
       ...state,
       ...fullscreenExtras()
     }));
@@ -186,6 +184,9 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
     const tabFrame = options.tabFrame();
 
     return {
+      ...(options.btwConversation.isActive() && !subagentView.isActive()
+        ? {btwBaseRecordIndex: options.btwConversation.releasedRecordCount} : {}),
+      mainTurnStartIndex: appContext.turnContext.activeAssistantTurn?.userRecordIndex,
       mainTurnActive: appContext.turnContext.canInterruptAssistantTurn(),
       mouseInteractionEnabled: appContext.isMouseInteractionEnabled(),
       tabBar: tabFrame.tabBar,
@@ -195,6 +196,7 @@ function createFullscreenRenderCoordinator(options: FullscreenRenderCoordinatorO
   }
 
   return {
+    usesConfiguredHistoryBudget: false,
     clearFooter: () => renderer.clearFooter(),
     currentOwner: () => resolveRenderOwner(options),
     handleResize,

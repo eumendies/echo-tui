@@ -200,7 +200,7 @@ const DEFAULT_PROVIDER_PRESETS: ProviderPreset[] = [
     description: 'OpenCode Go 订阅，Chat Completions 协议模型。',
     agentType: 'openai-chat',
     baseURLMode: 'fixed',
-    baseURL: 'https://opencode.ai/zen/go/v1',
+    baseURL: 'https://opencode.ai/inference/go/openai/v1',
     headers: {'User-Agent': 'echo-tui/1.0'},
     sessionHeader: 'x-opencode-session',
     suggestedModels: ['glm-5.2', 'kimi-k3', 'deepseek-v4-pro', 'mimo-v2.5', 'omen-alpha']
@@ -211,7 +211,7 @@ const DEFAULT_PROVIDER_PRESETS: ProviderPreset[] = [
     description: 'OpenCode Go 订阅，Responses API 协议模型。',
     agentType: 'openai',
     baseURLMode: 'fixed',
-    baseURL: 'https://opencode.ai/zen/go/v1',
+    baseURL: 'https://opencode.ai/inference/go/openai/v1',
     headers: {'User-Agent': 'echo-tui/1.0'},
     sessionHeader: 'x-opencode-session',
     suggestedModels: ['gpt-5.6-luna', 'grok-4.6']
@@ -222,8 +222,8 @@ const DEFAULT_PROVIDER_PRESETS: ProviderPreset[] = [
     description: 'OpenCode Go 订阅，Anthropic Messages 协议模型。',
     agentType: 'anthropic',
     baseURLMode: 'fixed',
-    // Anthropic SDK 以 baseURL + /v1/messages 拼接端点；zen 的 messages 路径自带 /v1 前缀，这里不能重复。
-    baseURL: 'https://opencode.ai/zen/go',
+    // Anthropic SDK 会自动追加 /v1/messages，baseURL 不含 /v1。
+    baseURL: 'https://opencode.ai/inference/go/anthropic',
     headers: {'User-Agent': 'echo-tui/1.0'},
     sessionHeader: 'x-opencode-session',
     suggestedModels: ['minimax-m3', 'qwen3.8-max', 'qwen3.7-plus']

@@ -12,10 +12,11 @@ import {throwIfAborted} from '../../types/agent';
 import {prepareAgent} from '../agent-setup';
 import {createWorkspacePromptSection} from '../subagent/workspace/workspace-note';
 import {normalizeError} from '../agent-errors';
-import {buildProviderRequestPrefix, resolveRuntimeMaterials} from '../context/provider-request-prefix';
+import {resolveRuntimeMaterials} from '../context/provider-request-prefix';
 import {createCompactionNoticeRecord, runCompaction} from '../context/context-compaction';
 import {
-  buildProviderRecords,
+  assembleProviderRecords,
+  buildProviderProjection,
   createRejectedToolResult,
   createRejectedToolResultFromDecision,
   executeUserQuestionToolCall,
@@ -256,13 +257,31 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
     let usageAnchor: TokenUsageAnchor | null = null;
     callbacks.onThinking?.();
 
+    function requestProjection() {
+      return buildProviderProjection({
+        agentInstructions: inheritedContext.agentInstructions,
+        basePrompt: inheritedContext.basePrompt,
+        compaction: compactionState,
+        cwd,
+        memoryPrompts: inheritedContext.memoryPrompt.sections,
+        rolePrompt: definition.prompt,
+        sandboxNote: state.sandboxNote ?? undefined,
+        sandboxOverrideNote: state.sandboxOverrideNote ?? undefined,
+        skillCatalog: state.skillCatalog,
+        todoState: state.todoState,
+        ...(workspaceNote ? {workspaceNote} : {})
+      });
+    }
+
     /**
      * 子运行独立维护完整历史起点与活跃记录区，采纳摘要后释放前缀，不向主 transcript提交 compaction notice。
      * 摘要请求复用子运行冻结的材料与父记忆投影构造前导，并携带父会话身份以复用缓存路由。
      */
-    async function maybeCompact(): Promise<void> {
+    async function maybeCompact() {
       throwIfAborted(input.abortSignal);
+      const projection = requestProjection();
       const result = await runCompaction({
+        toolDefinitions: state.toolDefinitions,
         records: recordRegion,
         baseRecordIndex,
         compaction: compactionState,
@@ -271,29 +290,21 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
         thresholdRatio: input.configSnapshot.getAppSettings().compactionThresholdRatio,
         force: false,
         agent: state.agent,
-        promptPrefix: buildProviderRequestPrefix({
-          agentInstructions: inheritedContext.agentInstructions,
-          basePrompt: inheritedContext.basePrompt,
-          compaction: compactionState,
-          cwd,
-          memoryPrompts: inheritedContext.memoryPrompt.sections,
-          rolePrompt: definition.prompt,
-          sandboxNote: state.sandboxNote ?? undefined,
-          skillCatalog: state.skillCatalog,
-          ...(workspaceNote ? {workspaceNote} : {})
-        }),
+        promptPrefix: projection.promptPrefix,
+        suffixTokens: projection.suffixTokens,
         ...(state.sessionId ? {sessionId: state.sessionId} : {}),
         abortSignal: input.abortSignal
       });
       throwIfAborted(input.abortSignal);
 
+      state.observation.compactionDecided({scope: state.observationScope, decision: result.decision, result: result.reason});
       if (hasRecordableProviderUsage(result.usage, result.usageInputTokens)) {
         state.observation.providerUsage({scope: state.observationScope, usage: result.usage, usageInputTokens: result.usageInputTokens});
       }
       recordProviderUsage(result.usage, result.usageInputTokens);
 
       if (!result.didCompact || !result.compaction) {
-        return;
+        return projection;
       }
 
       compactionState = result.compaction;
@@ -302,6 +313,7 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
       usageAnchor = null;
       recordRegion.push(createCompactionNoticeRecord(compactionState));
       state.observation.compactionCompleted({scope: state.observationScope, compaction: compactionState});
+      return requestProjection();
     }
 
     function commitProviderRetry(retry: ProviderRetry): void {
@@ -333,25 +345,13 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
     }
 
     while (true) {
-      await maybeCompact();
+      const projection = await maybeCompact();
       throwIfAborted(input.abortSignal);
       const activeStartIndex = compactionState ? compactionState.activeStartIndex : 0;
       const activeRecords = recordRegion.slice(activeStartIndex - baseRecordIndex);
       const memoryPrompt = inheritedContext.memoryPrompt;
-      const providerRecords = buildProviderRecords({
-        activeRecords,
-        agentInstructions: inheritedContext.agentInstructions,
-        basePrompt: inheritedContext.basePrompt,
-        compaction: compactionState,
-        cwd,
-        memoryPrompts: memoryPrompt.sections,
-        rolePrompt: definition.prompt,
-        sandboxNote: state.sandboxNote ?? undefined,
-        sandboxOverrideNote: state.sandboxOverrideNote ?? undefined,
-        skillCatalog: state.skillCatalog,
-        todoState: state.todoState,
-        ...(workspaceNote ? {workspaceNote} : {})
-      });
+      const measuredEndExclusive = baseRecordIndex + recordRegion.length;
+      const providerRecords = assembleProviderRecords(projection.promptPrefix, activeRecords, projection.suffix);
       state.observation.providerRequestBuilt({
         scope: state.observationScope,
         request: {
@@ -387,8 +387,8 @@ function createSubagentLoopRuntime(projectCwd: string, inheritedContext: Inherit
       });
       throwIfAborted(input.abortSignal);
 
-      if (typeof usageInputTokens === 'number') {
-        usageAnchor = {usageInputTokens, measuredAtRecordCount: recordRegion.length - (activeStartIndex - baseRecordIndex)};
+      if (typeof usageInputTokens === 'number' && Number.isSafeInteger(usageInputTokens) && usageInputTokens > 0) {
+        usageAnchor = {usageInputTokens, activeStartIndex, measuredEndExclusive, suffixTokens: projection.suffixTokens};
       }
       state.observation.providerUsage({scope: state.observationScope, usage, usageInputTokens});
       recordProviderUsage(usage, usageInputTokens);

@@ -11,7 +11,7 @@ import type {GeneralConfigRowId} from '../config/state';
 import type {GeneralConfigState} from '../../types/command';
 
 export type FullscreenGeneralRowId =
-  | Exclude<GeneralConfigRowId, 'statusLine' | 'sandbox'>
+  | Exclude<GeneralConfigRowId, 'statusLine' | 'sandbox' | 'historyRenderLineLimit'>
   | `statusline:${typeof STATUS_LINE_SEGMENT_KEYS[number]}`
   | 'sandbox:mode'
   | 'sandbox:network'
@@ -26,9 +26,11 @@ export type FullscreenGeneralGroup = {
 
 const STATUS_LINE_ROW_IDS = STATUS_LINE_SEGMENT_KEYS.map((segment) => `statusline:${segment}` as const);
 
-/** 把 inline 行表里的两个入口行就地展开；其余行原样保留。 */
+/** 过滤仅供 inline 使用的预算行，再展开状态栏与沙箱。 */
 function expandRows(rowIds: readonly GeneralConfigRowId[], paths: string[]): FullscreenGeneralRowId[] {
   return rowIds.flatMap((rowId): FullscreenGeneralRowId[] => {
+    if (rowId === 'historyRenderLineLimit') return [];
+
     if (rowId === 'statusLine') {
       return [...STATUS_LINE_ROW_IDS];
     }
@@ -48,7 +50,7 @@ export function getFullscreenGeneralRowIds(state: Pick<GeneralConfigState, 'draf
   return expandRows(getGeneralConfigRowIds(state), state.sandbox?.extraWritablePaths ?? []);
 }
 
-/** 分组同样从 inline 投影派生：只展开状态栏与沙箱两个入口行。 */
+/** 分组和焦点使用相同的行投影。 */
 export function getFullscreenGeneralGroups(state: Pick<GeneralConfigState, 'draft' | 'sandbox'>): FullscreenGeneralGroup[] {
   const paths = state.sandbox?.extraWritablePaths ?? [];
   return getGeneralConfigGroups(state).map((group) => ({id: group.id, label: group.label, rowIds: expandRows(group.rowIds, paths)}));
