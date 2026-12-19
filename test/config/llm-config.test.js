@@ -1631,7 +1631,7 @@ test('readLlmConfig surfaces opencode go session header and preset headers', () 
   assert.deepEqual(config, {
     apiKey: 'test-api-key',
     agentType: 'openai-chat',
-    baseURL: 'https://opencode.ai/zen/go/v1',
+    baseURL: 'https://opencode.ai/inference/go/openai/v1',
     headers: {'User-Agent': 'echo-tui/1.0'},
     sessionHeader: 'x-opencode-session',
     model: 'kimi-k3',

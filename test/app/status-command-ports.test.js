@@ -131,7 +131,7 @@ test('queryOpencodeUsage passes through the normalized usage on opencode-go base
     globalThis.fetch = originalFetch;
   });
 
-  const ports = createPorts({agentType: 'openai-chat', apiKey: 'oc-secret', baseURL: 'https://opencode.ai/zen/go/v1/responses'});
+  const ports = createPorts({agentType: 'openai-chat', apiKey: 'oc-secret', baseURL: 'https://opencode.ai/inference/go/openai/v1'});
   const result = await ports.status.queryOpencodeUsage();
 
   assert.deepEqual(result, {
@@ -159,8 +159,7 @@ test('queryOpencodeUsage also covers the gemini inference base url', async (t) =
   const result = await ports.status.queryOpencodeUsage();
 
   assert.equal(result.status, 'available');
-  // 用量接口始终走 zen 路径，与 gemini 网关前缀无关。
-  assert.equal(requestedUrl, 'https://opencode.ai/zen/go/v1/usage');
+  assert.equal(requestedUrl, 'https://opencode.ai/inference/go/v1/usage');
 });
 
 test('queryOpencodeUsage degrades fetch failures to a redacted unavailable state', async (t) => {
