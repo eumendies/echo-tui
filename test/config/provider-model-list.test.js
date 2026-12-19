@@ -139,6 +139,22 @@ test('listProviderModels enumerates Gemini models and strips the models prefix',
   assert.equal(requestedHeaders['x-source'], 'echo-tui');
 });
 
+test('OpenCode Go OpenAI and Anthropic SDKs request the shared inference catalog', async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    urls.push(url.origin + url.pathname);
+    return Response.json({data: [{id: 'test-model'}]});
+  });
+
+  for (const preset of ['opencode-go', 'opencode-go-responses', 'opencode-go-anthropic']) {
+    const result = await listProviderModels(createProvider({preset}));
+    assert.deepEqual(result, {ok: true, models: [{id: 'test-model'}]});
+  }
+
+  assert.deepEqual(urls, Array(3).fill('https://opencode.ai/inference/go/v1/models'));
+});
+
 test('listProviderModels uses the OpenCode Go catalog for the gemini preset', async () => {
   let requestedUrl;
   const result = await listProviderModels(createProvider({
@@ -363,7 +379,7 @@ test('resolveProviderConnection injects one-shot session header for OpenCode Go'
 
   assert.equal('ok' in connection, false);
   assert.equal(connection.listKind, 'openai');
-  assert.equal(connection.baseURL, 'https://opencode.ai/zen/go/v1');
+  assert.equal(connection.baseURL, 'https://opencode.ai/inference/go/openai/v1');
   assert.equal(connection.headers['User-Agent'], 'echo-tui/1.0');
   assert.match(connection.headers['x-opencode-session'], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 

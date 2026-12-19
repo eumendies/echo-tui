@@ -52,8 +52,8 @@ const MODEL_LIST_KIND_BY_AGENT_TYPE: Partial<Record<AgentType, ProviderModelList
 const MODEL_LIST_MAX_RETRIES = 3;
 const MODEL_LIST_LIMIT = 100;
 const GEMINI_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
-// OpenCode Go 的 Gemini 网关没有 /v1beta/models 目录，统一模型目录位于契约化的 inference 路径。
-const OPENCODE_GO_GEMINI_MODELS_URL = 'https://opencode.ai/inference/go/v1/models';
+// OpenCode Go 各协议共用 /v1/models；OpenAI SDK 追加 /models，Anthropic SDK 追加 /v1/models。
+const OPENCODE_GO_CATALOG_BASE = 'https://opencode.ai/inference/go';
 
 function resolveProviderConnection(provider: ConfigProviderDraft): CommandConfigListModelsResult | ProviderConnection {
   const preset = getProviderPreset(provider.preset);
@@ -139,7 +139,7 @@ async function loadProviderModels(connection: ProviderConnection, dependencies: 
 async function listOpenAiModels(connection: ProviderConnection, OpenAIClient: new (options: ClientOptions) => unknown): Promise<unknown> {
   const client = new OpenAIClient({
     apiKey: connection.apiKey,
-    baseURL: connection.baseURL,
+    baseURL: isOpencodeGoBaseUrl(connection.baseURL) ? `${OPENCODE_GO_CATALOG_BASE}/v1` : connection.baseURL,
     defaultHeaders: connection.headers,
     maxRetries: MODEL_LIST_MAX_RETRIES
   }) as OpenAiModelListClient;
@@ -154,7 +154,7 @@ async function listOpenAiModels(connection: ProviderConnection, OpenAIClient: ne
 async function listAnthropicModels(connection: ProviderConnection, AnthropicClient: new (options: ClientOptions) => unknown): Promise<unknown> {
   const client = new AnthropicClient({
     apiKey: connection.apiKey,
-    baseURL: connection.baseURL,
+    baseURL: isOpencodeGoBaseUrl(connection.baseURL) ? OPENCODE_GO_CATALOG_BASE : connection.baseURL,
     defaultHeaders: connection.headers,
     maxRetries: MODEL_LIST_MAX_RETRIES
   }) as AnthropicModelListClient;
@@ -209,7 +209,7 @@ async function listGeminiModels(connection: ProviderConnection, requestFetch: ty
 /** OpenCode Go 网关使用统一模型目录；其余 baseURL 走标准 `<baseURL>/models`。 */
 function resolveGeminiModelsUrl(baseURL: string | undefined): string {
   if (isOpencodeGoBaseUrl(baseURL)) {
-    return OPENCODE_GO_GEMINI_MODELS_URL;
+    return `${OPENCODE_GO_CATALOG_BASE}/v1/models`;
   }
 
   const base = (baseURL || GEMINI_DEFAULT_BASE_URL).replace(/\/+$/u, '');
