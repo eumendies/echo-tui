@@ -1,0 +1,1831 @@
+{
+  "scripts/copy-skill-assets.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/agent/agent-setup.ts": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/indent": {
+      "count": 5
+    }
+  },
+  "src/agent/anthropic/agent.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/agent/context/conversation-reference.ts": {
+    "@stylistic/indent": {
+      "count": 7
+    }
+  },
+  "src/agent/context/interaction-mode.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/agent/context/memory-prompt.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/agent/context/provider-request-prefix.ts": {
+    "@stylistic/indent": {
+      "count": 6
+    }
+  },
+  "src/agent/context/system-prompt.ts": {
+    "@stylistic/indent": {
+      "count": 14
+    }
+  },
+  "src/agent/loop-runtime/agent-loop-runtime.ts": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "@stylistic/indent": {
+      "count": 24
+    },
+    "curly": {
+      "count": 6
+    }
+  },
+  "src/agent/loop-runtime/provider-step.ts": {
+    "curly": {
+      "count": 4
+    }
+  },
+  "src/agent/loop-runtime/subagent-loop-runtime.ts": {
+    "@stylistic/indent": {
+      "count": 5
+    }
+  },
+  "src/agent/openai-chat/agent.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/agent/openai-responses/agent.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/agent/provider-stream-retry.ts": {
+    "@stylistic/indent": {
+      "count": 8
+    }
+  },
+  "src/agent/subagent/runtime.ts": {
+    "@stylistic/indent": {
+      "count": 15
+    }
+  },
+  "src/agent/subagent/settings.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/agent/subagent/workspace/inspect.ts": {
+    "@stylistic/indent": {
+      "count": 3
+    }
+  },
+  "src/app/active-input-resolver.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/assistant-turn-runner.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/btw-conversation-controller.ts": {
+    "curly": {
+      "count": 39
+    }
+  },
+  "src/app/command/agents-command-port.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/app/command/mcp-command-port.ts": {
+    "@stylistic/indent": {
+      "count": 4
+    }
+  },
+  "src/app/command/view-command-port.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/app/composer-submission-controller.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/app/fullscreen/app.ts": {
+    "curly": {
+      "count": 34
+    }
+  },
+  "src/app/fullscreen/render-coordinator.ts": {
+    "curly": {
+      "count": 15
+    }
+  },
+  "src/app/fullscreen/selection-autoscroll.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/fullscreen/tabs/tab-bar-controller.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/app/fullscreen/tabs/tab-restore.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/app/fullscreen/transcript-history-source.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/fullscreen/ui-controller/context-popover-controller.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/app/fullscreen/ui-controller/dir-picker-controller.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/app/fullscreen/ui-controller/notice-popover-controller.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/fullscreen/ui-controller/session-picker-controller.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/app/fullscreen/ui-controller/status-line-popover-controller.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/app/fullscreen/ui.ts": {
+    "curly": {
+      "count": 17
+    }
+  },
+  "src/app/inline/app.ts": {
+    "curly": {
+      "count": 10
+    }
+  },
+  "src/app/inline/render-coordinator.ts": {
+    "curly": {
+      "count": 12
+    }
+  },
+  "src/app/input-event-controller.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/pointer/handler-registry.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/pointer/pointer-router.ts": {
+    "curly": {
+      "count": 13
+    }
+  },
+  "src/app/session-runtime.ts": {
+    "curly": {
+      "count": 22
+    }
+  },
+  "src/app/state/app-context.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/app/state/change-file-state.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/state/change-history-context.ts": {
+    "curly": {
+      "count": 6
+    }
+  },
+  "src/app/state/model-context.ts": {
+    "@stylistic/indent": {
+      "count": 3
+    }
+  },
+  "src/app/state/pending-message-context.ts": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/indent": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    },
+    "curly": {
+      "count": 8
+    }
+  },
+  "src/app/state/render-context.ts": {
+    "@stylistic/indent": {
+      "count": 3
+    }
+  },
+  "src/app/state/transcript-context.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/app/tool-approval/projection.ts": {
+    "curly": {
+      "count": 28
+    }
+  },
+  "src/app/tool-approval/resolver.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/ui-controller/file-picker-controller.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/ui-controller/subagent-view-controller.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/app/ui-controller/tool-approval-prompt.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/app/ui-controller/user-question-prompt.ts": {
+    "@stylistic/indent": {
+      "count": 6
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/app/utils.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/commands/agents-command-handler.ts": {
+    "curly": {
+      "count": 75
+    }
+  },
+  "src/commands/config/handler.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/commands/fullscreen/general-config-rows.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/commands/fullscreen/index.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/commands/memory-command-handler.ts": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    },
+    "curly": {
+      "count": 16
+    }
+  },
+  "src/commands/session/session-browser-preview-controller.ts": {
+    "curly": {
+      "count": 6
+    }
+  },
+  "src/commands/undo-command-handler.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/config/llm-config.ts": {
+    "@stylistic/indent": {
+      "count": 5
+    }
+  },
+  "src/config/provider-presets.ts": {
+    "@stylistic/indent": {
+      "count": 11
+    }
+  },
+  "src/input/composer.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/input/key-parser.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/input/tab-hover.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/observation/observation-projector.ts": {
+    "curly": {
+      "count": 7
+    }
+  },
+  "src/observation/observation.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/persistence/tab-layout-store.ts": {
+    "curly": {
+      "count": 7
+    }
+  },
+  "src/persistence/transcript-journal-reader.ts": {
+    "@stylistic/indent": {
+      "count": 11
+    }
+  },
+  "src/persistence/transcript-journal.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render-fullscreen/app-renderer.ts": {
+    "curly": {
+      "count": 6
+    }
+  },
+  "src/render-fullscreen/footer/choice-surface/default.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/render-fullscreen/footer/choice-surface/inline-input.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render-fullscreen/footer/choice-surface/permission.ts": {
+    "@stylistic/indent": {
+      "count": 6
+    },
+    "curly": {
+      "count": 4
+    }
+  },
+  "src/render-fullscreen/footer/effort-surface.ts": {
+    "@stylistic/indent": {
+      "count": 3
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/render-fullscreen/footer/status-line.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render-fullscreen/footer/status-surface.ts": {
+    "@stylistic/indent": {
+      "count": 6
+    }
+  },
+  "src/render-fullscreen/footer/surface.ts": {
+    "@stylistic/indent": {
+      "count": 6
+    }
+  },
+  "src/render-fullscreen/overlay/notice-popover.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/render-fullscreen/overlay/status-line-popover.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/render-fullscreen/overlay/tab-preview.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/render-fullscreen/pages/agents-page.ts": {
+    "curly": {
+      "count": 5
+    }
+  },
+  "src/render-fullscreen/pages/config-page.ts": {
+    "curly": {
+      "count": 28
+    }
+  },
+  "src/render-fullscreen/pages/copy-page.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/render-fullscreen/pages/diff-page.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/render-fullscreen/pages/file-picker-page.ts": {
+    "curly": {
+      "count": 4
+    }
+  },
+  "src/render-fullscreen/pages/mcp-page.ts": {
+    "@stylistic/indent": {
+      "count": 4
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render-fullscreen/pages/memory-page.ts": {
+    "curly": {
+      "count": 5
+    }
+  },
+  "src/render-fullscreen/pages/resume-page.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/render-fullscreen/pages/usage-page.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render-fullscreen/tab-bar/tab-strip.ts": {
+    "@stylistic/indent": {
+      "count": 2
+    }
+  },
+  "src/render-fullscreen/transcript/dim.ts": {
+    "curly": {
+      "count": 5
+    }
+  },
+  "src/render-fullscreen/transcript/record.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/render-fullscreen/transcript/selection-controller.ts": {
+    "curly": {
+      "count": 11
+    }
+  },
+  "src/render-fullscreen/transcript/selection.ts": {
+    "curly": {
+      "count": 4
+    }
+  },
+  "src/render-fullscreen/transcript/turn.ts": {
+    "curly": {
+      "count": 5
+    }
+  },
+  "src/render/app-renderer.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/render/blocks/banner-renderer.ts": {
+    "@stylistic/indent": {
+      "count": 13
+    },
+    "@stylistic/no-trailing-spaces": {
+      "count": 5
+    }
+  },
+  "src/render/blocks/message-renderer.ts": {
+    "@stylistic/indent": {
+      "count": 3
+    }
+  },
+  "src/render/blocks/pending-preview-renderer.ts": {
+    "@stylistic/indent": {
+      "count": 3
+    }
+  },
+  "src/render/footer.ts": {
+    "@stylistic/indent": {
+      "count": 6
+    }
+  },
+  "src/render/footer/agents-surface/body.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render/footer/agents-surface/editor.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render/footer/agents-surface/renderer.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/render/footer/agents-surface/status.ts": {
+    "curly": {
+      "count": 10
+    }
+  },
+  "src/render/footer/agents-surface/summary.ts": {
+    "curly": {
+      "count": 6
+    }
+  },
+  "src/render/footer/cells.ts": {
+    "curly": {
+      "count": 7
+    }
+  },
+  "src/render/footer/composer-parts.ts": {
+    "@stylistic/indent": {
+      "count": 2
+    }
+  },
+  "src/render/footer/config-panel-rows.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/render/footer/config-surface.ts": {
+    "@stylistic/indent": {
+      "count": 9
+    },
+    "curly": {
+      "count": 22
+    }
+  },
+  "src/render/footer/file-picker-surface.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/render/footer/resume-surface/renderer.ts": {
+    "@stylistic/indent": {
+      "count": 9
+    }
+  },
+  "src/render/footer/status-line-segments.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render/footer/surface-hints.ts": {
+    "@stylistic/indent": {
+      "count": 9
+    }
+  },
+  "src/render/footer/surface-metrics.ts": {
+    "@stylistic/indent": {
+      "count": 10
+    }
+  },
+  "src/render/footer/text.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render/footer/window.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/render/layout.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/render/live/streaming-renderer.ts": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "src/render/markdown/index.ts": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "src/render/markdown/markdown-inline.ts": {
+    "curly": {
+      "count": 8
+    }
+  },
+  "src/render/subagent-renderer.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/render/tool-message-renderers/apply-patch.ts": {
+    "@stylistic/indent": {
+      "count": 4
+    }
+  },
+  "src/render/transcript-renderer.ts": {
+    "curly": {
+      "count": 24
+    }
+  },
+  "src/skills/builtin/agent-memory/scripts/memory.js": {
+    "curly": {
+      "count": 25
+    }
+  },
+  "src/terminal/tty.ts": {
+    "curly": {
+      "count": 4
+    }
+  },
+  "src/tools/apply-patch-tool-handler/simulator.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/tools/bash-command-runner.ts": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/indent": {
+      "count": 5
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 10
+    }
+  },
+  "src/tools/edit-file-tool-handler/display.ts": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "src/tools/edit-file-tool-handler/tool-handler.ts": {
+    "curly": {
+      "count": 24
+    }
+  },
+  "src/tools/grep-tool-handler.ts": {
+    "@stylistic/no-trailing-spaces": {
+      "count": 1
+    }
+  },
+  "src/tools/readonly-bash-command.ts": {
+    "curly": {
+      "count": 10
+    }
+  },
+  "src/types/agent.ts": {
+    "@stylistic/indent": {
+      "count": 20
+    }
+  },
+  "src/types/background-task.ts": {
+    "@stylistic/indent": {
+      "count": 8
+    }
+  },
+  "src/types/command/config-surface.ts": {
+    "@stylistic/indent": {
+      "count": 19
+    }
+  },
+  "src/types/command/host.ts": {
+    "@stylistic/indent": {
+      "count": 63
+    }
+  },
+  "src/types/command/status-surface.ts": {
+    "@stylistic/indent": {
+      "count": 11
+    }
+  },
+  "src/types/diff.ts": {
+    "@stylistic/indent": {
+      "count": 10
+    }
+  },
+  "src/types/render.ts": {
+    "@stylistic/indent": {
+      "count": 34
+    }
+  },
+  "src/types/transcript.ts": {
+    "@stylistic/indent": {
+      "count": 114
+    }
+  },
+  "src/update/update-runner.ts": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/agent/active-turn-runtime.test.js": {
+    "@stylistic/brace-style": {
+      "count": 83
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 33
+    },
+    "curly": {
+      "count": 32
+    }
+  },
+  "test/agent/agent-loop-runtime.test.js": {
+    "@stylistic/brace-style": {
+      "count": 44
+    },
+    "@stylistic/indent": {
+      "count": 15
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 10
+    },
+    "curly": {
+      "count": 15
+    }
+  },
+  "test/agent/agent-setup.test.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 3
+    }
+  },
+  "test/agent/anthropic-agent.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/agent/context-compaction.test.js": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/agent/custom-subagent-catalog.test.js": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "test/agent/main-agent-tools.test.js": {
+    "@stylistic/brace-style": {
+      "count": 42
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 11
+    },
+    "curly": {
+      "count": 4
+    }
+  },
+  "test/agent/openai-agent.test.js": {
+    "@stylistic/indent": {
+      "count": 6
+    }
+  },
+  "test/agent/openai-chat-agent.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/agent/runtime-observation.test.js": {
+    "@stylistic/brace-style": {
+      "count": 28
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 4
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/agent/subagent-compaction.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/agent/subagent-enablement-settings.test.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/agent/subagent-runtime.test.js": {
+    "@stylistic/brace-style": {
+      "count": 82
+    },
+    "@stylistic/indent": {
+      "count": 78
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 7
+    },
+    "curly": {
+      "count": 7
+    }
+  },
+  "test/agent/subagent-skill-scope.test.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    }
+  },
+  "test/agent/worker-concurrency-scheduling.test.js": {
+    "@stylistic/indent": {
+      "count": 1
+    }
+  },
+  "test/app/active-input-resolver.test.js": {
+    "@stylistic/brace-style": {
+      "count": 16
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    },
+    "curly": {
+      "count": 3
+    }
+  },
+  "test/app/active-turn-steering.test.js": {
+    "@stylistic/brace-style": {
+      "count": 47
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 17
+    },
+    "curly": {
+      "count": 9
+    }
+  },
+  "test/app/agents-command-port.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/app/agents-global-toggle.test.js": {
+    "@stylistic/brace-style": {
+      "count": 10
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/app-context.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/indent": {
+      "count": 29
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/assistant-command-port.test.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/assistant-turn-runner.test.js": {
+    "@stylistic/brace-style": {
+      "count": 32
+    },
+    "@stylistic/indent": {
+      "count": 3
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 5
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/app/assistant-turn-test-helpers.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/auto-update-controller.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    }
+  },
+  "test/app/background-task-regressions.test.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    }
+  },
+  "test/app/background-task-undo.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    }
+  },
+  "test/app/background-tasks-command.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/app/btw-conversation-controller.test.js": {
+    "@stylistic/brace-style": {
+      "count": 24
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 3
+    }
+  },
+  "test/app/change-history-context.test.js": {
+    "curly": {
+      "count": 8
+    }
+  },
+  "test/app/command-host.test.js": {
+    "@stylistic/brace-style": {
+      "count": 12
+    },
+    "@stylistic/indent": {
+      "count": 77
+    }
+  },
+  "test/app/command-runtime.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/app/compacted-transcript-residency.test.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "curly": {
+      "count": 6
+    }
+  },
+  "test/app/composer-submission-controller.test.js": {
+    "@stylistic/brace-style": {
+      "count": 10
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 4
+    },
+    "curly": {
+      "count": 4
+    }
+  },
+  "test/app/controller-test-helpers.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    }
+  },
+  "test/app/file-picker-controller.test.js": {
+    "@stylistic/brace-style": {
+      "count": 10
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 4
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/app/fixtures/inline-output-golden-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    }
+  },
+  "test/app/fixtures/main-auto-update-gating-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/app/fixtures/main-bootstrap-failure-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 10
+    }
+  },
+  "test/app/fixtures/main-command-pointer-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/app/fixtures/main-fullscreen-config-tabs-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/app/fixtures/main-fullscreen-input-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 24
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 6
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/fixtures/main-fullscreen-tab-restore-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 12
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/fixtures/main-fullscreen-update-tabs-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/app/fixtures/main-history-render-budget-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 24
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 9
+    },
+    "curly": {
+      "count": 5
+    }
+  },
+  "test/app/fixtures/main-interrupted-tool-pair-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    }
+  },
+  "test/app/fixtures/main-question-timed-render-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    }
+  },
+  "test/app/fixtures/main-render-mode-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 20
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/app/fixtures/main-resize-expansion-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 12
+    }
+  },
+  "test/app/fixtures/main-response-time-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    }
+  },
+  "test/app/fixtures/main-selection-tab-switch-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 14
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 3
+    },
+    "curly": {
+      "count": 4
+    }
+  },
+  "test/app/fixtures/main-session-picker-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 10
+    }
+  },
+  "test/app/fixtures/main-session-tabs-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 12
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 5
+    }
+  },
+  "test/app/fixtures/main-shutdown-lifecycle-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 30
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 7
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/app/fixtures/main-streaming-owner-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/fixtures/main-tab-hover-preview-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 10
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/fixtures/main-ui-mouse-interaction-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    }
+  },
+  "test/app/fixtures/main-update-apply-scenario.js": {
+    "@stylistic/brace-style": {
+      "count": 10
+    }
+  },
+  "test/app/fullscreen/render-coordinator.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/app/fullscreen/tab-bar-controller.test.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 4
+    }
+  },
+  "test/app/fullscreen/tab-bar-pointer.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    }
+  },
+  "test/app/fullscreen/ui-controller/context-popover-controller.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    }
+  },
+  "test/app/fullscreen/ui-controller/dir-picker-controller.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/fullscreen/ui-controller/notice-popover-controller.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/app/fullscreen/ui.test.js": {
+    "@stylistic/brace-style": {
+      "count": 38
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 12
+    },
+    "curly": {
+      "count": 6
+    }
+  },
+  "test/app/inline/render-coordinator.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/app/inline/ui.test.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    }
+  },
+  "test/app/input-event-controller.test.js": {
+    "@stylistic/brace-style": {
+      "count": 18
+    },
+    "@stylistic/indent": {
+      "count": 5
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 7
+    },
+    "curly": {
+      "count": 7
+    }
+  },
+  "test/app/partial-undo.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    }
+  },
+  "test/app/pending-message-context.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    }
+  },
+  "test/app/pointer-handler-registry.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    }
+  },
+  "test/app/pointer-router.test.js": {
+    "@stylistic/brace-style": {
+      "count": 64
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 22
+    },
+    "curly": {
+      "count": 5
+    }
+  },
+  "test/app/render-coordinator-harness.js": {
+    "@stylistic/brace-style": {
+      "count": 28
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 5
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/session-runtime.test.js": {
+    "@stylistic/brace-style": {
+      "count": 18
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 6
+    },
+    "curly": {
+      "count": 3
+    }
+  },
+  "test/app/subagent-view-controller.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/app/tool-approval-persistence.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    }
+  },
+  "test/app/tool-approval-reader.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    }
+  },
+  "test/app/tool-approval-resolver.test.js": {
+    "@stylistic/brace-style": {
+      "count": 42
+    },
+    "@stylistic/indent": {
+      "count": 6
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 12
+    }
+  },
+  "test/app/transcript-session-generation.test.js": {
+    "@stylistic/brace-style": {
+      "count": 18
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 6
+    }
+  },
+  "test/app/transcript-usage-anchor.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/cli/one-shot.test.js": {
+    "@stylistic/brace-style": {
+      "count": 10
+    },
+    "curly": {
+      "count": 7
+    }
+  },
+  "test/commands/agents-command-handler.test.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    },
+    "curly": {
+      "count": 9
+    }
+  },
+  "test/commands/config-command-handler.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "curly": {
+      "count": 15
+    }
+  },
+  "test/commands/fullscreen-config-command-handler.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/commands/fullscreen-effort-command-handler.test.js": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/commands/memory-command-handler.test.js": {
+    "@stylistic/brace-style": {
+      "count": 18
+    },
+    "curly": {
+      "count": 6
+    }
+  },
+  "test/commands/slash-command.test.js": {
+    "@stylistic/brace-style": {
+      "count": 12
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 4
+    },
+    "curly": {
+      "count": 4
+    }
+  },
+  "test/config/app-settings-config.test.js": {
+    "@stylistic/brace-style": {
+      "count": 64
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 14
+    }
+  },
+  "test/config/user-config-context.test.js": {
+    "@stylistic/brace-style": {
+      "count": 26
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 4
+    },
+    "curly": {
+      "count": 3
+    }
+  },
+  "test/fixtures/fullscreen-renderer.js": {
+    "curly": {
+      "count": 3
+    }
+  },
+  "test/fixtures/history-render-budget.js": {
+    "curly": {
+      "count": 5
+    }
+  },
+  "test/hooks/lifecycle-hooks.test.js": {
+    "@stylistic/indent": {
+      "count": 6
+    }
+  },
+  "test/input/composer-file-mentions.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/mcp/tool-adapter.test.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    }
+  },
+  "test/memory/agent-memory-store.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/observation/compaction-decision.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/persistence/transcript-journal.test.js": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/persistence/transcript-store.test.js": {
+    "curly": {
+      "count": 5
+    }
+  },
+  "test/render-fullscreen/agents-page.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render-fullscreen/app-renderer.test.js": {
+    "@stylistic/brace-style": {
+      "count": 16
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 8
+    },
+    "curly": {
+      "count": 14
+    }
+  },
+  "test/render-fullscreen/config-page.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render-fullscreen/context-surface.test.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/render-fullscreen/frame-replay.test.js": {
+    "@stylistic/brace-style": {
+      "count": 1
+    },
+    "curly": {
+      "count": 4
+    }
+  },
+  "test/render-fullscreen/history-paging.test.js": {
+    "@stylistic/brace-style": {
+      "count": 16
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 8
+    },
+    "curly": {
+      "count": 44
+    }
+  },
+  "test/render-fullscreen/independent-views.test.js": {
+    "@stylistic/brace-style": {
+      "count": 10
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 4
+    },
+    "curly": {
+      "count": 4
+    }
+  },
+  "test/render-fullscreen/notice-popover.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render-fullscreen/overlay.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render-fullscreen/page-hover.test.js": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/render-fullscreen/page.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render-fullscreen/question-surface.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    }
+  },
+  "test/render-fullscreen/resume-page.test.js": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/render-fullscreen/status-surface.test.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/render-fullscreen/stream.test.js": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/render-fullscreen/tab-overlay.test.js": {
+    "curly": {
+      "count": 4
+    }
+  },
+  "test/render-fullscreen/tab-strip.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render/agents-surface.test.js": {
+    "@stylistic/indent": {
+      "count": 301
+    },
+    "curly": {
+      "count": 6
+    }
+  },
+  "test/render/app-renderer.test.js": {
+    "@stylistic/brace-style": {
+      "count": 40
+    },
+    "@stylistic/indent": {
+      "count": 3
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 20
+    }
+  },
+  "test/render/banner-renderer.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render/budgeted-transcript-renderer.test.js": {
+    "@stylistic/brace-style": {
+      "count": 6
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 3
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render/command-surface-pointer.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/render/compacted-transcript-renderer.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/render/config-surface.test.js": {
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/render/footer.test.js": {
+    "@stylistic/indent": {
+      "count": 4
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render/history-render-budget.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/render/shell-renderer.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/sandbox/provider.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    }
+  },
+  "test/terminal/tty.test.js": {
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/tools/background-bash-errors.test.js": {
+    "@stylistic/brace-style": {
+      "count": 12
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 5
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/tools/background-bash-tool.test.js": {
+    "@stylistic/brace-style": {
+      "count": 4
+    }
+  },
+  "test/tools/edit-file-tool-handler.test.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    },
+    "curly": {
+      "count": 1
+    }
+  },
+  "test/tools/main-agent-tool-catalog.test.js": {
+    "@stylistic/brace-style": {
+      "count": 8
+    }
+  },
+  "test/tools/structured-tool-bounds.test.js": {
+    "@stylistic/brace-style": {
+      "count": 2
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 1
+    },
+    "curly": {
+      "count": 2
+    }
+  },
+  "test/tools/subagent-tool-handler.test.js": {
+    "@stylistic/brace-style": {
+      "count": 20
+    }
+  },
+  "test/tools/tool-execution.test.js": {
+    "@stylistic/brace-style": {
+      "count": 16
+    },
+    "@stylistic/max-statements-per-line": {
+      "count": 2
+    }
+  }
+}
